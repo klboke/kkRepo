@@ -101,6 +101,15 @@ class RepositoryDataMigrationServiceTest {
         .filter(item -> expected.contains(item.name()))
         .filter(item -> item.status() == NexusMigrationPlan.SupportStatus.FULL)
         .map(item -> item.name()).sorted().toList());
+    boolean allHosted = hosted == null || hosted.stream().allMatch(name -> name == null || name.isBlank());
+    // Unlisted proxies never get artifact migration: config-only in an all-repository scope, else out of scope.
+    assertEquals(
+        allHosted ? NexusMigrationPlan.SupportStatus.CONFIG_ONLY : NexusMigrationPlan.SupportStatus.NEEDS_MANUAL_ACTION,
+        plan.items().stream()
+            .filter(item -> "unselected-proxy".equals(item.name()))
+            .findFirst()
+            .orElseThrow()
+            .status());
   }
 
   private static Stream<Arguments> migrationSelections() {
@@ -333,7 +342,11 @@ class RepositoryDataMigrationServiceTest {
     NexusSourceProfile profile = NexusSourceProfile.fromInventory(inventory, "3.29.2-02");
     NexusMigrationPlan plan = new MigrationPlanBuilder().build(
         profile,
-        new MigrationScope(scope(repositories, backupProxyRepositories), true, !backupProxyRepositories.isEmpty()));
+        new MigrationScope(
+            scope(repositories, backupProxyRepositories),
+            true,
+            !backupProxyRepositories.isEmpty(),
+            backupProxyRepositories));
     try {
       return (List<?>) method.invoke(service, inventory, repositories, backupProxyRepositories, plan);
     } catch (InvocationTargetException e) {
