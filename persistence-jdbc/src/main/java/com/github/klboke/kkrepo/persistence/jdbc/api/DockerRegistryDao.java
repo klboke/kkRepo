@@ -155,6 +155,14 @@ public interface DockerRegistryDao {
 
   List<BrowseReferenceRow> listBrowseReferences(long repositoryId, String imageName);
 
+  /**
+   * Live manifests of one image in id order, including untagged children and manifests whose
+   * digest reference is hidden from Browse. Bounded by {@code limit}; used by reviewed deletion.
+   */
+  default List<DockerManifestRecord> listLiveManifests(long repositoryId, String imageName, int limit) {
+    throw new UnsupportedOperationException("Docker manifest listing is unavailable");
+  }
+
   Optional<DockerManifestRecord> findBrowseManifestByReferencePath(
       long repositoryId, String path);
 

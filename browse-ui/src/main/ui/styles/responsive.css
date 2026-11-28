@@ -295,3 +295,13 @@ body {
 .directory-delete-dialog summary { cursor: pointer; color: var(--ink-2); }
 .directory-delete-paths { max-height: 220px; overflow: auto; padding-left: 24px; }
 .directory-delete-error { color: var(--danger); }
+.directory-delete-note { color: var(--muted); }
+.directory-delete-table { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.directory-delete-table table { width: 100%; border-collapse: collapse; }
+.directory-delete-table th, .directory-delete-table td { padding: 4px 10px; text-align: left; border-bottom: 1px solid var(--line); }
+.directory-delete-table th { position: sticky; top: 0; background: var(--panel); font-weight: var(--fw-semibold); }
+.directory-delete-table tr:last-child td { border-bottom: 0; }
+.directory-delete-table td code { word-break: break-all; }
+.directory-delete-number { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.directory-delete-progress progress { width: 100%; accent-color: var(--danger); }
+.directory-delete-progress-text { margin: 4px 0 0; font-variant-numeric: tabular-nums; }

@@ -24,9 +24,13 @@ function canDeleteBrowseContent() {
 
 function canDeleteBrowseDirectory(entry) {
   const repo = currentRepository();
-  return canDeleteBrowseContent() && entry && !entry.leaf && Boolean(entry.path)
-    && String(repo?.type).toLowerCase() === "hosted"
-    && ["maven2", "npm", "pypi", "nuget", "yum", "rubygems", "raw"].includes(repo?.format);
+  const type = String(repo?.type).toLowerCase();
+  // Docker image and namespace folders delete every manifest and tag beneath them. Proxies only
+  // drop their local cache, so they are included; groups must select a member repository.
+  const supported = (type === "hosted"
+      && ["maven2", "npm", "pypi", "nuget", "yum", "rubygems", "raw", "docker"].includes(repo?.format))
+    || (type === "proxy" && repo?.format === "docker");
+  return Boolean(canDeleteBrowseContent() && entry && !entry.leaf && entry.path && supported);
 }
 
 // Usage snippets can describe arbitrary prefixes; they do not establish a deletable component.
@@ -137,8 +141,40 @@ async function previewDirectoryDeletion(entry, button) {
   }
 }
 
+function directoryDeletionGroups(preview) {
+  const groups = Array.isArray(preview.groups) ? preview.groups : [];
+  if (!groups.some((group) => group.directory)) return "";
+  const docker = preview.format === "docker";
+  const rows = groups.map((group) => `<tr>
+      <td>${group.directory
+        ? `<code data-i18n-skip>${escapeHtml(group.name)}</code>`
+        : "<span>Files in this directory</span>"}</td>
+      <td class="directory-delete-number">${group.assetCount}</td>
+      <td class="directory-delete-number">${docker ? group.tagCount ?? 0 : formatBytes(group.estimatedBytes)}</td>
+    </tr>`).join("");
+  const more = preview.groupCount > groups.length
+    ? `<p class="directory-delete-note">Showing ${groups.length} of ${preview.groupCount} folders.</p>` : "";
+  const header = docker
+    ? '<th>Image</th><th class="directory-delete-number">Manifests</th><th class="directory-delete-number">Tags</th>'
+    : '<th>Folder</th><th class="directory-delete-number">Files</th><th class="directory-delete-number">Size</th>';
+  return `<details class="directory-delete-groups" open><summary>${docker ? "Contents by image" : "Contents by folder"}</summary>
+      <div class="directory-delete-table"><table>
+        <thead><tr>${header}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>${more}
+    </details>`;
+}
+
 function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
   const dialog = document.createElement("dialog");
+  const itemCount = preview.itemCount ?? preview.items.length;
+  const batched = (preview.batchCount ?? 1) > 1;
+  const docker = preview.format === "docker";
+  const confirmLabel = docker ? "Delete images" : "Delete files";
+  const contents = docker
+    ? `Images: ${preview.componentCount} · Manifests: ${preview.assetCount} · Tags: ${preview.tagCount ?? 0}`
+    : `<strong>${preview.assetCount}</strong> <span>${preview.assetCount === 1 ? "file" : "files"}</span> ·
+          <strong>${preview.componentCount}</strong> <span>${preview.componentCount === 1 ? "component" : "components"}</span> · ${formatBytes(preview.estimatedBytes)}`;
   dialog.className = "kk-confirm-dialog directory-delete-dialog";
   dialog.setAttribute("aria-labelledby", "directory-delete-title");
   dialog.setAttribute("aria-describedby", "directory-delete-warning");
@@ -146,27 +182,38 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
     <form>
       <div class="kk-confirm-heading">
         <span class="kk-confirm-icon lucide-icon icon-triangle-alert" aria-hidden="true"></span>
-        <h2 id="directory-delete-title">Delete directory contents?</h2>
+        <h2 id="directory-delete-title">${docker ? "Delete Docker images?" : "Delete directory contents?"}</h2>
       </div>
       <dl class="kk-confirm-details">
         <dt>Repository</dt><dd><code data-i18n-skip>${escapeHtml(repository)}</code></dd>
-        <dt>Directory</dt><dd><code data-i18n-skip>${escapeHtml(preview.path)}</code></dd>
-        <dt>Contents</dt><dd><strong>${preview.assetCount}</strong> <span>${preview.assetCount === 1 ? "file" : "files"}</span> ·
-          <strong>${preview.componentCount}</strong> <span>${preview.componentCount === 1 ? "component" : "components"}</span> · ${formatBytes(preview.estimatedBytes)}</dd>
+        <dt>${docker ? "Path" : "Directory"}</dt><dd><code data-i18n-skip>${escapeHtml(preview.path)}</code></dd>
+        <dt>Contents</dt><dd>${contents}</dd>
       </dl>
-      <p>The selected files will be deleted, including files in subdirectories.</p>
+      ${docker
+        ? "<p>All tags and manifests of the selected images will be deleted, including untagged and multi-architecture child manifests. Clients can no longer pull these images.</p>"
+        : "<p>The selected files will be deleted, including files in subdirectories.</p>"}
       <p id="directory-delete-warning" class="kk-confirm-warning">Deletion is permanent. This action cannot be undone.</p>
       ${preview.metadataAssetCount ? `<p><strong>${preview.metadataAssetCount}</strong> <span>generated metadata files may remain or be regenerated by the package protocol.</span></p>` : ""}
+      ${directoryDeletionGroups(preview)}
       <details><summary>Review all affected paths</summary>
-        <ul class="directory-delete-paths">${preview.items.map((item) => `<li><code data-i18n-skip>${escapeHtml(item.path)}</code>${item.action === "PROTOCOL_METADATA" ? " <span>(protocol metadata)</span>" : ""}</li>`).join("")}</ul>
+        ${itemCount > preview.items.length ? `<p class="directory-delete-note">Showing the first ${preview.items.length} of ${itemCount} paths.</p>` : ""}
+        <ul class="directory-delete-paths">${preview.items.map((item) => `<li><code data-i18n-skip>${escapeHtml(item.path)}</code>${item.action === "PROTOCOL_METADATA" ? " <span>(protocol metadata)</span>" : item.action === "TAG" ? " <span>(tag)</span>" : ""}</li>`).join("")}</ul>
       </details>
-      <label for="directory-delete-confirmation">Type the exact directory path to confirm:</label>
+      ${batched ? "<p class=\"directory-delete-note\">Large directories are deleted in several batches. Keep this dialog open until deletion finishes. If it is interrupted, files already deleted stay deleted; review the directory again to delete the rest.</p>" : ""}
+      ${docker
+        ? "<p class=\"directory-delete-note\">Image layers that are no longer referenced by any manifest are removed later by background blob cleanup.</p><p class=\"directory-delete-note\">Images and tags pushed after this review are not deleted.</p>"
+        : "<p class=\"directory-delete-note\">Files added after this review are not deleted.</p>"}
+      <label for="directory-delete-confirmation">${docker ? "Type the exact path shown above to confirm:" : "Type the exact directory path to confirm:"}</label>
       <input id="directory-delete-confirmation" type="text" autocomplete="off" spellcheck="false" required>
+      <div class="directory-delete-progress" hidden>
+        <progress max="${Math.max(1, preview.assetCount)}" value="0"></progress>
+        <p class="directory-delete-progress-text" role="status" aria-live="polite"></p>
+      </div>
       <p class="directory-delete-error" role="alert"></p>
       <div class="kk-confirm-actions directory-delete-actions">
         <button type="button" class="kk-confirm-cancel" data-delete-cancel autofocus>Cancel</button>
         <button type="button" class="kk-confirm-cancel" data-delete-refresh hidden>Review again</button>
-        <button type="submit" class="kk-confirm-delete" data-delete-confirm disabled>Delete files</button>
+        <button type="submit" class="kk-confirm-delete" data-delete-confirm disabled>${confirmLabel}</button>
       </div>
     </form>`;
   document.body.appendChild(dialog);
@@ -175,9 +222,20 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
   const cancel = dialog.querySelector("[data-delete-cancel]");
   const refresh = dialog.querySelector("[data-delete-refresh]");
   const error = dialog.querySelector(".directory-delete-error");
+  const progress = dialog.querySelector(".directory-delete-progress");
+  const progressBar = dialog.querySelector("progress");
+  const progressText = dialog.querySelector(".directory-delete-progress-text");
   let deleting = false;
   let invalidated = false;
+  let deletedTotal = 0;
+  let completed = false;
   const navigate = () => { if (!deleting) dialog.close(); };
+  const showProgress = () => {
+    if (!progress) return;
+    progress.hidden = false;
+    if (progressBar) progressBar.value = Math.min(deletedTotal, preview.assetCount);
+    if (progressText) progressText.textContent = `Deleted ${deletedTotal} of ${preview.assetCount} ${docker ? "manifests" : "files"}…`;
+  };
   window.addEventListener("hashchange", navigate);
   window.addEventListener("pagehide", navigate);
   input.addEventListener("input", () => {
@@ -189,6 +247,8 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
     window.removeEventListener("hashchange", navigate);
     window.removeEventListener("pagehide", navigate);
     dialog.remove();
+    // A partially completed run already changed the tree; never leave it showing deleted files.
+    if (deletedTotal > 0 && !completed) refreshTreeAfterDeletion(repository, entry).catch(() => {});
     if (trigger.isConnected) trigger.focus({ preventScroll: true });
   });
   refresh.addEventListener("click", () => {
@@ -205,19 +265,36 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
     input.disabled = true;
     confirm.textContent = "Deleting…";
     error.textContent = "";
+    if (batched) showProgress();
+    let selectionToken = preview.selectionToken;
     try {
-      const response = await fetch(`/internal/browse/${encodeURIComponent(repository)}/directory-deletion`, {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ path: preview.path, confirmationPath: input.value, selectionToken: preview.selectionToken }),
-      });
-      if (response.status === 401) {
-        sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
-        dialog.close();
-        window.location.href = "/browse/#browse/welcome";
-        return;
+      // Each request deletes a bounded number of batches. The server returns a continuation
+      // token only while the remaining content is still the reviewed content.
+      while (true) {
+        const response = await fetch(`/internal/browse/${encodeURIComponent(repository)}/directory-deletion`, {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ path: preview.path, confirmationPath: input.value, selectionToken }),
+        });
+        if (response.status === 401) {
+          sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
+          deleting = false;
+          dialog.close();
+          window.location.href = "/browse/#browse/welcome";
+          return;
+        }
+        if (!response.ok) throw new Error(await deleteError(response));
+        const result = await response.json();
+        deletedTotal += Number(result.deletedAssets) || 0;
+        if (result.complete !== false) break;
+        if (batched || deletedTotal > 0) showProgress();
+        if (!result.continuationToken) {
+          throw new Error("The directory changed during deletion. Review it again to delete the rest.");
+        }
+        selectionToken = result.continuationToken;
       }
-      if (!response.ok) throw new Error(await deleteError(response));
+      completed = true;
+      deleting = false;
       dialog.close();
       try {
         await refreshTreeAfterDeletion(repository, entry);
@@ -233,7 +310,7 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
     } finally {
       deleting = false;
       cancel.disabled = false;
-      confirm.textContent = "Delete files";
+      confirm.textContent = confirmLabel;
     }
   });
   window.kkrepoI18n?.apply(dialog);

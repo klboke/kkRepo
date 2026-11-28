@@ -201,6 +201,8 @@ function buildTreeNode(entry) {
   const label = document.createElement("button");
   label.type = "button";
   label.className = "tree-label";
+  // Folder, file and tag names are user content, not UI text ("Files" must stay "Files").
+  label.dataset.i18nSkip = "";
   label.textContent = entry.name;
   row.appendChild(label);
 

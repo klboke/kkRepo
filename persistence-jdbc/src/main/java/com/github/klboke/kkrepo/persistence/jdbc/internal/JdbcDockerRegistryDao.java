@@ -942,6 +942,20 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
         repositoryId, hash(imageName), repositoryId, hash(imageName));
   }
 
+  @Override
+  public List<DockerManifestRecord> listLiveManifests(long repositoryId, String imageName, int limit) {
+    if (limit <= 0) return List.of();
+    return jdbcTemplate.query("""
+        SELECT *
+        FROM docker_manifest
+        WHERE repository_id = ?
+          AND image_name_hash = ?
+          AND deleted_at IS NULL
+        ORDER BY id
+        LIMIT ?
+        """, manifestMapper, repositoryId, hash(imageName), limit);
+  }
+
   public Optional<DockerManifestRecord> findBrowseManifestByReferencePath(
       long repositoryId, String path) {
     BrowseReferencePath ref = BrowseReferencePath.parse(path);

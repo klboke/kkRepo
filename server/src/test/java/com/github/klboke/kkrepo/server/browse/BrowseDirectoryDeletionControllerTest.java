@@ -77,9 +77,10 @@ class BrowseDirectoryDeletionControllerTest {
     when(security.decide(subject.permissionSubject(), "nexus:*")).thenReturn(AccessDecision.allow());
     var command = new BrowseDirectoryDeletionService.Command("folder", "folder", "token");
     when(service.delete("repo", command, "admin"))
-        .thenReturn(new BrowseDirectoryDeletionService.Result("repo", "folder", 4));
+        .thenReturn(new BrowseDirectoryDeletionService.Result("repo", "folder", 4, true, 0, null));
     assertEquals(4, controller.delete("repo", command, request).deletedAssets());
-    assertEquals(Map.of("operation", "browse.directory.delete", "repository", "repo", "path", "folder", "deletedAssets", 4),
+    assertEquals(Map.of("operation", "browse.directory.delete", "repository", "repo", "path", "folder",
+            "deletedAssets", 4, "complete", true),
         request.getAttribute(ManagementAuditFilter.OPERATION_DETAILS_ATTRIBUTE));
     assertSame(subject, request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
   }

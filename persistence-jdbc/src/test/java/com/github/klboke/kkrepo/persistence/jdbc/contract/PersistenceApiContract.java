@@ -6524,6 +6524,23 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void dockerLiveManifestListingIncludesHiddenDigestReferencesAndStopsAtDeletion() {
+    DockerManifestRecord manifest = dockerBrowseFixture("docker-live-manifests");
+    DockerRegistryDao registry = stores().dockerRegistry();
+    long repo = manifest.repositoryId();
+    String image = manifest.imageName();
+    assertEquals(List.of(manifest.digest()), registry.listLiveManifests(repo, image, 10).stream()
+        .map(DockerManifestRecord::digest).toList());
+    assertTrue(registry.listLiveManifests(repo, image + "/other", 10).isEmpty());
+    assertTrue(registry.listLiveManifests(repo, image, 0).isEmpty());
+    // Browse hides the digest once only tags own the body; reviewed deletion must still see it.
+    inTransaction(() -> registry.deleteBrowseReference(repo, image, manifest.digest()));
+    assertEquals(1, registry.listLiveManifests(repo, image, 10).size());
+    inTransaction(() -> registry.deleteManifest(repo, image, manifest.digest()));
+    assertTrue(registry.listLiveManifests(repo, image, 10).isEmpty());
+  }
+
+  @Test
   void dockerBrowseDigestDeletionSerializesAcrossReplicas() throws Exception {
     DockerManifestRecord manifest = dockerBrowseFixture("docker-browse-concurrent");
     DockerRegistryDao registry = stores().dockerRegistry();

@@ -23,7 +23,7 @@ function detailPaneMount() {
 }
 
 function detailCrumb(iconSvg, text) {
-  return `<div class="detail-crumb">${iconSvg}<span>${escapeHtml(text)}</span></div>`;
+  return `<div class="detail-crumb">${iconSvg}<span data-i18n-skip>${escapeHtml(text)}</span></div>`;
 }
 
 function detailHead(iconSvg, text, deleteEntry) {

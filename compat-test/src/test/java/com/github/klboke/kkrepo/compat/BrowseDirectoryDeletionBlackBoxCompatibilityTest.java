@@ -75,6 +75,69 @@ class BrowseDirectoryDeletionBlackBoxCompatibilityTest {
     }
   }
 
+  /** Nexus deletes a folder of any size. kkRepo reviews it once and then deletes it in bounded batches. */
+  @Test void folderLargerThanOneBatchIsDeletedCompletelyAfterOneReview() throws Exception {
+    String nexus = System.getenv("NEXUS_COMPAT_BASE_URL");
+    String candidate = System.getenv("KKREPO_COMPAT_BASE_URL");
+    assumeTrue(nexus != null && candidate != null
+        && Boolean.parseBoolean(System.getenv("COMPAT_WRITE_ENABLED")),
+        "Set writable Nexus/kkRepo compatibility endpoints");
+    String repository = "compat-directory-large-" + UUID.randomUUID().toString().substring(0, 8);
+    Endpoint reference = new Endpoint(nexus, env("NEXUS_COMPAT_USERNAME", "admin"), env("NEXUS_COMPAT_PASSWORD", "Admin1234"));
+    Endpoint actual = new Endpoint(candidate, env("KKREPO_COMPAT_USERNAME", "admin"), env("KKREPO_COMPAT_PASSWORD", "12345678"));
+    int files = 520;
+    try {
+      assertSuccess(reference.request("POST", "/service/rest/v1/repositories/raw/hosted", JSON.writeValueAsString(Map.of(
+          "name", repository, "online", true, "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false, "writePolicy", "ALLOW")))));
+      assertSuccess(actual.request("POST", "/internal/repositories", JSON.writeValueAsString(Map.of(
+          "name", repository, "recipe", "raw-hosted", "online", true, "blobStoreName", "default", "strictContentTypeValidation", false,
+          "hosted", Map.of("writePolicy", "ALLOW")))));
+      for (Endpoint endpoint : List.of(reference, actual)) {
+        for (int i = 0; i < files; i++) {
+          String path = "builds/" + (i % 4) + ".0-SNAPSHOT/b-" + i + ".txt";
+          assertEquals(201, endpoint.request("PUT", "/repository/" + repository + "/" + path, "bytes:" + i).statusCode());
+        }
+        assertEquals(201, endpoint.request("PUT", "/repository/" + repository + "/builds-keep/keep.txt", "keep").statusCode());
+      }
+      String route = "/internal/browse/" + repository + "/directory-deletion";
+      var previewResponse = actual.request("GET", route + "?path=builds", null);
+      assertEquals(200, previewResponse.statusCode(), previewResponse.body());
+      JsonNode preview = JSON.readTree(previewResponse.body());
+      assertEquals(files, preview.path("assetCount").asInt());
+      assertEquals(files, preview.path("itemCount").asInt());
+      assertTrue(preview.path("items").size() <= files);
+      assertTrue(preview.path("batchCount").asInt() > 1, preview.toString());
+      assertEquals(4, preview.path("groups").size(), preview.path("groups").toString());
+      assertEquals("0.0-SNAPSHOT/", preview.path("groups").get(0).path("name").asText());
+      awaitNexusFolder(reference, repository, "builds", List.of("b-0.txt"));
+      var nexusDelete = reference.request("POST", "/service/extdirect", JSON.writeValueAsString(Map.of(
+          "action", "coreui_Component", "method", "deleteFolder", "data", List.of("builds", repository), "type", "rpc", "tid", 1)));
+      assertEquals(200, nexusDelete.statusCode(), nexusDelete.body());
+      String token = preview.path("selectionToken").asText();
+      int deleted = 0;
+      for (int request = 0; request < 50; request++) {
+        var response = actual.request("POST", route, JSON.writeValueAsString(Map.of(
+            "path", "builds", "confirmationPath", "builds", "selectionToken", token)));
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode result = JSON.readTree(response.body());
+        deleted += result.path("deletedAssets").asInt();
+        if (result.path("complete").asBoolean()) break;
+        token = result.path("continuationToken").asText(null);
+        assertNotNull(token, response.body());
+      }
+      assertEquals(files, deleted);
+      for (Endpoint endpoint : List.of(reference, actual)) {
+        for (int i : List.of(0, 1, files - 1)) {
+          awaitMissing(endpoint, "/repository/" + repository + "/builds/" + (i % 4) + ".0-SNAPSHOT/b-" + i + ".txt");
+        }
+        assertEquals("keep", endpoint.request("GET", "/repository/" + repository + "/builds-keep/keep.txt", null).body());
+      }
+    } finally {
+      reference.request("DELETE", "/service/rest/v1/repositories/" + repository, null);
+      cleanupCandidate(actual, repository);
+    }
+  }
+
   @Test void mavenFolderDeletionRetainsSiblingArtifacts() throws Exception {
     withRepositories("maven2", pair -> {
       String root = "org/example/deleted";

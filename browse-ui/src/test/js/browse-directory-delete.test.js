@@ -39,13 +39,18 @@ class Element {
   remove() { this.removed = true; }
   focus() {}
 }
-function dialogContext(response) {
+const deleted = (deletedAssets, complete = true, continuationToken = null) =>
+  ({ ok: true, json: async () => ({ deletedAssets, complete, continuationToken }) });
+
+function dialogContext(response, previewOverrides = {}) {
   const dialog = new Element();
   const controls = Object.fromEntries(["input", "form", "[data-delete-confirm]", "[data-delete-cancel]",
-    "[data-delete-refresh]", ".directory-delete-error"].map(key => [key, new Element()]));
+    "[data-delete-refresh]", ".directory-delete-error", ".directory-delete-progress", "progress",
+    ".directory-delete-progress-text"].map(key => [key, new Element()]));
   controls["[data-delete-confirm]"].disabled = true;
   dialog.querySelector = selector => controls[selector];
   const requests = [];
+  const refreshes = [];
   const removed = [];
   const location = {};
   const navigation = new Map();
@@ -53,8 +58,11 @@ function dialogContext(response) {
     document: { createElement: () => dialog, body: { appendChild() {} } },
     state: { repo: "hosted", path: "release" },
     escapeHtml: value => String(value).replaceAll("<", "&lt;"), formatBytes: size => String(size),
-    fetch: async (...args) => { requests.push(args); return response; },
-    refreshTreeAfterDeletion: async () => {},
+    fetch: async (...args) => {
+      requests.push(args);
+      return Array.isArray(response) ? response[requests.length - 1] : response;
+    },
+    refreshTreeAfterDeletion: async (...args) => { refreshes.push(args); },
     deleteError: async () => "Directory contents changed",
     sessionStorage: { removeItem: key => removed.push(key) }, AUTH_SNAPSHOT_KEY: "auth",
     window: { location,
@@ -62,12 +70,13 @@ function dialogContext(response) {
       removeEventListener: name => navigation.delete(name),
     },
   });
-  vm.runInContext(declarations("showDirectoryDeletionDialog"), context);
+  vm.runInContext(declarations("directoryDeletionGroups", "showDirectoryDeletionDialog"), context);
   context.showDirectoryDeletionDialog("hosted", { path: "release" }, {
     path: "release", assetCount: 2, componentCount: 1, estimatedBytes: 10, metadataAssetCount: 0,
     selectionToken: "reviewed-token", items: [{ path: "release/<a>", action: "DELETE" }],
+    ...previewOverrides,
   }, new Element());
-  return { context, controls, dialog, requests, removed, location, navigation };
+  return { context, controls, dialog, requests, refreshes, removed, location, navigation };
 }
 
 test("navigation cancels a directory preview without deleting and releases listeners", () => {
@@ -85,16 +94,22 @@ test("directory action is limited to hosted supported formats and administrators
   const entry = { path: "release", leaf: false };
   assert.equal(context.canDeleteBrowseDirectory(entry), true);
   for (const type of ["proxy", "group"]) { repo = { type, format: "raw" }; assert.equal(context.canDeleteBrowseDirectory(entry), false); }
-  for (const format of ["docker", "helm"]) {
+  for (const format of ["conan", "helm"]) {
     repo = { type: "hosted", format }; assert.equal(context.canDeleteBrowseDirectory(entry), false);
   }
+  // Docker image folders: hosted content and proxy caches, never a merged group view.
+  for (const [type, allowed] of [["hosted", true], ["proxy", true], ["group", false]]) {
+    repo = { type, format: "docker" };
+    assert.equal(context.canDeleteBrowseDirectory({ path: "team/app", leaf: false }), allowed, type);
+  }
+  repo = { type: "proxy", format: "raw" }; assert.equal(context.canDeleteBrowseDirectory(entry), false);
   repo = { type: "hosted", format: "raw" }; authorized = false; assert.equal(context.canDeleteBrowseDirectory(entry), false);
   authorized = true; assert.equal(context.canDeleteBrowseDirectory({ leaf: true, path: "file" }), false);
   assert.equal(context.canDeleteBrowseDirectory({ leaf: false, path: "" }), false);
 });
 
 test("confirmation requires exact path and binds execution to the previewed repository", async () => {
-  const { context, controls, requests, dialog } = dialogContext({ ok: true });
+  const { context, controls, requests, dialog } = dialogContext(deleted(2));
   const input = controls.input; const confirm = controls["[data-delete-confirm]"];
   assert.match(dialog.innerHTML, /release\/&lt;a>/);
   await controls.form.fire("submit"); assert.equal(requests.length, 0);
@@ -122,6 +137,98 @@ test("cancel closes preview without making a mutation", async () => {
   const { controls, requests, dialog } = dialogContext({ ok: true });
   await controls["[data-delete-cancel]"].fire("click");
   assert.equal(dialog.removed, true); assert.equal(requests.length, 0);
+});
+
+test("large deletions follow continuation tokens until complete and report progress", async () => {
+  const { controls, requests, refreshes, dialog } = dialogContext(
+    [deleted(500, false, "continue-1"), deleted(300)], { assetCount: 800, batchCount: 2 });
+  controls.input.value = "release"; await controls.input.fire("input");
+  await controls.form.fire("submit");
+  assert.deepEqual(requests.map(([, init]) => JSON.parse(init.body).selectionToken), ["reviewed-token", "continue-1"]);
+  assert.equal(controls[".directory-delete-progress"].hidden, false);
+  assert.equal(controls[".directory-delete-progress-text"].textContent, "Deleted 500 of 800 files…");
+  assert.equal(dialog.removed, true);
+  assert.equal(refreshes.length, 1, "refreshed once after completion");
+});
+
+test("a run whose directory changed stops, requires a new review and refreshes the tree", async () => {
+  const { controls, requests, refreshes } = dialogContext(
+    [deleted(500, false, null)], { assetCount: 800, batchCount: 2 });
+  controls.input.value = "release"; await controls.input.fire("input");
+  await controls.form.fire("submit");
+  assert.equal(requests.length, 1);
+  assert.match(controls[".directory-delete-error"].textContent, /changed during deletion/);
+  assert.equal(controls["[data-delete-confirm]"].disabled, true);
+  assert.equal(controls["[data-delete-refresh]"].hidden, false);
+  assert.equal(refreshes.length, 0);
+  await controls["[data-delete-cancel]"].fire("click");
+  assert.equal(refreshes.length, 1, "closing after partial deletion refreshes the tree");
+});
+
+test("preview explains large directories by folder and marks truncated listings", () => {
+  const { dialog } = dialogContext(deleted(0), {
+    assetCount: 900, batchCount: 2, itemCount: 900, groupCount: 5,
+    groups: [{ name: "1.0-SNAPSHOT/", directory: true, assetCount: 899, estimatedBytes: 30 },
+      { name: "", directory: false, assetCount: 1, estimatedBytes: 1 }],
+  });
+  assert.match(dialog.innerHTML, /Contents by folder/);
+  assert.match(dialog.innerHTML, /1\.0-SNAPSHOT\//);
+  assert.match(dialog.innerHTML, /Files in this directory/);
+  assert.match(dialog.innerHTML, /Showing 2 of 5 folders\./);
+  assert.match(dialog.innerHTML, /Showing the first 1 of 900 paths\./);
+  assert.match(dialog.innerHTML, /deleted in several batches/);
+  const small = dialogContext(deleted(0)).dialog.innerHTML;
+  assert.doesNotMatch(small, /Contents by folder|several batches|Showing the first/);
+  assert.match(small, /Files added after this review are not deleted/);
+});
+
+test("docker preview explains images, manifests and tags and deletes images", async () => {
+  const { dialog, controls, requests } = dialogContext(
+    [deleted(400, false, "continue-1"), deleted(200)], {
+      format: "docker", path: "team/app", componentCount: 1, assetCount: 600, tagCount: 3, batchCount: 2,
+      groups: [{ name: "team/app", directory: true, assetCount: 600, tagCount: 3, estimatedBytes: 1 }],
+      items: [{ path: "team/app/manifests/latest", action: "TAG" }],
+    });
+  assert.match(dialog.innerHTML, /Images: 1 · Manifests: 600 · Tags: 3/);
+  assert.match(dialog.innerHTML, /All tags and manifests of the selected images will be deleted/);
+  assert.match(dialog.innerHTML, /Contents by image/);
+  assert.match(dialog.innerHTML, /<th>Image<\/th>/);
+  assert.match(dialog.innerHTML, /\(tag\)/);
+  assert.match(dialog.innerHTML, /background blob cleanup/);
+  assert.match(dialog.innerHTML, />Delete images</);
+  assert.match(dialog.innerHTML, /Delete Docker images\?/);
+  assert.match(dialog.innerHTML, /Type the exact path shown above to confirm:/);
+  assert.doesNotMatch(dialog.innerHTML, /Delete directory contents\?|<dt>Directory<\/dt>/);
+  assert.doesNotMatch(dialog.innerHTML, /Files added after this review/);
+  controls.input.value = "team/app"; await controls.input.fire("input");
+  await controls.form.fire("submit");
+  assert.equal(requests.length, 2);
+  assert.equal(controls[".directory-delete-progress-text"].textContent, "Deleted 400 of 600 manifests…");
+});
+
+test("tree labels and the detail crumb are user content and skip UI translation", () => {
+  const created = [];
+  const element = () => {
+    const node = { dataset: {}, style: {}, children: [], classList: { add() {} },
+      appendChild(child) { node.children.push(child); }, addEventListener() {}, setAttribute() {} };
+    created.push(node);
+    return node;
+  };
+  const context = declarations.context({
+    document: { createElement: element }, state: { repo: "hosted" }, expanded: new Set(),
+    treeNodeEntries: new Map(), iconForFile: () => "", iconForDir: () => "", setTreeToggleIcon() {},
+    escapeHtml: value => String(value),
+  });
+  vm.runInContext(declarations("buildTreeNode", "detailCrumb"), context);
+  // "Files" and "Tags" are also dictionary keys; as folder or tag names they must stay verbatim.
+  for (const entry of [{ name: "Files", path: "Files", leaf: false }, { name: "Tags", path: "app/Tags", leaf: true }]) {
+    created.length = 0;
+    context.buildTreeNode(entry);
+    const label = created.find(node => node.className === "tree-label");
+    assert.equal(label.textContent, entry.name);
+    assert.equal(label.dataset.i18nSkip, "");
+  }
+  assert.match(context.detailCrumb("", "Files"), /<span data-i18n-skip>Files<\/span>/);
 });
 
 test("deletion refresh preserves scroll and surviving expanded directories", async () => {

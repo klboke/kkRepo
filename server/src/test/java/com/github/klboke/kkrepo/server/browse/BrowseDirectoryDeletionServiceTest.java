@@ -9,6 +9,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.*;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerTagRecord;
 import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService.*;
 import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService.CleanupDeleteSubject;
 import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner;
@@ -17,6 +19,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.server.ResponseStatusException;
@@ -117,7 +120,7 @@ class BrowseDirectoryDeletionServiceTest {
     verifyNoInteractions(deletion);
   }
 
-  @Test void anotherReplicaChangingContentDuringLockWaitIsRejected() {
+  @Test void anotherReplicaAddingContentDuringLockWaitIsRetainedNotDeleted() {
     setup(RepositoryFormat.RAW, "release");
     content.put(10L, asset(10, "release/a", null));
     Preview preview = service.preview("hosted", "release");
@@ -125,8 +128,10 @@ class BrowseDirectoryDeletionServiceTest {
       content.put(11L, asset(11, "release/new", null));
       return Optional.of(content.get(10L));
     });
-    assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
-    verifyNoInteractions(deletion);
+    var result = service.delete("hosted", command(preview), "admin");
+    assertTrue(result.complete());
+    verify(deletion).deleteBatchForCleanup("hosted", List.of(
+        new CleanupDeleteSubject("ASSET", 10, "release/a")), "admin");
   }
 
   @Test void missingAssetDuringLockWaitIsRejected() {
@@ -174,6 +179,7 @@ class BrowseDirectoryDeletionServiceTest {
   }
 
   @Test void truncatedPreviewAndEmptyMetadataOnlyDirectoriesCannotBeExecuted() {
+    service.setLimits(500, 1000, 15_000);
     setup(RepositoryFormat.RAW, "release");
     IntStream.rangeClosed(10, 510).forEach(i -> content.put((long) i, asset(i, "release/" + i, null)));
     assertStatus(400, () -> service.preview("hosted", "release"));
@@ -201,7 +207,7 @@ class BrowseDirectoryDeletionServiceTest {
           "raw", true, 1L, null, null, null, null, "ALLOW", true, Map.of());
       assertStatus(400, () -> service.preview("hosted", "release"));
     }
-    for (RepositoryFormat format : List.of(RepositoryFormat.DOCKER, RepositoryFormat.HELM)) {
+    for (RepositoryFormat format : List.of(RepositoryFormat.CONAN, RepositoryFormat.HELM)) {
       setup(format, "release");
       assertStatus(400, () -> service.preview("hosted", "release"));
     }
@@ -227,7 +233,8 @@ class BrowseDirectoryDeletionServiceTest {
   @Test void partialComponentIsRejectedBeforeLoadingUnboundedAssets() {
     setup(RepositoryFormat.NPM, "scope");
     content.put(10L, asset(10, "scope/a.tgz", 50L));
-    when(assets.hasComponentAssetsOutside(eq(50L), anyCollection())).thenReturn(true);
+    // Only the component's own selected ids are excluded, never the whole directory selection.
+    when(assets.hasComponentAssetsOutside(50L, List.of(10L))).thenReturn(true);
     assertStatus(400, () -> service.preview("hosted", "scope"));
     verifyNoInteractions(scanner, deletion);
   }
@@ -323,6 +330,7 @@ class BrowseDirectoryDeletionServiceTest {
   }
 
   @Test void npmCannotDeleteWithoutValidPackumentOrExceedTheBudgetWithDependencies() {
+    service.setLimits(500, 1000, 15_000);
     setup(RepositoryFormat.NPM, "pkg/-");
     content.put(10L, asset(10, "pkg/-/pkg-1.tgz", 50L));
     assertStatus(400, () -> service.preview("hosted", "pkg/-"));
@@ -358,6 +366,300 @@ class BrowseDirectoryDeletionServiceTest {
     verifyNoInteractions(deletion);
   }
 
+  @Test void largeDirectoryIsDeletedInBoundedBatchesWithItsSummary() {
+    setup(RepositoryFormat.MAVEN2, "com/acme/lib");
+    long id = 10;
+    for (int version = 1; version <= 3; version++) {
+      for (int file = 0; file < 400; file++, id++) {
+        content.put(id, asset(id, "com/acme/lib/" + version + ".0-SNAPSHOT/lib-" + file + ".jar", null));
+      }
+    }
+    content.put(id, asset(id, "com/acme/lib/maven-metadata.xml", null));
+    Preview preview = service.preview("hosted", "com/acme/lib");
+    assertEquals(1201, preview.assetCount());
+    assertEquals(1201, preview.itemCount());
+    assertEquals(BrowseDirectoryDeletionService.PREVIEW_ITEMS, preview.items().size());
+    assertEquals(3, preview.batchCount());
+    assertEquals(List.of("1.0-SNAPSHOT/", "2.0-SNAPSHOT/", "3.0-SNAPSHOT/", ""),
+        preview.groups().stream().map(Group::name).toList());
+    assertEquals(400, preview.groups().getFirst().assetCount());
+    assertEquals(400 * 17, preview.groups().getFirst().estimatedBytes());
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      batch.forEach(subject -> content.remove(subject.subjectId()));
+      return batch.stream().map(x -> 1).toList();
+    });
+    var result = service.delete("hosted", command(preview), "admin");
+    assertTrue(result.complete());
+    assertEquals(1201, result.deletedAssets());
+    ArgumentCaptor<List<CleanupDeleteSubject>> batches = ArgumentCaptor.captor();
+    verify(deletion, times(3)).deleteBatchForCleanup(eq("hosted"), batches.capture(), eq("admin"));
+    assertTrue(batches.getAllValues().stream()
+        .allMatch(batch -> batch.size() <= BrowseDirectoryDeletionService.BATCH_ASSETS));
+    assertEquals("com/acme/lib/maven-metadata.xml", batches.getAllValues().getLast().getLast().path(),
+        "content is deleted before regenerated metadata");
+  }
+
+  @Test void spentBudgetReturnsContinuationThatResumesOnlyTheReviewedContent() {
+    var clock = new long[] {0};
+    service.setClock(() -> clock[0]);
+    service.setLimits(20_000, 50_000, 1);
+    setup(RepositoryFormat.RAW, "release");
+    for (long id = 10; id < 1210; id++) content.put(id, asset(id, "release/f" + id, null));
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      batch.forEach(subject -> content.remove(subject.subjectId()));
+      clock[0] += 10_000_000;
+      return batch.stream().map(x -> 1).toList();
+    });
+    Preview preview = service.preview("hosted", "release");
+    var first = service.delete("hosted", command(preview), "admin");
+    assertFalse(first.complete());
+    assertEquals(500, first.deletedAssets());
+    assertEquals(700, first.remainingAssets());
+    assertNotNull(first.continuationToken());
+    assertNotEquals(preview.selectionToken(), first.continuationToken());
+    var second = service.delete("hosted", new Command("release", "release", first.continuationToken()), "admin");
+    assertFalse(second.complete());
+    // Content uploaded between requests was never reviewed: the old continuation is rejected.
+    content.put(5000L, asset(5000, "release/new", null));
+    assertStatus(409, () -> service.delete("hosted",
+        new Command("release", "release", second.continuationToken()), "admin"));
+    content.remove(5000L);
+    var last = service.delete("hosted", new Command("release", "release", second.continuationToken()), "admin");
+    assertTrue(last.complete());
+    assertTrue(content.isEmpty());
+  }
+
+  @Test void contentAddedDuringARunEndsItWithoutAContinuation() {
+    var clock = new long[] {0};
+    service.setClock(() -> clock[0]);
+    service.setLimits(20_000, 50_000, 1);
+    setup(RepositoryFormat.RAW, "release");
+    for (long id = 10; id < 1010; id++) content.put(id, asset(id, "release/f" + id, null));
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      batch.forEach(subject -> content.remove(subject.subjectId()));
+      content.put(5000L, asset(5000, "release/uploaded-meanwhile", null));
+      clock[0] += 10_000_000;
+      return batch.stream().map(x -> 1).toList();
+    });
+    var result = service.delete("hosted", command(service.preview("hosted", "release")), "admin");
+    assertFalse(result.complete());
+    assertNull(result.continuationToken());
+    assertTrue(content.containsKey(5000L));
+  }
+
+  @Test void laterBatchConflictReportsCommittedProgress() {
+    setup(RepositoryFormat.RAW, "release");
+    for (long id = 10; id < 610; id++) content.put(id, asset(id, "release/f" + id, null));
+    Preview preview = service.preview("hosted", "release");
+    when(assets.findAssetByIdForUpdate(99L)).thenReturn(Optional.empty()); // "release/f99" sorts last
+    var failure = assertThrows(ResponseStatusException.class,
+        () -> service.delete("hosted", command(preview), "admin"));
+    assertEquals(409, failure.getStatusCode().value());
+    assertTrue(failure.getReason().startsWith("Deleted 500 files"), failure.getReason());
+  }
+
+  @Test void regeneratedMavenMetadataNeitherBlocksBatchesNorContinuations() {
+    setup(RepositoryFormat.MAVEN2, "com/acme/lib");
+    content.put(10L, asset(10, "com/acme/lib/1.0-SNAPSHOT/lib.jar", null));
+    content.put(11L, asset(11, "com/acme/lib/maven-metadata.xml", null));
+    Preview preview = service.preview("hosted", "com/acme/lib");
+    // The metadata rebuild worker removed the artifact metadata after the review.
+    when(assets.findAssetByIdForUpdate(11L)).thenReturn(Optional.empty());
+    var result = service.delete("hosted", command(preview), "admin");
+    assertTrue(result.complete());
+    verify(deletion).deleteBatchForCleanup("hosted", List.of(
+        new CleanupDeleteSubject("ASSET", 10, "com/acme/lib/1.0-SNAPSHOT/lib.jar")), "admin");
+  }
+  AssetRecord yumMetadata(long id, String path, Object generated) {
+    var row = asset(id, path, null);
+    return new AssetRecord(row.id(), row.repositoryId(), null, row.assetBlobId(), row.format(), path,
+        row.pathHash(), row.name(), row.kind(), row.contentType(), row.size(), null, row.lastUpdatedAt(),
+        generated == null ? Map.of() : Map.of("yumGeneratedMetadata", generated));
+  }
+
+  @Test void yumIndexRebuildBetweenBatchesNeitherStopsTheRunNorItsContinuation() {
+    var clock = new long[] {0};
+    service.setClock(() -> clock[0]);
+    service.setLimits(20_000, 50_000, 1);
+    setup(RepositoryFormat.YUM, "el9");
+    for (long id = 10; id < 1110; id++) content.put(id, asset(id, "el9/Packages/p" + id + ".rpm", null));
+    content.put(2000L, yumMetadata(2000, "el9/repodata/repomd.xml", true));
+    content.put(2001L, yumMetadata(2001, "el9/repodata/aaa-primary.xml.gz", true));
+    var rebuilds = new long[] {3000};
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      batch.forEach(subject -> content.remove(subject.subjectId()));
+      // The queued index rebuild replaces the hash-named file and rewrites repomd.xml.
+      content.keySet().removeIf(id -> id >= 2001);
+      long id = rebuilds[0]++;
+      content.put(id, yumMetadata(id, "el9/repodata/" + id + "-primary.xml.gz", true));
+      var repomd = content.get(2000L);
+      if (repomd != null) content.put(2000L, new AssetRecord(2000L, 1, null, id, repomd.format(), repomd.path(),
+          repomd.pathHash(), repomd.name(), repomd.kind(), repomd.contentType(), repomd.size(), null,
+          repomd.lastUpdatedAt(), repomd.attributes()));
+      clock[0] += 10_000_000;
+      return batch.stream().map(x -> 1).toList();
+    });
+    Preview preview = service.preview("hosted", "el9");
+    assertEquals(3, preview.batchCount());
+    var result = service.delete("hosted", command(preview), "admin");
+    for (int request = 0; !result.complete() && request < 5; request++) {
+      assertNotNull(result.continuationToken(), "regenerated repodata must not end the run");
+      result = service.delete("hosted", new Command("el9", "el9", result.continuationToken()), "admin");
+    }
+    assertTrue(result.complete());
+    assertTrue(content.values().stream().noneMatch(row -> row.path().endsWith(".rpm")));
+  }
+
+  @Test void uploadedYumRepodataIsStillHeldToThePreview() {
+    setup(RepositoryFormat.YUM, "el9");
+    content.put(10L, asset(10, "el9/Packages/a.rpm", null));
+    for (Object provenance : new Object[] {null, false}) {
+      content.put(11L, yumMetadata(11, "el9/repodata/comps.xml", provenance));
+      Preview preview = service.preview("hosted", "el9");
+      when(assets.findAssetByIdForUpdate(11L)).thenReturn(Optional.empty());
+      assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
+    }
+    verifyNoInteractions(deletion);
+  }
+
+  final DockerRegistryDao docker = mock(DockerRegistryDao.class);
+  final Map<String, List<DockerManifestRecord>> images = new TreeMap<>();
+  final Map<Long, List<DockerTagRecord>> tags = new HashMap<>();
+
+  void setupDocker(RepositoryType type) {
+    repository = new RepositoryRecord(1L, "hosted", RepositoryFormat.DOCKER, type,
+        "docker-" + type.name().toLowerCase(), true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(repositories.findByName("hosted")).thenAnswer(call -> Optional.of(repository));
+    service.setDockerRegistry(docker);
+    // The SQL prefix uses LIKE; "team_x" proves exact prefix filtering happens in Java too.
+    when(docker.listBrowseImages(eq(1L), anyString())).thenAnswer(call -> images.keySet().stream()
+        .map(name -> new DockerRegistryDao.BrowseImageRow(name, null, null, null)).toList());
+    when(docker.listLiveManifests(eq(1L), anyString(), anyInt())).thenAnswer(call ->
+        List.copyOf(images.getOrDefault((String) call.getArgument(1), List.of())));
+    when(docker.listTagsForManifests(anyCollection())).thenAnswer(call -> {
+      Map<Long, List<DockerTagRecord>> selected = new HashMap<>();
+      for (Object id : (Collection<?>) call.getArgument(0)) {
+        if (tags.containsKey((Long) id)) selected.put((Long) id, tags.get((Long) id));
+      }
+      return selected;
+    });
+    when(docker.findManifestByDigestForUpdate(eq(1L), anyString(), anyString())).thenAnswer(call ->
+        images.getOrDefault((String) call.getArgument(1), List.of()).stream()
+            .filter(row -> row.digest().equals(call.getArgument(2))).findFirst());
+    when(docker.listTagsForManifestForUpdate(anyLong())).thenAnswer(call ->
+        tags.getOrDefault((Long) call.getArgument(0), List.of()));
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call ->
+        ((List<?>) call.getArgument(1)).stream().map(x -> 1).toList());
+  }
+
+  DockerManifestRecord manifest(long id, String image, String mediaType, String subjectDigest) {
+    var row = new DockerManifestRecord(id, 1, image, new byte[0], "sha256", "sha256:" + id, new byte[0],
+        mediaType, null, subjectDigest, null, id + 100, 10 * id, "admin", null, null, Map.of(),
+        Instant.parse("2026-10-12T00:00:00Z"), Instant.parse("2026-10-12T00:00:00Z"));
+    images.computeIfAbsent(image, ignored -> new ArrayList<>()).add(row);
+    return row;
+  }
+
+  void tag(DockerManifestRecord manifest, String name) {
+    tags.computeIfAbsent(manifest.id(), ignored -> new ArrayList<>()).add(new DockerTagRecord(
+        manifest.id() * 10 + tags.size(), 1, manifest.imageName(), new byte[0], name, new byte[0],
+        manifest.id(), manifest.digest(), "admin", null, Instant.parse("2026-10-12T00:00:00Z"),
+        Instant.parse("2026-10-12T00:00:00Z")));
+  }
+
+  @Test void dockerImageDeletionRemovesEveryManifestAndTagIndexesFirst() {
+    setupDocker(RepositoryType.HOSTED);
+    var amd64 = manifest(1, "team/app", "application/vnd.oci.image.manifest.v1+json", null);
+    var index = manifest(2, "team/app", "application/vnd.oci.image.index.v1+json", null);
+    var signature = manifest(3, "team/app", "application/vnd.oci.image.manifest.v1+json", "sha256:2");
+    var other = manifest(4, "team/app", "application/vnd.docker.distribution.manifest.v2+json", null);
+    tag(index, "1.0");
+    tag(index, "latest");
+    tag(other, "0.9");
+    manifest(9, "team_x/kept", "application/vnd.oci.image.manifest.v1+json", null);
+    Preview preview = service.preview("hosted", "team/app");
+    assertEquals("docker", preview.format());
+    assertEquals(1, preview.componentCount());
+    assertEquals(4, preview.assetCount());
+    assertEquals(3, preview.tagCount());
+    assertEquals(4 + 3, preview.itemCount());
+    assertTrue(preview.items().stream().anyMatch(item -> item.path().equals("team/app/manifests/latest")
+        && item.action().equals("TAG")));
+    assertEquals(List.of("team/app"), preview.groups().stream().map(Group::name).toList());
+    assertEquals(3, preview.groups().getFirst().tagCount());
+    var result = service.delete("hosted", command(preview), "admin");
+    assertTrue(result.complete());
+    assertEquals(4, result.deletedAssets());
+    var order = inOrder(docker, deletion);
+    order.verify(docker).lockRepositoryForMutation(1L);
+    order.verify(docker).findManifestByDigestForUpdate(1L, "team/app", signature.digest());
+    order.verify(deletion).deleteBatchForCleanup("hosted", List.of(
+        new CleanupDeleteSubject("DOCKER_MANIFEST", signature.assetId(), "team/app@" + signature.digest()),
+        new CleanupDeleteSubject("DOCKER_MANIFEST", index.assetId(), "team/app@" + index.digest()),
+        new CleanupDeleteSubject("DOCKER_MANIFEST", amd64.assetId(), "team/app@" + amd64.digest()),
+        new CleanupDeleteSubject("DOCKER_MANIFEST", other.assetId(), "team/app@" + other.digest())), "admin");
+    verifyNoInteractions(nodes, scanner);
+  }
+
+  @Test void dockerNamespaceSelectsNestedImagesButManifestFolderSelectsOneImage() {
+    setupDocker(RepositoryType.PROXY);
+    manifest(1, "team", "application/vnd.oci.image.manifest.v1+json", null);
+    manifest(2, "team/app", "application/vnd.oci.image.manifest.v1+json", null);
+    manifest(3, "team/app/worker", "application/vnd.oci.image.manifest.v1+json", null);
+    manifest(4, "teamwork", "application/vnd.oci.image.manifest.v1+json", null);
+    var namespace = service.preview("hosted", "team");
+    assertEquals(List.of("team", "team/app", "team/app/worker"),
+        namespace.groups().stream().map(Group::name).toList());
+    var manifests = service.preview("hosted", "team/app/manifests");
+    assertEquals(List.of("team/app"), manifests.groups().stream().map(Group::name).toList());
+    assertEquals(1, manifests.assetCount());
+    assertStatus(404, () -> service.preview("hosted", "absent"));
+  }
+
+  @Test void dockerTagPushedAfterReviewInvalidatesThePreview() {
+    setupDocker(RepositoryType.HOSTED);
+    var app = manifest(1, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    Preview preview = service.preview("hosted", "app");
+    tag(app, "pushed-after-review");
+    assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
+    verifyNoInteractions(deletion);
+  }
+
+  @Test void dockerTagPushedDuringLockWaitFailsTheBatch() {
+    setupDocker(RepositoryType.HOSTED);
+    var app = manifest(1, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    Preview preview = service.preview("hosted", "app");
+    when(docker.listTagsForManifestForUpdate(app.id())).thenAnswer(call -> {
+      tag(app, "raced");
+      return tags.get(app.id());
+    });
+    assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
+    verifyNoInteractions(deletion);
+  }
+
+  @Test void dockerMessagesSpeakOfManifestsNotFiles() {
+    setupDocker(RepositoryType.HOSTED);
+    for (int id = 1; id <= 501; id++) manifest(id, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    Preview preview = service.preview("hosted", "app");
+    when(docker.findManifestByDigestForUpdate(1L, "app", "sha256:501")).thenReturn(Optional.empty());
+    var failure = assertThrows(ResponseStatusException.class,
+        () -> service.delete("hosted", command(preview), "admin"));
+    assertEquals(409, failure.getStatusCode().value());
+    assertTrue(failure.getReason().startsWith("Deleted 500 manifests, then stopped"), failure.getReason());
+    service.setLimits(100, 50_000, 15_000);
+    var tooLarge = assertThrows(ResponseStatusException.class, () -> service.preview("hosted", "app"));
+    assertTrue(tooLarge.getReason().contains("100 manifests"), tooLarge.getReason());
+  }
+
+  @Test void dockerGroupsAreRejected() {
+    setupDocker(RepositoryType.GROUP);
+    manifest(1, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    assertStatus(400, () -> service.preview("hosted", "app"));
+  }
 
   Subject subject(long id, List<Long> assetIds) {
     return new Subject(id, "COMPONENT", "component:" + id, new byte[0], "family", "pkg", "pkg@1", "1",
