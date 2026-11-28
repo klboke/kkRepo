@@ -655,6 +655,84 @@ class BrowseDirectoryDeletionServiceTest {
     assertTrue(tooLarge.getReason().contains("100 manifests"), tooLarge.getReason());
   }
 
+  /** One request deletes one 500-manifest batch; the mock registry forgets what was deleted. */
+  void dockerOneBatchPerRequest(long[] clock) {
+    service.setClock(() -> clock[0]);
+    service.setLimits(20_000, 50_000, 1);
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      Set<Long> assetIds = new HashSet<>();
+      batch.forEach(subject -> assetIds.add(subject.subjectId()));
+      images.values().forEach(rows -> rows.removeIf(row -> assetIds.contains(row.assetId())));
+      clock[0] += 10_000_000;
+      return batch.stream().map(x -> 1).toList();
+    });
+  }
+
+  @Test void dockerImageLargerThanOneRequestResumesOnlyTheReviewedManifests() {
+    setupDocker(RepositoryType.HOSTED);
+    for (int id = 1; id <= 1100; id++) manifest(id, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    dockerOneBatchPerRequest(new long[] {0});
+    Preview preview = service.preview("hosted", "app");
+    assertEquals(3, preview.batchCount());
+    var first = service.delete("hosted", command(preview), "admin");
+    assertFalse(first.complete());
+    assertEquals(500, first.deletedAssets());
+    assertEquals(600, first.remainingAssets());
+    assertNotNull(first.continuationToken());
+    // A tag pushed between requests onto a manifest that is still waiting was never reviewed.
+    var waiting = images.get("app").getLast();
+    tag(waiting, "pushed-between-requests");
+    assertStatus(409, () -> service.delete("hosted", new Command("app", "app", first.continuationToken()), "admin"));
+    tags.clear();
+    var second = service.delete("hosted", new Command("app", "app", first.continuationToken()), "admin");
+    assertFalse(second.complete());
+    var last = service.delete("hosted", new Command("app", "app", second.continuationToken()), "admin");
+    assertTrue(last.complete());
+    assertTrue(images.get("app").isEmpty());
+  }
+
+  @Test void dockerTagPushedDuringARunEndsItWithoutAContinuation() {
+    setupDocker(RepositoryType.HOSTED);
+    for (int id = 1; id <= 600; id++) manifest(id, "app", "application/vnd.oci.image.manifest.v1+json", null);
+    dockerOneBatchPerRequest(new long[] {0});
+    Preview preview = service.preview("hosted", "app");
+    // Pushed while the first batch runs, onto a manifest of the second batch.
+    var waiting = images.get("app").getLast();
+    when(docker.listTagsForManifestForUpdate(1L)).thenAnswer(call -> {
+      tag(waiting, "pushed-during-run");
+      return List.of();
+    });
+    var result = service.delete("hosted", command(preview), "admin");
+    assertFalse(result.complete());
+    assertEquals(500, result.deletedAssets());
+    assertEquals(100, result.remainingAssets());
+    assertNull(result.continuationToken());
+    assertTrue(images.get("app").contains(waiting));
+  }
+
+  @Test void committedBatchesAreReportedWhenTheRestCanNoLongerBePlanned() {
+    var clock = new long[] {0};
+    service.setClock(() -> clock[0]);
+    service.setLimits(20_000, 50_000, 1);
+    setup(RepositoryFormat.RAW, "release");
+    for (long id = 10; id < 1010; id++) content.put(id, asset(id, "release/f" + id, null));
+    when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call -> {
+      List<CleanupDeleteSubject> batch = call.getArgument(1);
+      batch.forEach(subject -> content.remove(subject.subjectId()));
+      // An administrator takes the repository offline while the run is in progress.
+      repository = new RepositoryRecord(1L, "hosted", RepositoryFormat.RAW, RepositoryType.HOSTED,
+          "raw", false, 1L, null, null, null, null, "ALLOW", true, Map.of());
+      clock[0] += 10_000_000;
+      return batch.stream().map(x -> 1).toList();
+    });
+    var result = service.delete("hosted", command(service.preview("hosted", "release")), "admin");
+    assertFalse(result.complete());
+    assertEquals(500, result.deletedAssets());
+    assertNull(result.continuationToken());
+    assertEquals(500, content.size());
+  }
+
   @Test void dockerGroupsAreRejected() {
     setupDocker(RepositoryType.GROUP);
     manifest(1, "app", "application/vnd.oci.image.manifest.v1+json", null);
