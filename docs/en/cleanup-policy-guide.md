@@ -10,9 +10,8 @@ The Chinese version is available in the
 
 ## Capability Boundaries
 
-- Cleanup policies support hosted and proxy
-  repositories except Git LFS and OHPM. Group repositories are not selectable because they do not own an independent set
-  of cleanup subjects; select their hosted or proxy members instead.
+- Cleanup policies can target hosted and proxy repositories for every format except Git LFS and OHPM.
+  To clean content served by a group, select the hosted or proxy members that own it.
 - One policy can target up to 100 repositories of one format. A repository can belong to multiple
   policies, and every policy can use its own rules and schedule.
 - Cleanup operates on a complete logical artifact version, not an arbitrary blob or file. The
@@ -20,8 +19,8 @@ The Chinese version is available in the
 - Try Run, manual execution, and scheduled execution are available for supported formats. The
   **Keep newest versions** rule is available only where kkRepo has a validated protocol version
   comparator: Maven, Cargo/Rust, Dart/Pub, Terraform, Swift Package Registry, Ansible Galaxy,
-  Go, Conan, Conda, npm, PyPI, Helm, NuGet, APT/Debian, Alpine/APK, and R/CRAN. Docker instead supports retention by manifest
-  publication/update time, separately for each image name.
+  Go, Conan, Conda, npm, PyPI, Helm, NuGet, APT/Debian, Alpine/APK, and R/CRAN.
+  Docker ranks manifests by publication/update time within each image name.
 - Actual execution is irreversible. kkRepo does not currently provide a cleanup-specific restore
   window, so keep a tested database and blob-store backup before enabling deletion in production.
 
@@ -30,6 +29,7 @@ towards the minimum. For example, create one npm policy with `releaseType: RELEA
 `retainCount: 10`, and another with `releaseType: PRERELEASE` and `publishedOlderThanDays: 14`.
 PyPI uses PEP 440 (including dev releases), Helm uses chart versions, and NuGet supports four-part
 versions. Saving a policy rejects unknown fields and rules unavailable for the selected format.
+During a rolling upgrade, older workers reject policies that use a new release or tag filter.
 
 With **Matching tags only**, set a glob such as `ci-*` in `tagPattern`. Publication age then uses the
 tag's update time. Deleting a tag leaves the digest and its aliases accessible. A

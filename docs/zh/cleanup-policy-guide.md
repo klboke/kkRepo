@@ -25,7 +25,7 @@ npm、PyPI、Helm、NuGet 支持按正式版或预发布版筛选，保留数也
 例如，npm 可以建两条策略：正式版设置 `releaseType: RELEASE`、`retainCount: 10`，
 预发布版设置 `releaseType: PRERELEASE`、`publishedOlderThanDays: 14`。
 PyPI 使用 PEP 440（含开发版），Helm 使用 chart 版本，NuGet 支持四段版本号。
-保存策略时会校验字段及其适用格式。
+保存策略时会校验字段及其适用格式。滚动升级期间，旧节点会拒绝执行带有新版发布类型或标签筛选的策略。
 
 Docker 的“仅匹配的标签”模式可用 `tagPattern: ci-*` 选择标签，发布时间按标签更新时间计算。
 移除标签后，摘要和其他别名仍可访问。两种模式均可用 `protectedTagPattern: prod*` 保护标签。
@@ -203,7 +203,7 @@ schedule，避免已经审批过的定时任务静默应用到一组实质不同
 | --- | --- |
 | `PENDING` / `RUNNING` | 持久化的仓库任务正在等待 cleanup worker，或已经被某个 worker 领取。 |
 | `SUCCEEDED` | 所有目标仓库都在配置上限内完成。 |
-| `SUCCEEDED_TRUNCATED` | 扫描达到上限，结果只覆盖有界范围，并且被切断的版本 family 已排除。 |
+| `SUCCEEDED_TRUNCATED` | 扫描达到上限，后续页面仍可能有符合条件的版本。 |
 | `PARTIAL_LIMIT_REACHED` | 至少一个仓库达到删除上限，剩余候选可由后续运行继续处理。 |
 | `PARTIAL` | 部分仓库或制品操作失败，其他工作已完成；应查看详情并在修复原因后重试。 |
 | `FAILED` | 本次运行未能成功完成。 |
