@@ -59,6 +59,7 @@ export function bindCleanupEvents() {
     button.addEventListener("click", () => selectCleanupTab(button.dataset.cleanupTab));
     button.addEventListener("keydown", handleCleanupTabKeydown);
   });
+  document.getElementById("cleanup-policy-docker-target").addEventListener("change", refreshCleanupCapabilityHelp);
   document.getElementById("cleanup-policy-mode").addEventListener("change", () => {
     refreshCleanupCapabilityHelp();
     refreshCleanupRepositoryOptions([]);

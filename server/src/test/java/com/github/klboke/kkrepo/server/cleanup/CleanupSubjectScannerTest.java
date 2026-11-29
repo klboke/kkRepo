@@ -121,6 +121,29 @@ class CleanupSubjectScannerTest {
   }
 
   @Test
+  void newerPrereleasesDoNotDisplaceTheStableVersionMinimum() {
+    var now = Instant.parse("2026-08-01T00:00:00Z");
+    var old = now.minus(java.time.Duration.ofDays(30));
+    var rows = new java.util.ArrayList<ComponentRecord>();
+    for (String version : List.of("1.0.0", "2.0.0", "3.0.0-rc.1", "3.0.0-rc.2", "legacy")) {
+      long id = rows.size() + 1L;
+      rows.add(new ComponentRecord(id, 1, RepositoryFormat.NPM, null, "demo", version,
+          "package", new byte[32], Map.of(), old));
+      var path = "demo/-/demo-" + version + ".tgz";
+      when(assetDao.listAssetsByComponent(id)).thenReturn(List.of(new AssetRecord(id, 1, id, id,
+          RepositoryFormat.NPM, path, new byte[32], version, "tarball", "application/gzip",
+          100L, old, id == 4 ? now : old, Map.of())));
+    }
+    when(componentDao.listCleanupPage(1, null, 11)).thenReturn(rows);
+    var repo = repository(RepositoryFormat.NPM);
+    var stable = scanner.scan(repo, Map.of("releaseType", "RELEASE", "retainCount", 1), 10, now);
+    assertEquals(List.of("1.0.0"), stable.candidates().stream().map(c -> c.subject().version()).toList());
+    var previews = scanner.scan(repo,
+        Map.of("releaseType", "PRERELEASE", "publishedOlderThanDays", 14), 10, now);
+    assertEquals(List.of("3.0.0-rc.1"), previews.candidates().stream().map(c -> c.subject().version()).toList());
+  }
+
+  @Test
   void retainsEveryCondaBuildOfTheNewestVersion() {
     List<ComponentRecord> components = List.of(
         condaComponent(11L, "1.0", "py310_0"),
@@ -148,7 +171,7 @@ class CleanupSubjectScannerTest {
   }
 
   @Test
-  void excludesTheFamilyCutByTryRunLimit() {
+  void oversizedFamilyWithZeroRetentionAdvancesByComponentId() {
     when(componentDao.listCleanupPage(1, null, 3)).thenReturn(List.of(
         component(1, "1.0.0"),
         component(2, "2.0.0"),
@@ -164,10 +187,46 @@ class CleanupSubjectScannerTest {
 
     assertEquals(2, result.scannedSubjects());
     assertTrue(result.truncated());
-    assertTrue(result.candidates().isEmpty());
-    assertTrue(result.incompleteFamily().contains("jackson-core"));
-    assertTrue(result.cursorWarning().contains("exceeds scanLimitPerRepository"));
+    assertEquals(List.of(1L, 2L), result.candidates().stream().map(c -> c.subject().identityId()).toList());
+    assertEquals("FAMILY", result.nextCursor().phase());
+    assertEquals(2L, result.nextCursor().subjectId());
     assertEquals("jackson-core", result.nextCursor().componentName());
+  }
+
+  @Test
+  void oversizedFamilyKeepsGlobalNewestEvenWhenMinimumExceedsPageSize() {
+    var rows = List.of(component(1, "5"), component(2, "1"), component(3, "4"),
+        component(4, "2"), component(5, "3"));
+    for (var row : rows) when(assetDao.listAssetsByComponent(row.id()))
+        .thenReturn(List.of(asset(row.id(), row.version())));
+    when(componentDao.listCleanupPage(1, null, 3)).thenReturn(rows.subList(0, 3));
+    when(componentDao.listCleanupFamilyPage(org.mockito.ArgumentMatchers.eq(1L), any(),
+        org.mockito.ArgumentMatchers.eq(false), anyLong(), org.mockito.ArgumentMatchers.eq(3)))
+        .thenAnswer(call -> rows.stream().filter(row -> row.id() > (long) call.getArgument(3)).limit(3).toList());
+    when(componentDao.findCleanupWitnesses(org.mockito.ArgumentMatchers.eq(1L), any(),
+        org.mockito.ArgumentMatchers.eq(false))).thenAnswer(call -> {
+          List<Long> ids = call.getArgument(1);
+          return rows.stream().filter(row -> ids.contains(row.id())).toList();
+        });
+    var ids = new java.util.TreeSet<Long>();
+    var now = Instant.parse("2026-08-01T00:00:00Z");
+    var criteria = Map.<String, Object>of("retainCount", 3);
+    CleanupScanCursor cursor = null;
+    for (int i = 0; i < 6; i++) {
+      var result = scanner.scan(repository(), criteria, 2, now, cursor);
+      assertTrue(result.scannedSubjects() <= 2);
+      assertTrue(result.nextCursor().retainedComponentIds().size() <= 3);
+      result.candidates().forEach(candidate -> ids.add(candidate.subject().identityId()));
+      cursor = result.nextCursor();
+    }
+    assertEquals("COMPONENT", cursor.phase());
+    assertEquals(java.util.Set.of(2L, 4L), ids);
+    var protectedIds = List.of(1L, 3L, 5L);
+    when(componentDao.findById(2)).thenReturn(java.util.Optional.of(rows.get(1)));
+    var candidate = scanner.resolve(repository(), "COMPONENT", 2, "").orElseThrow();
+    // Another replica removed one of the newer versions between the scan and delete.
+    when(componentDao.findCleanupWitnesses(1, protectedIds, true)).thenReturn(List.of(rows.get(0), rows.get(2)));
+    assertTrue(scanner.retainedBoundary(repository(), criteria, protectedIds, candidate.familyKey()).test(candidate));
   }
 
   @Test

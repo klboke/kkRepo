@@ -1,6 +1,15 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("ja", {
+    "Release type": "リリース種別",
+    "All versions": "すべてのバージョン",
+    "Stable releases": "安定版",
+    "Prereleases": "プレリリース版",
+    "Docker cleanup target": "Docker クリーンアップ対象",
+    "Manifest and its tags": "マニフェストとそのタグ",
+    "Matching tags only": "一致するタグのみ",
+    "Tag pattern": "タグのパターン",
+    "Protected tag pattern": "保護するタグのパターン",
     "All columns": "すべての列",
     "Repository actions": "リポジトリ操作",
     "Move up": "上へ移動",

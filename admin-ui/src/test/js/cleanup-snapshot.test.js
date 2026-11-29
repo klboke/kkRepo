@@ -89,3 +89,28 @@ test('Docker retention uses publication order per image and keeps the component 
   assert.equal(context.cleanupPolicyPayload().criteria.retainCount, 5);
   assert.equal(context.cleanupPolicyPayload().criteria.mode, undefined);
 });
+
+test('format-specific cleanup fields round trip through the payload and preview', () => {
+  const { context, element } = harness();
+  element('cleanup-policy-format').value = 'docker';
+  element('cleanup-policy-docker-target').value = 'tag';
+  element('cleanup-policy-tag').value = 'ci-*';
+  element('cleanup-policy-protected-tag').value = 'prod*';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(element('cleanup-policy-tag').required, true);
+  let rules = context.cleanupPolicyPayload().criteria;
+  assert.equal(rules.tagPattern, 'ci-*');
+  assert.equal(rules.protectedTagPattern, 'prod*');
+  assert.match(context.cleanupRunRuleSnapshot(rules), /Matching tags only/);
+  element('cleanup-policy-docker-target').value = 'manifest';
+  assert.equal(context.cleanupPolicyPayload().criteria.tagPattern, undefined);
+
+  element('cleanup-policy-format').value = 'npm';
+  element('cleanup-policy-release').value = 'PRERELEASE';
+  context.cleanupCapability = () => ({ releaseTypeSupported: true, retainCountSupported: true });
+  context.refreshCleanupCapabilityHelp();
+  rules = context.cleanupPolicyPayload().criteria;
+  assert.equal(rules.protectedTagPattern, undefined);
+  assert.equal(rules.releaseType, 'PRERELEASE');
+  assert.match(context.cleanupRunRuleSnapshot(rules), /PRERELEASE/);
+});

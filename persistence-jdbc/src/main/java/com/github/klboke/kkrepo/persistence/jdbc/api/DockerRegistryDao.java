@@ -118,6 +118,12 @@ public interface DockerRegistryDao {
 
   List<CleanupPolicyRecord> listCleanupPolicies(long repositoryId);
 
+  record CleanupTag(DockerTagRecord tag, long assetId) {}
+
+  List<CleanupTag> listCleanupTagPage(long repositoryId, long afterTagId, int limit);
+
+  Optional<CleanupTag> findCleanupTag(long repositoryId, long tagId);
+
   List<CleanupTagCandidate> listTagCleanupCandidates(long repositoryId, int limit);
 
   List<CleanupManifestCandidate> listManifestCleanupCandidates(

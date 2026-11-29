@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.cleanup;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.google.re2j.Pattern;
 import com.google.re2j.PatternSyntaxException;
 import java.time.Instant;
@@ -20,13 +21,24 @@ final class CleanupCriteria {
   private final Integer lastDownloadedOlderThanDays;
   private final Integer retainCount;
 
+  private final String releaseType;
+  private final String tagGlob;
+  private final String protectedTagGlob;
+  private final Pattern tags;
+  private final Pattern protectedTags;
+
   private CleanupCriteria(
       String patternText,
       String patternType,
       Pattern pattern,
       Integer publishedOlderThanDays,
       Integer lastDownloadedOlderThanDays,
-      Integer retainCount) {
+      Integer retainCount, String releaseType, String tagGlob, String protectedTagGlob) {
+    this.releaseType = releaseType;
+    this.tagGlob = tagGlob;
+    this.protectedTagGlob = protectedTagGlob;
+    this.tags = compilePattern(tagGlob, "GLOB");
+    this.protectedTags = compilePattern(protectedTagGlob, "GLOB");
     this.patternText = patternText;
     this.patternType = patternType;
     this.pattern = pattern;
@@ -35,6 +47,9 @@ final class CleanupCriteria {
     this.retainCount = retainCount;
   }
 
+  // Older workers reject unfamiliar modes. Never let them execute a scoped policy as a
+  // broader component or manifest deletion during a rolling upgrade.
+  private static final String SCOPED_MODE = "SCOPED_COMPONENT";
   static final String SNAPSHOT_MODE = "MAVEN_SNAPSHOT_BUILDS";
 
   static boolean snapshotMode(Map<String, Object> raw) {
@@ -45,7 +60,7 @@ final class CleanupCriteria {
   static Map<String, Object> rules(Map<String, Object> raw) {
     if (raw == null) return Map.of();
     if (!snapshotMode(raw)) {
-      if (raw.containsKey("mode") && !"COMPONENT".equals(raw.get("mode"))) {
+      if (raw.containsKey("mode") && !"COMPONENT".equals(raw.get("mode")) && !SCOPED_MODE.equals(raw.get("mode"))) {
         throw new CleanupValidationException("unsupported cleanup criteria mode");
       }
       return raw;
@@ -58,7 +73,26 @@ final class CleanupCriteria {
 
   static CleanupCriteria parse(Map<String, Object> raw) {
     Map<String, Object> value = rules(raw);
+    boolean snapshot = snapshotMode(raw);
+    for (String key : value.keySet()) {
+      boolean supported = switch (key) {
+        case "pattern", "patternType", "publishedOlderThanDays", "lastDownloadedOlderThanDays",
+            "retainCount" -> true;
+        case "mode", "releaseType", "tagPattern", "protectedTagPattern", "includeNeverDownloaded" -> !snapshot;
+        default -> false;
+      };
+      if (!supported) throw new CleanupValidationException("unsupported cleanup criterion: " + key);
+    }
+    String releaseType = text(value, "releaseType");
+    if (value.containsKey("releaseType") && !("RELEASE".equals(releaseType) || "PRERELEASE".equals(releaseType))) {
+      throw new CleanupValidationException("releaseType must be RELEASE or PRERELEASE");
+    }
+    String tagGlob = glob(value, "tagPattern");
+    String protectedTagGlob = glob(value, "protectedTagPattern");
     String patternText = text(value, "pattern");
+    if (patternText == null && (value.containsKey("pattern") || value.containsKey("patternType"))) {
+      throw new CleanupValidationException("criteria.pattern must be nonempty when a pattern is configured");
+    }
     String patternType = text(value, "patternType");
     patternType = patternType == null ? "GLOB" : patternType.trim().toUpperCase(Locale.ROOT);
     if (!patternType.equals("GLOB") && !patternType.equals("REGEX")) {
@@ -87,7 +121,65 @@ final class CleanupCriteria {
         pattern,
         publishedDays,
         downloadedDays,
-        retainCount);
+        retainCount, releaseType, tagGlob, protectedTagGlob);
+  }
+
+  static CleanupCriteria forFormat(Map<String, Object> raw,
+      RepositoryFormat format, CleanupPolicyCapabilities capabilities) {
+    CleanupCriteria criteria = parse(raw);
+    if (snapshotMode(raw) && format != RepositoryFormat.MAVEN2) {
+      throw new CleanupValidationException("snapshot build cleanup requires a Maven hosted repository");
+    }
+    if (criteria.releaseType != null && !capabilities.supportsReleaseType(format)) {
+      throw new CleanupValidationException("releaseType is not available for format " + format);
+    }
+    if ((criteria.tags != null || criteria.protectedTags != null) && format != RepositoryFormat.DOCKER) {
+      throw new CleanupValidationException("tag rules require a Docker repository");
+    }
+    if (criteria.retainCount != null && !capabilities.supportsRetainCount(format)) {
+      throw new CleanupValidationException("retainCount is not available for format " + format);
+    }
+    if (criteria.lastDownloadedOlderThanDays != null && !capabilities.supportsLastDownloaded(format)) {
+      throw new CleanupValidationException("lastDownloadedOlderThanDays is not available for format " + format);
+    }
+    return criteria;
+  }
+
+  Map<String, Object> storedRules(Map<String, Object> raw) {
+    if (releaseType == null && tags == null && protectedTags == null) return raw;
+    Map<String, Object> guarded = new LinkedHashMap<>(raw);
+    guarded.put("mode", SCOPED_MODE);
+    return java.util.Collections.unmodifiableMap(guarded);
+  }
+
+  boolean matchesRelease(RepositoryFormat format, String version) {
+    if (releaseType == null) return true;
+    if (version == null) return false;
+    try {
+      return CleanupPolicyCapabilities.isPrerelease(format, version) == releaseType.equals("PRERELEASE");
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+  }
+
+  boolean tagMode() {
+    return tags != null;
+  }
+
+  boolean matchesTag(String tag) {
+    return tags != null && tags.matches(tag);
+  }
+
+  boolean protectsTag(String tag) {
+    return protectedTags != null && protectedTags.matches(tag);
+  }
+
+  private static String glob(Map<String, Object> value, String key) {
+    String glob = text(value, key);
+    if (value.containsKey(key) && (glob == null || glob.length() > MAX_PATTERN_LENGTH)) {
+      throw new CleanupValidationException(key + " must be between 1 and 512 characters");
+    }
+    return glob;
   }
 
   boolean matchesPattern(String coordinate) {
@@ -126,6 +218,9 @@ final class CleanupCriteria {
 
   Map<String, Object> matchReason(Integer versionRank) {
     Map<String, Object> reason = new LinkedHashMap<>();
+    if (releaseType != null) reason.put("releaseType", releaseType);
+    if (tagGlob != null) reason.put("tagPattern", tagGlob);
+    if (protectedTagGlob != null) reason.put("protectedTagPattern", protectedTagGlob);
     if (pattern != null) {
       reason.put("patternType", patternType);
       reason.put("pattern", patternText);
@@ -181,11 +276,12 @@ final class CleanupCriteria {
 
   private static String text(Map<String, Object> value, String key) {
     Object raw = value.get(key);
+    if (raw != null && !(raw instanceof String)) throw new CleanupValidationException(key + " must be text");
     return raw == null || raw.toString().isBlank() ? null : raw.toString().trim();
   }
 
   private static Integer integer(Map<String, Object> value, String key) {
-    String raw = text(value, key);
+    String raw = value.get(key) == null ? null : value.get(key).toString().trim();
     if (raw == null) {
       return null;
     }

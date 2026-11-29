@@ -97,6 +97,9 @@ function cleanupRuleBadges(criteria = {}) {
   const snapshot = criteria.mode === "MAVEN_SNAPSHOT_BUILDS";
   criteria = snapshot ? (criteria.snapshot || {}) : criteria;
   const rules = snapshot ? ["snapshot builds"] : [];
+  if (criteria.releaseType) rules.push(criteria.releaseType);
+  if (criteria.tagPattern) rules.push(`tags: ${criteria.tagPattern}`);
+  if (criteria.protectedTagPattern) rules.push(`protect tags: ${criteria.protectedTagPattern}`);
   if (criteria.pattern) rules.push(`${criteria.patternType === "REGEX" ? "regex" : "glob"}: ${criteria.pattern}`);
   if (criteria.publishedOlderThanDays != null) rules.push(`published > ${criteria.publishedOlderThanDays}d`);
   if (criteria.lastDownloadedOlderThanDays != null) rules.push(`downloaded > ${criteria.lastDownloadedOlderThanDays}d`);
@@ -505,6 +508,12 @@ function refreshCleanupCapabilityHelp() {
   document.getElementById("cleanup-policy-mode-field").hidden = format.toLowerCase() !== "maven2";
   const snapshot = mode.value === "MAVEN_SNAPSHOT_BUILDS";
   const docker = format.toLowerCase() === "docker";
+  const tagMode = docker && document.getElementById("cleanup-policy-docker-target").value === "tag";
+  document.getElementById("cleanup-policy-release-field").hidden = !capability?.releaseTypeSupported;
+  document.getElementById("cleanup-policy-docker-field").hidden = !docker;
+  document.getElementById("cleanup-policy-tag-field").hidden = !tagMode;
+  document.getElementById("cleanup-policy-tag").required = tagMode;
+  document.getElementById("cleanup-policy-protected-tag-field").hidden = !docker;
   document.getElementById("cleanup-policy-snapshot-help").hidden = !snapshot;
   document.getElementById("cleanup-policy-retain-label").textContent = snapshot ? "Keep newest builds per SNAPSHOT" : docker ? "Keep newest images per image name" : "Keep newest versions";
   const retainInput = document.getElementById("cleanup-policy-retain-count");
@@ -682,6 +691,10 @@ function showEditCleanupPolicyForm(policyId) {
   document.getElementById("cleanup-policy-name").value = policy.name || "";
   document.getElementById("cleanup-policy-pattern-type").value = criteria.patternType || "GLOB";
   document.getElementById("cleanup-policy-pattern").value = criteria.pattern || "";
+  document.getElementById("cleanup-policy-release").value = criteria.releaseType || "";
+  document.getElementById("cleanup-policy-docker-target").value = criteria.tagPattern ? "tag" : "manifest";
+  document.getElementById("cleanup-policy-tag").value = criteria.tagPattern || "";
+  document.getElementById("cleanup-policy-protected-tag").value = criteria.protectedTagPattern || "";
   document.getElementById("cleanup-policy-published-days").value = criteria.publishedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-downloaded-days").value = criteria.lastDownloadedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-retain-count").value = criteria.retainCount ?? "";
@@ -722,6 +735,16 @@ function cleanupPolicyPayload() {
     criteria.pattern = pattern;
     criteria.patternType = document.getElementById("cleanup-policy-pattern-type").value;
   }
+  const format = document.getElementById("cleanup-policy-format").value;
+  const release = document.getElementById("cleanup-policy-release").value;
+  if (cleanupCapability(format)?.releaseTypeSupported && release) criteria.releaseType = release;
+  if (format.toLowerCase() === "docker") {
+    if (document.getElementById("cleanup-policy-docker-target").value === "tag") {
+      criteria.tagPattern = document.getElementById("cleanup-policy-tag").value.trim();
+    }
+    const protect = document.getElementById("cleanup-policy-protected-tag").value.trim();
+    if (protect) criteria.protectedTagPattern = protect;
+  }
   if (publishedDays != null) criteria.publishedOlderThanDays = publishedDays;
   if (downloadedDays != null) {
     criteria.lastDownloadedOlderThanDays = downloadedDays;
@@ -756,8 +779,9 @@ async function saveCleanupPolicy(event) {
     if (payload.repositoryIds.length === 0) document.getElementById("cleanup-policy-repository-trigger").focus();
     return;
   }
-  if (Object.keys(payload.criteria).length === 0) {
-    showToast("Add at least one pattern, age, or retain rule.", "error");
+  const rules = payload.criteria.snapshot || payload.criteria;
+  if (rules.publishedOlderThanDays == null && rules.lastDownloadedOlderThanDays == null && rules.retainCount == null) {
+    showToast("Choose a publication age, download age, or retention count.", "error");
     return;
   }
   const editing = editingCleanupPolicyId != null;

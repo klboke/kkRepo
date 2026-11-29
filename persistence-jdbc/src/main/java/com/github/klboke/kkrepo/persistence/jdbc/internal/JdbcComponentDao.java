@@ -214,6 +214,32 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
         arguments.toArray());
   }
 
+  @Override
+  public List<ComponentRecord> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
+    if (ids.isEmpty()) return List.of();
+    var args = new ArrayList<Object>();
+    args.add(repositoryId);
+    args.addAll(ids);
+    String parameters = String.join(",", Collections.nCopies(ids.size(), "?"));
+    return jdbcTemplate.query("SELECT * FROM component WHERE repository_id = ? AND id IN (" + parameters
+        + ") ORDER BY id" + (lock ? " FOR UPDATE" : ""), rowMapper, args.toArray());
+  }
+
+  @Override
+  public List<ComponentRecord> listCleanupFamilyPage(long repositoryId, CleanupFamilyCursor family,
+      boolean allKinds, long afterId, int limit) {
+    var values = componentDialect.cleanupFamilyCursorValues(family.namespace(), family.name(), family.kind());
+    int fields = cleanupFamilyOrder.size() - (allKinds ? 1 : 0);
+    String predicate = String.join(" = ? AND ", cleanupFamilyOrder.subList(0, fields)) + " = ?";
+    List<Object> args = new ArrayList<>();
+    args.add(repositoryId);
+    args.addAll(values.subList(0, fields));
+    args.add(afterId);
+    args.add(limit);
+    return jdbcTemplate.query("SELECT * FROM component WHERE repository_id = ? AND " + predicate
+        + " AND id > ? ORDER BY id LIMIT ?", rowMapper, args.toArray());
+  }
+
   public List<String> listDistinctNamesByRepositoryId(long repositoryId) {
     return jdbcTemplate.queryForList("""
         SELECT DISTINCT name

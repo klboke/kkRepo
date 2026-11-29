@@ -359,6 +359,9 @@ function cleanupRunRuleSnapshot(criteria = {}) {
   return `
     <dl class="cleanup-run-rule-grid">
       <div><dt>Name/path pattern</dt><dd>${escapeHtml(pattern)}</dd></div>
+      ${criteria.releaseType ? `<div><dt>Release type</dt><dd>${escapeHtml(criteria.releaseType)}</dd></div>` : ""}
+      ${criteria.tagPattern ? `<div><dt>Matching tags only</dt><dd>${escapeHtml(criteria.tagPattern)}</dd></div>` : ""}
+      ${criteria.protectedTagPattern ? `<div><dt>Protected tag pattern</dt><dd>${escapeHtml(criteria.protectedTagPattern)}</dd></div>` : ""}
       <div><dt>Published age</dt><dd>${criteria.publishedOlderThanDays == null ? "Not configured" : `Older than ${escapeHtml(criteria.publishedOlderThanDays)} days`}</dd></div>
       <div><dt>Download activity</dt><dd>${criteria.lastDownloadedOlderThanDays == null ? "Not configured" : `Last downloaded more than ${escapeHtml(criteria.lastDownloadedOlderThanDays)} days ago`}</dd></div>
       <div><dt>Version retention</dt><dd>${criteria.retainCount == null ? "Not configured" : `Keep newest ${escapeHtml(criteria.retainCount)} ${snapshot ? "builds per SNAPSHOT" : "versions per family"}`}</dd></div>

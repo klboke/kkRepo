@@ -735,6 +735,28 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
         repositoryId);
   }
 
+  private static final String CLEANUP_TAGS = """
+      SELECT t.*, m.asset_id FROM docker_tag t
+      JOIN docker_manifest m ON m.id = t.manifest_id AND m.repository_id = t.repository_id
+      WHERE m.deleted_at IS NULL AND t.repository_id = ?
+      """;
+
+  @Override
+  public List<CleanupTag> listCleanupTagPage(long repositoryId, long afterTagId, int limit) {
+    return jdbcTemplate.query(CLEANUP_TAGS + " AND t.id > ? ORDER BY t.id LIMIT ?",
+        this::cleanupTag, repositoryId, afterTagId, limit);
+  }
+
+  @Override
+  public Optional<CleanupTag> findCleanupTag(long repositoryId, long tagId) {
+    return jdbcTemplate.query(CLEANUP_TAGS + " AND t.id = ?", this::cleanupTag, repositoryId, tagId)
+        .stream().findFirst();
+  }
+
+  private CleanupTag cleanupTag(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+    return new CleanupTag(tagMapper.mapRow(rs, row), rs.getLong("asset_id"));
+  }
+
   public List<CleanupTagCandidate> listTagCleanupCandidates(long repositoryId, int limit) {
     return jdbcTemplate.query("""
         SELECT t.image_name, t.tag

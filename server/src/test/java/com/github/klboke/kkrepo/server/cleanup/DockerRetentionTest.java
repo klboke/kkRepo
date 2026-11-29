@@ -97,6 +97,26 @@ class DockerRetentionTest {
   }
 
   @Test
+  void ciAliasCanBeRemovedWithoutDeletingTheProductionAliasOrSharedDigest() {
+    add(1, "team/api", OLD, "ci-1", "prod");
+    var asset = mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord.class);
+    when(asset.id()).thenReturn(1L);
+    when(assets.findAssetsByIds(any())).thenReturn(Map.of(1L, asset));
+    var ci = new DockerRegistryDao.CleanupTag(tags.get(1L).getFirst(), 1);
+    var prod = new DockerRegistryDao.CleanupTag(tags.get(1L).getLast(), 1);
+    when(docker.listCleanupTagPage(1, 0, 11)).thenReturn(List.of(ci, prod));
+    var result = scanner.scan(repository, Map.of("tagPattern", "*", "protectedTagPattern", "prod*",
+        "publishedOlderThanDays", 1), 10, NOW);
+    assertEquals(1, result.candidates().size());
+    var subject = result.candidates().getFirst().subject();
+    assertEquals("team/api:ci-1", subject.deletePath());
+    assertEquals("DOCKER_TAG", subject.kind());
+    assertEquals(0, subject.estimatedBytes());
+    assertTrue(scanner.scan(repository, Map.of("protectedTagPattern", "prod*", "publishedOlderThanDays", 1),
+        10, NOW).candidates().isEmpty());
+  }
+
+  @Test
   void finalRevalidationObservesNewParentsAndChangesToOtherVersions() {
     var manifest = add(1, "team/api", OLD, "v1");
     when(docker.findManifestByDigest(1, "team/api", "sha256:1")).thenReturn(Optional.of(manifest));
