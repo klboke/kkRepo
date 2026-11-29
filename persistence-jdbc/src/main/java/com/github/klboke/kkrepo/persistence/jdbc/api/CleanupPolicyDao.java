@@ -321,6 +321,10 @@ public interface CleanupPolicyDao {
 
   boolean deleteProtection(long protectionId, Instant expectedUpdatedAt);
 
+  /** Active tag-specific holds keyed by the owning Docker manifest ID. */
+  Map<Long, CleanupProtection> findDockerTagProtections(
+      long repositoryId, Collection<Long> manifestIds, Instant activeAt);
+
   Optional<CleanupProtection> findActiveProtection(
       long repositoryId,
       String subjectKind,

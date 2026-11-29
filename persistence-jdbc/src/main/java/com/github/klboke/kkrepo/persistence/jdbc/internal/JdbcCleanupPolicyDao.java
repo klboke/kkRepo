@@ -67,6 +67,7 @@ public class JdbcCleanupPolicyDao
       .thenComparing(CleanupProtection::id);
 
   private final JdbcTemplate jdbc;
+  private final String dockerTagProtectionMatch;
   private final JsonColumns json;
   private final CoordinationPersistenceDialect coordination;
   private final String orderedRunItemTable;
@@ -89,6 +90,9 @@ public class JdbcCleanupPolicyDao
   public JdbcCleanupPolicyDao(
       JdbcTemplate jdbc, JsonColumns json, DatabaseDialect databaseDialect) {
     this.jdbc = jdbc;
+    this.dockerTagProtectionMatch = "h.subject_key_hash = "
+        + databaseDialect.persistenceHash("CONCAT('docker-tag:', t.image_name, ':', t.tag)")
+        + " AND " + databaseDialect.caseSensitiveText("h.subject_kind") + " = 'DOCKER_TAG'";
     this.json = json;
     this.coordination = databaseDialect.coordination();
     this.orderedRunItemTable = databaseDialect.tableReferenceWithPreferredIndex(
@@ -2014,6 +2018,39 @@ public class JdbcCleanupPolicyDao
         "DELETE FROM cleanup_protection WHERE id = ? AND updated_at = ?",
         protectionId,
         nullableTimestamp(expectedUpdatedAt)) == 1;
+  }
+
+  @Override
+  public Map<Long, CleanupProtection> findDockerTagProtections(
+      long repositoryId, Collection<Long> manifestIds, Instant activeAt) {
+    var ids = List.copyOf(manifestIds);
+    Map<Long, CleanupProtection> result = new HashMap<>();
+    for (int start = 0; start < ids.size(); start += IN_QUERY_BATCH_SIZE) {
+      var batch = ids.subList(start, Math.min(ids.size(), start + IN_QUERY_BATCH_SIZE));
+      var args = new ArrayList<Object>();
+      args.add(repositoryId);
+      args.addAll(batch);
+      args.add(nullableTimestamp(activeAt));
+      args.add(nullableTimestamp(activeAt));
+      // Return only matching holds. The least tag (then protection id) matches tag-list order.
+      String sql = """
+          SELECT hits.manifest_id, p.* FROM (
+            SELECT t.manifest_id, h.id,
+                   ROW_NUMBER() OVER (PARTITION BY t.manifest_id ORDER BY t.tag, h.id) AS priority
+            FROM docker_tag t JOIN cleanup_protection h
+              ON h.repository_id = t.repository_id AND %s
+            WHERE t.repository_id = ? AND t.manifest_id IN (%s)
+              AND h.enabled = TRUE AND h.scope = 'SUBJECT'
+              AND h.subject_key = CONCAT('docker-tag:', t.image_name, ':', t.tag)
+              AND (h.expires_at IS NULL OR h.expires_at > ?)
+              AND (h.freshness_at IS NULL OR h.freshness_at >= ?)
+          ) hits JOIN cleanup_protection p ON p.id = hits.id
+          WHERE hits.priority = 1
+          """.formatted(dockerTagProtectionMatch, String.join(",", java.util.Collections.nCopies(batch.size(), "?")));
+      jdbc.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+          result.put(rs.getLong("manifest_id"), mapProtection(rs, 0)), args.toArray());
+    }
+    return result;
   }
 
   @Override

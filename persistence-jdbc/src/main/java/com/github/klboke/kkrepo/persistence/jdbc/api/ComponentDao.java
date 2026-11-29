@@ -50,9 +50,16 @@ public interface ComponentDao {
         .toList();
   }
 
-  default List<ComponentRecord> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
+  record CleanupWitness(long id, RepositoryFormat format, String namespace, String name, String kind, String version) {
+    public static CleanupWitness from(ComponentRecord row) {
+      return new CleanupWitness(row.id(), row.format(), row.namespace(), row.name(), row.kind(), row.version());
+    }
+  }
+
+  default List<CleanupWitness> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
     return ids.stream().map(id -> lock ? findByIdForUpdate(id) : findById(id))
-        .flatMap(java.util.Optional::stream).filter(row -> row.repositoryId() == repositoryId).toList();
+        .flatMap(java.util.Optional::stream).filter(row -> row.repositoryId() == repositoryId)
+        .map(CleanupWitness::from).toList();
   }
 
   /** Reads one family by id. Ranking can combine kinds for migrated Go modules. */

@@ -82,6 +82,22 @@ public interface DockerRegistryDao {
     return Map.copyOf(result);
   }
 
+  /** Fields used to check tag rules and build the manifest content token. */
+  record CleanupAlias(long manifestId, String tag, String manifestDigest, Instant updatedAt) {
+    public static CleanupAlias from(DockerTagRecord tag) {
+      return new CleanupAlias(tag.manifestId(), tag.tag(), tag.manifestDigest(), tag.updatedAt());
+    }
+  }
+
+  default List<CleanupAlias> listCleanupAliases(Collection<Long> manifestIds) {
+    return listTagsForManifests(manifestIds).values().stream().flatMap(List::stream)
+        .map(CleanupAlias::from).toList();
+  }
+
+  default List<CleanupAlias> listCleanupAliasesForUpdate(long manifestId) {
+    return listTagsForManifestForUpdate(manifestId).stream().map(CleanupAlias::from).toList();
+  }
+
   default List<DockerTagRecord> listTagsForManifestForUpdate(long manifestId) {
     return listTagsForManifest(manifestId);
   }
@@ -140,6 +156,8 @@ public interface DockerRegistryDao {
         .filter(candidate -> candidate.assetId() > afterAssetId)
         .sorted(java.util.Comparator.comparingLong(CleanupManifestCandidate::assetId))
         .limit(Math.max(1, limit))
+        .map(row -> new CleanupManifestCandidate(row.imageName(), row.digest(), row.assetId(),
+            row.lastDownloadedAt(), row.updatedAt(), row.size(), hasLiveManifestReference(repositoryId, row.digest())))
         .toList();
   }
 
@@ -207,7 +225,13 @@ public interface DockerRegistryDao {
       long assetId,
       Instant lastDownloadedAt,
       Instant updatedAt,
-      long size) {
+      long size,
+      boolean liveReferenced) {
+    public CleanupManifestCandidate(String imageName, String digest, long assetId,
+        Instant lastDownloadedAt, Instant updatedAt, long size) {
+      this(imageName, digest, assetId, lastDownloadedAt, updatedAt, size, false);
+    }
+
     public CleanupManifestCandidate(String imageName, String digest) {
       this(imageName, digest, 0, null, null, 0);
     }

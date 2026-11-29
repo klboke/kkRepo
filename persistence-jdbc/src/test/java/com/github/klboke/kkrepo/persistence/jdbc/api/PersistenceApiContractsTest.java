@@ -178,7 +178,7 @@ class PersistenceApiContractsTest {
     assertEquals(List.of(migrated), components.listCleanupFamilyPage(10, family, true, 1, 1));
     for (boolean lock : List.of(false, true)) {
       reads.clear();
-      assertEquals(List.of(nativeRow), components.findCleanupWitnesses(10, List.of(1L, 3L, 4L), lock));
+      assertEquals(List.of(ComponentDao.CleanupWitness.from(nativeRow)), components.findCleanupWitnesses(10, List.of(1L, 3L, 4L), lock));
       assertEquals(java.util.Collections.nCopies(3, lock ? "findByIdForUpdate" : "findById"), reads);
     }
   }

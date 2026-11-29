@@ -215,14 +215,16 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   @Override
-  public List<ComponentRecord> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
+  public List<CleanupWitness> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
     if (ids.isEmpty()) return List.of();
     var args = new ArrayList<Object>();
     args.add(repositoryId);
     args.addAll(ids);
     String parameters = String.join(",", Collections.nCopies(ids.size(), "?"));
-    return jdbcTemplate.query("SELECT * FROM component WHERE repository_id = ? AND id IN (" + parameters
-        + ") ORDER BY id" + (lock ? " FOR UPDATE" : ""), rowMapper, args.toArray());
+    return jdbcTemplate.query("SELECT id, format, namespace, name, kind, version FROM component"
+        + " WHERE repository_id = ? AND id IN (" + parameters + ") ORDER BY id" + (lock ? " FOR UPDATE" : ""),
+        (rs, index) -> new CleanupWitness(rs.getLong("id"), EnumColumns.read(RepositoryFormat.class, rs.getString("format")),
+            rs.getString("namespace"), rs.getString("name"), rs.getString("kind"), rs.getString("version")), args.toArray());
   }
 
   @Override

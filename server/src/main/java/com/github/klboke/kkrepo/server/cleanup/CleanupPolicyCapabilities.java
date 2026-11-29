@@ -62,6 +62,7 @@ public class CleanupPolicyCapabilities {
   }
 
   public Optional<Comparator<String>> versionComparator(RepositoryFormat format) {
+    if (format == RepositoryFormat.MAVEN2) return Optional.of(MavenVersionComparator.forBatch());
     return Optional.ofNullable(versionComparators.get(format));
   }
 

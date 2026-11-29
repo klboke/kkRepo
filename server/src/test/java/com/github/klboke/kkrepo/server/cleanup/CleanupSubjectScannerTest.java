@@ -40,6 +40,7 @@ class CleanupSubjectScannerTest {
   void setUp() {
     componentDao = mock(ComponentDao.class);
     assetDao = mock(AssetDao.class);
+    when(assetDao.listCleanupWitnessAssets(any(), org.mockito.ArgumentMatchers.anyBoolean())).thenCallRealMethod();
     when(assetDao.listAssetsByComponents(any())).thenAnswer(invocation -> {
       Collection<Long> componentIds = invocation.getArgument(0);
       return componentIds.stream()
@@ -241,7 +242,7 @@ class CleanupSubjectScannerTest {
     when(componentDao.findCleanupWitnesses(org.mockito.ArgumentMatchers.eq(1L), any(),
         org.mockito.ArgumentMatchers.eq(false))).thenAnswer(call -> {
           List<Long> ids = call.getArgument(1);
-          return rows.stream().filter(row -> ids.contains(row.id())).toList();
+          return rows.stream().filter(row -> ids.contains(row.id())).map(ComponentDao.CleanupWitness::from).toList();
         });
     var ids = new java.util.TreeSet<Long>();
     var now = Instant.parse("2026-08-01T00:00:00Z");
@@ -259,8 +260,17 @@ class CleanupSubjectScannerTest {
     var protectedIds = List.of(1L, 3L, 5L);
     when(componentDao.findById(2)).thenReturn(java.util.Optional.of(rows.get(1)));
     var candidate = scanner.resolve(repository(), "COMPONENT", 2, "").orElseThrow();
+    var retained = List.of(ComponentDao.CleanupWitness.from(component(1, "3")),
+        ComponentDao.CleanupWitness.from(component(3, "5")), ComponentDao.CleanupWitness.from(component(5, "4")));
+    when(componentDao.findCleanupWitnesses(1, protectedIds, true)).thenReturn(retained);
+    assertFalse(scanner.retainedBoundary(repository(), criteria, protectedIds, candidate.familyKey()).test(candidate));
+    // Distinct ids can converge on comparator-equivalent versions between scan and execution.
+    when(componentDao.findCleanupWitnesses(1, protectedIds, true)).thenReturn(List.of(
+        retained.get(0), retained.get(1), ComponentDao.CleanupWitness.from(component(5, "3.0"))));
+    assertTrue(scanner.retainedBoundary(repository(), criteria, protectedIds, candidate.familyKey()).test(candidate));
     // Another replica removed one of the newer versions between the scan and delete.
-    when(componentDao.findCleanupWitnesses(1, protectedIds, true)).thenReturn(List.of(rows.get(0), rows.get(2)));
+    when(componentDao.findCleanupWitnesses(1, protectedIds, true)).thenReturn(List.of(
+        ComponentDao.CleanupWitness.from(rows.get(0)), ComponentDao.CleanupWitness.from(rows.get(2))));
     assertTrue(scanner.retainedBoundary(repository(), criteria, protectedIds, candidate.familyKey()).test(candidate));
   }
 
