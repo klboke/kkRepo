@@ -1,10 +1,12 @@
 package com.github.klboke.kkrepo.server.cleanup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -118,6 +120,39 @@ class CleanupSubjectScannerTest {
     assertEquals(1, result.candidates().size());
     assertEquals("v1.2.0", result.candidates().getFirst().subject().version());
     assertEquals(2, result.candidates().getFirst().reason().get("versionRank"));
+  }
+
+  @Test
+  void oversizedMigratedGoFamilyResumesInIdOrderAcrossBothKinds() {
+    var rows = List.of(goComponent(11L, "v1.0.0", "package"),
+        goComponent(12L, "v1.10.0", "go-module"), goComponent(13L, "v1.2.0", "package"));
+    var components = mock(ComponentDao.class, CALLS_REAL_METHODS);
+    when(components.listByRepositoryId(1)).thenReturn(rows);
+    for (var row : rows) {
+      when(components.findById(row.id())).thenReturn(java.util.Optional.of(row));
+      when(assetDao.listAssetsByComponent(row.id())).thenReturn(List.of(goAsset(row.id(), row.version())));
+    }
+    var goScanner = new CleanupSubjectScanner(components, assetDao, new CleanupPolicyCapabilities());
+    var repo = repository(RepositoryFormat.GO);
+    var criteria = Map.<String, Object>of("retainCount", 2);
+    var cutoff = Instant.parse("2026-08-01T00:00:00Z");
+    CleanupScanCursor cursor = null;
+    var candidates = new java.util.ArrayList<CleanupSubjectScanner.Candidate>();
+    // Three one-row discovery pages, three sweep pages, then advance to the next family.
+    for (int page = 0; page < 7; page++) {
+      var result = goScanner.scan(repo, criteria, 1, cutoff, cursor);
+      assertTrue(result.scannedSubjects() <= 1);
+      candidates.addAll(result.candidates());
+      cursor = result.nextCursor();
+    }
+    assertEquals(1L, cursor.wrappedCount());
+    assertEquals(List.of("v1.0.0"), candidates.stream().map(item -> item.subject().version()).toList());
+    var candidate = candidates.getFirst();
+    assertEquals(List.of(12L, 13L), candidate.retainedIds());
+    var retained = goScanner.retainedBoundary(repo, criteria, candidate.retainedIds(), candidate.subject().familyKey());
+    assertFalse(retained.test(candidate.subject()));
+    verify(components).findByIdForUpdate(12L);
+    verify(components).findByIdForUpdate(13L);
   }
 
   @Test
