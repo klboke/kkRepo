@@ -34,7 +34,9 @@ During a rolling upgrade, older workers reject policies that use a new release o
 With **Matching tags only**, set a glob such as `ci-*` in `tagPattern`. Publication age then uses the
 tag's update time. Deleting a tag leaves the digest and its aliases accessible. A
 `protectedTagPattern` such as `prod*` takes precedence for individual tags. In manifest mode any
-matching alias protects the entire digest. Run details show the selected rules and tag-only
+matching alias protects the entire digest. An active `DOCKER_TAG` subject protection also keeps
+the entire manifest and its aliases, even when the policy has no protected tag pattern. In tag-only
+mode, other unprotected aliases remain eligible. Run details show the selected rules and tag-only
 candidates estimate zero reclaimed bytes.
 
 For Conda, one cleanup subject is one complete channel/subdir/name/version/build package. **Keep newest versions** uses Conda VersionOrder within each `(channel, subdir, name)` family and preserves every build of a retained version. Hosted deletion writes a tombstone and advances the channel revision so repodata, channeldata, Browse, Search, and group bindings rebuild consistently. Proxy cleanup removes only the local cached package asset while retaining validated upstream inventory for the next fetch.

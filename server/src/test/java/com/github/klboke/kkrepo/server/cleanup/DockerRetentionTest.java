@@ -117,6 +117,38 @@ class DockerRetentionTest {
   }
 
   @Test
+  void lockedManifestPicksUpATagHoldCreatedAfterPreview() {
+    var manifest = add(1, "team/api", OLD, "ci", "prod");
+    var cleanup = mock(CleanupPolicyDao.class);
+    var scanner = new CleanupSubjectScanner(mock(ComponentDao.class), assets, docker,
+        new CleanupPolicyCapabilities(), cleanup, null, null);
+    var asset = mock(AssetRecord.class);
+    when(asset.id()).thenReturn(1L);
+    when(assets.findAssetsByIds(List.of(1L))).thenReturn(Map.of(1L, asset));
+    var preview = scanner.scan(repository, Map.of("retainCount", 0), 10, NOW).candidates().getFirst();
+    assertNull(preview.protectionId());
+
+    String key = "docker-tag:team/api:prod";
+    var hold = new CleanupPolicyDao.CleanupProtection(7L, "SUBJECT", 1L, "DOCKER_TAG", key,
+        PersistenceHashes.sha256(key), "MANUAL", null, "production release", true, null, null, "admin", NOW, NOW);
+    var executionTime = NOW.plusSeconds(1);
+    when(cleanup.findActiveProtections(eq(1L), any(), eq(executionTime))).thenAnswer(call -> {
+      Collection<CleanupPolicyDao.CleanupProtectionLookup> lookups = call.getArgument(1);
+      return lookups.stream().filter(lookup -> hold.subjectKind().equals(lookup.subjectKind())
+          && key.equals(lookup.subjectKey()) && Arrays.equals(hold.subjectKeyHash(), lookup.subjectKeyHash()))
+          .findFirst().map(lookup -> Map.of(lookup.lookupId(), hold)).orElse(Map.of());
+    });
+    when(docker.findManifestByDigestForUpdate(1, "team/api", manifest.digest())).thenReturn(Optional.of(manifest));
+    when(docker.listTagsForManifestForUpdate(manifest.id())).thenReturn(tags.get(manifest.id()));
+    when(assets.findAssetByIdForUpdate(1)).thenReturn(Optional.of(asset));
+
+    var current = scanner.resolveLocked(repository, preview.subject().kind(), 1, preview.subject().deletePath())
+        .orElseThrow();
+    assertEquals(preview.subject().contentToken(), current.contentToken());
+    assertEquals(hold, scanner.inheritedProtection(repository.id(), current, executionTime));
+  }
+
+  @Test
   void finalRevalidationObservesNewParentsAndChangesToOtherVersions() {
     var manifest = add(1, "team/api", OLD, "v1");
     when(docker.findManifestByDigest(1, "team/api", "sha256:1")).thenReturn(Optional.of(manifest));

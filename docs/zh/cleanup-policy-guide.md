@@ -29,7 +29,8 @@ PyPI 使用 PEP 440（含开发版），Helm 使用 chart 版本，NuGet 支持�
 
 Docker 的“仅匹配的标签”模式可用 `tagPattern: ci-*` 选择标签，发布时间按标签更新时间计算。
 移除标签后，摘要和其他别名仍可访问。两种模式均可用 `protectedTagPattern: prod*` 保护标签。
-按标签清理时保护规则优先；按清单清理时，只要有受保护的别名，整个摘要就会保留。
+按清单清理时，只要一个别名匹配保护模式，或具有生效的 `DOCKER_TAG` 对象保护，清理任务就会保留整个清单及其全部别名。
+对象保护独立于策略中的标签模式。按标签清理时，其他未受保护的别名仍可单独清理。
 运行详情会列出规则，单个标签的预计回收空间为零。
 
 Conda 的一个清理 subject 是完整的 channel/subdir/name/version/build package。**保留最新版本**在每个 `(channel, subdir, name)` family 内使用 Conda VersionOrder，并保留入选 version 的全部 build。Hosted 删除会写 tombstone 并递增 channel revision，使 repodata、channeldata、Browse、Search 和 group binding 一致重建；Proxy 清理只移除本地 package cache asset，保留已验证上游 inventory 供下次回源。
