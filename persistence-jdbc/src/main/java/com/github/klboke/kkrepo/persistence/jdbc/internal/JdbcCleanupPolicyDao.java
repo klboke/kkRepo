@@ -67,6 +67,7 @@ public class JdbcCleanupPolicyDao
       .thenComparing(CleanupProtection::id);
 
   private final JdbcTemplate jdbc;
+  private final String dockerTagProtectionMatch;
   private final JsonColumns json;
   private final CoordinationPersistenceDialect coordination;
   private final String orderedRunItemTable;
@@ -89,6 +90,9 @@ public class JdbcCleanupPolicyDao
   public JdbcCleanupPolicyDao(
       JdbcTemplate jdbc, JsonColumns json, DatabaseDialect databaseDialect) {
     this.jdbc = jdbc;
+    this.dockerTagProtectionMatch = "h.subject_key_hash = "
+        + databaseDialect.persistenceHash("CONCAT('docker-tag:', t.image_name, ':', t.tag)")
+        + " AND " + databaseDialect.caseSensitiveText("h.subject_kind") + " = 'DOCKER_TAG'";
     this.json = json;
     this.coordination = databaseDialect.coordination();
     this.orderedRunItemTable = databaseDialect.tableReferenceWithPreferredIndex(
@@ -940,7 +944,7 @@ public class JdbcCleanupPolicyDao
       String initialPhase,
       Instant now) {
     if (!"COMPONENT".equals(initialPhase) && !"DOCKER".equals(initialPhase)
-        && !"MAVEN_SNAPSHOT".equals(initialPhase)) {
+        && !"DOCKER_TAG".equals(initialPhase) && !"MAVEN_SNAPSHOT".equals(initialPhase)) {
       throw new IllegalArgumentException("unsupported cleanup cursor phase: " + initialPhase);
     }
     RunCursorSnapshot shard = jdbc.query("""
@@ -948,7 +952,7 @@ public class JdbcCleanupPolicyDao
                rr.scan_cursor_phase, rr.scan_cursor_component_namespace,
                rr.scan_cursor_component_name, rr.scan_cursor_component_kind,
                rr.scan_cursor_subject_id, rr.scan_cursor_revision,
-               rr.scan_cursor_wrapped_count
+               rr.scan_cursor_wrapped_count, rr.scan_cursor_retained_component_ids
         FROM cleanup_run_repository rr
         JOIN cleanup_run run ON run.id = rr.run_id
         JOIN cleanup_repository_lease lease
@@ -963,19 +967,7 @@ public class JdbcCleanupPolicyDao
           AND lease.fencing_token = ?
           AND lease.expires_at >= ?
         FOR UPDATE
-        """, (rs, rowNum) -> new RunCursorSnapshot(
-        rs.getLong("policy_id"),
-        rs.getLong("repository_id"),
-        rs.getString("scan_cursor_phase"),
-        rs.getString("scan_cursor_component_namespace"),
-        rs.getString("scan_cursor_component_name"),
-        rs.getString("scan_cursor_component_kind"),
-        rs.getObject("scan_cursor_subject_id") == null
-            ? 0 : rs.getLong("scan_cursor_subject_id"),
-        rs.getObject("scan_cursor_revision") == null
-            ? 0 : rs.getLong("scan_cursor_revision"),
-        rs.getObject("scan_cursor_wrapped_count") == null
-            ? 0 : rs.getLong("scan_cursor_wrapped_count")),
+        """, this::mapRunCursor,
         runRepositoryId,
         leaseToken,
         fencingToken,
@@ -1004,7 +996,7 @@ public class JdbcCleanupPolicyDao
         new Object[] {shard.policyId(), shard.repositoryId(), initialPhase});
     CleanupScanCursor cursor = jdbc.query("""
         SELECT policy_id, repository_id, phase, component_namespace, component_name,
-               component_kind, subject_id, revision, wrapped_count
+               component_kind, subject_id, revision, wrapped_count, retained_component_ids
         FROM cleanup_policy_repository_cursor
         WHERE policy_id = ? AND repository_id = ?
         FOR UPDATE
@@ -1012,15 +1004,15 @@ public class JdbcCleanupPolicyDao
         .stream().findFirst().orElseThrow(() ->
             new IllegalStateException("cleanup scan cursor disappeared"));
     boolean incompatible = switch (initialPhase) {
-      case "DOCKER", "MAVEN_SNAPSHOT" -> !initialPhase.equals(cursor.phase());
-      default -> "DOCKER".equals(cursor.phase()) || "MAVEN_SNAPSHOT".equals(cursor.phase());
+      case "DOCKER", "DOCKER_TAG", "MAVEN_SNAPSHOT" -> !initialPhase.equals(cursor.phase());
+      default -> "DOCKER".equals(cursor.phase()) || "DOCKER_TAG".equals(cursor.phase()) || "MAVEN_SNAPSHOT".equals(cursor.phase());
     };
     if (incompatible) {
       jdbc.update("""
           UPDATE cleanup_policy_repository_cursor
           SET phase = ?, component_namespace = NULL, component_name = NULL,
               component_kind = NULL, subject_id = 0, revision = revision + 1,
-              wrapped_count = 0, updated_at = ?
+              wrapped_count = 0, retained_component_ids = NULL, updated_at = ?
           WHERE policy_id = ? AND repository_id = ?
           """,
           initialPhase,
@@ -1036,7 +1028,7 @@ public class JdbcCleanupPolicyDao
         SET scan_cursor_phase = ?, scan_cursor_component_namespace = ?,
             scan_cursor_component_name = ?, scan_cursor_component_kind = ?,
             scan_cursor_subject_id = ?, scan_cursor_revision = ?,
-            scan_cursor_wrapped_count = ?, updated_at = ?
+            scan_cursor_wrapped_count = ?, scan_cursor_retained_component_ids = ?, updated_at = ?
         WHERE id = ? AND state = 'RUNNING' AND lease_token = ? AND fencing_token = ?
           AND scan_cursor_phase IS NULL
         """,
@@ -1047,6 +1039,7 @@ public class JdbcCleanupPolicyDao
         cursor.subjectId(),
         cursor.revision(),
         cursor.wrappedCount(),
+        retentionParameter(cursor),
         nullableTimestamp(now),
         runRepositoryId,
         leaseToken,
@@ -1085,25 +1078,13 @@ public class JdbcCleanupPolicyDao
                rr.scan_cursor_phase, rr.scan_cursor_component_namespace,
                rr.scan_cursor_component_name, rr.scan_cursor_component_kind,
                rr.scan_cursor_subject_id, rr.scan_cursor_revision,
-               rr.scan_cursor_wrapped_count
+               rr.scan_cursor_wrapped_count, rr.scan_cursor_retained_component_ids
         FROM cleanup_run_repository rr
         JOIN cleanup_run run ON run.id = rr.run_id
         WHERE rr.id = ? AND rr.state = 'RUNNING'
           AND rr.lease_token = ? AND rr.fencing_token = ?
         FOR UPDATE
-        """, (rs, rowNum) -> new RunCursorSnapshot(
-        rs.getLong("policy_id"),
-        rs.getLong("repository_id"),
-        rs.getString("scan_cursor_phase"),
-        rs.getString("scan_cursor_component_namespace"),
-        rs.getString("scan_cursor_component_name"),
-        rs.getString("scan_cursor_component_kind"),
-        rs.getObject("scan_cursor_subject_id") == null
-            ? 0 : rs.getLong("scan_cursor_subject_id"),
-        rs.getObject("scan_cursor_revision") == null
-            ? 0 : rs.getLong("scan_cursor_revision"),
-        rs.getObject("scan_cursor_wrapped_count") == null
-            ? 0 : rs.getLong("scan_cursor_wrapped_count")),
+        """, this::mapRunCursor,
         runRepositoryId,
         leaseToken,
         fencingToken).stream().findFirst().orElse(null);
@@ -1127,7 +1108,7 @@ public class JdbcCleanupPolicyDao
     int advanced = jdbc.update("""
         UPDATE cleanup_policy_repository_cursor
         SET phase = ?, component_namespace = ?, component_name = ?, component_kind = ?,
-            subject_id = ?, revision = revision + 1, wrapped_count = ?, updated_at = ?
+            subject_id = ?, revision = revision + 1, wrapped_count = ?, retained_component_ids = ?, updated_at = ?
         WHERE policy_id = ? AND repository_id = ? AND revision = ?
         """,
         nextCursor.phase(),
@@ -1136,6 +1117,7 @@ public class JdbcCleanupPolicyDao
         nextCursor.componentKind(),
         Math.max(0, nextCursor.subjectId()),
         Math.max(0, nextCursor.wrappedCount()),
+        retentionParameter(nextCursor),
         nullableTimestamp(completedAt),
         expectedCursor.policyId(),
         expectedCursor.repositoryId(),
@@ -2039,6 +2021,39 @@ public class JdbcCleanupPolicyDao
   }
 
   @Override
+  public Map<Long, CleanupProtection> findDockerTagProtections(
+      long repositoryId, Collection<Long> manifestIds, Instant activeAt) {
+    var ids = List.copyOf(manifestIds);
+    Map<Long, CleanupProtection> result = new HashMap<>();
+    for (int start = 0; start < ids.size(); start += IN_QUERY_BATCH_SIZE) {
+      var batch = ids.subList(start, Math.min(ids.size(), start + IN_QUERY_BATCH_SIZE));
+      var args = new ArrayList<Object>();
+      args.add(repositoryId);
+      args.addAll(batch);
+      args.add(nullableTimestamp(activeAt));
+      args.add(nullableTimestamp(activeAt));
+      // Return only matching holds. The least tag (then protection id) matches tag-list order.
+      String sql = """
+          SELECT hits.manifest_id, p.* FROM (
+            SELECT t.manifest_id, h.id,
+                   ROW_NUMBER() OVER (PARTITION BY t.manifest_id ORDER BY t.tag, h.id) AS priority
+            FROM docker_tag t JOIN cleanup_protection h
+              ON h.repository_id = t.repository_id AND %s
+            WHERE t.repository_id = ? AND t.manifest_id IN (%s)
+              AND h.enabled = TRUE AND h.scope = 'SUBJECT'
+              AND h.subject_key = CONCAT('docker-tag:', t.image_name, ':', t.tag)
+              AND (h.expires_at IS NULL OR h.expires_at > ?)
+              AND (h.freshness_at IS NULL OR h.freshness_at >= ?)
+          ) hits JOIN cleanup_protection p ON p.id = hits.id
+          WHERE hits.priority = 1
+          """.formatted(dockerTagProtectionMatch, String.join(",", java.util.Collections.nCopies(batch.size(), "?")));
+      jdbc.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+          result.put(rs.getLong("manifest_id"), mapProtection(rs, 0)), args.toArray());
+    }
+    return result;
+  }
+
+  @Override
   public Optional<CleanupProtection> findActiveProtection(
       long repositoryId,
       String subjectKind,
@@ -2228,7 +2243,33 @@ public class JdbcCleanupPolicyDao
         nullableInstant(rs, "updated_at"));
   }
 
-  private static CleanupScanCursor mapScanCursor(java.sql.ResultSet rs) throws SQLException {
+  private RunCursorSnapshot mapRunCursor(java.sql.ResultSet rs, int rowNum) throws SQLException {
+    return new RunCursorSnapshot(
+        rs.getLong("policy_id"),
+        rs.getLong("repository_id"),
+        rs.getString("scan_cursor_phase"),
+        rs.getString("scan_cursor_component_namespace"),
+        rs.getString("scan_cursor_component_name"),
+        rs.getString("scan_cursor_component_kind"),
+        rs.getObject("scan_cursor_subject_id") == null
+            ? 0 : rs.getLong("scan_cursor_subject_id"),
+        rs.getObject("scan_cursor_revision") == null
+            ? 0 : rs.getLong("scan_cursor_revision"),
+        rs.getObject("scan_cursor_wrapped_count") == null
+            ? 0 : rs.getLong("scan_cursor_wrapped_count"),
+        retainedIds(rs.getString("scan_cursor_retained_component_ids")));
+  }
+
+  private List<Long> retainedIds(String value) {
+    return value == null ? List.of() : json.readValue(value, new TypeReference<List<Long>>() {});
+  }
+
+  private Object retentionParameter(CleanupScanCursor cursor) {
+    return cursor.retainedComponentIds().isEmpty() ? null
+        : json.serializedParameter(json.writeValue(cursor.retainedComponentIds()));
+  }
+
+  private CleanupScanCursor mapScanCursor(java.sql.ResultSet rs) throws SQLException {
     return new CleanupScanCursor(
         rs.getLong("policy_id"),
         rs.getLong("repository_id"),
@@ -2238,7 +2279,7 @@ public class JdbcCleanupPolicyDao
         rs.getString("component_kind"),
         rs.getLong("subject_id"),
         rs.getLong("revision"),
-        rs.getLong("wrapped_count"));
+        rs.getLong("wrapped_count"), retainedIds(rs.getString("retained_component_ids")));
   }
 
   private static boolean sameCursor(CleanupScanCursor left, CleanupScanCursor right) {
@@ -2247,6 +2288,7 @@ public class JdbcCleanupPolicyDao
         && left.subjectId() == right.subjectId()
         && left.revision() == right.revision()
         && left.wrappedCount() == right.wrappedCount()
+        && left.retainedComponentIds().equals(right.retainedComponentIds())
         && Objects.equals(left.phase(), right.phase())
         && Objects.equals(left.componentNamespace(), right.componentNamespace())
         && Objects.equals(left.componentName(), right.componentName())
@@ -2307,7 +2349,7 @@ public class JdbcCleanupPolicyDao
       String componentKind,
       long subjectId,
       long revision,
-      long wrappedCount) {
+      long wrappedCount, List<Long> retainedIds) {
     CleanupScanCursor toCursor() {
       return new CleanupScanCursor(
           policyId,
@@ -2318,7 +2360,7 @@ public class JdbcCleanupPolicyDao
           componentKind,
           subjectId,
           revision,
-          wrappedCount);
+          wrappedCount, retainedIds);
     }
   }
 }

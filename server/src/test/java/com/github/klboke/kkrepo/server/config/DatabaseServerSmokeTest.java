@@ -641,9 +641,41 @@ class DatabaseServerSmokeTest {
     assertEquals(1, audit.total());
     assertEquals("admin", audit.items().getFirst().actorUserId());
 
+    verifyPagedVersionRetention(first, second);
     DockerBrowseDeleteSmokeChecks.exercise(first, second);
     com.github.klboke.kkrepo.server.migration.DockerMigrationCleanupSmokeChecks.exercise(
         first, second, dockerMigrationDatabase(first), dockerMigrationDatabase(second));
+  }
+
+  private static void verifyPagedVersionRetention(ConfigurableApplicationContext first,
+      ConfigurableApplicationContext second) throws Exception {
+    var hosted = first.getBean(RepositoryService.class).create(new CreateCommand(
+        "smoke-retention", "maven2-hosted", true, "smoke-file", true,
+        new HostedSettings("ALLOW", "RELEASE", "STRICT"), null, null, null, null, null));
+    var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve(hosted.name()).orElseThrow();
+    var maven = first.getBean(MavenHostedService.class);
+    Map<Integer, MavenPath> paths = new LinkedHashMap<>();
+    for (int version : List.of(5, 1, 4, 2, 3)) {
+      var path = maven.parser().parsePath("/com/acme/lib/" + version + "/lib-" + version + ".jar");
+      paths.put(version, path);
+      assertEquals(201, maven.put(runtime, path, new ByteArrayInputStream(new byte[] {(byte) version}),
+          "application/java-archive", "admin", "127.0.0.1").status());
+    }
+    var policy = first.getBean(CleanupPolicyService.class).create(new PolicyCommand("smoke-retained-versions",
+        RepositoryFormat.MAVEN2, null, Map.of("retainCount", 3), List.of(hosted.id()), 2, 2, null, null)).policy();
+    long deleted = 0;
+    for (int i = 0; i < 8 && deleted < 2; i++) {
+      var runs = (i % 2 == 0 ? first : second).getBean(CleanupRunService.class);
+      var queued = runs.startManual(policy.id(), new RunCommand("EXECUTE", policy.revision(), null), "admin");
+      var result = awaitCleanupRun(runs, queued.run().id(), Duration.ofSeconds(20));
+      assertTrue(result.run().state().startsWith("SUCCEEDED"), result.toString());
+      assertTrue(result.run().scannedSubjects() <= 2);
+      deleted += result.run().deletedSubjects();
+    }
+    assertEquals(2, deleted);
+    var reader = second.getBean(MavenHostedService.class);
+    for (int version : List.of(1, 2)) awaitMavenDeletionVisible(reader, runtime, paths.get(version), Duration.ofSeconds(5));
+    for (int version : List.of(3, 4, 5)) assertEquals(200, reader.get(runtime, paths.get(version), true).status());
   }
 
   private static com.github.klboke.kkrepo.server.migration.DockerMigrationCleanupSmokeChecks.Database
@@ -667,7 +699,7 @@ class DatabaseServerSmokeTest {
     };
   }
 
-  private static CleanupRunService.RunView awaitCleanupRun(
+  static CleanupRunService.RunView awaitCleanupRun(
       CleanupRunService runs, long runId, Duration timeout) throws InterruptedException {
     long deadline = System.nanoTime() + timeout.toNanos();
     CleanupRunService.RunView current = runs.getRun(runId);

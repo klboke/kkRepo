@@ -137,7 +137,7 @@ class CleanupExecutionServiceTest {
   @Test
   void inheritedSnapshotComponentProtectionIsRecheckedInsideTheTransaction() {
     when(scanner.resolveLocked(repository(), "ASSET", 9, "file.zip")).thenReturn(Optional.of(expected));
-    when(scanner.inheritedSnapshotProtection(1, expected, now)).thenReturn(new CleanupProtection(
+    when(scanner.inheritedProtection(1, expected, now)).thenReturn(new CleanupProtection(
         56L, "SUBJECT", 1L, "COMPONENT", "component:77", new byte[32],
         "MANUAL", null, "snapshot base hold", true, null, null, "admin", now, now));
     var result = service.apply(claim, run, new Candidate(expected, Map.of()), "cleanup");

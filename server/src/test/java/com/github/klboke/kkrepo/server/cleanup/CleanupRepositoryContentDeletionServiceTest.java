@@ -147,6 +147,9 @@ class CleanupRepositoryContentDeletionServiceTest {
         "images", "DOCKER_MANIFEST", 9L, "team/app@sha256:abc", "cleanup"));
 
     verify(manifests).deleteReference(runtime, "team/app", "sha256:abc");
+    when(manifests.deleteReference(runtime, "team/app", "ci-1")).thenReturn(1);
+    assertEquals(1, service.deleteForCleanup("images", "DOCKER_TAG", 7L, "team/app:ci-1", "cleanup"));
+    verify(manifests).deleteReference(runtime, "team/app", "ci-1");
   }
 
   @Test

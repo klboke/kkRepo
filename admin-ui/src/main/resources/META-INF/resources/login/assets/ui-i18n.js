@@ -26,6 +26,15 @@
   const originalTitle = document.title;
 
   const zh = {
+    "Release type": "版本类型",
+    "All versions": "所有版本",
+    "Stable releases": "正式版",
+    "Prereleases": "预发布版",
+    "Docker cleanup target": "Docker 清理对象",
+    "Manifest and its tags": "清单及其标签",
+    "Matching tags only": "仅匹配的标签",
+    "Tag pattern": "标签匹配模式",
+    "Protected tag pattern": "受保护标签模式",
     "All columns": "全部列",
     "Repository actions": "仓库操作",
     "Move up": "上移",

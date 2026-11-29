@@ -34,9 +34,8 @@ public interface ComponentDao {
   /**
    * Returns a bounded, stable page starting strictly after a complete cleanup family.
    *
-   * <p>The family tuple deliberately excludes version and component id. Cleanup policies that
-   * retain versions must never resume in the middle of a family. Production implementations use
-   * case-sensitive database ordering; this default keeps lightweight test adapters compatible.
+   * <p>For continuation inside an oversized family use listCleanupFamilyPage. Production
+   * implementations use case-sensitive database ordering.
    */
   default List<ComponentRecord> listCleanupPage(
       long repositoryId, CleanupFamilyCursor afterFamily, int maxItems) {
@@ -49,6 +48,29 @@ public interface ComponentDao {
             .thenComparingLong(ComponentRecord::id))
         .limit(Math.max(1, maxItems))
         .toList();
+  }
+
+  record CleanupWitness(long id, RepositoryFormat format, String namespace, String name, String kind, String version) {
+    public static CleanupWitness from(ComponentRecord row) {
+      return new CleanupWitness(row.id(), row.format(), row.namespace(), row.name(), row.kind(), row.version());
+    }
+  }
+
+  default List<CleanupWitness> findCleanupWitnesses(long repositoryId, List<Long> ids, boolean lock) {
+    return ids.stream().map(id -> lock ? findByIdForUpdate(id) : findById(id))
+        .flatMap(java.util.Optional::stream).filter(row -> row.repositoryId() == repositoryId)
+        .map(CleanupWitness::from).toList();
+  }
+
+  /** Reads one family by id. Ranking can combine kinds for migrated Go modules. */
+  default List<ComponentRecord> listCleanupFamilyPage(long repositoryId,
+      CleanupFamilyCursor family, boolean allKinds, long afterId, int limit) {
+    return listByRepositoryId(repositoryId).stream()
+        .filter(row -> row.id() > afterId
+            && cleanupValue(row.namespace()).equals(cleanupValue(family.namespace()))
+            && cleanupValue(row.name()).equals(cleanupValue(family.name()))
+            && (allKinds || cleanupValue(row.kind()).equals(cleanupValue(family.kind()))))
+        .sorted(java.util.Comparator.comparingLong(ComponentRecord::id)).limit(limit).toList();
   }
 
   List<String> listDistinctNamesByRepositoryId(long repositoryId);

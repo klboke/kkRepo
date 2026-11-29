@@ -10,20 +10,34 @@ The Chinese version is available in the
 
 ## Capability Boundaries
 
-- Cleanup policies support every current repository format and can target hosted and proxy
-  repositories. Group repositories are not selectable because they do not own an independent set
-  of cleanup subjects; select their hosted or proxy members instead.
+- Cleanup policies can target hosted and proxy repositories for every format except Git LFS and OHPM.
+  To clean content served by a group, select the hosted or proxy members that own it.
 - One policy can target up to 100 repositories of one format. A repository can belong to multiple
   policies, and every policy can use its own rules and schedule.
 - Cleanup operates on a complete logical artifact version, not an arbitrary blob or file. The
   format-specific delete path also updates generated metadata, indexes, and caches.
-- Try Run, manual execution, and scheduled execution are available for all current formats. The
+- Try Run, manual execution, and scheduled execution are available for supported formats. The
   **Keep newest versions** rule is available only where kkRepo has a validated protocol version
   comparator: Maven, Cargo/Rust, Dart/Pub, Terraform, Swift Package Registry, Ansible Galaxy,
-  Conda, APT/Debian, Alpine/APK, and R/CRAN. Docker instead supports retention by manifest
-  publication/update time, separately for each image name.
+  Go, Conan, Conda, npm, PyPI, Helm, NuGet, APT/Debian, Alpine/APK, and R/CRAN.
+  Docker ranks manifests by publication/update time within each image name.
 - Actual execution is irreversible. kkRepo does not currently provide a cleanup-specific restore
   window, so keep a tested database and blob-store backup before enabling deletion in production.
+
+For npm, PyPI, Helm and NuGet, **Release type** limits both the candidates and the versions counted
+towards the minimum. For example, create one npm policy with `releaseType: RELEASE` and
+`retainCount: 10`, and another with `releaseType: PRERELEASE` and `publishedOlderThanDays: 14`.
+PyPI uses PEP 440 (including dev releases), Helm uses chart versions, and NuGet supports four-part
+versions. Saving a policy rejects unknown fields and rules unavailable for the selected format.
+During a rolling upgrade, older workers reject policies that use a new release or tag filter.
+
+With **Matching tags only**, set a glob such as `ci-*` in `tagPattern`. Publication age then uses the
+tag's update time. Deleting a tag leaves the digest and its aliases accessible. A
+`protectedTagPattern` such as `prod*` takes precedence for individual tags. In manifest mode any
+matching alias protects the entire digest. An active `DOCKER_TAG` subject protection also keeps
+the entire manifest and its aliases, even when the policy has no protected tag pattern. In tag-only
+mode, other unprotected aliases remain eligible. Run details show the selected rules and tag-only
+candidates estimate zero reclaimed bytes.
 
 For Conda, one cleanup subject is one complete channel/subdir/name/version/build package. **Keep newest versions** uses Conda VersionOrder within each `(channel, subdir, name)` family and preserves every build of a retained version. Hosted deletion writes a tombstone and advances the channel revision so repodata, channeldata, Browse, Search, and group bindings rebuild consistently. Proxy cleanup removes only the local cached package asset while retaining validated upstream inventory for the next fetch.
 
@@ -182,9 +196,11 @@ lower that value; the server uses the smaller of the requested value and the pol
 Policies configured through the management API can use a ceiling up to 10,000. Independently, one
 Try Run can inspect at most 50,000 subjects across all selected repositories.
 
-If a scan boundary splits a version family, kkRepo excludes that incomplete family from deletion
-decisions and reports the run as truncated. Do not treat `SUCCEEDED_TRUNCATED` as proof that the
-whole repository was evaluated.
+A partial family at the end of a page is deferred. When a family is larger than a whole page,
+execution resumes by component ID across runs. For count-based rules, the cursor carries at most
+N retained component IDs and revisits earlier pages once the newest versions are known. Deletion
+requires N distinct, still-present newer versions. A bounded Try Run reports only what it can prove
+on its page. A truncated result covers part of the repository.
 
 ## Execute Manually
 
@@ -228,7 +244,7 @@ Common run states are:
 | --- | --- |
 | `PENDING` / `RUNNING` | Durable repository work is waiting for or owned by a cleanup worker. |
 | `SUCCEEDED` | Every selected repository completed within the configured bounds. |
-| `SUCCEEDED_TRUNCATED` | The scan limit was reached. Results cover only the bounded range, and an incomplete version family was excluded. |
+| `SUCCEEDED_TRUNCATED` | The scan limit was reached. Results cover only the bounded range, and later pages can contain further matches. |
 | `PARTIAL_LIMIT_REACHED` | Execution reached at least one repository's delete limit. Remaining eligible content can be handled by later runs. |
 | `PARTIAL` | Some repository or subject operations failed while other work completed. Inspect the detail error and retry after fixing the cause. |
 | `FAILED` | The run could not complete successfully. |
