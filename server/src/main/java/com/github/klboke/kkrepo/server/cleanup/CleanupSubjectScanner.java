@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao.CleanupAlias;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPath;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
@@ -54,12 +55,25 @@ public class CleanupSubjectScanner {
 
   public String revalidateForDeletion(RepositoryRecord repository, Map<String, Object> criteria,
       Subject subject, Instant cutoff) {
-    if ("DOCKER_MANIFEST".equals(subject.kind())) {
+    if ("DOCKER_TAG".equals(subject.kind()) || "DOCKER_MANIFEST".equals(subject.kind())) {
       var manifest = dockerRegistryDao.findManifestByDigest(
           repository.id(), subject.familyKey(), subject.version()).orElse(null);
       if (manifest == null) return "Docker manifest disappeared";
-      return dockerHoldReason(repository.id(), CleanupCriteria.parse(criteria), manifest,
-          !dockerRegistryDao.listTagsForManifest(manifest.id()).isEmpty(), new HashMap<>());
+      var rules = CleanupCriteria.forFormat(criteria, repository.format(), capabilities);
+      if ("DOCKER_TAG".equals(subject.kind())) {
+        if (!rules.matchesTag(subject.simpleName()) || rules.protectsTag(subject.simpleName()))
+          return "Docker tag is outside the cleanup scope";
+        return dockerHoldReason(repository.id(), rules, manifest, true, new HashMap<>());
+      }
+      // Only resolveLocked supplies this list, under the repository mutation fence.
+      var tags = subject.manifest() != null && subject.manifest().lockedTags() != null
+          ? subject.manifest().lockedTags() : dockerRegistryDao.listCleanupAliases(List.of(manifest.id()));
+      if (rules.tagMode() || tags.stream().anyMatch(tag -> rules.protectsTag(tag.tag())))
+        return "Docker manifest has a protected tag";
+      if (dockerRegistryDao.hasLiveManifestReference(repository.id(), manifest.digest())) {
+        return "referenced by a live Docker manifest";
+      }
+      return dockerHoldReason(repository.id(), rules, manifest, !tags.isEmpty(), new HashMap<>());
     }
     return MavenSnapshotCleanupService.KIND.equals(subject.kind())
         ? snapshotCleanup.revalidate(repository, criteria, subject, cutoff) : null;
@@ -69,9 +83,6 @@ public class CleanupSubjectScanner {
       com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord manifest,
       boolean tagged,
       Map<String, java.util.Optional<DockerRegistryDao.CleanupRetentionBoundary>> boundaries) {
-    if (dockerRegistryDao.hasLiveManifestReference(repositoryId, manifest.digest())) {
-      return "referenced by a live Docker manifest";
-    }
     if (criteria.retainCount() == null) return null;
     if (!tagged) {
       return criteria.publishedOlderThanDays() == null && criteria.lastDownloadedOlderThanDays() == null
@@ -85,7 +96,16 @@ public class CleanupSubjectScanner {
         ? "newest Docker manifests retained" : null;
   }
 
-  public CleanupProtection inheritedSnapshotProtection(long repositoryId, Subject subject, Instant now) {
+  public CleanupProtection inheritedProtection(long repositoryId, Subject subject, Instant now) {
+    if (cleanupDao != null && subject.manifest() != null) {
+      long id = subject.manifest().id();
+      return cleanupDao.findDockerTagProtections(repositoryId, List.of(id), now).get(id);
+    }
+    if (cleanupDao != null && "DOCKER_TAG".equals(subject.kind())) {
+      String key = dockerManifestKey(subject);
+      var lookup = new CleanupProtectionLookup(key, "DOCKER_MANIFEST", key, PersistenceHashes.sha256(key));
+      return cleanupDao.findActiveProtections(repositoryId, List.of(lookup), now).get(key);
+    }
     return MavenSnapshotCleanupService.KIND.equals(subject.kind())
         ? snapshotCleanup.protection(repositoryId, subject, now) : null;
   }
@@ -144,23 +164,50 @@ public class CleanupSubjectScanner {
       throw new CleanupValidationException("Automatic cleanup is not supported for this format");
     }
     CleanupTargetRepositories.requireSupported(repository.type());
+    CleanupCriteria criteria = CleanupCriteria.forFormat(rawCriteria, repository.format(), capabilities);
     if (CleanupCriteria.snapshotMode(rawCriteria)) {
+      if (repository.type() != RepositoryType.HOSTED)
+        throw new CleanupValidationException("snapshot build cleanup requires a Maven hosted repository");
       return snapshotCleanup.scan(repository, rawCriteria, Math.max(1, scanLimit), cutoff, requestedCursor);
     }
-    CleanupCriteria criteria = CleanupCriteria.parse(rawCriteria);
     int effectiveLimit = Math.max(1, scanLimit);
     String safetyStatus = usageSafetyStatus(repository.id(), criteria, cutoff);
     CleanupScanCursor cursor = normalizeCursor(repository, requestedCursor);
     if (repository.format() == RepositoryFormat.DOCKER) {
+      if (criteria.tagMode()) return scanDockerTags(repository, criteria, effectiveLimit, cutoff, safetyStatus, cursor);
       return scanDocker(
           repository, criteria, effectiveLimit, cutoff, safetyStatus, cursor);
     }
     SubjectPage page = scanPage(repository, cursor, effectiveLimit);
-    List<Subject> subjects = page.subjects();
+    List<Subject> subjects = page.subjects().stream()
+        .filter(subject -> criteria.matchesRelease(repository.format(), subject.version())).toList();
     String incompleteFamily = page.incompleteFamily();
 
-    Map<String, Map<Long, Integer>> versionRanks = versionRanks(
-        repository.format(), subjects, criteria.retainCount());
+    CleanupFamilyCursor splitFamily = page.splitFamily();
+    List<VersionEntry> rankingSubjects = new ArrayList<>();
+    if (criteria.retainCount() != null) {
+      for (var subject : subjects)
+        rankingSubjects.add(new VersionEntry(subject.identityId(), subject.familyKey(), subject.version()));
+    }
+    if (splitFamily != null && criteria.retainCount() != null && criteria.retainCount() > 0
+        && !cursor.retainedComponentIds().isEmpty()) {
+      rankingSubjects.addAll(loadRetained(repository, criteria, cursor.retainedComponentIds(), false));
+    }
+    var versionRanks = versionRanks(repository.format(), rankingSubjects, criteria.retainCount());
+    Map<String, List<Long>> witnesses = retentionWitnesses(versionRanks, criteria.retainCount());
+    var next = page.nextCursor();
+    if (splitFamily != null) {
+      String key = familyPart(splitFamily.namespace()) + familyPart(splitFamily.name())
+          + familyPart(repository.format() == RepositoryFormat.GO ? "go-module" : splitFamily.kind());
+      var kept = witnesses.getOrDefault(key, List.of());
+      boolean sweep = "FAMILY_SWEEP".equals(cursor.phase());
+      if (next.subjectId() > 0 || !sweep && criteria.retainCount() != null && criteria.retainCount() > 0) {
+        String phase = sweep || next.subjectId() == 0 ? "FAMILY_SWEEP" : "FAMILY";
+        next = new CleanupScanCursor(next.policyId(), next.repositoryId(), phase,
+            splitFamily.namespace(), splitFamily.name(), splitFamily.kind(), next.subjectId(),
+            next.revision(), next.wrappedCount(), kept);
+      }
+    }
     List<MatchedSubject> matchedSubjects = new ArrayList<>();
     for (Subject subject : subjects) {
       if (incompleteFamily != null && incompleteFamily.equals(subject.familyKey())) {
@@ -168,10 +215,7 @@ public class CleanupSubjectScanner {
       }
       Integer rank = versionRanks.getOrDefault(subject.familyKey(), Map.of())
           .get(subject.identityId());
-      if (criteria.retainCount() != null
-          && (rank == null || rank <= criteria.retainCount())) {
-        continue;
-      }
+      if (criteria.retainCount() != null && (rank == null || rank <= criteria.retainCount())) continue;
       if (!criteria.matchesPattern(subject.simpleName())
           && !criteria.matchesPattern(subject.displayName())) {
         continue;
@@ -183,17 +227,19 @@ public class CleanupSubjectScanner {
         continue;
       }
       if (safetyStatus != null) continue;
-      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(rank)));
+      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(splitFamily == null ? rank : null)));
     }
-    List<Candidate> candidates = attachProtections(repository.id(), matchedSubjects, cutoff);
+    List<Candidate> candidates = attachProtections(repository.id(), matchedSubjects, cutoff).stream()
+        .map(candidate -> new Candidate(candidate.subject(), candidate.reason(), candidate.protectionId(),
+            witnesses.getOrDefault(candidate.subject().familyKey(), List.of()))).toList();
     return new ScanResult(
-        subjects.size(),
+        page.subjects().size(),
         page.truncated(),
         incompleteFamily,
         List.copyOf(candidates),
         safetyStatus,
         cursor,
-        page.nextCursor(),
+        next,
         page.cursorWarning());
   }
 
@@ -220,6 +266,9 @@ public class CleanupSubjectScanner {
         ? null
         : new CleanupFamilyCursor(
             cursor.componentNamespace(), cursor.componentName(), cursor.componentKind());
+    if ("FAMILY".equals(cursor.phase()) || "FAMILY_SWEEP".equals(cursor.phase())) {
+      return familyPage(repository, cursor, afterFamily, cursor.subjectId(), scanLimit);
+    }
     List<ComponentRecord> fetched = componentDao.listCleanupPage(
         repository.id(), afterFamily, scanLimit + 1);
     List<ComponentRecord> components = fetched.stream().limit(scanLimit).toList();
@@ -227,7 +276,8 @@ public class CleanupSubjectScanner {
     if (fetched.size() > scanLimit) {
       ComponentRecord lookahead = fetched.get(scanLimit);
       String incompleteFamily = null;
-      String cursorWarning = null;
+      CleanupFamilyCursor splitFamily = null;
+      long resumeId = 0;
       ComponentRecord resumeAfter = components.getLast();
       if (sameFamily(resumeAfter, lookahead)) {
         incompleteFamily = familyKey(resumeAfter);
@@ -237,8 +287,13 @@ public class CleanupSubjectScanner {
           firstIncomplete--;
         }
         if (firstIncomplete == 0) {
-          cursorWarning = "cleanup family exceeds scanLimitPerRepository and was skipped "
-              + "for this cursor cycle: " + incompleteFamily;
+          splitFamily = physicalFamily(resumeAfter);
+          if (repository.format() == RepositoryFormat.GO) {
+            // A migrated module can have several physical kinds. Read it in global id order.
+            return familyPage(repository, cursor, splitFamily, 0, scanLimit);
+          }
+          resumeId = resumeAfter.id();
+          incompleteFamily = null;
         } else {
           resumeAfter = components.get(firstIncomplete - 1);
         }
@@ -247,8 +302,8 @@ public class CleanupSubjectScanner {
           List.copyOf(subjects),
           true,
           incompleteFamily,
-          componentCursor(cursor, resumeAfter),
-          cursorWarning);
+          componentCursor(cursor, physicalFamily(resumeAfter), resumeId),
+          null, splitFamily);
     }
 
     int remaining = scanLimit - subjects.size();
@@ -274,6 +329,22 @@ public class CleanupSubjectScanner {
     }
     return new SubjectPage(
         List.copyOf(subjects), false, null, wrapCursor(cursor, "COMPONENT"), null);
+  }
+
+  private SubjectPage familyPage(RepositoryRecord repository, CleanupScanCursor cursor,
+      CleanupFamilyCursor family, long after, int limit) {
+    boolean go = repository.format() == RepositoryFormat.GO;
+    var rows = componentDao.listCleanupFamilyPage(repository.id(), family, go, after, limit + 1);
+    var selected = rows.stream().limit(limit).toList();
+    if (go) {
+      // The ordinary index orders by physical kind before id. Resume after the last kind seen.
+      String kind = selected.stream().map(row -> value(row.kind())).max(String::compareTo).orElse("");
+      if (kind.compareTo(value(family.kind())) > 0)
+        family = new CleanupFamilyCursor(family.namespace(), family.name(), kind);
+    }
+    long resume = rows.size() > limit ? selected.getLast().id() : 0;
+    return new SubjectPage(componentSubjects(repository, selected), true, null,
+        componentCursor(cursor, family, resume), null, family);
   }
 
   private Subject componentSubject(
@@ -340,19 +411,19 @@ public class CleanupSubjectScanner {
       List<AssetRecord> assets) {
     if (assets == null || assets.isEmpty()) return false;
     if (repository.type() != RepositoryType.HOSTED) return true;
-    return switch (repository.format()) {
-      case MAVEN2 -> component.version() != null
-          && !component.version().isBlank()
-          && assets.stream().anyMatch(asset ->
-              "artifact".equals(asset.kind()) || "pom".equals(asset.kind()));
-      case NPM -> assets.stream().anyMatch(asset -> "tarball".equals(asset.kind()));
-      case PYPI -> assets.stream().anyMatch(asset -> "package".equals(asset.kind()));
-      case HELM -> assets.stream().anyMatch(asset ->
-          "PACKAGE".equals(asset.kind()) || "PROVENANCE".equals(asset.kind()));
-      case NUGET -> assets.stream().anyMatch(asset ->
-          NUGET_PATHS.parse(asset.path()).kind() == NugetPath.Kind.FLAT_CONTAINER_PACKAGE);
-      case RUBYGEMS -> assets.stream().anyMatch(asset -> isRubyGemPackage(asset.path()));
-      case YUM -> assets.stream().anyMatch(asset -> isRpmPackage(asset.path()));
+    return assets.stream().anyMatch(asset -> isHostedCleanupAsset(
+        repository.format(), component.version(), asset.kind(), asset.path()));
+  }
+
+  private static boolean isHostedCleanupAsset(RepositoryFormat format, String version, String kind, String path) {
+    return switch (format) {
+      case MAVEN2 -> version != null && !version.isBlank() && ("artifact".equals(kind) || "pom".equals(kind));
+      case NPM -> "tarball".equals(kind);
+      case PYPI -> "package".equals(kind);
+      case HELM -> "PACKAGE".equals(kind) || "PROVENANCE".equals(kind);
+      case NUGET -> NUGET_PATHS.parse(path).kind() == NugetPath.Kind.FLAT_CONTAINER_PACKAGE;
+      case RUBYGEMS -> isRubyGemPackage(path);
+      case YUM -> isRpmPackage(path);
       default -> true;
     };
   }
@@ -546,9 +617,88 @@ public class CleanupSubjectScanner {
         .toList();
   }
 
+  private static final int WITNESS_BATCH_SIZE = 1000;
+
+  private record VersionEntry(long identityId, String familyKey, String version) {}
+
+  // Operators and publishers can change a package between pages. Re-read the retained ids
+  // from the fenced cursor. The query size is bounded independently of the size of the family.
+  private List<VersionEntry> loadRetained(RepositoryRecord repository, CleanupCriteria criteria,
+      List<Long> ids, boolean lock) {
+    Map<Long, VersionEntry> eligible = new HashMap<>();
+    var sorted = ids.stream().distinct().sorted().toList();
+    boolean hosted = repository.type() == RepositoryType.HOSTED;
+    boolean paths = hosted && switch (repository.format()) {
+      case NUGET, RUBYGEMS, YUM -> true;
+      default -> false;
+    };
+    // Acquire component locks in id order on every replica. Rank-order the results below.
+    for (int start = 0; start < sorted.size(); start += WITNESS_BATCH_SIZE) {
+      var rows = componentDao.findCleanupWitnesses(repository.id(),
+          sorted.subList(start, Math.min(sorted.size(), start + WITNESS_BATCH_SIZE)), lock);
+      Map<Long, ComponentDao.CleanupWitness> byId = new HashMap<>();
+      for (var row : rows) {
+        if (row.version() != null && criteria.matchesRelease(repository.format(), row.version())) {
+          byId.put(row.id(), row);
+        }
+      }
+      for (var asset : assetDao.listCleanupWitnessAssets(byId.keySet(), paths)) {
+        var row = byId.get(asset.componentId());
+        if (row != null && (!hosted || isHostedCleanupAsset(
+            repository.format(), row.version(), asset.kind(), asset.path()))) {
+          String family = familyPart(row.namespace()) + familyPart(row.name())
+              + familyPart(familyKind(row.format(), row.kind()));
+          eligible.put(row.id(), new VersionEntry(row.id(), family, row.version()));
+          byId.remove(row.id());
+        }
+      }
+    }
+    return ids.stream().map(eligible::get).filter(java.util.Objects::nonNull).toList();
+  }
+
+  private static Map<String, List<Long>> retentionWitnesses(Map<String, Map<Long, Integer>> ranks,
+      Integer keep) {
+    if (keep == null || keep == 0) return Map.of();
+    Map<String, List<Long>> result = new HashMap<>();
+    ranks.forEach((family, versions) -> {
+      var byRank = new java.util.TreeMap<Integer, Long>();
+      versions.forEach((id, rank) -> {
+        if (rank <= keep) byRank.merge(rank, id, Math::min);
+      });
+      result.put(family, List.copyOf(byRank.values()));
+    });
+    return result;
+  }
+
+  /** Locks and checks the N distinct newer versions immediately before a delete batch. */
+  java.util.function.Predicate<Subject> retainedBoundary(RepositoryRecord repository, Map<String, Object> raw,
+      List<Long> ids, String family) {
+    CleanupCriteria rules = CleanupCriteria.forFormat(raw, repository.format(), capabilities);
+    var order = capabilities.versionComparator(repository.format()).orElseThrow();
+    var versions = new ArrayList<String>();
+    for (var row : loadRetained(repository, rules, ids, true)) {
+      if (family.equals(row.familyKey())) versions.add(row.version());
+    }
+    int keep = rules.retainCount();
+    if (versions.size() < keep) return subject -> true;
+    // Witnesses usually arrive in rank order. Sorting also handles versions changed since the scan.
+    versions.sort(order.reversed());
+    int distinct = 0;
+    String previous = null;
+    for (String version : versions) {
+      if (previous != null && order.compare(previous, version) == 0) continue;
+      if (++distinct == keep) {
+        return subject -> !rules.matchesRelease(repository.format(), subject.version())
+            || order.compare(subject.version(), version) >= 0;
+      }
+      previous = version;
+    }
+    return subject -> true;
+  }
+
   private Map<String, Map<Long, Integer>> versionRanks(
       RepositoryFormat format,
-      List<Subject> subjects,
+      List<VersionEntry> subjects,
       Integer retainCount) {
     if (retainCount == null) {
       return Map.of();
@@ -557,15 +707,15 @@ public class CleanupSubjectScanner {
     if (comparator == null) {
       return Map.of();
     }
-    Map<String, List<Subject>> families = new LinkedHashMap<>();
-    for (Subject subject : subjects) {
+    Map<String, List<VersionEntry>> families = new LinkedHashMap<>();
+    for (VersionEntry subject : subjects) {
       if (subject.version() != null && !subject.version().isBlank()) {
         families.computeIfAbsent(subject.familyKey(), ignored -> new ArrayList<>()).add(subject);
       }
     }
     Map<String, Map<Long, Integer>> result = new HashMap<>();
-    for (Map.Entry<String, List<Subject>> family : families.entrySet()) {
-      List<Subject> versions = new ArrayList<>(family.getValue());
+    for (Map.Entry<String, List<VersionEntry>> family : families.entrySet()) {
+      List<VersionEntry> versions = new ArrayList<>(family.getValue());
       try {
         versions.sort((left, right) -> {
           int byVersion = comparator.compare(right.version(), left.version());
@@ -579,7 +729,7 @@ public class CleanupSubjectScanner {
       Map<Long, Integer> ranks = new HashMap<>();
       int rank = 0;
       String previousVersion = null;
-      for (Subject subject : versions) {
+      for (VersionEntry subject : versions) {
         if (previousVersion == null || comparator.compare(previousVersion, subject.version()) != 0) {
           rank++;
           previousVersion = subject.version();
@@ -594,23 +744,27 @@ public class CleanupSubjectScanner {
   private static String familyKey(ComponentRecord component) {
     return familyPart(component.namespace())
         + familyPart(component.name())
-        + familyPart(familyKind(component));
+        + familyPart(familyKind(component.format(), component.kind()));
   }
 
   private static boolean sameFamily(ComponentRecord left, ComponentRecord right) {
     return value(left.namespace()).equals(value(right.namespace()))
         && value(left.name()).equals(value(right.name()))
-        && value(familyKind(left)).equals(value(familyKind(right)));
+        && value(familyKind(left.format(), left.kind())).equals(value(familyKind(right.format(), right.kind())));
   }
 
-  private static String familyKind(ComponentRecord component) {
+  private static String familyKind(RepositoryFormat format, String kind) {
     // Older Nexus datastore imports used the generic "package" kind for Go. Treat those rows and
     // native go-module rows as one module family so retainCount is correct after a live migration.
-    return component.format() == RepositoryFormat.GO ? "go-module" : component.kind();
+    return format == RepositoryFormat.GO ? "go-module" : kind;
+  }
+
+  private static CleanupFamilyCursor physicalFamily(ComponentRecord component) {
+    return new CleanupFamilyCursor(component.namespace(), component.name(), component.kind());
   }
 
   private static CleanupScanCursor componentCursor(
-      CleanupScanCursor current, ComponentRecord component) {
+      CleanupScanCursor current, CleanupFamilyCursor component, long afterId) {
     return new CleanupScanCursor(
         current.policyId(),
         current.repositoryId(),
@@ -618,7 +772,7 @@ public class CleanupSubjectScanner {
         component.namespace(),
         component.name(),
         component.kind(),
-        0,
+        afterId,
         current.revision(),
         current.wrappedCount());
   }
@@ -690,12 +844,12 @@ public class CleanupSubjectScanner {
       throw new IllegalArgumentException("cleanup cursor repository does not match target");
     }
     if (repository.format() == RepositoryFormat.DOCKER) {
-      if (!"DOCKER".equals(cursor.phase())) {
+      if (!"DOCKER".equals(cursor.phase()) && !"DOCKER_TAG".equals(cursor.phase())) {
         throw new IllegalArgumentException("Docker cleanup requires a Docker scan cursor");
       }
       return cursor;
     }
-    if (!"COMPONENT".equals(cursor.phase()) && !"ASSET".equals(cursor.phase())) {
+    if (!List.of("COMPONENT", "ASSET", "FAMILY", "FAMILY_SWEEP").contains(cursor.phase())) {
       throw new IllegalArgumentException("repository cleanup cursor phase is invalid");
     }
     return cursor;
@@ -754,6 +908,63 @@ public class CleanupSubjectScanner {
     return assets.isEmpty() ? null : assets.getFirst().path();
   }
 
+  private ScanResult scanDockerTags(RepositoryRecord repository, CleanupCriteria rules,
+      int limit, Instant cutoff, String safety, CleanupScanCursor cursor) {
+    var rows = dockerRegistryDao.listCleanupTagPage(repository.id(), cursor.subjectId(), limit + 1);
+    var selected = rows.stream().limit(limit).toList();
+    var ids = selected.stream().map(DockerRegistryDao.CleanupTag::assetId).distinct().toList();
+    var assets = assetDao.findAssetsByIds(ids);
+    var usage = assetUsage(ids);
+    var manifests = dockerRegistryDao.findManifestsByAssetIds(ids);
+    Map<String, java.util.Optional<DockerRegistryDao.CleanupRetentionBoundary>> boundaries = new HashMap<>();
+    List<MatchedSubject> matched = new ArrayList<>();
+    for (var row : selected) {
+      var tag = row.tag();
+      var manifest = manifests.get(row.assetId());
+      if (safety != null || manifest == null || !assets.containsKey(row.assetId())
+          || manifest.id() != tag.manifestId() || !rules.matchesTag(tag.tag()) || rules.protectsTag(tag.tag())
+          || !rules.matchesPattern(tag.imageName()) && !rules.matchesPattern(tag.imageName() + ":" + tag.tag())
+          || !rules.matchesPublishedAt(tag.updatedAt(), cutoff)
+          || dockerHoldReason(repository.id(), rules, manifest, true, boundaries) != null) continue;
+      Subject subject = dockerTagSubject(row, assets.get(row.assetId()), usage);
+      if (rules.matchesLastDownloadedAt(subject.lastDownloadedAt(), usageCutoff(cutoff)))
+        matched.add(new MatchedSubject(subject, rules.matchReason(null)));
+    }
+    boolean more = rows.size() > limit;
+    var next = more ? new CleanupScanCursor(cursor.policyId(), cursor.repositoryId(), "DOCKER_TAG",
+        null, null, null, selected.getLast().tag().id(), cursor.revision(), cursor.wrappedCount())
+        : wrapCursor(cursor, "DOCKER_TAG");
+    return new ScanResult(selected.size(), more, null, attachProtections(repository.id(), matched, cutoff),
+        safety, cursor, next, null);
+  }
+
+  private static Subject dockerTagSubject(DockerRegistryDao.CleanupTag row, AssetRecord asset,
+      Map<Long, CleanupUsage> usage) {
+    var tag = row.tag();
+    String path = tag.imageName() + ":" + tag.tag();
+    String key = "docker-tag:" + path;
+    String content = token(tag.id() + "|" + tag.manifestId() + "|" + tag.manifestDigest()
+        + "|" + tag.updatedAt() + "|" + contentToken(asset));
+    return new Subject(tag.id(), "DOCKER_TAG", key, PersistenceHashes.sha256(key), tag.imageName(),
+        tag.tag(), path, tag.manifestDigest(), path, effectiveLastDownloaded(asset, usage.get(asset.id())),
+        tag.updatedAt(), 0, 0, List.of(asset.id()), content, usageRevision(List.of(asset), usage));
+  }
+
+  private java.util.Optional<Subject> resolveTag(RepositoryRecord repository, long tagId,
+      String path, boolean locked) {
+    if (repository.format() != RepositoryFormat.DOCKER) return java.util.Optional.empty();
+    // The execution transaction already holds the repository mutation fence before this read.
+    return dockerRegistryDao.findCleanupTag(repository.id(), tagId)
+        .filter(row -> (row.tag().imageName() + ":" + row.tag().tag()).equals(path))
+        .flatMap(row -> (locked ? assetDao.findAssetByIdForUpdate(row.assetId())
+            : assetDao.findAssetById(row.assetId())).map(asset ->
+                dockerTagSubject(row, asset, assetUsage(List.of(asset.id())))));
+  }
+
+  private static String dockerManifestKey(Subject tag) {
+    return "docker-manifest:" + tag.familyKey() + "@" + tag.version();
+  }
+
   private ScanResult scanDocker(
       RepositoryRecord repository,
       CleanupCriteria criteria,
@@ -778,8 +989,9 @@ public class CleanupSubjectScanner {
     Map<Long, AssetRecord> assets = assetDao.findAssetsByIds(assetIds);
     Map<Long, CleanupUsage> usage = assetUsage(assetIds);
     var manifests = dockerRegistryDao.findManifestsByAssetIds(assetIds);
-    var tags = dockerRegistryDao.listTagsForManifests(
-        manifests.values().stream().map(manifest -> manifest.id()).toList());
+    var tags = dockerRegistryDao.listCleanupAliases(
+        manifests.values().stream().map(manifest -> manifest.id()).toList()).stream()
+        .collect(java.util.stream.Collectors.groupingBy(CleanupAlias::manifestId));
     Map<String, java.util.Optional<DockerRegistryDao.CleanupRetentionBoundary>> boundaries = new HashMap<>();
     List<MatchedSubject> matchedSubjects = new ArrayList<>();
     for (DockerRegistryDao.CleanupManifestCandidate manifest : selected) {
@@ -800,8 +1012,10 @@ public class CleanupSubjectScanner {
       String key = "docker-manifest:" + displayName;
       AssetRecord asset = assets.get(manifest.assetId());
       var storedManifest = manifests.get(manifest.assetId());
-      if (storedManifest == null || dockerHoldReason(repository.id(), criteria, storedManifest,
-          !tags.getOrDefault(storedManifest.id(), List.of()).isEmpty(), boundaries) != null) continue;
+      if (storedManifest == null || manifest.liveReferenced()) continue;
+      var manifestTags = tags.getOrDefault(storedManifest.id(), List.of());
+      if (manifestTags.stream().anyMatch(tag -> criteria.protectsTag(tag.tag()))
+          || dockerHoldReason(repository.id(), criteria, storedManifest, !manifestTags.isEmpty(), boundaries) != null) continue;
       Subject subject = new Subject(
           manifest.assetId(),
           "DOCKER_MANIFEST",
@@ -823,10 +1037,9 @@ public class CleanupSubjectScanner {
               manifest.digest(),
               asset,
               storedManifest,
-              storedManifest == null
-                  ? List.of()
-                  : tags.getOrDefault(storedManifest.id(), List.of())),
-          usageRevision(asset == null ? List.of() : List.of(asset), usage));
+              manifestTags),
+          usageRevision(asset == null ? List.of() : List.of(asset), usage),
+          new ManifestAliases(storedManifest.id(), null));
       matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(null)));
     }
     List<Candidate> candidates = attachProtections(repository.id(), matchedSubjects, cutoff);
@@ -846,6 +1059,7 @@ public class CleanupSubjectScanner {
 
   public java.util.Optional<Subject> resolve(
       RepositoryRecord repository, String subjectKind, long identityId, String deletePath) {
+    if ("DOCKER_TAG".equals(subjectKind)) return resolveTag(repository, identityId, deletePath, false);
     if (MavenSnapshotCleanupService.KIND.equals(subjectKind)) {
       return snapshotCleanup.resolve(repository, identityId, false);
     }
@@ -880,6 +1094,7 @@ public class CleanupSubjectScanner {
       return dockerRegistryDao.findManifestByDigest(repository.id(), imageName, digest)
           .filter(manifest -> manifest.assetId() == identityId && manifest.deletedAt() == null)
           .flatMap(manifest -> assetDao.findAssetById(identityId).map(asset -> {
+            var tags = dockerRegistryDao.listCleanupAliases(List.of(manifest.id()));
             Map<Long, CleanupUsage> usage = assetUsage(List.of(identityId));
             String key = "docker-manifest:" + imageName + "@" + digest;
             return new Subject(
@@ -897,8 +1112,9 @@ public class CleanupSubjectScanner {
                 1,
                 Math.max(0, manifest.size()),
                 List.of(identityId),
-                dockerContentToken(repository.id(), imageName, digest, asset),
-                usageRevision(List.of(asset), usage));
+                dockerContentToken(repository.id(), imageName, digest, asset, manifest, tags),
+                usageRevision(List.of(asset), usage),
+                new ManifestAliases(manifest.id(), null));
           }));
     }
     return java.util.Optional.empty();
@@ -923,6 +1139,7 @@ public class CleanupSubjectScanner {
 
   public java.util.Optional<Subject> resolveLocked(
       RepositoryRecord repository, String subjectKind, long identityId, String deletePath) {
+    if ("DOCKER_TAG".equals(subjectKind)) return resolveTag(repository, identityId, deletePath, true);
     if (MavenSnapshotCleanupService.KIND.equals(subjectKind)) {
       return snapshotCleanup.resolve(repository, identityId, true);
     }
@@ -963,7 +1180,7 @@ public class CleanupSubjectScanner {
       return dockerRegistryDao.findManifestByDigestForUpdate(repository.id(), imageName, digest)
           .filter(manifest -> manifest.assetId() == identityId && manifest.deletedAt() == null)
           .flatMap(manifest -> assetDao.findAssetByIdForUpdate(identityId).map(asset -> {
-            var tags = dockerRegistryDao.listTagsForManifestForUpdate(manifest.id());
+            var tags = dockerRegistryDao.listCleanupAliasesForUpdate(manifest.id());
             Map<Long, CleanupUsage> usage = assetUsage(List.of(identityId));
             String key = "docker-manifest:" + imageName + "@" + digest;
             return new Subject(
@@ -982,7 +1199,8 @@ public class CleanupSubjectScanner {
                 Math.max(0, manifest.size()),
                 List.of(identityId),
                 dockerContentToken(repository.id(), imageName, digest, asset, manifest, tags),
-                usageRevision(List.of(asset), usage));
+                usageRevision(List.of(asset), usage),
+                new ManifestAliases(manifest.id(), tags));
           }));
     }
     return java.util.Optional.empty();
@@ -1037,27 +1255,19 @@ public class CleanupSubjectScanner {
         + asset.contentType() + '|' + asset.size() + '|' + epoch(asset.lastUpdatedAt()));
   }
 
-  private String dockerContentToken(
-      long repositoryId, String imageName, String digest, AssetRecord asset) {
-    var manifest = dockerRegistryDao.findManifestByDigest(repositoryId, imageName, digest).orElse(null);
-    var tags = manifest == null ? List.<com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerTagRecord>of()
-        : dockerRegistryDao.listTagsForManifest(manifest.id());
-    return dockerContentToken(repositoryId, imageName, digest, asset, manifest, tags);
-  }
-
   private static String dockerContentToken(
       long repositoryId,
       String imageName,
       String digest,
       AssetRecord asset,
       com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord manifest,
-      List<com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerTagRecord> tags) {
+      List<CleanupAlias> tags) {
     StringBuilder value = new StringBuilder("docker|")
         .append(repositoryId).append('|').append(imageName).append('|').append(digest);
     if (manifest != null) {
       value.append('|').append(manifest.id()).append('|').append(epoch(manifest.updatedAt()));
       tags.stream()
-          .sorted(Comparator.comparing(com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerTagRecord::tag))
+          .sorted(Comparator.comparing(CleanupAlias::tag))
           .forEach(tag -> value.append("|tag|").append(tag.tag()).append('|')
               .append(tag.manifestDigest()).append('|').append(epoch(tag.updatedAt())));
     }
@@ -1096,22 +1306,30 @@ public class CleanupSubjectScanner {
   private List<Candidate> attachProtections(
       long repositoryId, List<MatchedSubject> matchedSubjects, Instant activeAt) {
     if (matchedSubjects.isEmpty()) return List.of();
-    Map<String, CleanupProtection> protections = cleanupDao == null
-        ? Map.of()
-        : cleanupDao.findActiveProtections(
-            repositoryId,
-            matchedSubjects.stream()
-                .map(matched -> new CleanupProtectionLookup(
-                    matched.subject().key(),
-                    matched.subject().kind(),
-                    matched.subject().key(),
-                    matched.subject().keyHash()))
-                .toList(),
-            activeAt);
-    if (protections == null) protections = Map.of();
+    Map<String, CleanupProtectionLookup> lookups = new LinkedHashMap<>();
+    List<Long> manifestIds = new ArrayList<>();
+    for (MatchedSubject matched : matchedSubjects) {
+      Subject subject = matched.subject();
+      lookups.put(subject.key(),
+          new CleanupProtectionLookup(subject.key(), subject.kind(), subject.key(), subject.keyHash()));
+      if (subject.manifest() != null) manifestIds.add(subject.manifest().id());
+      if ("DOCKER_TAG".equals(subject.kind())) {
+        String key = dockerManifestKey(subject);
+        lookups.computeIfAbsent(key, k ->
+            new CleanupProtectionLookup(k, "DOCKER_MANIFEST", k, PersistenceHashes.sha256(k)));
+      }
+    }
+    Map<String, CleanupProtection> protections = cleanupDao == null ? Map.of()
+        : cleanupDao.findActiveProtections(repositoryId, lookups.values(), activeAt);
+    Map<Long, CleanupProtection> tagHolds = cleanupDao == null || manifestIds.isEmpty() ? Map.of()
+        : cleanupDao.findDockerTagProtections(repositoryId, manifestIds, activeAt);
     List<Candidate> candidates = new ArrayList<>(matchedSubjects.size());
     for (MatchedSubject matched : matchedSubjects) {
       CleanupProtection protection = protections.get(matched.subject().key());
+      if (protection == null && matched.subject().manifest() != null)
+        protection = tagHolds.get(matched.subject().manifest().id());
+      if (protection == null && "DOCKER_TAG".equals(matched.subject().kind()))
+        protection = protections.get(dockerManifestKey(matched.subject()));
       Map<String, Object> reason = new LinkedHashMap<>(matched.reason());
       if (protection != null) {
         reason.put("protectionId", protection.id());
@@ -1169,17 +1387,26 @@ public class CleanupSubjectScanner {
       boolean truncated,
       String incompleteFamily,
       CleanupScanCursor nextCursor,
-      String cursorWarning) {
+      String cursorWarning, CleanupFamilyCursor splitFamily) {
+    SubjectPage(List<Subject> subjects, boolean truncated, String incompleteFamily,
+        CleanupScanCursor nextCursor, String cursorWarning) {
+      this(subjects, truncated, incompleteFamily, nextCursor, cursorWarning, null);
+    }
   }
 
   private record MatchedSubject(Subject subject, Map<String, Object> reason) {
   }
 
-  public record Candidate(Subject subject, Map<String, Object> reason, Long protectionId) {
+  public record Candidate(Subject subject, Map<String, Object> reason, Long protectionId, List<Long> retainedIds) {
+    public Candidate(Subject subject, Map<String, Object> reason, Long protectionId) {
+      this(subject, reason, protectionId, List.of());
+    }
     public Candidate(Subject subject, Map<String, Object> reason) {
       this(subject, reason, null);
     }
   }
+
+  public record ManifestAliases(long id, List<CleanupAlias> lockedTags) {}
 
   public record Subject(
       long identityId,
@@ -1197,7 +1424,16 @@ public class CleanupSubjectScanner {
       long estimatedBytes,
       List<Long> assetIds,
       String contentToken,
-      long usageRevision) {
+      long usageRevision,
+      ManifestAliases manifest) {
+    public Subject(long identityId, String kind, String key, byte[] keyHash, String familyKey,
+        String simpleName, String displayName, String version, String deletePath, Instant lastDownloadedAt,
+        Instant publishedAt, int assetCount, long estimatedBytes, List<Long> assetIds,
+        String contentToken, long usageRevision) {
+      this(identityId, kind, key, keyHash, familyKey, simpleName, displayName, version, deletePath,
+          lastDownloadedAt, publishedAt, assetCount, estimatedBytes, assetIds, contentToken, usageRevision, null);
+    }
+
     public Subject(
         long identityId,
         String kind,

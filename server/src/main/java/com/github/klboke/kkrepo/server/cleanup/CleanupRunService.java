@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.cleanup;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.ClaimedRunRepository;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupPolicy;
@@ -327,8 +328,7 @@ public class CleanupRunService {
           claim.id(),
           claim.leaseToken(),
           claim.fencingToken(),
-          CleanupCriteria.snapshotMode(run.criteriaSnapshot()) ? MavenSnapshotCleanupService.PHASE
-              : repository.format() == com.github.klboke.kkrepo.core.RepositoryFormat.DOCKER ? "DOCKER" : "COMPONENT",
+          initialScanPhase(run, repository.format()),
           databaseNow());
       scan = scanner.scan(
           repository, run.criteriaSnapshot(), scanLimit, cutoff, scanCursor);
@@ -361,7 +361,7 @@ public class CleanupRunService {
         deleteLimitReached = true;
         break;
       }
-      if (isNpmHostedBatch(claim, run, candidate)) {
+      if (usesFamilyBatch(claim, run, candidate)) {
         int maximumBatch = Math.min(
             RUN_ITEM_BATCH_SIZE - itemBatch.size(),
             run.deleteLimitPerRepository() - Math.toIntExact(deleted));
@@ -534,12 +534,20 @@ public class CleanupRunService {
     }
   }
 
-  private static boolean isNpmHostedBatch(
+  private static String initialScanPhase(CleanupRun run, RepositoryFormat format) {
+    if (CleanupCriteria.snapshotMode(run.criteriaSnapshot())) return MavenSnapshotCleanupService.PHASE;
+    if (format == RepositoryFormat.DOCKER)
+      return run.criteriaSnapshot().containsKey("tagPattern") ? "DOCKER_TAG" : "DOCKER";
+    return "COMPONENT";
+  }
+
+  private static boolean usesFamilyBatch(
       ClaimedRunRepository claim, CleanupRun run, Candidate candidate) {
     return "EXECUTE".equals(run.mode())
-        && claim.format() == com.github.klboke.kkrepo.core.RepositoryFormat.NPM
-        && claim.repositoryType() == com.github.klboke.kkrepo.core.RepositoryType.HOSTED
-        && "COMPONENT".equals(candidate.subject().kind());
+        && "COMPONENT".equals(candidate.subject().kind())
+        && (!candidate.retainedIds().isEmpty()
+            || claim.format() == RepositoryFormat.NPM
+                && claim.repositoryType() == com.github.klboke.kkrepo.core.RepositoryType.HOSTED);
   }
 
   private void terminal(

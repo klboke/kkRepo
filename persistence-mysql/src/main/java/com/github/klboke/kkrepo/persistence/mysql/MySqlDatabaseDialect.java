@@ -28,6 +28,11 @@ import org.springframework.jdbc.core.JdbcOperations;
 
 /** MySQL 8 implementation of the shared persistence dialect contracts. */
 public final class MySqlDatabaseDialect implements DatabaseDialect {
+  @Override
+  public String persistenceHash(String expression) {
+    return "UNHEX(SHA2(CONCAT(" + expression + ", CHAR(0)), 256))";
+  }
+
   private final MySqlJsonPersistenceDialect json = new MySqlJsonPersistenceDialect();
   private final AlpinePersistenceDialect alpine = new MySqlAlpinePersistenceDialect();
   private final RPersistenceDialect r = new MySqlRPersistenceDialect();
