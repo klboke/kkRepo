@@ -321,6 +321,10 @@ public interface CleanupPolicyDao {
 
   boolean deleteProtection(long protectionId, Instant expectedUpdatedAt);
 
+  /** Active tag-specific holds keyed by the owning Docker manifest ID. */
+  Map<Long, CleanupProtection> findDockerTagProtections(
+      long repositoryId, Collection<Long> manifestIds, Instant activeAt);
+
   Optional<CleanupProtection> findActiveProtection(
       long repositoryId,
       String subjectKind,
@@ -667,7 +671,17 @@ public interface CleanupPolicyDao {
       String componentKind,
       long subjectId,
       long revision,
-      long wrappedCount) {
+      long wrappedCount,
+      List<Long> retainedComponentIds) {
+    public CleanupScanCursor {
+      retainedComponentIds = retainedComponentIds == null ? List.of() : List.copyOf(retainedComponentIds);
+    }
+
+    public CleanupScanCursor(long policyId, long repositoryId, String phase, String componentNamespace,
+        String componentName, String componentKind, long subjectId, long revision, long wrappedCount) {
+      this(policyId, repositoryId, phase, componentNamespace, componentName, componentKind, subjectId,
+          revision, wrappedCount, List.of());
+    }
   }
 
   record CleanupCursorCompletion(boolean completed, boolean cursorAdvanced) {

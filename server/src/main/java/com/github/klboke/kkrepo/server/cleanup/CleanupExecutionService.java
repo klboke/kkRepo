@@ -111,6 +111,7 @@ public class CleanupExecutionService {
         java.util.Collections.nCopies(candidates.size(), null));
     List<CleanupDeleteSubject> deletions = new ArrayList<>();
     List<Integer> deletionIndexes = new ArrayList<>();
+    var boundaries = new java.util.HashMap<String, java.util.function.Predicate<Subject>>();
     for (int index = 0; index < candidates.size(); index++) {
       Subject expected = candidates.get(index).subject();
       Subject current = scanner.resolveLocked(
@@ -129,12 +130,18 @@ public class CleanupExecutionService {
         results.set(index, stale("usage revision changed"));
         continue;
       }
+      var retained = candidates.get(index).retainedIds();
+      if (!retained.isEmpty() && boundaries.computeIfAbsent(current.familyKey(), family ->
+          scanner.retainedBoundary(repository, run.criteriaSnapshot(), retained, family)).test(current)) {
+        results.set(index, stale("newer retained versions changed"));
+        continue;
+      }
       String snapshotChange = scanner.revalidateForDeletion(repository, run.criteriaSnapshot(), current, run.createdAt());
       if (snapshotChange != null) {
         results.set(index, stale(snapshotChange));
         continue;
       }
-      CleanupProtection protection = scanner.inheritedSnapshotProtection(repository.id(), current, now);
+      CleanupProtection protection = scanner.inheritedProtection(repository.id(), current, now);
       if (protection == null) protection = cleanupDao.findActiveProtection(
           repository.id(),
           current.kind(),
@@ -161,12 +168,12 @@ public class CleanupExecutionService {
       throw new IllegalStateException("cleanup deletion batch returned an invalid result count");
     }
     for (int deletionIndex = 0; deletionIndex < deletionIndexes.size(); deletionIndex++) {
-      int deletedAssets = Math.max(0, deletedCounts.get(deletionIndex));
+      int affected = Math.max(0, deletedCounts.get(deletionIndex));
+      boolean tagOnly = "DOCKER_TAG".equals(deletions.get(deletionIndex).subjectKind());
+      int deletedAssets = tagOnly ? 0 : affected;
       results.set(deletionIndexes.get(deletionIndex), new ExecutionResult(
-          deletedAssets > 0 ? "DELETED" : "SKIPPED_MISSING",
-          deletedAssets,
-          null,
-          Map.of("deletedAssets", deletedAssets)));
+          affected > 0 ? "DELETED" : "SKIPPED_MISSING", deletedAssets, null,
+          tagOnly ? Map.of("deletedTags", affected, "deletedAssets", 0) : Map.of("deletedAssets", deletedAssets)));
     }
     return persistRunItems(claim.id(), candidates, List.copyOf(results), now);
   }

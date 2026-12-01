@@ -1,9 +1,7 @@
+const declarations = require("../../../../scripts/ui/test-fixture.cjs")("admin");
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
-const source = readFileSync(join(__dirname, '../../main/resources/META-INF/resources/admin/assets/admin.js'), 'utf8');
 
 function harness() {
   const fields = new Map();
@@ -20,14 +18,11 @@ function harness() {
     setCleanupFieldHelp() {}, cleanupSelectedRepositoryIds: () => [1],
     cleanupPolicyView: () => null, escapeHtml: value => String(value),
   };
-  vm.createContext(context);
-  for (const [start, end] of [['function cleanupRuleBadges(', 'function cleanupScheduleLabel('],
-    ['function cleanupRepositoryCandidates(', 'function cleanupVisibleRepositories('],
-    ['function refreshCleanupCapabilityHelp(', 'function setCleanupFieldHelp('],
-    ['function cleanupOptionalNumber(', 'async function saveCleanupPolicy('],
-    ['function cleanupRunRuleSnapshot(', 'function cleanupRunRepositorySnapshot(']]) {
-    vm.runInContext(source.slice(source.indexOf(start), source.indexOf(end)), context);
-  }
+  declarations.context(context);
+  vm.runInContext(declarations(
+    "cleanupRuleBadges", "cleanupRepositoryCandidates", "refreshCleanupCapabilityHelp",
+    "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot",
+  ), context);
   element('cleanup-policy-format').value = 'maven2';
   element('cleanup-policy-mode').value = 'MAVEN_SNAPSHOT_BUILDS';
   element('cleanup-policy-retain-count').value = '5';
@@ -93,4 +88,29 @@ test('Docker retention uses publication order per image and keeps the component 
   assert.match(help.get('cleanup-policy-retain-help'), /publication\/update time/);
   assert.equal(context.cleanupPolicyPayload().criteria.retainCount, 5);
   assert.equal(context.cleanupPolicyPayload().criteria.mode, undefined);
+});
+
+test('format-specific cleanup fields round trip through the payload and preview', () => {
+  const { context, element } = harness();
+  element('cleanup-policy-format').value = 'docker';
+  element('cleanup-policy-docker-target').value = 'tag';
+  element('cleanup-policy-tag').value = 'ci-*';
+  element('cleanup-policy-protected-tag').value = 'prod*';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(element('cleanup-policy-tag').required, true);
+  let rules = context.cleanupPolicyPayload().criteria;
+  assert.equal(rules.tagPattern, 'ci-*');
+  assert.equal(rules.protectedTagPattern, 'prod*');
+  assert.match(context.cleanupRunRuleSnapshot(rules), /Matching tags only/);
+  element('cleanup-policy-docker-target').value = 'manifest';
+  assert.equal(context.cleanupPolicyPayload().criteria.tagPattern, undefined);
+
+  element('cleanup-policy-format').value = 'npm';
+  element('cleanup-policy-release').value = 'PRERELEASE';
+  context.cleanupCapability = () => ({ releaseTypeSupported: true, retainCountSupported: true });
+  context.refreshCleanupCapabilityHelp();
+  rules = context.cleanupPolicyPayload().criteria;
+  assert.equal(rules.protectedTagPattern, undefined);
+  assert.equal(rules.releaseType, 'PRERELEASE');
+  assert.match(context.cleanupRunRuleSnapshot(rules), /PRERELEASE/);
 });

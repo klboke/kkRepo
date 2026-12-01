@@ -444,14 +444,14 @@ to upload staged content without being able to publish it.
 
 | Area | Location |
 | --- | --- |
-| Schema | `V73__multi_repo_staging.sql` and `V74__staging_group_change.sql` (MySQL and PostgreSQL) |
+| Schema | `V74__multi_repo_staging.sql` and `V75__staging_group_change.sql` (MySQL and PostgreSQL) |
 | Durable state | `StagingDao`, `JdbcStagingDao`, `staging_session`, `staging_session_repository`, `staging_item`, `staging_promotion` |
 | Lifecycle | `server/staging/StagingService.java` |
 | Internal API | `server/staging/StagingController.java` |
 | Permission mapping | `SecurityManagementFilter` (`/internal/staging/**`) |
 | Raw content | `X-KkRepo-Staging` dispatch through `StagingHttpSupport`; staged blob writes through `RawHostedService.storeStagedBlob` |
 | Format adapters | `StagingContentAdapter` SPI; Raw is built in, Arch and Open VSX adapters live on their format branches |
-| Operations | expiry sweeper, operator CLI (`scripts/kkrepo-staging.sh`), admin console (`admin/staging.html`), Micrometer gauges |
+| Operations | expiry sweeper, operator CLI (`scripts/kkrepo-staging.sh`), admin console (`#admin/repository/staging`), Micrometer gauges |
 | Tests | `StagingServiceTest`, `StagingControllerTest`, per-format adapter tests, `RawStagingBlackBoxCompatibilityTest`, persistence contracts on MySQL and PostgreSQL |
 
 Current format coverage:

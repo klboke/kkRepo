@@ -315,7 +315,7 @@ usageIdentity, contentToken, adapterMetadata
 当前 canonical criteria 已实现 `pattern/patternType`、`publishedOlderThanDays`、
 `lastDownloadedOlderThanDays` 和受 capability 限制的 `retainCount`；pattern
 对 subject 的 simple name/display name 做 full match。下文的多字段 include/exclude、版本范围和
-release type 是目标规则扩展，不能在 API/UI 尚未支持时视为已经交付。
+其他协议的 release type 是目标扩展。npm、PyPI、NuGet、Helm 已支持正式版和预发布版筛选；Docker 已支持按标签清理及标签保护。
 
 `lastDownloadedOlderThanDays` 只比较已经存在的最后下载时间。没有下载时间的 subject 不命中
 该条件并直接跳过，不使用发布时间或其他时间字段回退。
@@ -568,9 +568,8 @@ family 会让后续制品永久饥饿。当前实现为每个 `(policyId, reposi
   同一快照；完成时先验证 shard lease/fence，再在同一事务完成 shard 并以 revision CAS 推进游标。
 - 取消、达到删除上限或 shard 未完成时不推进。旧 owner 即使晚到也只能产生 fence/CAS 冲突指标，
   不能覆盖新 owner 已提交的进度。
-- family 不能在中间求值。若页尾切断 family，则该 family 本轮不产生删除决策并在下一页完整重读；
-  若单个 family 本身超过 `scanLimitPerRepository`，本轮明确记录 warning 并跳过该 family，避免它
-  永久阻塞整个仓库。管理员应提高上限或缩小规则范围，该 family 会在下次回绕再次出现。
+- 页尾的不完整 family 在下一页重读。单个超大 family 按组件 ID 分页，用 fenced 游标记录至多 N 个
+  保留版本的组件 ID。完成首轮后回扫相同 family，在删除事务中复核仍存在 N 个不同的更新版本。
 
 ## 总体架构
 
