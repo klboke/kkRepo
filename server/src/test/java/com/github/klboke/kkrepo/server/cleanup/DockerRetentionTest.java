@@ -25,16 +25,19 @@ class DockerRetentionTest {
   private final RepositoryRecord repository = new RepositoryRecord(1L, "images", RepositoryFormat.DOCKER,
       RepositoryType.HOSTED, "docker-hosted", true, 1L, null, null, null, null, "ALLOW", false, Map.of());
 
+  private final java.util.Set<String> liveReferences = new java.util.HashSet<>();
+
   @BeforeEach
   void fixture() {
     when(docker.findManifestsByAssetIds(any())).thenReturn(manifests);
-    when(docker.listTagsForManifests(any())).thenReturn(tags);
+    when(docker.listCleanupAliases(any())).thenAnswer(call -> tags.values().stream().flatMap(List::stream)
+        .map(DockerRegistryDao.CleanupAlias::from).toList());
     when(docker.listManifestCleanupCandidatesPage(eq(1L), anyLong(), anyInt())).thenAnswer(call -> {
       long after = call.getArgument(1);
       int limit = call.getArgument(2);
       return manifests.values().stream().filter(m -> m.assetId() > after).limit(limit)
           .map(m -> new DockerRegistryDao.CleanupManifestCandidate(m.imageName(), m.digest(),
-              m.assetId(), OLD, m.updatedAt(), m.size())).toList();
+              m.assetId(), OLD, m.updatedAt(), m.size(), liveReferences.contains(m.digest()))).toList();
     });
   }
 
@@ -91,16 +94,64 @@ class DockerRetentionTest {
     assertTrue(scanner.scan(repository, Map.of("retainCount", 1), 20, NOW).candidates().isEmpty());
     var criteria = Map.<String, Object>of("retainCount", 1, "publishedOlderThanDays", 30);
     assertEquals(1, scanner.scan(repository, criteria, 20, NOW).candidates().size());
-    when(docker.hasLiveManifestReference(1, "sha256:1")).thenReturn(true);
+    liveReferences.add("sha256:1");
     assertTrue(scanner.scan(repository, criteria, 20, NOW).candidates().isEmpty());
     assertTrue(scanner.scan(repository, Map.of("publishedOlderThanDays", 30), 20, NOW).candidates().isEmpty());
+  }
+
+  @Test
+  void ciAliasCanBeRemovedWithoutDeletingTheProductionAliasOrSharedDigest() {
+    add(1, "team/api", OLD, "ci-1", "prod");
+    var asset = mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord.class);
+    when(asset.id()).thenReturn(1L);
+    when(assets.findAssetsByIds(any())).thenReturn(Map.of(1L, asset));
+    var ci = new DockerRegistryDao.CleanupTag(tags.get(1L).getFirst(), 1);
+    var prod = new DockerRegistryDao.CleanupTag(tags.get(1L).getLast(), 1);
+    when(docker.listCleanupTagPage(1, 0, 11)).thenReturn(List.of(ci, prod));
+    var result = scanner.scan(repository, Map.of("tagPattern", "*", "protectedTagPattern", "prod*",
+        "publishedOlderThanDays", 1), 10, NOW);
+    assertEquals(1, result.candidates().size());
+    var subject = result.candidates().getFirst().subject();
+    assertEquals("team/api:ci-1", subject.deletePath());
+    assertEquals("DOCKER_TAG", subject.kind());
+    assertEquals(0, subject.estimatedBytes());
+    assertTrue(scanner.scan(repository, Map.of("protectedTagPattern", "prod*", "publishedOlderThanDays", 1),
+        10, NOW).candidates().isEmpty());
+  }
+
+  @Test
+  void lockedManifestPicksUpATagHoldCreatedAfterPreview() {
+    var manifest = add(1, "team/api", OLD, "ci", "prod");
+    var cleanup = mock(CleanupPolicyDao.class);
+    var scanner = new CleanupSubjectScanner(mock(ComponentDao.class), assets, docker,
+        new CleanupPolicyCapabilities(), cleanup, null, null);
+    var asset = mock(AssetRecord.class);
+    when(asset.id()).thenReturn(1L);
+    when(assets.findAssetsByIds(List.of(1L))).thenReturn(Map.of(1L, asset));
+    var preview = scanner.scan(repository, Map.of("retainCount", 0), 10, NOW).candidates().getFirst();
+    assertNull(preview.protectionId());
+
+    String key = "docker-tag:team/api:prod";
+    var hold = new CleanupPolicyDao.CleanupProtection(7L, "SUBJECT", 1L, "DOCKER_TAG", key,
+        PersistenceHashes.sha256(key), "MANUAL", null, "production release", true, null, null, "admin", NOW, NOW);
+    var executionTime = NOW.plusSeconds(1);
+    when(cleanup.findDockerTagProtections(1, List.of(manifest.id()), executionTime))
+        .thenReturn(Map.of(manifest.id(), hold));
+    when(docker.findManifestByDigestForUpdate(1, "team/api", manifest.digest())).thenReturn(Optional.of(manifest));
+    when(docker.listCleanupAliasesForUpdate(manifest.id())).thenReturn(tags.get(manifest.id()).stream()
+        .map(DockerRegistryDao.CleanupAlias::from).toList());
+    when(assets.findAssetByIdForUpdate(1)).thenReturn(Optional.of(asset));
+
+    var current = scanner.resolveLocked(repository, preview.subject().kind(), 1, preview.subject().deletePath())
+        .orElseThrow();
+    assertEquals(preview.subject().contentToken(), current.contentToken());
+    assertEquals(hold, scanner.inheritedProtection(repository.id(), current, executionTime));
   }
 
   @Test
   void finalRevalidationObservesNewParentsAndChangesToOtherVersions() {
     var manifest = add(1, "team/api", OLD, "v1");
     when(docker.findManifestByDigest(1, "team/api", "sha256:1")).thenReturn(Optional.of(manifest));
-    when(docker.listTagsForManifest(1)).thenReturn(tags.get(1L));
     var subject = new CleanupSubjectScanner.Subject(1, "DOCKER_MANIFEST", "key", new byte[0],
         "team/api", "team/api", "team/api@sha256:1", "sha256:1", "team/api@sha256:1", OLD, OLD, 1, 10);
     var criteria = Map.<String, Object>of("retainCount", 1);

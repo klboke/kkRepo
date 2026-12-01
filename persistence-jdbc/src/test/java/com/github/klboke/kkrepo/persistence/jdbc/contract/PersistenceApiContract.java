@@ -18,6 +18,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ArchSigningKeyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ArtifactChangeDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao;
@@ -1186,13 +1187,13 @@ public abstract class PersistenceApiContract {
     CleanupPolicyDao.CleanupScanCursor nextCursor = new CleanupPolicyDao.CleanupScanCursor(
         startCursor.policyId(),
         startCursor.repositoryId(),
-        "ASSET",
-        null,
-        null,
-        null,
+        "FAMILY_SWEEP",
+        "scope",
+        "pkg",
+        "package",
         assetId,
         startCursor.revision(),
-        startCursor.wrappedCount());
+        startCursor.wrappedCount(), List.of(11L, 13L));
     CleanupPolicyDao.CleanupCursorCompletion cursorCompletion =
         cleanup.completeClaimedRunRepositoryAndAdvanceCursor(
         takeover.id(),
@@ -1226,7 +1227,10 @@ public abstract class PersistenceApiContract {
             runningCancellationClaim.fencingToken(),
             "COMPONENT",
             base.plusSeconds(5));
-    assertEquals("ASSET", resumedCursor.phase());
+    assertEquals("FAMILY_SWEEP", resumedCursor.phase());
+    assertEquals(nextCursor.retainedComponentIds(), resumedCursor.retainedComponentIds());
+    assertEquals(resumedCursor, cleanup.acquireRunRepositoryScanCursor(runningCancellationClaim.id(),
+        runningCancellationClaim.leaseToken(), runningCancellationClaim.fencingToken(), "COMPONENT", base.plusSeconds(5)));
     assertEquals(assetId, resumedCursor.subjectId());
     assertEquals(1, resumedCursor.revision());
     assertTrue(cleanup.requestRunCancellation(
@@ -1490,6 +1494,10 @@ public abstract class PersistenceApiContract {
     assertEquals(List.of(boundAssetId), stores().assets()
         .listAssetsByComponents(List.of(componentId, componentId, -1L)).stream()
         .map(AssetRecord::id).toList());
+    assertEquals(List.of(new AssetDao.CleanupWitnessAsset(componentId, "FILE", null)),
+        stores().assets().listCleanupWitnessAssets(List.of(componentId), false));
+    assertEquals(List.of(new AssetDao.CleanupWitnessAsset(componentId, "FILE", boundPath)),
+        stores().assets().listCleanupWitnessAssets(List.of(componentId), true));
     assertEquals(Set.of(boundAssetId, unboundAssetId), stores().assets()
         .findAssetsByIds(List.of(boundAssetId, unboundAssetId, boundAssetId, 0L)).keySet());
     assertEquals(Set.of(boundPath, unboundPath), stores().assets()
@@ -1534,6 +1542,12 @@ public abstract class PersistenceApiContract {
         new com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.CleanupFamilyCursor(
             "scope", "Artifact", "package"),
         10);
+    var family = new com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.CleanupFamilyCursor("scope", "Artifact", "package");
+    var single = stores().components().listCleanupFamilyPage(repositoryId, family, false, 0, 2);
+    assertEquals(List.of(firstPage.getFirst().id()), single.stream().map(ComponentRecord::id).toList());
+    assertTrue(stores().components().listCleanupFamilyPage(repositoryId, family, true, single.getFirst().id(), 2).isEmpty());
+    assertEquals(single.getFirst().id(), inTransaction(() -> stores().components().findCleanupWitnesses(
+        repositoryId, List.of(single.getFirst().id()), true)).getFirst().id());
     assertEquals(List.of("artifact", "beta"),
         resumed.stream().map(ComponentRecord::name).toList());
   }
@@ -6748,6 +6762,15 @@ public abstract class PersistenceApiContract {
         manifest.id(),
         registry.findManifestsByAssetIds(largeAssetIdBatch).get(assetId).id(),
         "large cleanup candidate sets must be read through bounded IN-query batches");
+    var alias = registry.listCleanupAliases(List.of(manifest.id())).getFirst();
+    assertEquals("latest", alias.tag());
+    assertEquals(digest, alias.manifestDigest());
+    assertEquals(alias, inTransaction(() -> registry.listCleanupAliasesForUpdate(manifest.id())).getFirst());
+    var tagPage = registry.listCleanupTagPage(repositoryId, 0L, 1);
+    var tagRow = tagPage.getFirst();
+    assertEquals(assetId, tagRow.assetId());
+    assertEquals(tagRow.tag().id(), registry.findCleanupTag(repositoryId, tagRow.tag().id()).orElseThrow().tag().id());
+    assertTrue(registry.listCleanupTagPage(repositoryId, tagRow.tag().id(), 1).isEmpty());
     assertTrue(registry.listTagsForManifests(null).isEmpty());
     assertEquals("latest", inTransaction(() ->
         registry.listTagsForManifestForUpdate(manifest.id())).getFirst().tag());
@@ -6756,6 +6779,28 @@ public abstract class PersistenceApiContract {
     assertEquals(assetId, candidate.assetId());
     assertEquals(now.minusSeconds(60), candidate.lastDownloadedAt());
     assertTrue(registry.listManifestCleanupCandidatesPage(repositoryId, assetId, 10).isEmpty());
+
+    var cleanup = stores().cleanupPolicies();
+    var ids = List.of(manifest.id(), manifest.id(), 999_999L);
+    String key = "docker-tag:acme/app:latest";
+    long otherRepo = createRepository("docker-cleanup-other", RepositoryFormat.DOCKER);
+    createDockerTagHold(otherRepo, key, true, null, null, now);
+    createDockerTagHold(repositoryId, "docker-tag:acme/app:Latest", true, null, null, now);
+    createDockerTagHold(repositoryId, key, false, null, null, now);
+    createDockerTagHold(repositoryId, key, true, now, null, now);
+    createDockerTagHold(repositoryId, key, true, null, now.minusSeconds(1), now);
+    assertTrue(cleanup.findDockerTagProtections(repositoryId, ids, now).isEmpty());
+    long active = createDockerTagHold(repositoryId, key, true, now.plusSeconds(1), now, now);
+    assertEquals(active, cleanup.findDockerTagProtections(repositoryId, ids, now).get(manifest.id()).id());
+    assertTrue(cleanup.findDockerTagProtections(otherRepo, ids, now).isEmpty());
+    assertTrue(cleanup.findDockerTagProtections(repositoryId, ids, now.plusSeconds(1)).isEmpty());
+  }
+
+  private long createDockerTagHold(long repositoryId, String key, boolean enabled,
+      Instant expires, Instant freshUntil, Instant now) {
+    return stores().cleanupPolicies().createProtection(new CleanupPolicyDao.CleanupProtection(
+        null, "SUBJECT", repositoryId, "DOCKER_TAG", key, PersistenceHashes.sha256(key),
+        "MANUAL", null, "tag hold", enabled, expires, freshUntil, "contract", now, now));
   }
 
   @Test

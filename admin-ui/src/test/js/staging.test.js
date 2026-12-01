@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ACTIONS, approval, formatBytes, reportOutcome, reportConflicts } =
-  require('../../main/resources/META-INF/resources/admin/assets/staging.js');
+  require('../../main/ui/js/staging/model.js');
 
 test('staging actions follow the session lifecycle', () => {
   assert.deepEqual(ACTIONS.OPEN.map(([action]) => action), ['preflight', 'approve', 'close', 'cancel']);

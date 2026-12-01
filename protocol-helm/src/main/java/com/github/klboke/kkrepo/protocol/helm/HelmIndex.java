@@ -236,6 +236,20 @@ public final class HelmIndex {
     return true;
   }
 
+  /** SemVer precedence input after applying Helm's chart-version coercion. */
+  public static String canonicalChartVersion(String value) {
+    if (!isValidChartVersion(value)) throw new IllegalArgumentException("Invalid Helm chart version: " + value);
+    Matcher parts = HELM_VERSION.matcher(value);
+    parts.matches();
+    StringBuilder normalized = new StringBuilder();
+    for (int i = 1; i <= 3; i++) {
+      if (i > 1) normalized.append('.');
+      normalized.append(parts.group(i) == null ? "0" : new java.math.BigInteger(parts.group(i)).toString());
+    }
+    if (parts.group(4) != null) normalized.append('-').append(parts.group(4));
+    return normalized.toString();
+  }
+
   /** Return whether Helm accepts the release's Chart.yaml API version. */
   public static boolean isValidChartApiVersion(String value) {
     return value != null && CHART_API_VERSIONS.contains(value);
