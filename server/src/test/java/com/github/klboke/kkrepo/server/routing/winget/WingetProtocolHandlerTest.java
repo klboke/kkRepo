@@ -119,6 +119,94 @@ class WingetProtocolHandlerTest {
     assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
   }
 
+  @Test
+  void rejectsMalformedSearchBodiesWithBadRequest() {
+    var malformed = handler.handle(request("api/manifestSearch", HttpMethod.POST,
+        "{\"MaximumResults\":", "application/json"));
+
+    assertEquals(HttpStatus.BAD_REQUEST, malformed.getStatusCode());
+  }
+
+  @Test
+  void rejectsAForgedContinuationToken() {
+    MockHttpServletRequest servlet = new MockHttpServletRequest(HttpMethod.POST.name(),
+        "/api/manifestSearch");
+    servlet.setContent("{\"MaximumResults\":10}".getBytes(StandardCharsets.UTF_8));
+    servlet.setContentType("application/json");
+    servlet.addHeader("ContinuationToken", "not-a-number");
+
+    var response = handler.handle(new RepositoryProtocolRequest(
+        runtime(), "winget", "api/manifestSearch", HttpMethod.POST, servlet,
+        "application/json", null));
+
+    assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+  }
+
+  @Test
+  void offlineRepositoryIsUnavailable() {
+    RepositoryRuntime offline = new RepositoryRuntime(
+        1L, "winget", RepositoryFormat.WINGET, RepositoryType.HOSTED, "winget-hosted",
+        false, 1L, "ALLOW", null, null, true, null, 60, 30, true, null, List.of());
+
+    var response = handler.handle(new RepositoryProtocolRequest(
+        offline, "winget", "api/information", HttpMethod.GET,
+        new MockHttpServletRequest(HttpMethod.GET.name(), "/api/information"), null, null));
+
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+  }
+
+  @Test
+  void unexpectedServiceFailureIsAnInternalError() {
+    when(service.search(any(), any(), any(), anyInt(), anyInt()))
+        .thenThrow(new IllegalStateException("index unavailable"));
+
+    var response = handler.handle(request("api/manifestSearch", HttpMethod.POST,
+        "{\"MaximumResults\":10}", "application/json"));
+
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+    JsonNode body = mapper.valueToTree(response.getBody());
+    assertEquals("InternalError", body.path("code").asText());
+  }
+
+  @Test
+  void replacesAManifestWithPutAndRejectsMismatchedIdentity() {
+    when(service.replace(any(), any())).thenReturn(manifest());
+
+    var replaced = handler.handle(request("api/packageManifests/Contoso.Tool",
+        HttpMethod.PUT, manifestBody(), "application/json"));
+    assertEquals(HttpStatus.OK, replaced.getStatusCode());
+
+    String otherIdentity = manifestBody().replace("Contoso.Tool", "Fabrikam.Other");
+    var mismatched = handler.handle(request("api/packageManifests/Contoso.Tool",
+        HttpMethod.PUT, otherIdentity, "application/json"));
+    assertEquals(HttpStatus.BAD_REQUEST, mismatched.getStatusCode());
+  }
+
+  @Test
+  void deletesAVersionAndAnswersNoContent() {
+    var response = handler.handle(request("api/packageManifests/Contoso.Tool",
+        HttpMethod.DELETE, null, null));
+
+    assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+    org.mockito.Mockito.verify(service).delete(any(), eq("Contoso.Tool"), isNull(), isNull());
+  }
+
+  @Test
+  void packagesEndpointStaysUnsupported() {
+    var response = handler.handle(request("api/packages", HttpMethod.GET, null, null));
+
+    assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+  }
+
+  @Test
+  void errorsOnHeadCarryNoBody() {
+    var response = handler.handle(request("api/manifestSearch", HttpMethod.HEAD, null, null));
+
+    assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.getStatusCode());
+    assertEquals(null, response.getBody());
+    assertFalse(response.getHeaders().getAllow().isEmpty());
+  }
+
   private RepositoryProtocolRequest request(
       String path, HttpMethod method, String body, String contentType) {
     MockHttpServletRequest servlet = new MockHttpServletRequest(method.name(), "/" + path);
