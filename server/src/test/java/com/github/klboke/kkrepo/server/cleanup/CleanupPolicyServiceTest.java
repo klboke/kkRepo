@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.cleanup;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,6 +41,26 @@ class CleanupPolicyServiceTest {
         List.of(1L), 100, 10, null, null)));
     verifyNoInteractions(cleanupDao, repositoryDao);
   }
+  @Test
+  void invalidScopeCannotSilentlyWidenACleanupPolicy() {
+    var policies = mock(CleanupPolicyDao.class);
+    var repositories = mock(RepositoryDao.class);
+    var service = new CleanupPolicyService(policies, repositories, new CleanupPolicyCapabilities(), Clock.systemUTC());
+    for (var invalid : List.of(
+        Map.entry("protectedTagPattern", " "),
+        Map.entry("tagPattern", "*".repeat(513)),
+        Map.entry("patternType", "REGEX"),
+        Map.entry("releaseType", "preview"),
+        Map.entry("includeNeverDownloaded", true))) {
+      var criteria = Map.<String, Object>of("publishedOlderThanDays", 30, invalid.getKey(), invalid.getValue());
+      var command = new PolicyCommand("invalid scope", RepositoryFormat.DOCKER, null, criteria,
+          List.of(1L), 100, 10, null, null);
+      var error = assertThrows(CleanupValidationException.class, () -> service.create(command));
+      assertTrue(error.getMessage().contains(invalid.getKey().equals("patternType") ? "pattern" : invalid.getKey()));
+    }
+    verifyNoInteractions(policies, repositories);
+  }
+
   @Test
   void rejectsPatternOnlyPolicyWithoutADeletionCriterion() {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);

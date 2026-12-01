@@ -8,18 +8,30 @@
 
 ## 能力边界
 
-- 清理策略覆盖当前全部仓库格式，可以选择 hosted 和 proxy 仓库。Group 不拥有独立的清理对象，
+- 除 Git LFS 和 OHPM 外，清理策略覆盖其余仓库格式，可以选择 hosted 和 proxy 仓库。Group 不拥有独立的清理对象，
   因此不能作为策略目标；需要清理 group 内容时，应显式选择实际 hosted 或 proxy member。
 - 一个策略最多可以选择 100 个同格式仓库。同一仓库可以属于多个策略，每个策略都可以配置自己的
   规则和执行时间。
 - 清理对象是完整的逻辑制品版本，而不是任意 blob 或文件。格式对应的删除流程还会同步维护生成的
   metadata、index 和 cache。
-- 当前全部格式都支持 Try Run、手动执行和定时执行。只有已经验证协议版本比较器的 Maven、
-  Cargo/Rust、Dart/Pub、Terraform、Swift Package Registry、Ansible Galaxy、Conda 和
+- 受支持的格式均可使用 Try Run、手动执行和定时执行。只有已经验证协议版本比较器的 Maven、
+  npm、PyPI、Helm、NuGet、Go、Conan、Cargo/Rust、Dart/Pub、Terraform、Swift Package Registry、Ansible Galaxy、Conda 和
   APT/Debian、Alpine/APK、R/CRAN 支持
   **保留最新版本**规则。Docker 则按每个 image name 的 manifest 发布或更新时间提供数量保留。
 - 实际执行不可逆。kkRepo 当前没有 Cleanup 专属恢复窗口，因此生产环境启用删除前应准备并验证
   数据库与 blob store 备份。
+
+npm、PyPI、Helm、NuGet 支持按正式版或预发布版筛选，保留数也在所选类型内计算。
+例如，npm 可以建两条策略：正式版设置 `releaseType: RELEASE`、`retainCount: 10`，
+预发布版设置 `releaseType: PRERELEASE`、`publishedOlderThanDays: 14`。
+PyPI 使用 PEP 440（含开发版），Helm 使用 chart 版本，NuGet 支持四段版本号。
+保存策略时会校验字段及其适用格式。滚动升级期间，旧节点会拒绝执行带有新版发布类型或标签筛选的策略。
+
+Docker 的“仅匹配的标签”模式可用 `tagPattern: ci-*` 选择标签，发布时间按标签更新时间计算。
+移除标签后，摘要和其他别名仍可访问。两种模式均可用 `protectedTagPattern: prod*` 保护标签。
+按清单清理时，只要一个别名匹配保护模式，或具有生效的 `DOCKER_TAG` 对象保护，清理任务就会保留整个清单及其全部别名。
+对象保护独立于策略中的标签模式。按标签清理时，其他未受保护的别名仍可单独清理。
+运行详情会列出规则，单个标签的预计回收空间为零。
 
 Conda 的一个清理 subject 是完整的 channel/subdir/name/version/build package。**保留最新版本**在每个 `(channel, subdir, name)` family 内使用 Conda VersionOrder，并保留入选 version 的全部 build。Hosted 删除会写 tombstone 并递增 channel revision，使 repodata、channeldata、Browse、Search 和 group binding 一致重建；Proxy 清理只移除本地 package cache asset，保留已验证上游 inventory 供下次回源。
 
@@ -100,7 +112,7 @@ proxy/group、非时间戳 SNAPSHOT 文件，也不提供“已有 release 则�
 
 ### 最后下载水位
 
-当前全部格式都支持最后下载规则，具体语义如下：
+受支持的格式均可使用最后下载规则，具体语义如下：
 
 - 成功且已授权的外部 `GET` 会记录使用水位；`HEAD`、被拒绝的请求和内部扫描器读取不会更新水位。
 - 通过 group 下载时，水位归属到实际提供制品的 hosted 或 proxy 仓库，因此 member 上的策略可以
@@ -150,8 +162,9 @@ Try Run 不会删除制品。它从稳定起点读取当前仓库状态，并记
 扫描上限中的较小值。通过管理 API 配置的策略最多可以把上限提高到 10,000。此外，单次 Try Run
 跨全部目标仓库最多扫描 50,000 个 subject。
 
-如果扫描边界切断了一个版本 family，kkRepo 会排除这个不完整 family，不给出删除结论，并把运行
-标记为截断。因此不能把 `SUCCEEDED_TRUNCATED` 理解为“整个仓库已经验证完毕”。
+页尾遇到不完整的版本系列会延至下一页。单个包的版本数超过整页时，执行任务按组件 ID 跨次续扫。
+设置保留数 N 后，数据库游标最多记录 N 个保留版本的组件 ID，随后回看前面的页。删除前须确认仍有
+N 个不同的更新版本。Try Run 只展示当前页可以确认的候选项；截断状态表示本次只看了部分仓库。
 
 ## 手动执行清理
 
@@ -191,7 +204,7 @@ schedule，避免已经审批过的定时任务静默应用到一组实质不同
 | --- | --- |
 | `PENDING` / `RUNNING` | 持久化的仓库任务正在等待 cleanup worker，或已经被某个 worker 领取。 |
 | `SUCCEEDED` | 所有目标仓库都在配置上限内完成。 |
-| `SUCCEEDED_TRUNCATED` | 扫描达到上限，结果只覆盖有界范围，并且被切断的版本 family 已排除。 |
+| `SUCCEEDED_TRUNCATED` | 扫描达到上限，后续页面仍可能有符合条件的版本。 |
 | `PARTIAL_LIMIT_REACHED` | 至少一个仓库达到删除上限，剩余候选可由后续运行继续处理。 |
 | `PARTIAL` | 部分仓库或制品操作失败，其他工作已完成；应查看详情并在修复原因后重试。 |
 | `FAILED` | 本次运行未能成功完成。 |

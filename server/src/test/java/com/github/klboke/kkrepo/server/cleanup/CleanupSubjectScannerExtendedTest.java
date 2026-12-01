@@ -202,7 +202,7 @@ class CleanupSubjectScannerExtendedTest {
     when(assets.findAssetsByIds(List.of(201L))).thenReturn(Map.of(201L, asset));
     when(cleanup.findAssetUsage(List.of(201L))).thenReturn(Map.of(201L, usage));
     when(docker.findManifestsByAssetIds(List.of(201L))).thenReturn(Map.of(201L, manifest));
-    when(docker.listTagsForManifests(List.of(301L))).thenReturn(Map.of(301L, List.of(tag)));
+    when(docker.listCleanupAliases(List.of(301L))).thenReturn(List.of(DockerRegistryDao.CleanupAlias.from(tag)));
     when(cleanup.findActiveProtections(anyLong(), any(), any()))
         .thenReturn(Map.of(subjectKey, protection));
 
@@ -303,8 +303,8 @@ class CleanupSubjectScannerExtendedTest {
         .thenReturn(Optional.of(manifest));
     when(docker.findManifestByDigestForUpdate(1, "demo", "sha256:704"))
         .thenReturn(Optional.of(manifest));
-    when(docker.listTagsForManifest(804)).thenReturn(List.of(tag));
-    when(docker.listTagsForManifestForUpdate(804)).thenReturn(List.of(tag));
+    when(docker.listCleanupAliases(List.of(804L))).thenReturn(List.of(DockerRegistryDao.CleanupAlias.from(tag)));
+    when(docker.listCleanupAliasesForUpdate(804)).thenReturn(List.of(DockerRegistryDao.CleanupAlias.from(tag)));
     when(assets.findAssetById(704)).thenReturn(Optional.of(dockerAsset));
     when(assets.findAssetByIdForUpdate(704)).thenReturn(Optional.of(dockerAsset));
     assertTrue(scanner.resolve(

@@ -13,12 +13,11 @@ class AdminStagingUiContractTest {
   @Test
   void stagingIsAnAdminViewInsideTheSharedShell() throws IOException {
     String index = resource("/META-INF/resources/admin/index.html");
-    String script = resource("/META-INF/resources/admin/assets/staging.js");
+    String bundle = resource("/META-INF/resources/admin/assets/admin.js");
 
     // The view is part of the admin SPA: it reuses the shared navigation, account menu and theme.
     assertTrue(index.contains("data-view=\"staging\""));
     assertTrue(index.contains("id=\"staging-view\""));
-    assertTrue(index.contains("./assets/staging.js"));
     assertTrue(index.contains("id=\"staging-session-table\""));
     assertTrue(index.contains("id=\"staging-repository-table\""));
     assertTrue(index.contains("id=\"staging-item-table\""));
@@ -27,12 +26,13 @@ class AdminStagingUiContractTest {
     assertTrue(index.contains("<details class=\"staging-advanced\">"));
     assertTrue(index.contains("id=\"staging-raw\""));
 
-    assertTrue(script.contains("/internal/staging"));
-    assertTrue(script.contains("/metrics"));
-    assertTrue(script.contains("X-KkRepo-Staging-Token"));
-    assertTrue(script.contains("preflight"));
-    assertTrue(script.contains("promote"));
-    assertTrue(script.contains("compensate"));
+    // The feature module is bundled into the shell entry point, not loaded as a second script.
+    assertTrue(bundle.contains("/internal/staging"));
+    assertTrue(bundle.contains("/metrics"));
+    assertTrue(bundle.contains("X-KkRepo-Staging-Token"));
+    assertTrue(bundle.contains("preflight"));
+    assertTrue(bundle.contains("promote"));
+    assertTrue(bundle.contains("compensate"));
   }
 
   @Test

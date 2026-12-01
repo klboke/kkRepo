@@ -25,6 +25,11 @@ import org.springframework.jdbc.core.JdbcOperations;
 
 /** PostgreSQL 12+ implementation of the shared persistence dialect contracts. */
 public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
+  @Override
+  public String persistenceHash(String expression) {
+    return "sha256(convert_to(" + expression + ", 'UTF8') || decode('00', 'hex'))";
+  }
+
   private final PostgreSqlJsonPersistenceDialect json = new PostgreSqlJsonPersistenceDialect();
   private final AlpinePersistenceDialect alpine = new PostgreSqlAlpinePersistenceDialect();
   private final RPersistenceDialect r = new PostgreSqlRPersistenceDialect();

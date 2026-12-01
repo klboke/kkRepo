@@ -454,6 +454,31 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
   }
 
   @Override
+  public List<CleanupAlias> listCleanupAliases(Collection<Long> manifestIds) {
+    var ids = manifestIds.stream().distinct().toList();
+    List<CleanupAlias> aliases = new ArrayList<>();
+    for (int start = 0; start < ids.size(); start += ASSET_ID_QUERY_BATCH_SIZE) {
+      var batch = ids.subList(start, Math.min(ids.size(), start + ASSET_ID_QUERY_BATCH_SIZE));
+      aliases.addAll(readCleanupAliases(batch, false));
+    }
+    return aliases;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<CleanupAlias> listCleanupAliasesForUpdate(long manifestId) {
+    return readCleanupAliases(List.of(manifestId), true);
+  }
+
+  private List<CleanupAlias> readCleanupAliases(List<Long> ids, boolean lock) {
+    return jdbcTemplate.query("SELECT manifest_id, tag, manifest_digest, updated_at FROM docker_tag"
+        + " WHERE manifest_id IN (" + placeholders(ids.size()) + ") ORDER BY manifest_id, tag"
+        + (lock ? " FOR UPDATE" : ""),
+        (rs, row) -> new CleanupAlias(rs.getLong("manifest_id"), rs.getString("tag"),
+            rs.getString("manifest_digest"), nullableInstant(rs, "updated_at")), ids.toArray());
+  }
+
+  @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<DockerTagRecord> listTagsForManifestForUpdate(long manifestId) {
     return jdbcTemplate.query("""
@@ -735,6 +760,28 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
         repositoryId);
   }
 
+  private static final String CLEANUP_TAGS = """
+      SELECT t.*, m.asset_id FROM docker_tag t
+      JOIN docker_manifest m ON m.id = t.manifest_id AND m.repository_id = t.repository_id
+      WHERE m.deleted_at IS NULL AND t.repository_id = ?
+      """;
+
+  @Override
+  public List<CleanupTag> listCleanupTagPage(long repositoryId, long afterTagId, int limit) {
+    return jdbcTemplate.query(CLEANUP_TAGS + " AND t.id > ? ORDER BY t.id LIMIT ?",
+        this::cleanupTag, repositoryId, afterTagId, limit);
+  }
+
+  @Override
+  public Optional<CleanupTag> findCleanupTag(long repositoryId, long tagId) {
+    return jdbcTemplate.query(CLEANUP_TAGS + " AND t.id = ?", this::cleanupTag, repositoryId, tagId)
+        .stream().findFirst();
+  }
+
+  private CleanupTag cleanupTag(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+    return new CleanupTag(tagMapper.mapRow(rs, row), rs.getLong("asset_id"));
+  }
+
   public List<CleanupTagCandidate> listTagCleanupCandidates(long repositoryId, int limit) {
     return jdbcTemplate.query("""
         SELECT t.image_name, t.tag
@@ -801,7 +848,13 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
   public List<CleanupManifestCandidate> listManifestCleanupCandidatesPage(
       long repositoryId, long afterAssetId, int limit) {
     return jdbcTemplate.query("""
-        SELECT m.image_name, m.digest, m.asset_id, a.last_downloaded_at, m.updated_at, m.size
+        SELECT m.image_name, m.digest, m.asset_id, a.last_downloaded_at, m.updated_at, m.size,
+               EXISTS (
+                 SELECT 1 FROM docker_manifest_reference r
+                 JOIN docker_manifest parent ON parent.id = r.manifest_id
+                 WHERE r.repository_id = m.repository_id AND r.digest_hash = m.digest_hash
+                   AND parent.deleted_at IS NULL
+               ) AS live_referenced
         FROM docker_manifest m
         JOIN asset a ON a.id = m.asset_id
         WHERE m.repository_id = ?
@@ -815,7 +868,7 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
         rs.getLong("asset_id"),
         nullableInstant(rs, "last_downloaded_at"),
         nullableInstant(rs, "updated_at"),
-        rs.getLong("size")),
+        rs.getLong("size"), rs.getBoolean("live_referenced")),
         repositoryId,
         Math.max(0, afterAssetId),
         Math.max(1, limit));

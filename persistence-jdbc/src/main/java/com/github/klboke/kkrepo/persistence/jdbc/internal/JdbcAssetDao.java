@@ -751,6 +751,15 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   }
 
   @Override
+  public List<CleanupWitnessAsset> listCleanupWitnessAssets(Collection<Long> componentIds, boolean includePath) {
+    if (componentIds.isEmpty()) return List.of();
+    String columns = includePath ? "component_id, kind, path" : "component_id, kind";
+    return jdbcTemplate.query("SELECT " + columns + " FROM asset WHERE component_id IN ("
+        + placeholders(componentIds.size()) + ")", (rs, row) -> new CleanupWitnessAsset(rs.getLong("component_id"),
+            rs.getString("kind"), includePath ? rs.getString("path") : null), componentIds.toArray());
+  }
+
+  @Override
   public List<AssetRecord> listAssetsByComponents(Collection<Long> componentIds) {
     List<Long> ids = distinctPositiveIds(componentIds);
     if (ids.isEmpty()) return List.of();
