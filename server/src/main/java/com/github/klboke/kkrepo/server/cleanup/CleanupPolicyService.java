@@ -309,17 +309,10 @@ public class CleanupPolicyService {
     Map<String, Object> criteria = command.criteria() == null
         ? Map.of()
         : Collections.unmodifiableMap(new java.util.LinkedHashMap<>(command.criteria()));
-    CleanupCriteria parsedCriteria = CleanupCriteria.parse(criteria);
-    if (parsedCriteria.retainCount() != null
-        && !capabilities.supportsRetainCount(command.format())) {
-      throw new CleanupValidationException(
-          "retainCount is not available for format " + command.format());
+    if (criteria.containsKey("includeNeverDownloaded")) {
+      throw new CleanupValidationException("unsupported cleanup criterion: includeNeverDownloaded");
     }
-    if (parsedCriteria.lastDownloadedOlderThanDays() != null
-        && !capabilities.supportsLastDownloaded(command.format())) {
-      throw new CleanupValidationException(
-          "lastDownloadedOlderThanDays is not available for format " + command.format());
-    }
+    criteria = CleanupCriteria.forFormat(criteria, command.format(), capabilities).storedRules(criteria);
     int scanLimit = command.scanLimitPerRepository() == null
         ? DEFAULT_SCAN_LIMIT
         : command.scanLimitPerRepository();

@@ -236,8 +236,20 @@ class DockerRegistryBlackBoxCompatibilityTest {
       String referrersBody = new String(referrers.body(), StandardCharsets.UTF_8);
       assertTrue(referrersBody.contains(referrerDigest), "referrers body should include pushed artifact");
 
+      String alias = "ci-retention-alias";
+      assertEquals(201, put(config.nexusPlus(), config.nexusPlus().v2(config.repositoryPath(
+          image + "/manifests/" + alias)), DockerConstants.MEDIA_TYPE_OCI_MANIFEST,
+          manifest.getBytes(StandardCharsets.UTF_8), true).status());
       Exchange deleteTag = delete(config.nexusPlus(), config.nexusPlus().v2(config.repositoryPath(image + "/manifests/" + tag)), true);
       assertEquals(202, deleteTag.status(), "tag delete should match Registry V2 accepted semantics");
+      for (String retained : List.of(alias, manifestDigest)) {
+        Exchange response = get(config.nexusPlus(), config.nexusPlus().v2(config.repositoryPath(
+            image + "/manifests/" + retained)), dockerAccept(), true);
+        assertEquals(200, response.status());
+        assertEquals(manifestDigest, response.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+      }
+      assertEquals(202, delete(config.nexusPlus(), config.nexusPlus().v2(config.repositoryPath(
+          image + "/manifests/" + alias)), true).status());
     }
   }
 
