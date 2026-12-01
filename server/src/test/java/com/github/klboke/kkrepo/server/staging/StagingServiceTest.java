@@ -648,6 +648,99 @@ class StagingServiceTest {
     }
   }
 
+  @Test
+  void closeFreezesAnOpenSessionAndOnlyFromOpen() {
+    Fixture fixture = new Fixture();
+
+    assertEquals(StagingDao.SESSION_FROZEN,
+        fixture.service.close(1L, ALICE, "127.0.0.1").session().state());
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.close(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void cancelReleasesStagedContentAndRefusesTerminalSessions() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+
+    assertEquals(StagingDao.SESSION_CANCELLED,
+        fixture.service.cancel(1L, ALICE, "127.0.0.1").session().state());
+    verify(fixture.blobReferences).releaseOwner(StagingService.BLOB_OWNER_TYPE, 4L);
+    verify(fixture.staging).deleteGroupChanges(1L);
+    verify(fixture.staging).deleteItems(1L);
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.cancel(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void deleteRequiresAnAdministratorAndATerminalSession() {
+    Fixture fixture = new Fixture();
+
+    org.springframework.web.server.ResponseStatusException forbidden =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.delete(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+    verify(fixture.staging, never()).deleteSession(anyLong());
+
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    org.springframework.web.server.ResponseStatusException conflict =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.delete(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, conflict.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_CANCELLED, 4));
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(5L, "docs/b.bin")));
+    fixture.service.delete(1L, ALICE, "127.0.0.1");
+
+    verify(fixture.blobReferences).releaseOwner(StagingService.BLOB_OWNER_TYPE, 5L);
+    verify(fixture.staging).deleteSession(1L);
+  }
+
+  @Test
+  void expireOnlyCancelsAnActiveSessionPastItsDeadline() {
+    Fixture fixture = new Fixture();
+    Instant now = Instant.now();
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, now.minus(1, ChronoUnit.MINUTES)));
+
+    assertTrue(fixture.service.expire(1L));
+    assertEquals(StagingDao.SESSION_CANCELLED, fixture.session.get().state());
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, now.plus(1, ChronoUnit.HOURS)));
+    assertFalse(fixture.service.expire(1L));
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_PROMOTED, now.minus(1, ChronoUnit.HOURS)));
+    assertFalse(fixture.service.expire(1L));
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, null));
+    assertFalse(fixture.service.expire(1L));
+  }
+
+  private static StagingSessionRecord sessionWithExpiry(String state, Instant expiresAt) {
+    Instant now = Instant.now();
+    return new StagingSessionRecord(
+        1L, "release", state, 0, "Local", "alice", now, now, null, null, expiresAt, null, Map.of());
+  }
+
+  private static StagingItemRecord item(long id, String path) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, 1L, RepositoryFormat.RAW, path, PersistenceHashes.pathHash(path),
+        "ADD", "STAGED", 1L, null, "text/plain", 3L, null, null, null, path, null, null,
+        Map.of(), now, now);
+  }
+
   private static final class Fixture {
     final StagingDao staging = mock(StagingDao.class);
     final RepositoryDao repositories = mock(RepositoryDao.class);
