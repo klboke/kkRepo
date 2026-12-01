@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.blobstore.BlobStoreProvider;
 import com.github.klboke.kkrepo.plugin.api.FormatId;
 import com.github.klboke.kkrepo.plugin.api.PluginContext;
@@ -409,11 +408,6 @@ class GitLfsProtocolPluginTest {
 
   private record HostContext(RepositoryDescriptor repository, GitLfsHostOperations host)
       implements RepositoryContext {
-    @Override
-    public Optional<BlobStorage> blobs() {
-      return Optional.empty();
-    }
-
     @Override
     public <T> Optional<T> service(Class<T> type) {
       return type.isInstance(host) ? Optional.of(type.cast(host)) : Optional.empty();

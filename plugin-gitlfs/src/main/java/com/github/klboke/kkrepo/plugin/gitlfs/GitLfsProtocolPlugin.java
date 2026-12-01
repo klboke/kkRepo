@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.plugin.api.KkRepoPlugin;
 import com.github.klboke.kkrepo.plugin.api.PluginApiVersion;
 import com.github.klboke.kkrepo.plugin.api.PluginContext;
 import com.github.klboke.kkrepo.plugin.api.PluginDescriptor;
+import com.github.klboke.kkrepo.plugin.api.PluginHostService;
 import com.github.klboke.kkrepo.plugin.api.RepositoryFormatDescriptor;
 import com.github.klboke.kkrepo.plugin.api.RepositoryFormatProvider;
 import com.github.klboke.kkrepo.plugin.api.RepositoryKind;
@@ -85,6 +86,11 @@ public final class GitLfsProtocolPlugin
   @Override
   public boolean streamsRequestBody() {
     return true;
+  }
+
+  @Override
+  public Set<Class<? extends PluginHostService>> requiredHostServices() {
+    return Set.of(GitLfsHostOperations.class);
   }
 
   @Override

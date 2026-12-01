@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.plugin.gitlfs.GitLfsProtocolPlugin;
 import com.github.klboke.kkrepo.plugin.api.FormatId;
 import com.github.klboke.kkrepo.plugin.api.RepositoryKind;
 import com.github.klboke.kkrepo.plugin.api.RepositoryProtocolHandler;
@@ -21,6 +22,7 @@ import com.github.klboke.kkrepo.plugin.api.RepositoryResponse;
 import com.github.klboke.kkrepo.plugin.api.PluginHostService;
 import com.github.klboke.kkrepo.plugin.api.RepositoryContext;
 import com.github.klboke.kkrepo.plugin.api.RepositoryDescriptor;
+import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsHostOperations;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import java.io.ByteArrayOutputStream;
@@ -29,6 +31,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -254,6 +257,34 @@ class PluginProtocolDispatcherTest {
             List.of(builtin, new PluginProtocolDispatcher(List.of(plugin)))));
 
     assertTrue(error.getMessage().contains("would replace the built-in handler"));
+  }
+
+  @Test
+  void registeringGitLfsWithoutItsRequiredHostServiceFailsStartup() {
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+        () -> new PluginProtocolDispatcher(List.of(new GitLfsProtocolPlugin())));
+
+    assertTrue(error.getMessage().contains(GitLfsProtocolPlugin.class.getName()));
+    assertTrue(error.getMessage().contains(GitLfsHostOperations.class.getName()));
+
+    RepositoryProtocolHandler nullServices = new NeutralHandler(RepositoryProtocolRoute.anyPath(
+        new FormatId("raw"), RepositoryKind.HOSTED, "GET", 0)) {
+      @Override
+      public Set<Class<? extends PluginHostService>> requiredHostServices() {
+        return null;
+      }
+    };
+    new PluginProtocolDispatcher(List.of(nullServices)).routes();
+  }
+
+  @Test
+  void registeringGitLfsWithItsRequiredHostServiceSucceeds() {
+    GitLfsHostOperations host = mock(GitLfsHostOperations.class);
+    PluginProtocolDispatcher dispatcher =
+        new PluginProtocolDispatcher(List.of(new GitLfsProtocolPlugin()), List.of(host));
+
+    assertEquals(List.of("GET", "HEAD", "POST", "PUT", "DELETE"),
+        dispatcher.routes().stream().map(route -> route.method().name()).toList());
   }
 
   @Test

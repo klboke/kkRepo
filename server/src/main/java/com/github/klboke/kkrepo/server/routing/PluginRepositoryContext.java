@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.routing;
 
-import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.plugin.api.PluginHostService;
 import com.github.klboke.kkrepo.plugin.api.RepositoryContext;
 import com.github.klboke.kkrepo.plugin.api.RepositoryDescriptor;
@@ -42,11 +41,6 @@ public final class PluginRepositoryContext implements RepositoryContext {
   @Override
   public RepositoryDescriptor repository() {
     return repository;
-  }
-
-  @Override
-  public Optional<BlobStorage> blobs() {
-    return Optional.empty();
   }
 
   @Override

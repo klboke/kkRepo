@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.plugin.api;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Set;
 
 /** Framework-agnostic repository protocol extension point. */
 public interface RepositoryProtocolHandler {
@@ -17,5 +18,15 @@ public interface RepositoryProtocolHandler {
    */
   default boolean streamsRequestBody() {
     return false;
+  }
+
+  /**
+   * Host services the handler needs on every request, resolved by the host through
+   * {@link RepositoryContext#service(Class)}. The host validates them at registration: registering
+   * the handler while a required service is not provided fails startup instead of failing each
+   * request with an unresolved lookup.
+   */
+  default Set<Class<? extends PluginHostService>> requiredHostServices() {
+    return Set.of();
   }
 }

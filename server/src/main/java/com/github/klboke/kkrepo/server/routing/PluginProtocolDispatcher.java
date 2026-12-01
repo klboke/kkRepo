@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -61,6 +62,7 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
       List<RepositoryProtocolHandler> handlers, List<PluginHostService> hostServices) {
     Objects.requireNonNull(handlers, "handlers");
     this.hostServices = hostServices == null ? List.of() : List.copyOf(hostServices);
+    validateRequiredHostServices(handlers, this.hostServices);
     List<Registration> collected = new ArrayList<>();
     List<RepositoryProtocolRoute> converted = new ArrayList<>();
     Map<String, RepositoryProtocolHandler> owners = new HashMap<>();
@@ -92,6 +94,29 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
     collected.sort(ROUTE_ORDER);
     this.registrations = List.copyOf(collected);
     this.routes = List.copyOf(converted);
+  }
+
+  /**
+   * Registration-time check of every handler's declared host services: a handler that needs a
+   * service the host does not provide fails startup here instead of failing each request with an
+   * unresolved {@code context.service(...)} lookup.
+   */
+  private static void validateRequiredHostServices(
+      List<RepositoryProtocolHandler> handlers, List<PluginHostService> hostServices) {
+    for (RepositoryProtocolHandler handler : handlers) {
+      // A null handler is rejected below with the routing-collection checks, not here.
+      if (handler == null) continue;
+      Set<Class<? extends PluginHostService>> required =
+          handler.requiredHostServices() == null ? Set.of() : handler.requiredHostServices();
+      for (Class<? extends PluginHostService> service : required) {
+        if (hostServices.stream().noneMatch(service::isInstance)) {
+          throw new IllegalStateException(
+              "Plugin protocol handler " + handler.getClass().getName()
+                  + " requires host service " + service.getName()
+                  + " which the host does not provide");
+        }
+      }
+    }
   }
 
   @Override

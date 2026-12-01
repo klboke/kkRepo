@@ -18,7 +18,6 @@ class PluginApiEdgeTest {
     RepositoryContext empty = RepositoryContext.empty(descriptor);
 
     assertEquals(new RepositoryPolicy("", "", ""), empty.policy());
-    assertTrue(empty.blobs().isEmpty());
     assertTrue(empty.service(String.class).isEmpty());
   }
 

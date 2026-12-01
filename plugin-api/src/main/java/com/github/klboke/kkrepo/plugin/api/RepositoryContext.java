@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.plugin.api;
 
-import com.github.klboke.kkrepo.core.BlobStorage;
 import java.util.Optional;
 
 /**
@@ -15,9 +14,6 @@ public interface RepositoryContext {
 
   RepositoryDescriptor repository();
 
-  /** Storage bound to the repository when the host exposes it. */
-  Optional<BlobStorage> blobs();
-
   /** Host service such as a format-specific uploader; empty when the host did not register it. */
   <T> Optional<T> service(Class<T> type);
 
@@ -31,11 +27,6 @@ public interface RepositoryContext {
       @Override
       public RepositoryDescriptor repository() {
         return repository;
-      }
-
-      @Override
-      public Optional<BlobStorage> blobs() {
-        return Optional.empty();
       }
 
       @Override
