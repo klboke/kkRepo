@@ -105,6 +105,98 @@ class CondaStagingContentAdapterTest {
         runtime, 6L, "main/noarch/repodata.json", false).isEmpty());
   }
 
+  @Test
+  void repodataIgnoresItemsThatBelongElsewhereAndRecordsDeletions() {
+    StagingItemRecord otherRepository = staged("main/noarch/other-1.0-py_0.conda", 2L,
+        RepositoryFormat.CONDA, "ADD", Map.of());
+    StagingItemRecord otherFormat = staged("main/noarch/other-1.0-py_0.conda", 1L,
+        RepositoryFormat.MAVEN2, "ADD", Map.of());
+    StagingItemRecord otherSubdir = staged("main/linux-64/other-1.0-py_0.conda", 1L,
+        RepositoryFormat.CONDA, "ADD", Map.of());
+    StagingItemRecord noDescriptor = staged("main/noarch/bare-1.0-py_0.conda", 1L,
+        RepositoryFormat.CONDA, "ADD", Map.of());
+    StagingItemRecord notAPackage = staged("main/noarch/repodata.json", 1L,
+        RepositoryFormat.CONDA, "ADD", Map.of());
+    StagingItemRecord deleted = staged("main/noarch/gone-1.0-py_0.conda", 1L,
+        RepositoryFormat.CONDA, "DELETE", Map.of());
+    when(staging.listItems(6L)).thenReturn(List.of(
+        otherRepository, otherFormat, otherSubdir, noDescriptor, notAPackage, deleted));
+    when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", false)
+        .isPresent());
+
+    org.mockito.ArgumentCaptor<List<CondaRegistryDao.PackageRecord>> records =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(condaHosted).stagedRepodata(
+        eq(runtime), any(), records.capture(), eq(Set.of("gone-1.0-py_0.conda")), eq(false));
+    assertTrue(records.getValue().isEmpty());
+  }
+
+  @Test
+  void deletionsAloneStillRegenerateTheStagedRepodata() {
+    when(staging.listItems(6L)).thenReturn(List.of(
+        staged("main/noarch/gone-1.0-py_0.conda", 1L, RepositoryFormat.CONDA, "DELETE", Map.of())));
+    when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", true)
+        .isPresent());
+  }
+
+  @Test
+  void nonRepodataAndUnparsablePathsProduceNoMetadata() {
+    when(staging.listItems(6L)).thenReturn(List.of(item()));
+
+    assertTrue(adapter.generatedMetadata(runtime, 6L, path, false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 6L, "main/repodata.json", false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 6L, "main/noarch/", false).isEmpty());
+  }
+
+  @Test
+  void descriptorsWithoutOptionalFieldsStillYieldARecord() {
+    Map<String, Object> descriptor = new LinkedHashMap<>();
+    descriptor.put("filename", "demo-1.0-py_0.conda");
+    descriptor.put("name", "demo");
+    descriptor.put("version", "1.0");
+    descriptor.put("build", "py_0");
+    // buildNumber/size are absent, archiveFormat/metadata are not maps: defaults must hold.
+    descriptor.put("archiveFormat", "tar.bz2");
+    descriptor.put("size", "unknown");
+    when(staging.listItems(6L)).thenReturn(List.of(staged(
+        "main/noarch/demo-1.0-py_0.conda", 1L, RepositoryFormat.CONDA, "ADD",
+        Map.of("condaPackage", descriptor))));
+    when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", false);
+
+    org.mockito.ArgumentCaptor<List<CondaRegistryDao.PackageRecord>> records =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(condaHosted).stagedRepodata(any(), any(), records.capture(), any(), anyBoolean());
+    CondaRegistryDao.PackageRecord record = records.getValue().getFirst();
+    assertEquals(0L, record.buildNumber());
+    assertEquals(0L, record.size());
+    assertEquals("tar.bz2", record.archiveFormat());
+  }
+
+  @Test
+  void deleteReportsTheCondaWriterOutcome() {
+    when(condaHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(404));
+
+    assertTrue(!adapter.delete(runtime, path));
+  }
+
+  private StagingItemRecord staged(
+      String logicalPath, long repositoryId, RepositoryFormat format, String action,
+      Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 6L, repositoryId, format, logicalPath, new byte[32], action, "STAGED",
+        1L, 1L, "application/octet-stream", 1L, "2".repeat(64), "3".repeat(32),
+        "1".repeat(40), logicalPath, null, null, attributes, Instant.now(), Instant.now());
+  }
+
   private StagingItemRecord item() {
     return new StagingItemRecord(
         1L, 1L, 1L, RepositoryFormat.CONDA, path, new byte[32], "ADD", "STAGED",
