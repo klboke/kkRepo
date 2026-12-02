@@ -4846,6 +4846,83 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningSupersedesQueuedRematchesAndInterleavesContent() {
+    SecurityScanDao scans = stores().securityScanning();
+    long repositoryId = createRepository("scan-rematch", RepositoryFormat.MAVEN2);
+    long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    long blobId = stores().assets().insertBlob(blob(blobStoreId, "scan/rematch.jar", "rematch"));
+    String path = "com/acme/rematch/1.0/rematch-1.0.jar";
+    long assetId = stores().assets().insertAsset(new AssetRecord(
+        null, repositoryId, null, blobId, RepositoryFormat.MAVEN2, path,
+        PersistenceHashes.pathHash(path), "rematch-1.0.jar", "ARTIFACT",
+        "application/java-archive", 42L, null, now, Map.of()));
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "rematch-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    // Insert the older database second to ensure snapshot ID order alone cannot supersede it.
+    var current = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "current", now.minusSeconds(10),
+        "1".repeat(64), "2".repeat(64), now, true, Map.of()));
+    var old = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "old", now.minusSeconds(30),
+        "1".repeat(64), "3".repeat(64), now.plusSeconds(1), true, Map.of()));
+    java.util.function.BiFunction<Long, String, Long> rematch = (snapshotId, request) ->
+        scans.createTask(new SecurityScanDao.TaskDraft(
+            repositoryId, assetId, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+            1, profile.id(), 1, snapshotId, ScanStage.MATCH_ONLY,
+            RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+            3, "contract", request, request, now));
+    long retry = rematch.apply(old.id(), "old-retry");
+    var first = inTransaction(() -> scans.claimTasks("replica-a", now, now.plusSeconds(30), 1))
+        .getFirst();
+    assertEquals(retry, first.id());
+    assertTrue(scans.retryTask(
+        retry, first.leaseToken(), now.plusSeconds(100), "SCANNER_SNAPSHOT_MISMATCH", "old", now));
+    long running = rematch.apply(old.id(), "old-running");
+    var lease = inTransaction(() -> scans.claimTasks("replica-b", now, now.plusSeconds(30), 1))
+        .getFirst();
+    assertEquals(running, lease.id());
+    long pending = rematch.apply(old.id(), "old-pending");
+    assertFalse(scans.snapshotRematchIsSuperseded(running),
+        "a newer observation alone must not retire work for this subject");
+
+    long replacement = inTransaction(() -> {
+      long taskId = rematch.apply(current.id(), "current");
+      assertEquals(2, scans.cancelQueuedRematchesBefore(taskId, current, now));
+      return taskId;
+    });
+    for (long id : List.of(retry, pending)) {
+      var cancelled = scans.findTask(id).orElseThrow();
+      assertEquals(TaskStatus.CANCELLED, cancelled.status());
+      assertEquals("SCAN_SNAPSHOT_SUPERSEDED", cancelled.lastErrorCode());
+    }
+    assertEquals(TaskStatus.RUNNING, scans.findTask(running).orElseThrow().status());
+    assertTrue(scans.snapshotRematchIsSuperseded(running));
+    assertFalse(scans.snapshotRematchIsSuperseded(replacement));
+    assertFalse(scans.cancelClaimedTask(running, first.leaseToken(), now));
+    assertTrue(scans.cancelClaimedTask(running, lease.leaseToken(), now));
+
+    rematch.apply(current.id(), "current-second");
+    for (String request : List.of("new-content-a", "new-content-b")) {
+      scans.createTask(new SecurityScanDao.TaskDraft(
+          repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
+          1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED,
+          ScanTaskPriorities.CONTENT, 3, "contract", request, request, now));
+    }
+    var scheduled = new ArrayList<RequestReason>();
+    for (int i = 0; i < 4; i++) {
+      var next = inTransaction(() ->
+          scans.claimTasks("replica-a", now, now.plusSeconds(30), 1)).getFirst();
+      scheduled.add(next.requestReason());
+    }
+    var bothQueues = Set.of(RequestReason.CONTENT_CHANGED, RequestReason.VULNERABILITY_DB_CHANGED);
+    assertEquals(bothQueues, Set.copyOf(scheduled.subList(0, 2)));
+    assertEquals(bothQueues, Set.copyOf(scheduled.subList(2, 4)));
+  }
+
+  @Test
   void securityScanningDefersCapacityWithoutSpendingAttempts() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("scan-capacity", RepositoryFormat.MAVEN2);

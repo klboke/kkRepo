@@ -30,9 +30,11 @@ class JdbcSecurityScanDaoSchedulingTest {
     assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
 
     assertEquals(3, jdbc.claimQueries.size());
-    assertClaimQuery(jdbc.claimQueries.get(0), "PENDING", "next_attempt_at <= ?");
-    assertClaimQuery(jdbc.claimQueries.get(1), "RETRY_WAIT", "next_attempt_at <= ?");
-    assertClaimQuery(jdbc.claimQueries.get(2), "RUNNING", "lease_until < ?");
+    assertClaimQuery(jdbc.claimQueries.get(0), "PENDING", "next_attempt_at <= ?", true);
+    assertClaimQuery(jdbc.claimQueries.get(1), "RETRY_WAIT", "next_attempt_at <= ?", true);
+    assertClaimQuery(jdbc.claimQueries.get(2), "RUNNING", "lease_until < ?", true);
+    assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
+    assertClaimQuery(jdbc.claimQueries.get(3), "PENDING", "next_attempt_at <= ?", false);
   }
 
   @Test
@@ -79,11 +81,12 @@ class JdbcSecurityScanDaoSchedulingTest {
   }
 
   private static void assertClaimQuery(
-      RecordedQuery query, String status, String eligibilityPredicate) {
+      RecordedQuery query, String status, String eligibilityPredicate, boolean preferContent) {
     assertEquals(4, occurrences(query.sql(), "attempts_remaining = TRUE"));
     assertEquals(3, occurrences(query.sql(), "UNION ALL"));
     assertEquals(4, occurrences(query.sql(), eligibilityPredicate));
-    assertEquals(17, query.arguments().size());
+    assertEquals(preferContent ? 19 : 17, query.arguments().size());
+    assertEquals(preferContent, query.sql().contains("CASE WHEN priority = ?"));
     assertEquals(
         List.of(
             ScanTaskPriorities.MANUAL,
@@ -99,7 +102,7 @@ class JdbcSecurityScanDaoSchedulingTest {
     assertEquals(status, query.arguments().get(4));
     assertEquals(status, query.arguments().get(8));
     assertEquals(status, query.arguments().get(12));
-    assertEquals(4, query.arguments().get(16));
+    assertEquals(4, query.arguments().getLast());
   }
 
   private static int occurrences(String value, String needle) {
