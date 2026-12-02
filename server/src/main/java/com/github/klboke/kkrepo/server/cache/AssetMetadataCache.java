@@ -48,7 +48,6 @@ public class AssetMetadataCache {
   private final LocalCache<Long, Long> observedVersions;
   private final LocalCache<String, CachedAssetMetadata> localSnapshots;
   private final LocalCache<String, Boolean> localMissing;
-  private final boolean stripedWrites;
   private final boolean enabled;
   private final Duration positiveTtl;
   private final Duration missingTtl;
@@ -60,9 +59,7 @@ public class AssetMetadataCache {
       VersionWatermark watermark,
       @Value("${kkrepo.cache.asset-metadata.enabled:true}") boolean enabled,
       @Value("${kkrepo.cache.asset-metadata.ttl-seconds:60}") long ttlSeconds,
-      @Value("${kkrepo.cache.asset-metadata.missing-ttl-seconds:5}") long missingTtlSeconds,
-      @Value("${kkrepo.cache.asset-metadata.striped-writes:false}") boolean stripedWrites) {
-    this.stripedWrites = stripedWrites;
+      @Value("${kkrepo.cache.asset-metadata.missing-ttl-seconds:5}") long missingTtlSeconds) {
     this.sharedCache = sharedCache;
     this.objectMapper = objectMapper;
     this.watermark = watermark;
@@ -83,11 +80,6 @@ public class AssetMetadataCache {
         .expireAfterWrite(Duration.ofSeconds(Math.max(1, missingTtlSeconds)))
         .maximumSize(100_000)
         .build();
-  }
-
-  public AssetMetadataCache(SharedCache sharedCache, ObjectMapper objectMapper,
-      VersionWatermark watermark, boolean enabled, long ttlSeconds, long missingTtlSeconds) {
-    this(sharedCache, objectMapper, watermark, enabled, ttlSeconds, missingTtlSeconds, false);
   }
 
   public AssetMetadataCache(
@@ -313,9 +305,9 @@ public class AssetMetadataCache {
     }
   }
 
-  private String writeCounter(long repositoryId, String path) {
+  private static String writeCounter(long repositoryId, String path) {
     String repository = AssetMetadataVersions.repository(repositoryId);
-    return stripedWrites && path != null ? AssetMetadataVersions.stripe(repository, path) : repository;
+    return path == null ? repository : AssetMetadataVersions.stripe(repository, path);
   }
 
   private Optional<CachedAssetMetadata> readSnapshot(String key, String raw) {

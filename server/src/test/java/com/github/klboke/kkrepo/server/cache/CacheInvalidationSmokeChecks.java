@@ -31,7 +31,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** Real lock waits and a one-connection pool, run on both database engines by the runtime smoke. */
 public final class CacheInvalidationSmokeChecks {
   private static final long REPOSITORY = 9900414L;
-  private static final String VERSION = "asset-metadata:repo:" + REPOSITORY;
+  private static final String VERSION = AssetMetadataVersions.repository(REPOSITORY);
+  private static final String PATH = "simple/a/";
+  private static final String COUNTER = AssetMetadataVersions.stripe(VERSION, PATH);
+  private static final int EXISTING_VERSION = 7;
 
   private CacheInvalidationSmokeChecks() {}
 
@@ -56,7 +59,7 @@ public final class CacheInvalidationSmokeChecks {
       try (var statement = observer.createStatement()) {
         statement.execute("CREATE TABLE cache_invalidation_probe (id INTEGER PRIMARY KEY, value INTEGER NOT NULL)");
         statement.executeUpdate("INSERT INTO cache_invalidation_probe VALUES (1, 0)");
-        statement.executeUpdate("INSERT INTO cache_version (name, version, updated_at) VALUES ('" + VERSION + "', 0, CURRENT_TIMESTAMP)");
+        statement.executeUpdate("INSERT INTO cache_version (name, version, updated_at) VALUES ('" + VERSION + "', " + EXISTING_VERSION + ", CURRENT_TIMESTAMP)");
       }
       try {
         Persistence persistence = persistenceFactory.apply(pool);
@@ -84,13 +87,13 @@ public final class CacheInvalidationSmokeChecks {
 
     retry.execute("atomic cache generation", () -> {
       persistence.execute().accept("UPDATE cache_invalidation_probe SET value = value + 1 WHERE id = 1");
-      cache.evictAfterCommit(REPOSITORY, "simple/a/");
+      cache.evictAfterCommit(REPOSITORY, PATH);
       cache.evictAfterCommit(REPOSITORY, "simple/b/");
-      cache.evictAfterCommit(REPOSITORY, "simple/a/");
+      cache.evictAfterCommit(REPOSITORY, PATH);
       TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
         @Override public void afterCommit() {
           assertEquals(1, read(observer, "SELECT value FROM cache_invalidation_probe"));
-          assertEquals(1, read(observer, "SELECT version FROM cache_version WHERE name = '" + VERSION + "'"),
+          assertEquals(1, read(observer, "SELECT version FROM cache_version WHERE name = '" + COUNTER + "'"),
               "another replica must see the generation before connection cleanup");
           assertEquals(1, pool.getHikariPoolMXBean().getActiveConnections());
         }
@@ -98,7 +101,8 @@ public final class CacheInvalidationSmokeChecks {
       return null;
     });
     assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
-    assertEquals(1, watermark.current(VERSION));
+    assertEquals(1, watermark.current(COUNTER));
+    assertEquals(EXISTING_VERSION + 2, cache.currentRepositoryVersion(REPOSITORY));
 
     // Force an actual database timeout on the first attempt, then release the blocking replica.
     var release = new CountDownLatch(1);
@@ -126,7 +130,7 @@ public final class CacheInvalidationSmokeChecks {
     };
     observer.setAutoCommit(false);
     try (var statement = observer.createStatement()) {
-      statement.executeUpdate("UPDATE cache_version SET version = version + 1 WHERE name = '" + VERSION + "'");
+      statement.executeUpdate("UPDATE cache_version SET version = version + 1 WHERE name = '" + COUNTER + "'");
     }
     try (var executor = Executors.newSingleThreadExecutor()) {
       var blocker = executor.submit(() -> {
@@ -139,7 +143,7 @@ public final class CacheInvalidationSmokeChecks {
       try {
         retry.execute("retry invalidation lock timeout", () -> {
           persistence.execute().accept("UPDATE cache_invalidation_probe SET value = value + 1 WHERE id = 1");
-          cache(contended).evictAfterCommit(REPOSITORY, "simple/retry/");
+          cache(contended).evictAfterCommit(REPOSITORY, PATH);
           return null;
         });
         blocker.get(10, TimeUnit.SECONDS);
@@ -150,19 +154,19 @@ public final class CacheInvalidationSmokeChecks {
     assertEquals(1, failed.get());
     assertEquals(2, attempts.get(), "the complete transaction must retry after a real lock timeout");
     assertEquals(2, read(observer, "SELECT value FROM cache_invalidation_probe"));
-    assertEquals(2, dao.current(VERSION));
+    assertEquals(2, dao.current(COUNTER));
     assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
 
     // Exhausting the retry budget rolls back both data and version, and releases the connection.
     observer.setAutoCommit(false);
     try (var statement = observer.createStatement()) {
-      statement.executeUpdate("UPDATE cache_version SET version = version + 1 WHERE name = '" + VERSION + "'");
+      statement.executeUpdate("UPDATE cache_version SET version = version + 1 WHERE name = '" + COUNTER + "'");
     }
     try {
       assertThrows(DataAccessException.class, () -> retry.execute("exhausted invalidation", () -> {
         setLockTimeout(persistence, mysql);
         persistence.execute().accept("UPDATE cache_invalidation_probe SET value = value + 1 WHERE id = 1");
-        cache.evictAfterCommit(REPOSITORY, "simple/exhausted/");
+        cache.evictAfterCommit(REPOSITORY, PATH);
         return null;
       }));
     } finally {
@@ -170,21 +174,22 @@ public final class CacheInvalidationSmokeChecks {
       observer.setAutoCommit(true);
     }
     assertEquals(2, read(observer, "SELECT value FROM cache_invalidation_probe"));
-    assertEquals(2, watermark.current(VERSION));
-    assertEquals(2, dao.current(VERSION));
+    assertEquals(2, watermark.current(COUNTER));
+    assertEquals(2, dao.current(COUNTER));
     assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
     assertTrue(TransactionSynchronizationManager.getResourceMap().isEmpty());
   }
 
   private static void verifyStripedWrites(Connection observer, Persistence persistence) throws Exception {
     var watermark = new JdbcVersionWatermark(persistence.versions(), 60);
-    var cache = new AssetMetadataCache(new InMemorySharedCache(new ObjectMapper(), 100, null), new ObjectMapper(), watermark,
-        true, 60, 5, true);
+    var cache = cache(watermark);
     var tx = new TransactionTemplate(persistence.transactions());
     long initial = cache.currentRepositoryVersion(REPOSITORY);
+    assertEquals(EXISTING_VERSION + 3, initial);
     String first = AssetMetadataVersions.stripe(VERSION, "a.jar");
     String second = AssetMetadataVersions.stripe(VERSION, "b.jar");
     assertNotEquals(first, second);
+    long previous = persistence.versions().current(second);
 
     // Keep one counter locked on the other connection while a different path actually commits.
     observer.setAutoCommit(false);
@@ -200,13 +205,14 @@ public final class CacheInvalidationSmokeChecks {
       observer.setAutoCommit(true);
     }
     assertEquals(initial + 1, cache.currentRepositoryVersion(REPOSITORY));
-    assertEquals(initial, persistence.versions().current(VERSION));
-    assertEquals(1, persistence.versions().current(second));
+    assertEquals(EXISTING_VERSION, persistence.versions().current(VERSION));
+    assertEquals(previous + 1, persistence.versions().current(second));
     assertEquals(0, persistence.versions().current(first));
     // This fixture constructs the DAO directly on an auto-commit-disabled pool. Supply
     // the transaction that the runtime DAO proxy normally opens for a bulk invalidation.
     tx.executeWithoutResult(status -> cache.evictRepository(REPOSITORY));
     assertEquals(initial + 2, cache.currentRepositoryVersion(REPOSITORY));
+    assertEquals(EXISTING_VERSION + 1, persistence.versions().current(VERSION));
     var sibling = cache(new JdbcVersionWatermark(persistence.versions(), 60));
     assertEquals(initial + 2, sibling.currentRepositoryVersion(REPOSITORY));
   }

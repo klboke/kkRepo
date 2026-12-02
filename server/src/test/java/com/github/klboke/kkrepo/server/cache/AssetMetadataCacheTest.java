@@ -10,7 +10,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -162,7 +161,7 @@ class AssetMetadataCacheTest {
 
     assertEquals(2, loads.get());
     assertEquals(2L, refreshed.orElseThrow().assetId());
-    assertEquals(0L, watermark.current("asset-metadata:repo:7"));
+    assertEquals(0L, cache.currentRepositoryVersion(7L));
   }
 
   @Test
@@ -284,21 +283,20 @@ class AssetMetadataCacheTest {
   }
 
   @Test
-  void upgradedReplicasSeeNegativeAndPositiveEntriesChangeWithEitherWriteMode() {
+  void pathWritesAndBulkEvictionRefreshNegativeAndPositiveEntriesAcrossReplicas() {
     var versions = new InMemoryVersionWatermark();
-    var legacyWriter = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
-    var stripedWriter = new AssetMetadataCache(new InMemorySharedCache(), new ObjectMapper(),
-        versions, true, 120, 5, true);
+    var first = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
+    var second = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
     String path = "x.jar";
-    assertTrue(legacyWriter.find(7, path, Optional::empty).isEmpty());
-    stripedWriter.evictAfterCommit(7, path);
-    assertEquals(1L, legacyWriter.find(7, path,
+    assertTrue(first.find(7, path, Optional::empty).isEmpty());
+    second.evictAfterCommit(7, path);
+    assertEquals(1L, first.find(7, path,
         () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
-    assertEquals(1L, stripedWriter.find(7, path,
+    assertEquals(1L, second.find(7, path,
         () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
-    legacyWriter.evictAfterCommit(7, path);
-    assertTrue(stripedWriter.find(7, path, Optional::empty).isEmpty());
-    assertEquals(2, legacyWriter.currentRepositoryVersion(7));
+    first.evictRepository(7);
+    assertTrue(second.find(7, path, Optional::empty).isEmpty());
+    assertEquals(2, first.currentRepositoryVersion(7));
   }
 
   @Test
@@ -326,7 +324,7 @@ class AssetMetadataCacheTest {
   void watermarkBumpFailureStillEvictsTheLocalEntry() {
     VersionWatermark watermark = mock(VersionWatermark.class);
     when(watermark.currentAssetVersion(7L)).thenReturn(0L);
-    when(watermark.bump("asset-metadata:repo:7"))
+    when(watermark.bump(AssetMetadataVersions.stripe(AssetMetadataVersions.repository(7), "x.jar")))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);

@@ -197,9 +197,7 @@ KKREPO_SECURITY_AUTHORIZATION_CACHE_TTL_MINUTES=10
 KKREPO_CATALOG_CACHE_BROADCAST_BACKEND=mysql
 ```
 
-For repositories with concurrent cold-cache writes, set `KKREPO_CACHE_ASSET_METADATA_STRIPED_WRITES=true` after all replicas have been upgraded to a version supporting this setting. Asset writes then use one of 16 database counters per repository, selected by storage path. Readers include both the original counter and the stripes in the repository generation. Bulk invalidation still advances the original counter.
-
-The default is `false` so older replicas continue to see writes during a rolling upgrade. Before rolling back to an older binary, return all writers to `false` and drain in-flight striped writers. Newly started older replicas begin with empty local caches.
+Asset writes update one of 16 database counters per repository, selected by storage path. Readers sum these counters and the original repository counter, which also tracks bulk invalidation.
 
 If cache issues are suspected, restart one replica at a time and verify behavior through shared database state.
 
