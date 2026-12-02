@@ -203,7 +203,9 @@ public final class CacheInvalidationSmokeChecks {
     assertEquals(initial, persistence.versions().current(VERSION));
     assertEquals(1, persistence.versions().current(second));
     assertEquals(0, persistence.versions().current(first));
-    cache.evictRepository(REPOSITORY);
+    // This fixture constructs the DAO directly on an auto-commit-disabled pool. Supply
+    // the transaction that the runtime DAO proxy normally opens for a bulk invalidation.
+    tx.executeWithoutResult(status -> cache.evictRepository(REPOSITORY));
     assertEquals(initial + 2, cache.currentRepositoryVersion(REPOSITORY));
     var sibling = cache(new JdbcVersionWatermark(persistence.versions(), 60));
     assertEquals(initial + 2, sibling.currentRepositoryVersion(REPOSITORY));
