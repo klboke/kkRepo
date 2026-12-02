@@ -79,7 +79,7 @@ class JdbcCatalogCacheBroadcaster implements CatalogCacheBroadcaster, Scheduling
     }
     Map<String, Long> versions;
     try {
-      versions = watermark.currentAll();
+      versions = watermark.currentVersions(List.copyOf(listeners.keySet()));
     } catch (RuntimeException e) {
       log.warn("Failed polling catalog cache JDBC watermarks", e);
       return;
