@@ -196,6 +196,10 @@ KKREPO_SECURITY_AUTHORIZATION_CACHE_TTL_MINUTES=10
 KKREPO_CATALOG_CACHE_BROADCAST_BACKEND=mysql
 ```
 
+同一仓库有大量并发冷缓存写入时，在所有副本均升级到支持该设置的版本后，可以启用 `KKREPO_CACHE_ASSET_METADATA_STRIPED_WRITES=true`。启用后，制品写入按存储路径分散到每个仓库的 16 个数据库计数器。读端把原有计数器和分片计数器相加得到仓库版本，整库失效仍更新原有计数器。
+
+默认值为 `false`，以便滚动升级期间的旧副本继续感知写入。回滚到旧版本前，先将所有写入副本切回 `false` 并等待在途分片写入完成，再启动本地缓存为空的旧副本。
+
 如果怀疑缓存问题，逐个重启副本，并通过共享数据库状态验证行为。
 
 ## 监控

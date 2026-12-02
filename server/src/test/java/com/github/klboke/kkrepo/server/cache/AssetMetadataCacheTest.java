@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -283,9 +284,27 @@ class AssetMetadataCacheTest {
   }
 
   @Test
+  void upgradedReplicasSeeNegativeAndPositiveEntriesChangeWithEitherWriteMode() {
+    var versions = new InMemoryVersionWatermark();
+    var legacyWriter = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
+    var stripedWriter = new AssetMetadataCache(new InMemorySharedCache(), new ObjectMapper(),
+        versions, true, 120, 5, true);
+    String path = "x.jar";
+    assertTrue(legacyWriter.find(7, path, Optional::empty).isEmpty());
+    stripedWriter.evictAfterCommit(7, path);
+    assertEquals(1L, legacyWriter.find(7, path,
+        () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
+    assertEquals(1L, stripedWriter.find(7, path,
+        () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
+    legacyWriter.evictAfterCommit(7, path);
+    assertTrue(stripedWriter.find(7, path, Optional::empty).isEmpty());
+    assertEquals(2, legacyWriter.currentRepositoryVersion(7));
+  }
+
+  @Test
   void watermarkReadFailureBypassesCacheForReadsAndTouches() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.current("asset-metadata:repo:7"))
+    when(watermark.currentAssetVersion(7L))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);
@@ -306,7 +325,7 @@ class AssetMetadataCacheTest {
   @Test
   void watermarkBumpFailureStillEvictsTheLocalEntry() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.current("asset-metadata:repo:7")).thenReturn(0L);
+    when(watermark.currentAssetVersion(7L)).thenReturn(0L);
     when(watermark.bump("asset-metadata:repo:7"))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
