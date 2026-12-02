@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
@@ -24,9 +25,11 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Real HTTP and shared SQL/blob state: warm reads on either replica must be read-only. */
 public final class ComposerRouteCacheSmokeChecks {
@@ -75,13 +78,16 @@ public final class ComposerRouteCacheSmokeChecks {
           "smoke-file", false, null, null, null, null, null, new GroupSettings(List.of(REPOSITORY))));
       var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve(REPOSITORY).orElseThrow();
       AssetDao dao = first.getBean(AssetDao.class);
-      JdbcTemplate jdbc = first.getBean(JdbcTemplate.class);
+      var cache = first.getBean(AssetMetadataCache.class);
+      var transaction = new TransactionTemplate(first.getBean(PlatformTransactionManager.class));
+      // Read the durable generation so a warm node-local value cannot hide a route write.
+      LongSupplier repositoryVersion = () -> transaction.execute(status -> cache.currentRepositoryVersion(runtime.id()));
 
       var cold = request(http, first, REPOSITORY, METADATA, "GET", null);
       assertEquals(200, cold.statusCode());
       var initialRoutes = dao.listAssetsByPrefix(runtime.id(), "_composer/routes/");
       assertEquals(2, initialRoutes.size());
-      long initialVersion = repositoryVersion(jdbc, runtime.id());
+      long initialVersion = repositoryVersion.getAsLong();
       var warm = request(http, second, REPOSITORY, METADATA, "GET", null);
       assertEquals(200, warm.statusCode());
       var conditional = request(http, second, REPOSITORY, METADATA, "GET",
@@ -91,7 +97,7 @@ public final class ComposerRouteCacheSmokeChecks {
       assertEquals(200, request(http, first, REPOSITORY, METADATA, "HEAD", null).statusCode());
       assertEquals(200, request(http, second, "smoke-composer-cache-group", METADATA, "GET", null).statusCode());
       assertEquals(1, metadataRequests.get(), "all warm reads must use the persisted p2 document");
-      assertEquals(initialVersion, repositoryVersion(jdbc, runtime.id()), "no route write may advance the watermark");
+      assertEquals(initialVersion, repositoryVersion.getAsLong(), "no route write may advance the watermark");
       var warmRoutes = dao.listAssetsByPrefix(runtime.id(), "_composer/routes/");
       for (var original : initialRoutes) {
         var retained = warmRoutes.stream().filter(row -> row.path().equals(original.path())).findFirst().orElseThrow();
@@ -103,7 +109,7 @@ public final class ComposerRouteCacheSmokeChecks {
       dao.touchAssetLastUpdated(dao.findAssetByPath(runtime.id(), METADATA.substring(1)).orElseThrow().id(), Instant.EPOCH);
       assertEquals(200, request(http, second, REPOSITORY, METADATA, "GET", null).statusCode());
       assertEquals(2, metadataRequests.get());
-      assertEquals(initialVersion + 2, repositoryVersion(jdbc, runtime.id()), "only p2 and the changed route are written");
+      assertEquals(initialVersion + 2, repositoryVersion.getAsLong(), "only p2 and the changed route are written");
       var download = request(http, first, REPOSITORY,
           "/company/example/1.0.0/company-example-1.0.0.zip", "GET", null);
       assertEquals(200, download.statusCode());
@@ -112,13 +118,6 @@ public final class ComposerRouteCacheSmokeChecks {
     } finally {
       upstream.stop(0);
     }
-  }
-
-  private static long repositoryVersion(JdbcTemplate jdbc, long repositoryId) {
-    String root = "asset-metadata:repo:" + repositoryId;
-    return jdbc.queryForObject(
-        "SELECT COALESCE(SUM(version), 0) FROM cache_version WHERE name = ? OR name LIKE ?",
-        Long.class, root, root + "/%");
   }
 
   private static HttpResponse<byte[]> request(HttpClient http, ConfigurableApplicationContext context,
