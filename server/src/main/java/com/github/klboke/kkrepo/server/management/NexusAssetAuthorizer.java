@@ -13,12 +13,14 @@ import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Locale;
 import java.util.Optional;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class NexusAssetAuthorizer {
+  private static final String ANONYMOUS_ATTRIBUTE = NexusAssetAuthorizer.class.getName() + ".anonymous";
   private final SecurityAuthenticationService authenticationService;
   private final SecurityManagementService securityService;
 
@@ -33,7 +35,7 @@ public class NexusAssetAuthorizer {
     AuthenticatedSubject subject = requireSubject(request);
     String permission = "nexus:search:read";
     request.setAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE, permission);
-    requireAllowed(securityService.decide(subject.permissionSubject(), permission));
+    requireAllowed(request, securityService.decide(subject.permissionSubject(), permission));
   }
 
   public void requireRepositoryAction(
@@ -41,7 +43,7 @@ public class NexusAssetAuthorizer {
       RepositoryRecord repository,
       String path,
       PermissionAction action) {
-    requireAllowed(repositoryActionDecision(request, repository, path, action));
+    requireAllowed(request, repositoryActionDecision(request, repository, path, action));
   }
 
   public boolean repositoryActionAllowed(
@@ -69,9 +71,10 @@ public class NexusAssetAuthorizer {
         .or(() -> authenticationService.authenticate(request));
     if (subject.isEmpty() && !authenticationService.hasPresentedCredentials(request)) {
       subject = authenticationService.authenticateAnonymous();
+      subject.ifPresent(ignored -> request.setAttribute(ANONYMOUS_ATTRIBUTE, Boolean.TRUE));
     }
     if (subject.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+      throw new AuthenticationRequiredException();
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
     return subject.get();
@@ -88,13 +91,31 @@ public class NexusAssetAuthorizer {
     request.setAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE, permission);
   }
 
-  private static void requireAllowed(AccessDecision decision) {
-    if (!decision.allowed()) {
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.reason());
+  private static void requireAllowed(HttpServletRequest request, AccessDecision decision) {
+    if (decision.allowed()) {
+      return;
     }
+    // Like repository content routes, an anonymous denial challenges so clients retry with credentials.
+    if (Boolean.TRUE.equals(request.getAttribute(ANONYMOUS_ATTRIBUTE))) {
+      throw new AuthenticationRequiredException();
+    }
+    throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.reason());
   }
 
   private static String nexusFormat(RepositoryFormat format) {
     return format == null ? "*" : format.name().toLowerCase(Locale.ROOT);
+  }
+
+  static final class AuthenticationRequiredException extends ResponseStatusException {
+    AuthenticationRequiredException() {
+      super(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+
+    @Override
+    public HttpHeaders getHeaders() {
+      HttpHeaders headers = new HttpHeaders();
+      headers.set(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"kkrepo\"");
+      return headers;
+    }
   }
 }

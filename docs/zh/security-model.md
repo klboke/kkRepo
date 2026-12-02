@@ -111,6 +111,19 @@ CI 用户应使用最小权限角色。除非确实是管理自动化，否则�
 
 初始化完成后，通过管理界面的 **Security > Anonymous** 或安全 REST API 管理 anonymous access。应用配置不再提供覆盖数据库状态的开关。只有明确需要公开读取时才启用 anonymous access；对外暴露服务前，应审查哪些仓库可读。
 
+启用 anonymous access 后，未携带凭据的仓库请求会以配置的 anonymous 用户身份进行判定，所用的仓库、format、路径和 action 检查与已认证用户完全一致。因此 anonymous 用户的角色决定所有动作，而不仅是读取：
+
+- 内置 `nx-anonymous` 角色只授予 `browse`、`read`、search 和 health-check 权限，所以默认情况下 anonymous 请求保持只读。
+- 如果需要在某一个 hosted 仓库接受免凭据发布，只给 anonymous 用户授予该仓库的权限，例如 `nx-repository-view-maven2-maven-snapshots-edit`。通用 `PUT` 和 Components API 需要 `edit`，只授予 `add` 不足以完成 Maven 或 Raw 部署。其它仓库仍保持只读。
+- 删除需要单独的 `delete` 权限。
+- 授权通过后，`ALLOW_ONCE`、`DENY` 等仓库 write policy 仍然生效。
+- 当 anonymous 用户缺少所需权限时，kkrepo 返回 `401` 和该 format 的认证 challenge，而不是 `403`，以便持有凭据的客户端带凭据重试。REST asset API（`/service/rest/v1/assets/{id}`）行为相同。
+- 显式提供但认证失败的凭据永远不会降级为 anonymous 用户。
+- 免凭据的 `POST /service/rest/v1/components` 上传也按同样方式授权。浏览器可以跨站发送此类 multipart 请求，因此只应在可信网络中给 anonymous 授予写权限。
+- 各 format 专用的认证流程保持其协议要求：npm、Swift 和 Conan 的登录或 token 入口、Docker token 流程，以及仍然要求凭据的 Git LFS 和 OHPM 上传。
+
+发布制品时优先使用具名、最小权限的 CI 凭据。只在确实需要免认证部署时授予 anonymous 写权限，例如迁移依赖相同 Nexus 配置的客户端期间。
+
 ## API Key 和 Token
 
 kkrepo 将 API-key 兼容数据存储在共享数据库中。用户可见原始 token 以加密 payload 保护，查找使用 hash 材料而不是明文 token。

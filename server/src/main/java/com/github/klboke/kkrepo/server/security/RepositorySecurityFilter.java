@@ -243,8 +243,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     if (authenticated.isEmpty()) {
       boolean explicitCredential = terraformUrlToken != null
           || authenticationService.hasPresentedCredentials(request);
+      // Nexus model: a credential-free request runs as the anonymous user for every action, so
+      // its roles alone decide reads, writes and deletes. Denials below challenge for credentials.
       authenticated = !explicitCredential
-              && target.readOnly(repository.get().format())
               && !isSwiftLogin(repository.get(), target)
               && !isConanCredentialRoute(repository.get(), target)
           ? authenticationService.authenticateAnonymous()
