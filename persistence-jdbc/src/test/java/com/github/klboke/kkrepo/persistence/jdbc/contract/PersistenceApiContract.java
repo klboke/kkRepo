@@ -78,6 +78,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -4904,7 +4905,17 @@ public abstract class PersistenceApiContract {
     assertFalse(scans.cancelClaimedTask(running, first.leaseToken(), now));
     assertTrue(scans.cancelClaimedTask(running, lease.leaseToken(), now));
 
-    rematch.apply(current.id(), "current-second");
+    long secondReplacement = rematch.apply(current.id(), "current-second");
+    var claimedRematches = inTransaction(() ->
+        scans.claimTasks("replica-b", now, now.plusSeconds(30), 2));
+    assertEquals(Set.of(replacement, secondReplacement),
+        claimedRematches.stream().map(SecurityScanDao.ScanTask::id).collect(Collectors.toSet()));
+    for (var rematchLease : claimedRematches) {
+      assertTrue(scans.retryTask(rematchLease.id(), rematchLease.leaseToken(),
+          now, "SCANNER_IO", "retry", now));
+    }
+    // Keep content pending while current rematches retry. The scheduler must apply the
+    // same priority preference when merging candidates selected from different statuses.
     for (String request : List.of("new-content-a", "new-content-b")) {
       scans.createTask(new SecurityScanDao.TaskDraft(
           repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
