@@ -25,6 +25,11 @@ import org.springframework.jdbc.core.JdbcOperations;
 
 /** PostgreSQL 12+ implementation of the shared persistence dialect contracts. */
 public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
+  @Override
+  public String persistenceHash(String expression) {
+    return "sha256(convert_to(" + expression + ", 'UTF8') || decode('00', 'hex'))";
+  }
+
   private final PostgreSqlJsonPersistenceDialect json = new PostgreSqlJsonPersistenceDialect();
   private final AlpinePersistenceDialect alpine = new PostgreSqlAlpinePersistenceDialect();
   private final RPersistenceDialect r = new PostgreSqlRPersistenceDialect();
@@ -401,6 +406,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String extractJson(String column, String... path) {
+      return column(column) + " #> '" + path(path) + "'";
+    }
+
+    @Override
     public String extractText(String column, String... path) {
       return column(column) + " #>> '" + path(path) + "'";
     }
@@ -429,6 +439,17 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
           SELECT CAST(value AS BIGINT) AS %s
           FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS scope(value)
           """.formatted(alias);
+    }
+
+    @Override
+    public String textArrayContainsIgnoreCase(String arrayColumn, String valueExpression) {
+      return """
+          EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(CAST(%s AS jsonb)) AS array_element(element_text)
+            WHERE LOWER(array_element.element_text) = LOWER(%s)
+          )
+          """.formatted(arrayColumn, valueExpression);
     }
 
     private static String column(String value) {

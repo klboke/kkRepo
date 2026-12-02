@@ -137,6 +137,54 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
   }
 
   @Test
+  void downloadOffloadMigrationResumesAfterCreatingTheSettingsTable() throws Exception {
+    Flyway throughV69 = migration("69");
+    throughV69.clean();
+    assertEquals(69, throughV69.migrate().migrationsExecuted);
+    try (InputStream stream = getClass().getResourceAsStream(
+        "/db/migration/mysql/V70__download_offload_settings.sql")) {
+      assertNotNull(stream);
+      String sql = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      jdbc().execute(sql.substring(0, sql.indexOf(';')));
+
+      Flyway resumed = migration(null);
+      assertEquals(migrationsAfter(69), resumed.migrate().migrationsExecuted);
+      assertEquals(0, resumed.migrate().migrationsExecuted);
+      assertTrue(resumed.validateWithResult().validationSuccessful);
+      assertEquals(0L, jdbc().queryForObject(
+          "SELECT revision FROM download_offload_settings WHERE id = 1", Long.class));
+
+      jdbc().update("UPDATE download_offload_settings SET revision = 7 WHERE id = 1");
+      jdbc().execute(sql.substring(sql.indexOf(';') + 1));
+      assertEquals(7L, jdbc().queryForObject(
+          "SELECT revision FROM download_offload_settings WHERE id = 1", Long.class));
+    }
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void bearerGenerationMigrationResumesAfterEitherCommittedColumn(boolean bothColumns) {
+    Flyway throughV71 = migration("71");
+    throughV71.clean();
+    assertEquals(71, throughV71.migrate().migrationsExecuted);
+    jdbc().execute("ALTER TABLE docker_auth_token ADD COLUMN subject_api_key_generation VARCHAR(64) NULL");
+    if (bothColumns) {
+      jdbc().execute("ALTER TABLE conan_auth_token ADD COLUMN api_key_generation VARCHAR(64) NULL");
+    }
+
+    Flyway resumed = migration(null);
+    assertEquals(migrationsAfter(71), resumed.migrate().migrationsExecuted);
+    assertEquals(0, resumed.migrate().migrationsExecuted);
+    assertTrue(resumed.validateWithResult().validationSuccessful);
+    assertEquals(2, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema = DATABASE()
+          AND ((table_name = 'docker_auth_token' AND column_name = 'subject_api_key_generation')
+            OR (table_name = 'conan_auth_token' AND column_name = 'api_key_generation'))
+        """, Integer.class));
+  }
+
+  @Test
   void relocatedV1ThroughV29RemainByteForByteFrozen() throws Exception {
     assertEquals(29, V29_SHA256.size());
     for (var entry : V29_SHA256.entrySet()) {

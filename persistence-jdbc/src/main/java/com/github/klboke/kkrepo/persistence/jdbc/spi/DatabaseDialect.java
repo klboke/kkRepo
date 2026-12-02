@@ -4,6 +4,9 @@ package com.github.klboke.kkrepo.persistence.jdbc.spi;
 public interface DatabaseDialect {
   DatabaseType type();
 
+  /** SQL equivalent of PersistenceHashes.sha256 for a single non-null UTF-8 field. */
+  String persistenceHash(String expression);
+
   /** Invalid datetime format or overflow after conversion in the JDBC connection timezone. */
   default boolean isInvalidDatetime(java.sql.SQLException exception) {
     return "22007".equals(exception.getSQLState()) || "22008".equals(exception.getSQLState());
@@ -17,6 +20,14 @@ public interface DatabaseDialect {
   /** Returns a backend-specific table reference that prefers the named production index. */
   default String tableReferenceWithPreferredIndex(String tableName, String indexName) {
     return tableName;
+  }
+
+  /**
+   * Wraps a text expression so that comparisons with it are case-sensitive, matching Java
+   * {@code String.equals}, on backends whose column collation ignores case.
+   */
+  default String caseSensitiveText(String expression) {
+    return expression;
   }
 
   /** Optional keyword that prevents a bounded CTE from being merged into an outer fetch. */
