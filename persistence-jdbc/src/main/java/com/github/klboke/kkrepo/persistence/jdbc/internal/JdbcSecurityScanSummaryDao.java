@@ -100,6 +100,8 @@ final class JdbcSecurityScanSummaryDao {
           )
         """, repositoryScope);
     Instant summaryAt = Instant.now();
+    // Resolve candidates before expanding group contexts. Only current complete or partial
+    // states need an authoritative policy lookup, and each flag counts once across contexts.
     Map<String, Object> states = jdbc.queryForMap(
         scope.recursiveRepositoryScopeCte() + """
         ,
@@ -115,83 +117,90 @@ final class JdbcSecurityScanSummaryDao {
           JOIN repository_member member
             ON member.repository_id = context.source_repository_id
         ),
-        policy_subject(context_repository_id, source_repository_id, asset_id) AS (
-          SELECT context.context_repository_id, state.repository_id, state.asset_id
-          FROM policy_context_source context
-          JOIN asset_security_state state
-            ON state.repository_id = context.source_repository_id
+        eligible_policy_context AS (
+          SELECT scope.context_repository_id, scope.source_repository_id
+          FROM policy_context_source scope
+          JOIN repository_security_scan_config config
+            ON config.repository_id = scope.context_repository_id
+           AND config.enabled = TRUE
+          JOIN repository source_repository ON source_repository.id = scope.source_repository_id
+          WHERE (source_repository.type = 'hosted' AND config.scan_hosted_content = TRUE)
+             OR (source_repository.type = 'proxy' AND config.scan_proxy_content = TRUE)
+        ),
+        policy_source AS (
+          SELECT DISTINCT source_repository_id FROM eligible_policy_context
+        ),
+        policy_subject(source_repository_id, asset_id, candidate_content_generation) AS (
+          SELECT state.repository_id, state.asset_id, candidate.content_generation
+          FROM policy_source source
+          JOIN asset_security_state state ON state.repository_id = source.source_repository_id
+          LEFT JOIN security_scan_candidate candidate ON candidate.asset_id = state.asset_id
           UNION
-          SELECT context.context_repository_id, asset.repository_id, candidate.asset_id
-          FROM policy_context_source context
-          JOIN asset asset
-            ON asset.repository_id = context.source_repository_id
-          JOIN security_scan_candidate candidate
-            ON candidate.asset_id = asset.id
+          SELECT asset.repository_id, candidate.asset_id, candidate.content_generation
+          FROM policy_source source
+          JOIN asset asset ON asset.repository_id = source.source_repository_id
+          JOIN security_scan_candidate candidate ON candidate.asset_id = asset.id
         ),
         policy_snapshot AS (
           SELECT
             subject.asset_id,
-            state.asset_id AS state_asset_id,
-            candidate.asset_id AS candidate_asset_id,
-            candidate.content_generation AS candidate_content_generation,
+            subject.candidate_content_generation,
             state.content_generation AS state_content_generation,
             state.scan_state,
-            profile.id AS profile_id,
-            profile.enabled AS profile_enabled,
-            config.pending_action,
-            config.failure_action,
-            policy_state.policy_decision,
             CASE
-              WHEN policy_state.asset_id IS NOT NULL
-               AND candidate.asset_id IS NOT NULL
-               AND state.asset_id IS NOT NULL
-               AND state.scan_state IN ('PARTIAL', 'COMPLETE')
-               AND state.content_generation = candidate.content_generation
-               AND policy_state.content_generation = candidate.content_generation
-               AND (
-                 policy_state.latest_scan_run_id = state.latest_scan_run_id
-                 OR (
-                   policy_state.latest_scan_run_id IS NULL
-                   AND state.latest_scan_run_id IS NULL
-                 )
-               )
-               AND policy_state.config_revision = config.config_revision
-               AND policy_state.waiver_revision
-                   >= waiver_revision.global_invalidation_revision
-               AND (
-                 (
-                   config.policy_id IS NULL
-                   AND policy_state.policy_id IS NULL
-                   AND policy_state.policy_revision IS NULL
-                 )
-                 OR (
-                   config.policy_id IS NOT NULL
-                   AND current_policy.id IS NOT NULL
-                   AND policy_state.policy_id = current_policy.id
-                   AND policy_state.policy_revision = current_policy.revision
-                 )
-               )
-               AND (
-                 policy_state.stale_at IS NULL
-                 OR policy_state.stale_at > ?
-               )
-               AND (
-                 policy_state.next_waiver_expiry IS NULL
-                 OR policy_state.next_waiver_expiry > ?
-               )
-              THEN TRUE
-              ELSE FALSE
-            END AS policy_authoritative
+              WHEN profile.id IS NULL OR profile.enabled = FALSE
+                THEN CASE WHEN config.failure_action = 'BLOCK' THEN 1 ELSE 0 END
+              WHEN state.asset_id IS NULL
+                OR subject.candidate_content_generation IS NULL
+                OR state.content_generation <> subject.candidate_content_generation
+                THEN CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END
+              WHEN state.scan_state IN ('PENDING', 'RUNNING', 'STALE')
+                THEN CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END
+              WHEN state.scan_state IN ('FAILED', 'CANCELLED')
+                THEN CASE WHEN config.failure_action = 'BLOCK' THEN 1 ELSE 0 END
+              WHEN state.scan_state IN ('PARTIAL', 'COMPLETE')
+                THEN COALESCE((
+                  SELECT CASE WHEN policy_state.policy_decision <> 'ALLOW' THEN 1 ELSE 0 END
+                  FROM asset_security_policy_state policy_state
+                  WHERE policy_state.asset_id = subject.asset_id
+                    AND policy_state.profile_id = config.profile_id
+                    AND policy_state.repository_id = config.repository_id
+                    AND policy_state.content_generation = subject.candidate_content_generation
+                    AND (
+                      policy_state.latest_scan_run_id = state.latest_scan_run_id
+                      OR (
+                        policy_state.latest_scan_run_id IS NULL
+                        AND state.latest_scan_run_id IS NULL
+                      )
+                    )
+                    AND policy_state.config_revision = config.config_revision
+                    AND policy_state.waiver_revision
+                        >= waiver_revision.global_invalidation_revision
+                    AND (
+                      (
+                        config.policy_id IS NULL
+                        AND policy_state.policy_id IS NULL
+                        AND policy_state.policy_revision IS NULL
+                      )
+                      OR (
+                        config.policy_id IS NOT NULL
+                        AND current_policy.id IS NOT NULL
+                        AND policy_state.policy_id = current_policy.id
+                        AND policy_state.policy_revision = current_policy.revision
+                      )
+                    )
+                    AND (policy_state.stale_at IS NULL OR policy_state.stale_at > ?)
+                    AND (policy_state.next_waiver_expiry IS NULL OR policy_state.next_waiver_expiry > ?)
+                ), CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END)
+              ELSE 0
+            END AS blocked_asset
           FROM policy_subject subject
+          JOIN eligible_policy_context context
+            ON context.source_repository_id = subject.source_repository_id
           JOIN repository_security_scan_config config
-            ON config.repository_id = subject.context_repository_id
-           AND config.enabled = TRUE
-          JOIN repository source_repository
-            ON source_repository.id = subject.source_repository_id
+            ON config.repository_id = context.context_repository_id
           JOIN security_scan_waiver_revision waiver_revision
             ON waiver_revision.singleton_id = 1
-          LEFT JOIN security_scan_candidate candidate
-            ON candidate.asset_id = subject.asset_id
           LEFT JOIN asset_security_state state
             ON state.asset_id = subject.asset_id
            AND state.profile_id = config.profile_id
@@ -199,54 +208,31 @@ final class JdbcSecurityScanSummaryDao {
             ON profile.id = config.profile_id
           LEFT JOIN security_scan_policy current_policy
             ON current_policy.id = config.policy_id
-          LEFT JOIN asset_security_policy_state policy_state
-            ON policy_state.asset_id = subject.asset_id
-           AND policy_state.profile_id = config.profile_id
-           AND policy_state.repository_id = config.repository_id
-          WHERE (
-            (source_repository.type = 'hosted' AND config.scan_hosted_content = TRUE)
-            OR (source_repository.type = 'proxy' AND config.scan_proxy_content = TRUE)
-          )
+        ),
+        asset_flags AS (
+          SELECT asset_id,
+            MAX(CASE
+              WHEN scan_state = 'COMPLETE'
+               AND state_content_generation = candidate_content_generation THEN 1 ELSE 0 END)
+              AS complete_asset,
+            MAX(CASE
+              WHEN scan_state = 'PARTIAL'
+               AND state_content_generation = candidate_content_generation THEN 1 ELSE 0 END)
+              AS partial_asset,
+            MAX(CASE
+              WHEN scan_state = 'STALE'
+               AND state_content_generation = candidate_content_generation THEN 1 ELSE 0 END)
+              AS stale_asset,
+            MAX(blocked_asset) AS blocked_asset
+          FROM policy_snapshot
+          GROUP BY asset_id
         )
         SELECT
-          COUNT(DISTINCT CASE
-            WHEN scan_state = 'COMPLETE'
-             AND state_content_generation = candidate_content_generation
-              THEN asset_id END)
-            AS complete_assets,
-          COUNT(DISTINCT CASE
-            WHEN scan_state = 'PARTIAL'
-             AND state_content_generation = candidate_content_generation
-              THEN asset_id END)
-            AS partial_assets,
-          COUNT(DISTINCT CASE
-            WHEN scan_state = 'STALE'
-             AND state_content_generation = candidate_content_generation
-              THEN asset_id END)
-            AS stale_assets,
-          COUNT(DISTINCT CASE
-            WHEN profile_id IS NULL OR profile_enabled = FALSE
-              THEN CASE WHEN failure_action = 'BLOCK' THEN asset_id END
-            WHEN state_asset_id IS NULL
-              OR candidate_asset_id IS NULL
-              OR state_content_generation <> candidate_content_generation
-              THEN CASE WHEN pending_action = 'BLOCK' THEN asset_id END
-            WHEN scan_state = 'NOT_APPLICABLE' THEN NULL
-            WHEN scan_state IN ('PENDING', 'RUNNING', 'STALE')
-              THEN CASE WHEN pending_action = 'BLOCK' THEN asset_id END
-            WHEN scan_state IN ('FAILED', 'CANCELLED')
-              THEN CASE WHEN failure_action = 'BLOCK' THEN asset_id END
-            WHEN scan_state IN ('PARTIAL', 'COMPLETE')
-              AND policy_authoritative = TRUE
-              AND policy_decision <> 'ALLOW'
-              THEN asset_id
-            WHEN scan_state IN ('PARTIAL', 'COMPLETE')
-              AND policy_authoritative = FALSE
-              THEN CASE WHEN pending_action = 'BLOCK' THEN asset_id END
-            ELSE NULL
-          END)
-            AS blocked_assets
-        FROM policy_snapshot
+          COALESCE(SUM(complete_asset), 0) AS complete_assets,
+          COALESCE(SUM(partial_asset), 0) AS partial_assets,
+          COALESCE(SUM(stale_asset), 0) AS stale_assets,
+          COALESCE(SUM(blocked_asset), 0) AS blocked_assets
+        FROM asset_flags
         """,
         repositoryScope,
         nullableTimestamp(summaryAt),
