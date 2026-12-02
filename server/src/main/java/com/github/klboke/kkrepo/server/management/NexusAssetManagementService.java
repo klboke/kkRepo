@@ -252,22 +252,27 @@ public class NexusAssetManagementService {
     }
     NexusComponentIdCodec componentIds = new NexusComponentIdCodec();
     List<ComponentSummaryView> items = new ArrayList<>(PAGE_SIZE);
-    long last = afterComponentId;
     final long cursor = afterComponentId;
     List<ComponentRecord> components = componentDao.listByRepositoryId(repository.id()).stream()
         .filter(component -> component.id() != null && component.id() > cursor)
         .sorted(java.util.Comparator.comparingLong(ComponentRecord::id))
         .toList();
+    long scanned = afterComponentId;
     for (ComponentRecord component : components) {
+      scanned = component.id();
       ComponentSummaryView view = component(repository, component, request, componentIds);
       if (view != null) {
         items.add(view);
-        last = component.id();
       }
       if (items.size() == PAGE_SIZE) break;
     }
-    String next = components.size() > items.size()
-        ? idCodec.encodeContinuation(repository.id(), last) : null;
+    // Only a full page can be followed by another one, and only when rows remain after the last
+    // scanned component: components the caller may not browse are skipped, so counting visible
+    // items against the repository's component count produced a trailing token and an empty page.
+    final long lastScanned = scanned;
+    boolean hasMore = components.stream().anyMatch(component -> component.id() > lastScanned);
+    String next = hasMore
+        ? idCodec.encodeContinuation(repository.id(), lastScanned) : null;
     return new ComponentPage(List.copyOf(items), next);
   }
 
