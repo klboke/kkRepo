@@ -120,6 +120,77 @@ class AptMetadataBuilderTest {
     assertEquals(11, built.manifest().size());
   }
 
+  @Test
+  void stagedRenderBuildsInMemoryIndicesAndSignatures() throws Exception {
+    AptSigningService signing = mock(AptSigningService.class);
+    AptMetadataBuilder builder = new AptMetadataBuilder(
+        mock(AptRegistryDao.class), mock(AptAssetSupport.class), signing);
+    AptRepositorySettings.Settings settings = new AptRepositorySettings.Settings(
+        "stable", "main", List.of("amd64", "arm64"), false, true, true, 7,
+        "Example", "Example packages");
+    AptSigningService.SigningMaterial key = new AptSigningService.SigningMaterial(
+        2, "key", "fingerprint", "public", "private", "");
+    Instant createdAt = Instant.parse("2026-08-08T00:00:00Z");
+    when(signing.sign(any(), eq(key), eq(createdAt)))
+        .thenReturn(new AptSigningService.SignedRelease(
+            "inrelease".getBytes(StandardCharsets.UTF_8),
+            "signature".getBytes(StandardCharsets.UTF_8)));
+
+    Map<String, byte[]> files = builder.render(settings, "stable", "main",
+        List.of("amd64", "arm64"), key, createdAt, Map.of("amd64", List.of(
+            record("demo", "2.0", "amd64", "b".repeat(64)),
+            record("demo", "1.0~rc1", "amd64", "c".repeat(64)))));
+
+    // Every architecture gets the plain index plus its three compressions, even with no package.
+    for (String architecture : List.of("amd64", "arm64")) {
+      for (String suffix : List.of("Packages", "Packages.gz", "Packages.xz", "Packages.bz2")) {
+        assertTrue(files.containsKey(
+            "dists/stable/main/binary-" + architecture + "/" + suffix), architecture + "/" + suffix);
+      }
+    }
+    String amd64 = new String(
+        files.get("dists/stable/main/binary-amd64/Packages"), StandardCharsets.UTF_8);
+    assertTrue(amd64.indexOf("Version: 1.0~rc1") < amd64.indexOf("Version: 2.0"));
+    try (var gzip = new java.util.zip.GZIPInputStream(
+        new java.io.ByteArrayInputStream(files.get("dists/stable/main/binary-amd64/Packages.gz")))) {
+      assertEquals(amd64, new String(gzip.readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    String release = new String(files.get("dists/stable/Release"), StandardCharsets.UTF_8);
+    assertTrue(release.contains("Origin: Example"));
+    assertTrue(release.contains("Label: Example packages"));
+    assertTrue(release.contains("Valid-Until:"));
+    assertTrue(release.contains("main/binary-amd64/Packages.xz"));
+    assertTrue(release.contains("main/binary-arm64/Packages.bz2"));
+    assertTrue(release.contains("MD5Sum:"));
+    assertTrue(release.contains("SHA1:"));
+    assertTrue(release.contains("SHA256:"));
+    assertEquals("inrelease", new String(files.get("dists/stable/InRelease"), StandardCharsets.UTF_8));
+    assertEquals("signature",
+        new String(files.get("dists/stable/Release.gpg"), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void stagedRenderOmitsValidUntilWhenNoRetentionIsConfigured() {
+    AptSigningService signing = mock(AptSigningService.class);
+    AptMetadataBuilder builder = new AptMetadataBuilder(
+        mock(AptRegistryDao.class), mock(AptAssetSupport.class), signing);
+    AptRepositorySettings.Settings settings = new AptRepositorySettings.Settings(
+        "stable", "main", List.of("amd64"), false, true, true, null,
+        "Example", "Example packages");
+    AptSigningService.SigningMaterial key = new AptSigningService.SigningMaterial(
+        2, "key", "fingerprint", "public", "private", "");
+    when(signing.sign(any(), any(), any()))
+        .thenReturn(new AptSigningService.SignedRelease(new byte[0], new byte[0]));
+
+    Map<String, byte[]> files = builder.render(settings, "stable", "main", List.of("amd64"), key,
+        Instant.parse("2026-08-08T00:00:00Z"), Map.of());
+
+    String release = new String(files.get("dists/stable/Release"), StandardCharsets.UTF_8);
+    assertTrue(!release.contains("Valid-Until:"));
+    assertEquals(0, files.get("dists/stable/main/binary-amd64/Packages").length);
+  }
+
   private static AptRegistryDao.PackageRecord record(
       String name, String version, String architecture, String sha256) {
     LinkedHashMap<String, Object> fields = new LinkedHashMap<>();
