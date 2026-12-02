@@ -174,6 +174,15 @@ public interface AssetDao {
         .toList();
   }
 
+  record CleanupWitnessAsset(long componentId, String kind, String path) {}
+
+  /** Only path-based formats need individual paths to establish that a retained version is cleanable. */
+  default List<CleanupWitnessAsset> listCleanupWitnessAssets(Collection<Long> ids, boolean includePath) {
+    return listAssetsByComponents(ids).stream()
+        .map(asset -> new CleanupWitnessAsset(asset.componentId(), asset.kind(), includePath ? asset.path() : null))
+        .toList();
+  }
+
   /** Loads assets by primary key in backend-sized batches. */
   default Map<Long, AssetRecord> findAssetsByIds(Collection<Long> assetIds) {
     if (assetIds == null || assetIds.isEmpty()) return Map.of();

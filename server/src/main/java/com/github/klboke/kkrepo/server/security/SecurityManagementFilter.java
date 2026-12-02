@@ -117,6 +117,12 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
     if (uri.startsWith("/internal/blob-stores")) {
       return internalBlobStorePermission(method, uri);
     }
+    if (uri.equals("/internal/proxy-settings") || uri.equals("/internal/download-offload")) {
+      return Optional.of(("GET".equals(method) || "HEAD".equals(method)) ? "nexus:settings:read" : "nexus:settings:update");
+    }
+    if (uri.startsWith("/internal/repositories/") && uri.endsWith("/outbound-proxy/test")) {
+      return Optional.of("nexus:settings:update");
+    }
     if (uri.equals("/internal/ui-settings")) {
       return "GET".equals(method)
           ? Optional.empty()
@@ -223,7 +229,8 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
       return Optional.of("nexus:settings:read");
     }
     if (path.equals("scanning") || path.startsWith("scanning/")) {
-      if (path.equals("scanning/waivers") && "POST".equals(method)) {
+      if ((path.equals("scanning/waivers") || path.equals("scanning/waivers/package"))
+          && "POST".equals(method)) {
         return Optional.of("nexus:security-scanning-waivers:create");
       }
       if (path.startsWith("scanning/waivers/") && "DELETE".equals(method)) {

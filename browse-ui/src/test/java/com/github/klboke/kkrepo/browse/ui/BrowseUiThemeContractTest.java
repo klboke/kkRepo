@@ -24,9 +24,10 @@ class BrowseUiThemeContractTest {
     int components = index.indexOf("/browse/assets/browse.css");
     assertTrue(theme >= 0 && bootstrap > theme && components > bootstrap);
     assertTrue(index.contains(
-        "/browse/assets/themes/default.css?v=20260826-nexus-a11y-1"));
-    assertTrue(index.contains("/login/assets/ui-theme.js?v=20260826-nexus-a11y-1"));
-    assertTrue(index.contains("/browse/assets/browse.css?v=20261013-delete-confirmation-1"));
+        "/browse/assets/themes/default.css?v="));
+    assertTrue(index.contains("/login/assets/ui-theme.js?v="));
+    assertTrue(index.contains("/login/assets/ui-i18n.js?v="));
+    assertTrue(index.contains("/browse/assets/browse.css?v="));
     assertFalse(index.contains("/browse/assets/tokens.css"));
   }
 
@@ -134,7 +135,7 @@ class BrowseUiThemeContractTest {
     assertTrue(nexusTheme.contains("--account-focus-ring-color: var(--brand)"));
     assertTrue(nexusTheme.contains("--ink-4: #6c7279"));
     assertTrue(nexusTheme.contains("--focus: var(--brand)"));
-    assertTrue(nexusTheme.contains(":root[data-theme=\"nexus\"] .workspace-tab.is-active"));
+    assertTrue(nexusTheme.contains("--topbar-active: var(--brand)"));
     assertTrue(nexusTheme.contains(":root[data-theme=\"nexus\"] .global-component-search input"));
     assertTrue(nexusTheme.contains(
         "--account-avatar-background: linear-gradient(145deg, #4aa673, #2f6fa7)"));

@@ -1,6 +1,8 @@
 package com.github.klboke.kkrepo.protocol.maven.metadata;
 
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.apache.maven.artifact.versioning.ComparableVersion;
 
@@ -18,8 +20,20 @@ public final class MavenVersionComparator implements Comparator<String> {
 
   private MavenVersionComparator() {}
 
+  /** A single bounded ranking pass may compare the same version many times. */
+  public static Comparator<String> forBatch() {
+    var versions = new HashMap<String, ComparableVersion>();
+    Function<String, ComparableVersion> parse = text -> versions.computeIfAbsent(text, ComparableVersion::new);
+    return (left, right) -> compare(left, right, parse);
+  }
+
   @Override
   public int compare(String left, String right) {
+    return compare(left, right, ComparableVersion::new);
+  }
+
+  private static int compare(String left, String right,
+      Function<String, ComparableVersion> parse) {
     if (left == null && right == null) return 0;
     if (left == null) return -1;
     if (right == null) return 1;
@@ -29,7 +43,7 @@ public final class MavenVersionComparator implements Comparator<String> {
       return leftVersion ? 1 : -1;
     }
     if (leftVersion) {
-      return new ComparableVersion(left).compareTo(new ComparableVersion(right));
+      return parse.apply(left).compareTo(parse.apply(right));
     }
     return left.compareTo(right);
   }

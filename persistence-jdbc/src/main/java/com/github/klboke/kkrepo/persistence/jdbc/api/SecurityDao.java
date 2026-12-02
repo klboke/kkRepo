@@ -72,6 +72,8 @@ public interface SecurityDao {
 
   Optional<SecurityRealmRecord> findRealm(String realmId);
 
+  Optional<SecurityRealmRecord> findRealmForUpdate(String realmId);
+
   void upsertRealm(SecurityRealmRecord record);
 
   void updateRealmConfig(List<String> activeRealmIds);
@@ -79,6 +81,9 @@ public interface SecurityDao {
   Optional<SecurityAnonymousConfigRecord> findAnonymousConfig();
 
   void upsertAnonymousConfig(SecurityAnonymousConfigRecord record);
+
+  /** Update activation and user ID only. Source and realm are defaults for a missing row. */
+  void upsertAnonymousAccount(SecurityAnonymousConfigRecord record);
 
   List<SecurityRepositoryTargetRecord> listRepositoryTargets();
 
@@ -106,6 +111,9 @@ public interface SecurityDao {
   Optional<ApiKeyRecord> findApiKeyByHash(String apiKeyHash);
 
   Optional<ApiKeyRecord> findApiKeyByDomainAndHash(String domain, String apiKeyHash);
+
+  /** Atomically inserts a key. A conflicting key is left intact. */
+  boolean insertApiKeyIfAbsent(ApiKeyRecord record);
 
   void upsertApiKey(ApiKeyRecord record);
 

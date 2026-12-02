@@ -7,17 +7,45 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.persistence.mysql.support.MySqlIntegrationTestSupport;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /** Guards the frozen V1-V29 chain and validates repeat startup after newer migrations. */
 class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 68;
+  private static final int LATEST_MIGRATION = 79;
   private static final Map<String, String> V29_SHA256 = checksums();
+
+  /**
+   * Counts the migrations actually present above a baseline instead of subtracting version
+   * numbers. A stacked branch may legitimately skip a version that another unmerged branch owns;
+   * Flyway executes only the files that exist, so the assertion must do the same.
+   */
+  private static long migrationsAfter(int baseline) {
+    try {
+      Resource[] resources = new PathMatchingResourcePatternResolver()
+          .getResources("classpath*:db/migration/mysql/V*.sql");
+      return Arrays.stream(resources)
+          .map(Resource::getFilename)
+          .filter(Objects::nonNull)
+          .distinct()
+          .map(name -> name.substring(1, name.indexOf('_')))
+          .mapToInt(Integer::parseInt)
+          .filter(version -> version > baseline)
+          .count();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
@@ -40,7 +68,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       if (afterBackfill) jdbc().execute(sql.substring(sql.indexOf(';') + 1));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 65, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(65), resumed.migrate().migrationsExecuted);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM docker_connector_binding", Integer.class));
@@ -59,7 +87,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 63, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(63), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(3, jdbc().queryForObject("""
@@ -79,7 +107,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 60, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(60), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
@@ -99,7 +127,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 61, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(61), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
@@ -119,12 +147,60 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 58, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(58), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
         SELECT COUNT(*) FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_name IN ('gitlfs_object', 'gitlfs_upload')
+        """, Integer.class));
+  }
+
+  @Test
+  void downloadOffloadMigrationResumesAfterCreatingTheSettingsTable() throws Exception {
+    Flyway throughV69 = migration("69");
+    throughV69.clean();
+    assertEquals(69, throughV69.migrate().migrationsExecuted);
+    try (InputStream stream = getClass().getResourceAsStream(
+        "/db/migration/mysql/V70__download_offload_settings.sql")) {
+      assertNotNull(stream);
+      String sql = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      jdbc().execute(sql.substring(0, sql.indexOf(';')));
+
+      Flyway resumed = migration(null);
+      assertEquals(migrationsAfter(69), resumed.migrate().migrationsExecuted);
+      assertEquals(0, resumed.migrate().migrationsExecuted);
+      assertTrue(resumed.validateWithResult().validationSuccessful);
+      assertEquals(0L, jdbc().queryForObject(
+          "SELECT revision FROM download_offload_settings WHERE id = 1", Long.class));
+
+      jdbc().update("UPDATE download_offload_settings SET revision = 7 WHERE id = 1");
+      jdbc().execute(sql.substring(sql.indexOf(';') + 1));
+      assertEquals(7L, jdbc().queryForObject(
+          "SELECT revision FROM download_offload_settings WHERE id = 1", Long.class));
+    }
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void bearerGenerationMigrationResumesAfterEitherCommittedColumn(boolean bothColumns) {
+    Flyway throughV71 = migration("71");
+    throughV71.clean();
+    assertEquals(71, throughV71.migrate().migrationsExecuted);
+    jdbc().execute("ALTER TABLE docker_auth_token ADD COLUMN subject_api_key_generation VARCHAR(64) NULL");
+    if (bothColumns) {
+      jdbc().execute("ALTER TABLE conan_auth_token ADD COLUMN api_key_generation VARCHAR(64) NULL");
+    }
+
+    Flyway resumed = migration(null);
+    assertEquals(migrationsAfter(71), resumed.migrate().migrationsExecuted);
+    assertEquals(0, resumed.migrate().migrationsExecuted);
+    assertTrue(resumed.validateWithResult().validationSuccessful);
+    assertEquals(2, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema = DATABASE()
+          AND ((table_name = 'docker_auth_token' AND column_name = 'subject_api_key_generation')
+            OR (table_name = 'conan_auth_token' AND column_name = 'api_key_generation'))
         """, Integer.class));
   }
 
@@ -200,7 +276,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
 
     Flyway resumed = migration(null);
     resumed.repair();
-    assertEquals(LATEST_MIGRATION - 35, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(35), resumed.migrate().migrationsExecuted);
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         resumed.info().current().getVersion().getVersion());
@@ -237,7 +313,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
         """);
 
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 39, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(39), resumed.migrate().migrationsExecuted);
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         resumed.info().current().getVersion().getVersion());

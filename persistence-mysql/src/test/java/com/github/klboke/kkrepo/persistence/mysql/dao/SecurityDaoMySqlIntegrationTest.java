@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.core.security.SecretCipher;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRoleRecord;
@@ -21,6 +22,26 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 
 class SecurityDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
+  @Test
+  void anonymousAccountEditsPreserveImportedRealmAndSource() {
+    SecurityDao dao = new JdbcSecurityDao(jdbc(), jsonColumns(), dialect());
+    inTransaction(() -> {
+      var previous = dao.findAnonymousConfig();
+      jdbc().update("DELETE FROM security_anonymous_config WHERE id = 1");
+      var defaults = new SecurityAnonymousConfigRecord(true, "Local", "guest", "NexusAuthorizingRealm");
+      dao.upsertAnonymousAccount(defaults);
+      assertEquals(defaults, dao.findAnonymousConfig().orElseThrow());
+
+      dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(true, "LDAP", "guest", "ImportedRealm"));
+      dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(false, "Local", "reader", "NexusAuthorizingRealm"));
+      assertEquals(new SecurityAnonymousConfigRecord(false, "LDAP", "reader", "ImportedRealm"),
+          dao.findAnonymousConfig().orElseThrow());
+
+      jdbc().update("DELETE FROM security_anonymous_config WHERE id = 1");
+      previous.ifPresent(dao::upsertAnonymousConfig);
+    });
+  }
+
   @Test
   void userRoleAndPrivilegeRelationshipsRespectUniqueKeysAndForeignKeys() {
     SecurityDao dao = new JdbcSecurityDao(jdbc(), jsonColumns(), dialect());
@@ -99,6 +120,22 @@ class SecurityDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
     assertEquals(usedAt, dao.findApiKey(created.id()).orElseThrow().lastUsedAt());
     assertEquals(1, dao.deleteApiKeysForOwner("Local", "alice"));
     assertTrue(dao.listApiKeys().isEmpty());
+  }
+
+  @Test
+  void apiKeyDomainLookupFollowsTheCaseAndAccentInsensitiveCollation() {
+    // Services must authorize against the stored domain: other spellings resolve the same row here.
+    SecurityDao dao = new JdbcSecurityDao(jdbc(), jsonColumns(), dialect());
+    ApiKeyRecord npm = apiKey("user-token-hash", "ACTIVE", null);
+    dao.upsertApiKey(new ApiKeyRecord(null, "UserToken", npm.ownerSource(), "carol",
+        npm.displayName(), npm.status(), npm.apiKeyHash(), npm.tokenPrefix(), npm.scopes(),
+        npm.encryptedPayload(), null, null, null, null));
+
+    for (String variant : List.of("usertoken", "UsérToken", "\uFF35\uFF53\uFF45\uFF52\uFF34\uFF4F\uFF4B\uFF45\uFF4E")) {
+      assertEquals("UserToken", dao.findApiKey(variant, "Local", "carol").orElseThrow().domain(), variant);
+    }
+    // The class shares one database; other tests count every API key.
+    dao.deleteApiKeysForOwner("Local", "carol");
   }
 
   private static SecurityUserRecord user(String userId) {

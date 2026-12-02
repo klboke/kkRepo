@@ -54,6 +54,9 @@ public final class DockerRetentionDaoContract {
           newest.id(), repo, newest.imageName(), untagged.digest(), PersistenceHashes.sha256(untagged.digest()),
           "MANIFEST", untagged.mediaType(), 10L, Map.of(), Map.of())));
     });
+    assertEquals(List.of(untagged.digest()), dao.listManifestCleanupCandidatesPage(repo, 0, 10).stream()
+        .filter(DockerRegistryDao.CleanupManifestCandidate::liveReferenced)
+        .map(DockerRegistryDao.CleanupManifestCandidate::digest).toList());
     assertTrue(dao.hasLiveManifestReference(repo, untagged.digest()));
     assertFalse(dao.hasLiveManifestReference(repo + 999, untagged.digest()));
     assertFalse(dao.hasLiveManifestReference(repo, old.digest()));
@@ -61,6 +64,8 @@ public final class DockerRetentionDaoContract {
       dao.lockRepositoryForMutation(repo);
       dao.deleteManifest(repo, newest.imageName(), newest.digest());
     });
+    assertTrue(dao.listManifestCleanupCandidatesPage(repo, 0, 10).stream()
+        .noneMatch(DockerRegistryDao.CleanupManifestCandidate::liveReferenced));
     assertFalse(dao.hasLiveManifestReference(repo, untagged.digest()), "Deleted parents cannot pin children forever");
     assertTrue(dao.findCleanupRetentionBoundary(repo, "team/api", 3).isEmpty(), "Deleted versions do not fill retention slots");
     assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(s -> dao.lockRepositoryForCleanup(repo + 999)));

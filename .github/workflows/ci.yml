@@ -91,9 +91,9 @@ jobs:
           java-version: "25"
           cache: maven
       - run: mvn -B -ntp -pl ${{ matrix.module }} -am -Dtest=${{ matrix.test }} -Dsurefire.failIfNoSpecifiedTests=false test
-      - name: Test Docker catalog pagination on PostgreSQL 16
+      - name: Test Docker catalog and tag pagination on PostgreSQL 16
         if: matrix.database == 'postgresql'
-        run: mvn -B -ntp -pl persistence-postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
+        run: mvn -B -ntp -pl persistence-postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination+tagsSupportCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
 
   server-smoke:
     name: server-smoke (${{ matrix.database }})
@@ -200,6 +200,7 @@ jobs:
           scripts/ci/test-quickstart-runtime.sh
           scripts/ci/test-swift-e2e-wrappers.sh
           python3 -m unittest discover -s scripts/ci -p 'test_e2e_orchestration.py'
+          python3 -m unittest discover -s scripts/ci -p 'test_ohpm_s3_headers.py'
           scripts/ci/test-dist-launcher.sh
           test -f .github/deploy/dev/systemd/kkrepo.service
           test -f .github/deploy/dev/systemd/kkrepo-native.service

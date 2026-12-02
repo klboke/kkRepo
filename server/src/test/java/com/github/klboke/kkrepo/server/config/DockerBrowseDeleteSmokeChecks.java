@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupProtectionService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupRunService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
@@ -26,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -68,6 +73,11 @@ final class DockerBrowseDeleteSmokeChecks {
     var app = manifests.putManifest(runtime, "team/app", "1.0.0", body,
         DockerConstants.MEDIA_TYPE_OCI_MANIFEST, "admin", "127.0.0.1", true);
     second.getBean(BlobStorageRegistry.class).refreshAll();
+
+    manifests.putManifest(runtime, "team/cleanup", "ci-42", body, DockerConstants.MEDIA_TYPE_OCI_MANIFEST,
+        "admin", "127.0.0.1", true, List.of("prod"));
+    verifyManifestTagProtection(first, second, runtime.id(), app.manifest().digest());
+    verifyTagCleanup(first, second, runtime.id(), app.manifest().digest());
 
     HttpResponse<String> browse = request(second, "GET",
         "/internal/browse/smoke-docker?path=team/app/manifests");
@@ -125,6 +135,56 @@ final class DockerBrowseDeleteSmokeChecks {
     assertManifest(second, "smoke-docker", "team", "latest", 200);
     assertEquals(404, request(first, "DELETE",
         "/internal/browse/smoke-docker?path=team/manifests/manifests/latest").statusCode());
+  }
+
+  private static void verifyManifestTagProtection(ConfigurableApplicationContext first,
+      ConfigurableApplicationContext second, long repositoryId, String digest) throws Exception {
+    var policy = first.getBean(CleanupPolicyService.class).create(new CleanupPolicyService.PolicyCommand(
+        "smoke-manifest-tag-hold", RepositoryFormat.DOCKER, null,
+        Map.of("pattern", "team/cleanup", "retainCount", 0), List.of(repositoryId), 50, 5, null, null)).policy();
+    var hold = first.getBean(CleanupProtectionService.class).create(new CleanupProtectionService.ProtectionCommand(
+        "SUBJECT", repositoryId, "DOCKER_TAG", "docker-tag:team/cleanup:prod",
+        "MANUAL", null, "production tag", true, null, null, null), "admin");
+    var runs = second.getBean(CleanupRunService.class);
+    for (String mode : List.of("TRY_RUN", "EXECUTE")) {
+      var queued = runs.startManual(policy.id(),
+          new CleanupRunService.RunCommand(mode, policy.revision(), mode.equals("TRY_RUN") ? 50 : null), "admin");
+      var result = DatabaseServerSmokeTest.awaitCleanupRun(runs, queued.run().id(), Duration.ofSeconds(20));
+      assertEquals("SUCCEEDED", result.run().state(), result.toString());
+      var items = runs.listItems(result.run().id(), result.repositories().getFirst().id(), 0, 10);
+      assertEquals(1, items.size());
+      var manifest = items.getFirst();
+      assertEquals("DOCKER_MANIFEST", manifest.subjectKind());
+      assertEquals("KEEP_PROTECTED", manifest.decision());
+      assertEquals(hold.id(), manifest.protectionId());
+      assertEquals(0, result.run().deletedSubjects());
+    }
+    for (String reference : List.of("ci-42", "prod", digest)) {
+      assertManifest(first, "smoke-docker-group", "team/cleanup", reference, 200);
+    }
+  }
+
+  private static void verifyTagCleanup(ConfigurableApplicationContext first, ConfigurableApplicationContext second,
+      long repositoryId, String digest) throws Exception {
+    var policy = first.getBean(CleanupPolicyService.class).create(new CleanupPolicyService.PolicyCommand(
+        "smoke-ci-tags", RepositoryFormat.DOCKER, null,
+        Map.of("pattern", "team/cleanup", "tagPattern", "*", "protectedTagPattern", "prod", "retainCount", 0),
+        List.of(repositoryId), 50, 5, null, null)).policy();
+    var runs = second.getBean(CleanupRunService.class);
+    for (String mode : List.of("TRY_RUN", "EXECUTE")) {
+      assertManifest(first, "smoke-docker-group", "team/cleanup", "ci-42", 200);
+      var queued = runs.startManual(policy.id(),
+          new CleanupRunService.RunCommand(mode, policy.revision(), mode.equals("TRY_RUN") ? 50 : null), "admin");
+      var result = DatabaseServerSmokeTest.awaitCleanupRun(runs, queued.run().id(), Duration.ofSeconds(20));
+      assertEquals("SUCCEEDED", result.run().state(), result.toString());
+      assertEquals(1, result.run().matchedSubjects());
+      assertEquals(mode.equals("TRY_RUN") ? 0 : 1, result.run().deletedSubjects());
+    }
+    for (String repository : List.of("smoke-docker", "smoke-docker-group")) {
+      assertManifest(first, repository, "team/cleanup", "ci-42", 404);
+      assertManifest(first, repository, "team/cleanup", "prod", 200);
+      assertManifest(first, repository, "team/cleanup", digest, 200);
+    }
   }
 
   private static void delete(ConfigurableApplicationContext context, String repository,

@@ -96,6 +96,8 @@ class CleanupPersistenceDefaultsTest {
     assertEquals(Map.of(10L, List.of(first), 20L, List.of(second)),
         dao.listTagsForManifests(java.util.Arrays.asList(10L, null, 20L, 10L)));
     assertEquals(List.of(first), dao.listTagsForManifestForUpdate(10));
+    assertEquals(List.of(DockerRegistryDao.CleanupAlias.from(first)), dao.listCleanupAliases(List.of(10L)));
+    assertEquals(List.of(DockerRegistryDao.CleanupAlias.from(first)), dao.listCleanupAliasesForUpdate(10L));
     assertEquals(List.of(2L, 5L), dao.listManifestCleanupCandidatesPage(7, 1, 2)
         .stream().map(DockerRegistryDao.CleanupManifestCandidate::assetId).toList());
     assertEquals(Map.of(), dao.listTagsForManifests(null));

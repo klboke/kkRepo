@@ -244,7 +244,17 @@ public class SecurityDaoAdapter implements SecurityDao {
   }
 
   @Override
+  public void upsertAnonymousAccount(SecurityAnonymousConfigRecord record) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public void upsertAnonymousConfig(SecurityAnonymousConfigRecord arg0) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public boolean insertApiKeyIfAbsent(ApiKeyRecord record) {
     throw new UnsupportedOperationException();
   }
 
@@ -256,6 +266,11 @@ public class SecurityDaoAdapter implements SecurityDao {
   @Override
   public void upsertPrivilege(SecurityPrivilegeRecord arg0) {
     throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public Optional<SecurityRealmRecord> findRealmForUpdate(String realmId) {
+    return findRealm(realmId);
   }
 
   @Override

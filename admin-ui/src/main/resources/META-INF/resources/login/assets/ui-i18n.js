@@ -1,6 +1,12 @@
 (function () {
   const STORAGE_KEY = "kkrepo.uiSettings";
-  const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", "zh-CN", "en"]);
+  // UI languages in display order; keep in sync with UiSettingsDao.LANGUAGES and the
+  // ck_ui_settings_default_language constraint. Every language but English and Chinese is
+  // loaded on demand from login/assets/i18n/<language>.js.
+  const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
+  const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
+  const DICTIONARY_BASE = "/login/assets/i18n/";
+  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261121-block-outbound";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";
   const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -20,6 +26,35 @@
   const originalTitle = document.title;
 
   const zh = {
+    "Release type": "版本类型",
+    "All versions": "所有版本",
+    "Stable releases": "正式版",
+    "Prereleases": "预发布版",
+    "Docker cleanup target": "Docker 清理对象",
+    "Manifest and its tags": "清单及其标签",
+    "Matching tags only": "仅匹配的标签",
+    "Tag pattern": "标签匹配模式",
+    "Protected tag pattern": "受保护标签模式",
+    "All columns": "全部列",
+    "Repository actions": "仓库操作",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Copy failed. Select the command and copy it manually.": "复制失败。请选择命令并手动复制。",
+    "Usage snippet copied": "已复制使用命令",
+    "Copy usage snippet": "复制使用命令",
+    "Show password": "显示密码",
+    "Hide password": "隐藏密码",
+    "Show": "显示",
+    "Hide": "隐藏",
+    "Required": "必填",
+    "Copy failed": "复制失败",
+    "Clear": "清除",
+    "Usage": "使用方式",
+    "Navigation": "导航",
+    "No repositories available.": "暂无可用仓库。",
+    "Repository URL copied": "已复制仓库 URL",
+    "Unable to copy repository URL": "无法复制仓库 URL",
+    "Copy repository URL": "复制仓库 URL",
     "Enable signed login in the server configuration before creating, rotating or enabling keys.": "请先在服务器配置中启用签名登录，再创建、轮换或启用密钥。",
     "Enable signed login in the server configuration on every replica to create, rotate or enable keys. Existing keys cannot authenticate while it is disabled.": "请先在所有副本的服务器配置中启用签名登录，再创建、轮换或启用密钥。未启用时，现有密钥也无法用于认证。",
     "User": "用户",
@@ -156,6 +191,9 @@
     "Delete API key?": "删除 API Key？",
     "Delete scan policy?": "删除扫描策略？",
     "Delete security scan waiver?": "删除安全扫描豁免？",
+    "Replace individual waivers?": "替换单独的豁免？",
+    "Yes, replace": "是，替换",
+    "Deleted waivers cannot be restored.": "删除的豁免无法恢复。",
     "Delete cleanup policy?": "删除清理策略？",
     "Delete content selector?": "删除内容选择器？",
     "This removes the configuration only. Storage files and buckets are not deleted.": "仅删除配置，不会删除存储文件和存储桶。",
@@ -264,6 +302,28 @@
     "Bucket / Path": "存储桶 / 路径",
     "Prefix / Resolved path": "前缀 / 解析路径",
     "Path style": "Path style",
+    "Connector status and transfers on the responding node": "当前响应节点的连接器状态与传输情况",
+    "Repository connectors": "仓库连接器",
+    "Sync connectors": "同步连接器",
+    "Listener": "监听端口",
+    "Transfers": "传输情况",
+    "Uploads": "上传",
+    "Downloads": "下载",
+    "Active": "活跃",
+    "Limit": "上限",
+    "in progress": "项进行中",
+    "Docker repositories with cache cleared": "已清理缓存的 Docker 仓库数",
+    "Node diagnostics": "节点诊断",
+    "Node ID": "节点 ID",
+    "Cache maintenance": "缓存维护",
+    "Invalidate cached content lookups and metadata across all Docker repositories.": "使所有 Docker 仓库的内容查询缓存和元数据缓存失效。",
+    "Clear cache for all Docker repositories?": "清理所有 Docker 仓库的缓存？",
+    "Cached misses are cleared too. Stored images and tags are preserved.": "未命中记录的缓存也将清理。已存储的镜像和标签会保留。",
+    "Globally disabled": "全局已停用",
+    "Repository disabled": "仓库已停用",
+    "Port conflict": "端口冲突",
+    "Certificate fingerprint": "证书指纹",
+    "Not set": "未设置",
     "Docker Registry": "Docker Registry",
     "Manage Docker connector runtime and repository cache": "管理 Docker 连接器运行时和仓库缓存",
     "Refresh connectors": "刷新连接器",
@@ -306,6 +366,12 @@
     "Maximum manifest text size in bytes, not the package archive size.": "Manifest 清单文本的字节数上限，不是压缩包体积。",
     "Current findings": "当前漏洞结果",
     "Only findings from scans applicable to current artifact content. Uncheck to include historical findings.": "仅显示适用于当前制品内容的扫描结果，取消勾选可包含历史漏洞结果。",
+    "Hide waived": "隐藏已豁免",
+    "Hide findings whose affected artifacts are all covered by active waivers.": "隐藏所有受影响制品均已被有效豁免覆盖的漏洞结果。",
+    "Group by package": "按软件包分组",
+    "Group findings by vulnerable package and installed version.": "按存在漏洞的软件包及其安装版本对漏洞结果分组。",
+    "Group by artifact": "按制品分组",
+    "Group findings by artifact, then by artifact version, or by package when package grouping is also on.": "按制品分组，再按制品版本分组；同时启用软件包分组时改为按软件包分组。",
     "Current source": "当前生效来源",
     "Source after saving": "保存后生效来源",
     "Server default": "服务端默认配置",
@@ -362,10 +428,64 @@
     "Remote username": "远端用户名",
     "Remote password": "远端密码",
     "Content max age (min)": "内容最大缓存时间（分钟）",
+    "How long cached artifact files (such as JARs and tarballs) stay fresh before checking upstream on request. 1440 minutes = 24 hours. Where supported, 0 makes the cache immediately stale and -1 skips age-based checks.": "缓存的制品文件（如 JAR 和 tarball）可视为最新的时长。到期后，下次请求时检查上游。1440 分钟 = 24 小时。在支持的仓库格式中，0 表示缓存立即过期，-1 表示跳过基于缓存时长的检查。",
     "Metadata max age (min)": "元数据最大缓存时间（分钟）",
+    "How long cached metadata (such as package indexes and version lists) stays fresh before checking upstream on request. 1440 minutes = 24 hours. Where supported, 0 makes the cache immediately stale and -1 skips age-based checks.": "缓存的元数据（如包索引和版本列表）可视为最新的时长。到期后，下次请求时检查上游。1440 分钟 = 24 小时。在支持的仓库格式中，0 表示缓存立即过期，-1 表示跳过基于缓存时长的检查。",
     "Auto-block remote": "自动阻断远端",
+    "Block outbound connections": "阻断回源",
+    "Stop contacting the remote repository and serve only eligible cached content.": "停止向远端仓库发起请求，仅提供符合策略的本地缓存。",
     "Clear saved password": "清除已保存密码",
     "Outbound network proxy": "出站网络代理",
+    "Proxy Settings": "代理设置",
+    "Proxy mode": "代理模式",
+    "Use system settings": "使用系统配置",
+    "Use repository settings": "使用仓库配置",
+    "Direct connection": "直接连接",
+    "Not configured": "未配置",
+    "Configure the network proxy used to reach repository upstreams.": "统一配置代理仓库访问上游时使用的网络出口。",
+    "System proxy defaults": "系统默认代理",
+    "Enable system proxy": "启用系统代理",
+    "Applies to repositories that use system settings.": "仅影响选择使用系统配置的仓库。",
+    "System proxy settings": "系统代理设置",
+    "Proxy requires authentication": "代理需要认证",
+    "Bypass hosts": "直连例外域名",
+    "Matching hosts connect directly. Use *.example.com for subdomains.": "命中的主机直连。使用 *.example.com 匹配子域名。",
+    "Repository usage": "仓库使用情况",
+    "View repository proxies": "查看仓库代理",
+    "Switch in bulk": "批量切换",
+    "Repository proxies": "仓库代理",
+    "All proxy modes": "全部代理模式",
+    "Filter by proxy mode": "按代理模式筛选",
+    "Upstream route": "上游访问线路",
+    "Edit proxy": "编辑代理",
+    "Save proxy": "保存代理",
+    "Switch repositories to system settings": "批量切换为使用系统配置",
+    "Select eligible direct repositories": "勾选可切换的直连仓库",
+    "Current route": "当前线路",
+    "After switching": "切换后线路",
+    "Preview changes": "预览变更",
+    "Confirm switch": "确认切换",
+    "Saved repository proxy settings are kept for later use.": "仓库原有的专用代理配置会保留。",
+    "Test upstream": "测试上游",
+    "Tests the current form settings against the selected upstream.": "使用当前表单配置探测所选上游。",
+    "Start test": "开始测试",
+    "System proxy disabled": "系统代理已停用",
+    "Bypass host": "命中直连例外",
+    "Remove bypass host": "移除直连例外域名",
+    "Loading proxy settings…": "正在加载代理设置…",
+    "Proxy settings saved.": "代理设置已保存。",
+    "No proxy repositories found.": "此模式下没有代理仓库。",
+    "This repository requires a direct connection.": "当前重定向规则要求该仓库直连。",
+    "Repository proxy saved.": "仓库代理已保存。",
+    "Repositories now use system proxy settings.": "所选仓库已切换为使用系统配置。",
+    "Testing connection…": "正在测试连接…",
+    "Proxy authentication failed": "代理认证失败",
+    "Upstream authentication required": "上游要求认证",
+    "Reached upstream": "已到达上游",
+    "Proxy connection failed": "代理连接失败",
+    "Connection timed out": "连接超时",
+    "Connection failed": "连接失败",
+    "Via proxy": "通过代理",
     "Route upstream fetches for this proxy repository through an HTTP or SOCKS proxy (e.g. a corporate Clash on the LAN). Useful when the remote registry (hub.docker.com, pypi.org, ...) is unreachable from the server.": "通过 HTTP 或 SOCKS 代理转发此 proxy 仓库的上游拉取（例如局域网内的企业 Clash）。当远端仓库（hub.docker.com、pypi.org 等）在服务器上无法直接访问时非常有用。",
     "Proxy type": "代理类型",
     "Direct (no proxy)": "直连（不使用代理）",
@@ -410,13 +530,28 @@
     "Privilege ID": "权限 ID",
     "Permission": "权限",
     "Properties JSON": "属性 JSON",
-    "Realms": "Realm",
+    "Realms": "认证源",
     "Manage local, LDAP and OIDC authentication priority": "管理本地、LDAP 和 OIDC 认证优先级",
+    "Higher realms take priority when they support the same sign-in method.": "支持相同登录方式时，排在前面的认证源优先。",
+    "Authentication order": "认证顺序",
+    "{1} enabled": "已启用 {1} 个",
+    "Disabled realms": "已停用的认证源",
+    "Local account · Password": "本地账号 · 密码登录",
+    "LDAP · Directory password": "LDAP · 目录密码登录",
+    "OpenID Connect · Single sign-on": "OpenID Connect · 单点登录",
+    "Use for sign-in": "参与认证",
+    "Always enabled": "始终启用",
+    "No changes": "暂无更改",
+    "Save to apply changes.": "保存后更改才会生效。",
+    "Discard changes": "放弃更改",
+    "Save changes": "保存更改",
+    "Changes discarded": "已放弃更改",
+    "Saving…": "正在保存…",
     "Save realm order": "保存 Realm 顺序",
     "Local realm is required.": "Local Realm 必须启用。",
     "Enabled": "启用",
     "Priority": "优先级",
-    "Realm": "Realm",
+    "Realm": "认证源",
     "LDAP": "LDAP",
     "Manage LDAP connection, user mapping, and group roles": "管理 LDAP 连接、用户映射和组角色",
     "Realm settings": "Realm 设置",
@@ -493,6 +628,17 @@
     "OIDC configuration JSON": "OIDC 配置 JSON",
     "Save OIDC settings": "保存 OIDC 设置",
     "Anonymous": "匿名",
+    "Unauthenticated requests use this account’s repository read permissions.": "未登录请求使用此账号的仓库读取权限。",
+    "Turning off anonymous reads keeps the account settings below.": "关闭匿名读取后，下方的账号配置会保留。",
+    "Anonymous identity": "匿名身份",
+    "Identifies anonymous requests. Permissions come from the local account.": "用于标识匿名请求。访问权限来自本地账号。",
+    "Use an active local account.": "使用已启用的本地账号。",
+    "Retry": "重试",
+    "Local Authenticating Realm": "本地认证 Realm",
+    "Local Authorizing Realm": "本地授权 Realm",
+    "LDAP Realm": "LDAP Realm",
+    "OIDC Realm": "OIDC Realm",
+    "Invalid anonymous settings": "匿名访问配置无效",
     "Anonymous Access": "匿名访问",
     "Configure the anonymous user used for unauthenticated repository reads": "配置用于未认证仓库读取的匿名用户",
     "User source": "用户来源",
@@ -771,7 +917,42 @@
     "FAILURE": "FAILURE",
     "File": "文件",
     "AWS S3 SDK": "AWS S3 SDK",
-    "OSS Native SDK": "OSS Native SDK"
+    "OSS Native SDK": "OSS Native SDK",
+    // Templates of the dynamic patterns below ({1}, {2}… are captured groups).
+    "Token lifetime: {1}s. Timestamp tolerance: {2}s.": "令牌有效期：{1} 秒。时间戳容差：{2} 秒。",
+    "Page {1}": "第 {1} 页",
+    "Keys {1}–{2}": "密钥 {1}–{2}",
+    "Rotate {1}. The publish ID and enabled state are preserved. Existing signed-login tokens will be revoked.": "轮换 {1} 的公钥。发布 ID 和启用状态保持不变，原签名登录令牌将被撤销。",
+    "All {1} repositories": "全部 {1} 仓库",
+    "Delete content selector \"{1}\"?": "删除内容选择器“{1}”？",
+    "Page {1} / {2}": "第 {1} 页 / 共 {2} 页",
+    "{1}-{2} of {3}": "{1}-{2} / 共 {3}",
+    "{1} sort ascending": "{1}排序：升序",
+    "{1} sort descending": "{1}排序：降序",
+    "{1} sort none": "{1}排序：无排序",
+    "Copy {1}": "复制 {1}",
+    "Open {1} in Browse": "在浏览中打开 {1}",
+    "Delete repository \"{1}\"?": "删除仓库“{1}”？",
+    "Delete role \"{1}\"?": "删除角色“{1}”？",
+    "Delete privilege \"{1}\"?": "删除权限“{1}”？",
+    "Delete user \"{1}\"?": "删除用户“{1}”？",
+    "Delete {1}?": "删除 {1}？",
+    "Edit repository: {1}": "编辑仓库：{1}",
+    "Edit blob store: {1}": "编辑 Blob 存储：{1}",
+    "More actions for {1}": "更多操作：{1}",
+    "Delete blob store \"{1}\"? This removes the configuration only. Storage files and buckets are not deleted.": "删除 Blob 存储“{1}”？只会删除配置，存储文件和存储桶不会删除。",
+    "Deleting blob store {1}...": "正在删除 Blob 存储 {1}...",
+    "Blob store {1} deleted.": "Blob 存储 {1} 已删除。",
+    "Edit user: {1}": "编辑用户：{1}",
+    "Edit role: {1}": "编辑角色：{1}",
+    "Edit privilege: {1}": "编辑权限：{1}",
+    "API key created: {1}": "API Key 已创建：{1}",
+    "Docker cache cleared for {1}": "已清理 {1} 的 Docker 缓存",
+    "Current language: {1}": "当前语言：{1}",
+    "New version {1} available. View release.": "有新版本 {1} 可更新，查看发布页面。",
+    "Updated: {1}": "更新于：{1}",
+    "Delete failed: {1}": "删除失败：{1}",
+    "{label}: {detail}": "{label}：{detail}"
   };
 
   const prefixTranslations = [
@@ -812,8 +993,95 @@
     "Invalid JSON",
     "Sign in failed",
     "OIDC is enabled but required fields are missing",
+    "Docker repositories with cache cleared",
     "Last runtime error"
   ];
+
+  // Dynamic strings, evaluated in order. Each language translates the "key" template; groups listed
+  // in "translate" are themselves translated before insertion.
+  const PATTERNS = [
+    { re: /^(\d+) enabled$/, key: "{1} enabled" },
+    { re: /^Token lifetime: (\d+)s\. Timestamp tolerance: (\d+)s\.$/, key: "Token lifetime: {1}s. Timestamp tolerance: {2}s." },
+    { re: /^Page (\d+)$/, key: "Page {1}" },
+    { re: /^Keys (\d+)–(\d+)$/, key: "Keys {1}–{2}" },
+    { re: /^Rotate (.+)\. The publish ID and enabled state are preserved\. Existing signed-login tokens will be revoked\.$/, key: "Rotate {1}. The publish ID and enabled state are preserved. Existing signed-login tokens will be revoked." },
+    { re: /^All (.+) repositories$/, key: "All {1} repositories" },
+    { re: /^Delete content selector "(.+)"\?$/, key: "Delete content selector \"{1}\"?" },
+    { re: /^Page (\d+) \/ (\d+)$/, key: "Page {1} / {2}" },
+    { re: /^(\d+)-(\d+) of (\d+)$/, key: "{1}-{2} of {3}" },
+    { re: /^(.+) sort ascending$/, key: "{1} sort ascending", translate: [1] },
+    { re: /^(.+) sort descending$/, key: "{1} sort descending", translate: [1] },
+    { re: /^(.+) sort none$/, key: "{1} sort none", translate: [1] },
+    { re: /^Copy (.+)$/, key: "Copy {1}" },
+    { re: /^Open (.+) in Browse$/, key: "Open {1} in Browse" },
+    { re: /^Delete repository "(.+)"\?$/, key: "Delete repository \"{1}\"?" },
+    { re: /^Delete role "(.+)"\?$/, key: "Delete role \"{1}\"?" },
+    { re: /^Delete privilege "(.+)"\?$/, key: "Delete privilege \"{1}\"?" },
+    { re: /^Delete user "(.+)"\?$/, key: "Delete user \"{1}\"?" },
+    { re: /^Delete (.+)\?$/, key: "Delete {1}?" },
+    { re: /^Edit repository: (.+)$/, key: "Edit repository: {1}" },
+    { re: /^Edit blob store: (.+)$/, key: "Edit blob store: {1}" },
+    { re: /^More actions for (.+)$/, key: "More actions for {1}" },
+    { re: /^Delete blob store "(.+)"\? This removes the configuration only\. Storage files and buckets are not deleted\.$/, key: "Delete blob store \"{1}\"? This removes the configuration only. Storage files and buckets are not deleted." },
+    { re: /^Deleting blob store (.+)\.\.\.$/, key: "Deleting blob store {1}..." },
+    { re: /^Blob store (.+) deleted\.$/, key: "Blob store {1} deleted." },
+    { re: /^Edit user: (.+)$/, key: "Edit user: {1}" },
+    { re: /^Edit role: (.+)$/, key: "Edit role: {1}" },
+    { re: /^Edit privilege: (.+)$/, key: "Edit privilege: {1}" },
+    { re: /^API key created: (.+)$/, key: "API key created: {1}" },
+    { re: /^Docker cache cleared for (.+)$/, key: "Docker cache cleared for {1}" },
+    { re: /^Current language: (.+)$/, key: "Current language: {1}", translate: [1] },
+    { re: /^New version (v[^ ]+) available\. View release\.$/, key: "New version {1} available. View release." }
+  ];
+
+  const dictionaries = { "zh-CN": zh };
+  const dictionaryLoads = {};
+
+  function registerDictionary(language, dictionary) {
+    if (!LANGUAGES.includes(language) || language === "en") return;
+    if (!dictionary || typeof dictionary !== "object") return;
+    dictionaries[language] = dictionary;
+  }
+
+  function ensureDictionary(language) {
+    if (language === "en" || dictionaries[language]) return Promise.resolve();
+    if (!dictionaryLoads[language]) {
+      dictionaryLoads[language] = new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = `${DICTIONARY_BASE}${encodeURIComponent(language)}.js?v=${DICTIONARY_VERSION}`;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => {
+          delete dictionaryLoads[language];
+          resolve();
+        };
+        (document.head || document.documentElement).appendChild(script);
+      });
+    }
+    return dictionaryLoads[language];
+  }
+
+  // Loads the active dictionary when needed, re-applies the page and, if it had to be fetched,
+  // notifies "kkrepo:i18n-change" listeners again: text they composed from the first notification
+  // (tooltips, dynamic labels) was built while translations still fell back to English.
+  function refreshLanguage() {
+    const language = currentLanguage;
+    const needsLoad = language !== "en" && !dictionaries[language];
+    return ensureDictionary(language).then(() => {
+      if (language !== currentLanguage || language === "en") return;
+      apply();
+      if (needsLoad && dictionaries[language]) dispatchChange();
+    });
+  }
+
+  function translating() {
+    return currentLanguage !== "en" && Boolean(dictionaries[currentLanguage]);
+  }
+
+  function fill(template, values) {
+    return template.replace(/\{(\w+)\}/g, (placeholder, name) =>
+      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : placeholder);
+  }
 
   function readCachedSettings() {
     try {
@@ -832,7 +1100,7 @@
       defaultLanguage,
       supportedDefaultLanguages: Array.isArray(value?.supportedDefaultLanguages)
         ? value.supportedDefaultLanguages
-        : ["browser", "zh-CN", "en"],
+        : ["browser", ...LANGUAGES],
       defaultTheme,
       supportedDefaultThemes,
       updatedAt: value?.updatedAt || null
@@ -843,7 +1111,10 @@
     if (value === "zh" || value === "zh-cn" || value === "zh_CN" || value === "zh-CN") return "zh-CN";
     if (value === "en" || value === "en-US") return "en";
     if (value === "browser") return "browser";
-    return SUPPORTED_DEFAULT_LANGUAGES.has(value) ? value : DEFAULT_LANGUAGE;
+    if (SUPPORTED_DEFAULT_LANGUAGES.has(value)) return value;
+    const candidate = String(value || "").trim().replace("_", "-").toLowerCase();
+    if (candidate === "pt") return "pt-BR";
+    return LANGUAGES.find((language) => language.toLowerCase() === candidate) || DEFAULT_LANGUAGE;
   }
 
   function normalizeSupportedDefaultThemes(value) {
@@ -864,11 +1135,19 @@
 
   function resolveLanguage(defaultLanguage) {
     const mode = normalizeDefaultLanguage(defaultLanguage);
-    if (mode === "zh-CN" || mode === "en") return mode;
+    if (mode !== "browser") return mode;
     const languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
-    return languages.some((language) => String(language || "").toLowerCase().startsWith("zh"))
-      ? "zh-CN"
-      : "en";
+    for (const preferred of languages) {
+      const tag = String(preferred || "").toLowerCase();
+      const exact = LANGUAGES.find((language) => language.toLowerCase() === tag);
+      if (exact) return exact;
+      const primary = tag.split("-")[0];
+      if (primary === "zh") return "zh-CN";
+      if (primary === "pt") return "pt-BR";
+      const match = LANGUAGES.find((language) => language.toLowerCase() === primary);
+      if (match) return match;
+    }
+    return "en";
   }
 
   function updateSettings(nextSettings, options = {}) {
@@ -878,7 +1157,10 @@
     const nextLanguage = resolveLanguage(settings.defaultLanguage);
     const changed = nextLanguage !== currentLanguage || options.force;
     currentLanguage = nextLanguage;
-    if (changed) apply();
+    if (changed) {
+      apply();
+      refreshLanguage();
+    }
     dispatchChange();
     return settings;
   }
@@ -946,16 +1228,19 @@
   }
 
   function translate(value) {
-    if (currentLanguage !== "zh-CN") return String(value ?? "");
+    if (!translating()) return String(value ?? "");
     return translateBody(normalizeBody(value));
   }
 
   function translateBody(body) {
-    if (!body) return body;
-    if (body.startsWith("Updated: ")) return `更新于：${body.slice(9)}`;
-    if (zh[body]) return zh[body];
-    if (body.startsWith("Delete failed: Blob store ")) {
-      return `删除失败：${translateBody(body.slice("Delete failed: ".length))}`;
+    const dictionary = dictionaries[currentLanguage];
+    if (!body || !dictionary) return body;
+    if (body.startsWith("Updated: ") && dictionary["Updated: {1}"]) {
+      return fill(dictionary["Updated: {1}"], { 1: body.slice(9) });
+    }
+    if (dictionary[body]) return dictionary[body];
+    if (body.startsWith("Delete failed: Blob store ") && dictionary["Delete failed: {1}"]) {
+      return fill(dictionary["Delete failed: {1}"], { 1: translateBody(body.slice("Delete failed: ".length)) });
     }
     let match = body.match(/^([^A-Za-z0-9\u4e00-\u9fff]+)\s+(.+)$/);
     if (match) {
@@ -963,72 +1248,25 @@
       if (translated !== match[2]) return `${match[1]} ${translated}`;
     }
     for (const prefix of prefixTranslations) {
-      if (body === prefix) return zh[prefix] || prefix;
+      if (body === prefix) return dictionary[prefix] || prefix;
       if (body.startsWith(`${prefix}: `)) {
-        return `${zh[prefix] || prefix}：${body.slice(prefix.length + 2)}`;
+        return fill(dictionary["{label}: {detail}"] || "{label}: {detail}", {
+          label: dictionary[prefix] || prefix,
+          detail: body.slice(prefix.length + 2)
+        });
       }
     }
-    match = body.match(/^Token lifetime: (\d+)s\. Timestamp tolerance: (\d+)s\.$/);
-    if (match) return `令牌有效期：${match[1]} 秒。时间戳容差：${match[2]} 秒。`;
-    match = body.match(/^Page (\d+)$/);
-    if (match) return `第 ${match[1]} 页`;
-    match = body.match(/^Keys (\d+)–(\d+)$/);
-    if (match) return `密钥 ${match[1]}–${match[2]}`;
-    match = body.match(/^Rotate (.+)\. The publish ID and enabled state are preserved\. Existing signed-login tokens will be revoked\.$/);
-    if (match) return `轮换 ${match[1]} 的公钥。发布 ID 和启用状态保持不变，原签名登录令牌将被撤销。`;
-    match = body.match(/^All (.+) repositories$/);
-    if (match) return `全部 ${match[1]} 仓库`;
-    match = body.match(/^Delete content selector "(.+)"\?$/);
-    if (match) return `删除内容选择器“${match[1]}”？`;
-    match = body.match(/^Page (\d+) \/ (\d+)$/);
-    if (match) return `第 ${match[1]} 页 / 共 ${match[2]} 页`;
-    match = body.match(/^(\d+)-(\d+) of (\d+)$/);
-    if (match) return `${match[1]}-${match[2]} / 共 ${match[3]}`;
-    match = body.match(/^(.+) sort (ascending|descending|none)$/);
-    if (match) {
-      const order = { ascending: "升序", descending: "降序", none: "无排序" }[match[2]] || match[2];
-      return `${translateBody(match[1])}排序：${order}`;
+    for (const pattern of PATTERNS) {
+      match = body.match(pattern.re);
+      if (!match) continue;
+      const template = dictionary[pattern.key];
+      if (!template) return body;
+      const values = {};
+      match.slice(1).forEach((value, index) => {
+        values[index + 1] = pattern.translate?.includes(index + 1) ? translateBody(value) : value;
+      });
+      return fill(template, values);
     }
-    match = body.match(/^Copy (.+)$/);
-    if (match) return `复制 ${match[1]}`;
-    match = body.match(/^Open (.+) in Browse$/);
-    if (match) return `在浏览中打开 ${match[1]}`;
-    match = body.match(/^Delete repository "(.+)"\?$/);
-    if (match) return `删除仓库“${match[1]}”？`;
-    match = body.match(/^Delete role "(.+)"\?$/);
-    if (match) return `删除角色“${match[1]}”？`;
-    match = body.match(/^Delete privilege "(.+)"\?$/);
-    if (match) return `删除权限“${match[1]}”？`;
-    match = body.match(/^Delete user "(.+)"\?$/);
-    if (match) return `删除用户“${match[1]}”？`;
-    match = body.match(/^Delete (.+)\?$/);
-    if (match) return `删除 ${match[1]}？`;
-    match = body.match(/^Edit repository: (.+)$/);
-    if (match) return `编辑仓库：${match[1]}`;
-    match = body.match(/^Edit blob store: (.+)$/);
-    if (match) return `编辑 Blob 存储：${match[1]}`;
-    match = body.match(/^More actions for (.+)$/);
-    if (match) return `更多操作：${match[1]}`;
-    match = body.match(/^Delete blob store "(.+)"\? This removes the configuration only\. Storage files and buckets are not deleted\.$/);
-    if (match) return `删除 Blob 存储“${match[1]}”？只会删除配置，存储文件和存储桶不会删除。`;
-    match = body.match(/^Deleting blob store (.+)\.\.\.$/);
-    if (match) return `正在删除 Blob 存储 ${match[1]}...`;
-    match = body.match(/^Blob store (.+) deleted\.$/);
-    if (match) return `Blob 存储 ${match[1]} 已删除。`;
-    match = body.match(/^Edit user: (.+)$/);
-    if (match) return `编辑用户：${match[1]}`;
-    match = body.match(/^Edit role: (.+)$/);
-    if (match) return `编辑角色：${match[1]}`;
-    match = body.match(/^Edit privilege: (.+)$/);
-    if (match) return `编辑权限：${match[1]}`;
-    match = body.match(/^API key created: (.+)$/);
-    if (match) return `API Key 已创建：${match[1]}`;
-    match = body.match(/^Docker cache cleared for (.+)$/);
-    if (match) return `已清理 ${match[1]} 的 Docker 缓存`;
-    match = body.match(/^Current language: (.+)$/);
-    if (match) return `当前语言：${translateBody(match[1])}`;
-    match = body.match(/^New version (v[^ ]+) available\. View release\.$/);
-    if (match) return `有新版本 ${match[1]} 可更新，查看发布页面。`;
     return body;
   }
 
@@ -1050,8 +1288,8 @@
     if (!root) return;
     applying = true;
     try {
-      document.documentElement.lang = currentLanguage === "zh-CN" ? "zh-CN" : "en";
-      document.title = currentLanguage === "zh-CN"
+      document.documentElement.lang = translating() ? currentLanguage : "en";
+      document.title = translating()
         ? translateBody(normalizeBody(originalTitle))
         : originalTitle;
       applyNode(root);
@@ -1081,7 +1319,7 @@
   function applyTextNode(node) {
     const original = textOriginals.get(node) || node.nodeValue;
     if (!textOriginals.has(node)) textOriginals.set(node, original);
-    const nextValue = currentLanguage === "zh-CN" ? translateWithWhitespace(original) : original;
+    const nextValue = translating() ? translateWithWhitespace(original) : original;
     if (node.nodeValue !== nextValue) {
       node.nodeValue = nextValue;
     }
@@ -1097,7 +1335,7 @@
       }
       if (!(name in originals)) originals[name] = element.getAttribute(name);
       const original = originals[name];
-      const nextValue = currentLanguage === "zh-CN" ? translateWithWhitespace(original) : original;
+      const nextValue = translating() ? translateWithWhitespace(original) : original;
       if (element.getAttribute(name) !== nextValue) {
         element.setAttribute(name, nextValue);
       }
@@ -1107,7 +1345,7 @@
   function isExpectedTranslatedText(node) {
     if (!textOriginals.has(node)) return false;
     const original = textOriginals.get(node);
-    const expected = currentLanguage === "zh-CN" ? translateWithWhitespace(original) : original;
+    const expected = translating() ? translateWithWhitespace(original) : original;
     return node.nodeValue === expected;
   }
 
@@ -1115,7 +1353,7 @@
     const originals = attributeOriginals.get(element);
     if (!originals || !(name in originals)) return false;
     const original = originals[name];
-    const expected = currentLanguage === "zh-CN" ? translateWithWhitespace(original) : original;
+    const expected = translating() ? translateWithWhitespace(original) : original;
     return element.getAttribute(name) === expected;
   }
 
@@ -1184,13 +1422,15 @@
   function onReady() {
     apply();
     observe();
-    readyResolve(settings);
+    refreshLanguage().then(() => readyResolve(settings));
     loadSettings();
   }
 
   window.kkrepoI18n = {
     apply,
     currentLanguage: () => currentLanguage,
+    languages: () => LANGUAGES.slice(),
+    registerDictionary,
     defaultLanguage: () => settings.defaultLanguage,
     defaultTheme: () => settings.defaultTheme,
     loadSettings,

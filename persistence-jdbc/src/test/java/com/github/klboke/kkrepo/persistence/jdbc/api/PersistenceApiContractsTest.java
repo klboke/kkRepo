@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -16,6 +17,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class PersistenceApiContractsTest {
@@ -83,9 +85,20 @@ class PersistenceApiContractsTest {
   void rejectsUnsupportedUiLanguagesAtThePublicBoundary() {
     IllegalArgumentException thrown = assertThrows(
         IllegalArgumentException.class,
-        () -> UiSettingsDao.normalizeDefaultLanguage("fr"));
+        () -> UiSettingsDao.normalizeDefaultLanguage("xx"));
 
-    assertEquals("Unsupported UI default language: fr", thrown.getMessage());
+    assertEquals("Unsupported UI default language: xx", thrown.getMessage());
+  }
+
+  @Test
+  void normalizesEveryUiLanguageAndItsVariants() {
+    for (String language : UiSettingsDao.LANGUAGES) {
+      assertEquals(language, UiSettingsDao.normalizeDefaultLanguage(language));
+      assertEquals(language, UiSettingsDao.normalizeDefaultLanguage(language.toLowerCase()));
+      assertEquals(language, UiSettingsDao.normalizeDefaultLanguage(language.replace('-', '_')));
+    }
+    assertEquals("pt-BR", UiSettingsDao.normalizeDefaultLanguage("pt"));
+    assertEquals("fr", UiSettingsDao.normalizeDefaultLanguage(" FR "));
   }
 
   @Test
@@ -139,6 +152,40 @@ class PersistenceApiContractsTest {
         Map.of(1L, 11L, 2L, 22L),
         conan.currentRepositoryRevisions(List.of(1L, 2L, 1L)));
     assertEquals(List.of(1L, 2L), lookups);
+  }
+
+  @Test
+  void defaultCleanupLookupsRespectFamilyAndRepositoryBoundaries() {
+    var nativeRow = cleanupComponent(1L, 10L, "go-module");
+    var migrated = cleanupComponent(2L, 10L, "package");
+    var foreign = cleanupComponent(3L, 20L, "go-module");
+    var byId = Map.of(1L, nativeRow, 2L, migrated, 3L, foreign);
+    var reads = new ArrayList<String>();
+    ComponentDao components = (ComponentDao) Proxy.newProxyInstance(ComponentDao.class.getClassLoader(),
+        new Class<?>[] {ComponentDao.class}, (proxy, method, arguments) -> {
+          return switch (method.getName()) {
+            case "listByRepositoryId" -> List.of(migrated, nativeRow);
+            case "findById", "findByIdForUpdate" -> {
+              reads.add(method.getName());
+              yield Optional.ofNullable(byId.get(arguments[0]));
+            }
+            default -> InvocationHandler.invokeDefault(proxy, method, arguments);
+          };
+        });
+    var family = new ComponentDao.CleanupFamilyCursor("", "example.com/demo", "go-module");
+    assertEquals(List.of(nativeRow), components.listCleanupFamilyPage(10, family, false, 0, 2));
+    assertEquals(List.of(nativeRow), components.listCleanupFamilyPage(10, family, true, 0, 1));
+    assertEquals(List.of(migrated), components.listCleanupFamilyPage(10, family, true, 1, 1));
+    for (boolean lock : List.of(false, true)) {
+      reads.clear();
+      assertEquals(List.of(ComponentDao.CleanupWitness.from(nativeRow)), components.findCleanupWitnesses(10, List.of(1L, 3L, 4L), lock));
+      assertEquals(java.util.Collections.nCopies(3, lock ? "findByIdForUpdate" : "findById"), reads);
+    }
+  }
+
+  private static ComponentRecord cleanupComponent(long id, long repositoryId, String kind) {
+    return new ComponentRecord(id, repositoryId, RepositoryFormat.GO, null, "example.com/demo",
+        "v1.0." + id, kind, new byte[32], Map.of(), Instant.EPOCH);
   }
 
   @Test

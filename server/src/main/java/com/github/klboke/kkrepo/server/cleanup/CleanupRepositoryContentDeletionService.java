@@ -104,10 +104,11 @@ public class CleanupRepositoryContentDeletionService
       }
       return deleted;
     }
-    if (!"DOCKER_MANIFEST".equals(subjectKind) || path == null) {
+    boolean tag = "DOCKER_TAG".equals(subjectKind);
+    if ((!tag && !"DOCKER_MANIFEST".equals(subjectKind)) || path == null) {
       throw new CleanupValidationException("invalid Docker cleanup subject");
     }
-    int separator = path.lastIndexOf('@');
+    int separator = path.lastIndexOf(tag ? ':' : '@');
     if (separator <= 0 || separator == path.length() - 1) {
       throw new CleanupValidationException("invalid Docker cleanup reference");
     }
