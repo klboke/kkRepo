@@ -727,6 +727,125 @@ class StagingServiceTest {
     assertFalse(fixture.service.expire(1L));
   }
 
+  @Test
+  void approveRejectsTheOwnerAndRecordsTheReviewerOtherwise() {
+    Fixture fixture = new Fixture();
+    PermissionSubject bob = new PermissionSubject("Local", "bob", Set.of(), null);
+
+    org.springframework.web.server.ResponseStatusException selfApproval =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, selfApproval.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
+    org.springframework.web.server.ResponseStatusException terminal =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, bob, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, terminal.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(true);
+    fixture.service.approve(1L, bob, "127.0.0.1");
+
+    org.mockito.ArgumentCaptor<Map<String, Object>> attributes =
+        org.mockito.ArgumentCaptor.forClass(Map.class);
+    verify(fixture.staging).updateSessionMetadata(
+        eq(1L), eq(2L), any(), attributes.capture());
+    assertEquals("bob", attributes.getValue().get("approvedByUserId"));
+    assertEquals("Local", attributes.getValue().get("approvedBySource"));
+    org.junit.jupiter.api.Assertions.assertNotNull(attributes.getValue().get("approvedAt"));
+  }
+
+  @Test
+  void approveFailsWhenAnotherReplicaChangedTheSession() {
+    Fixture fixture = new Fixture();
+    PermissionSubject bob = new PermissionSubject("Local", "bob", Set.of(), null);
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 1));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(false);
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, bob, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void metricsAreReservedToStagingAdministrators() {
+    Fixture fixture = new Fixture();
+    org.springframework.web.server.ResponseStatusException forbidden =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.metrics(ALICE));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    when(fixture.staging.countSessionsByState()).thenReturn(Map.of("OPEN", 2L));
+    when(fixture.staging.countItemsByStatus()).thenReturn(Map.of("STAGED", 5L));
+    when(fixture.staging.countGroupChangesByStatus()).thenReturn(Map.of());
+
+    StagingService.StagingMetrics metrics = fixture.service.metrics(ALICE);
+
+    assertEquals(Map.of("OPEN", 2L), metrics.sessionsByState());
+    assertEquals(Map.of("STAGED", 5L), metrics.itemsByStatus());
+    assertEquals(Map.of(), metrics.groupChangesByStatus());
+  }
+
+  @Test
+  void compensateBuildsTheInverseSessionFromThePromotionReport() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    Map<String, Object> report = Map.of("items", List.of(Map.of(
+        "repositoryId", 1L, "path", "docs/a.bin", "action", StagingDao.ITEM_ADD,
+        "result", "published")));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        new StagingPromotionRecord(
+            9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64), report,
+            Instant.now(), Instant.now(), Instant.now())));
+    when(fixture.staging.insertSession(any())).thenReturn(12L);
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(13L));
+
+    fixture.service.compensate(1L, ALICE, "127.0.0.1");
+
+    org.mockito.ArgumentCaptor<StagingSessionRecord> created =
+        org.mockito.ArgumentCaptor.forClass(StagingSessionRecord.class);
+    verify(fixture.staging).insertSession(created.capture());
+    assertEquals(1L, created.getValue().attributes().get("compensates"));
+    assertTrue(created.getValue().name().startsWith("release-compensate-"));
+    org.mockito.ArgumentCaptor<StagingItemRecord> item =
+        org.mockito.ArgumentCaptor.forClass(StagingItemRecord.class);
+    verify(fixture.staging).tryInsertItem(item.capture());
+    // An ADD is undone by staging a DELETE of the same path in the new session.
+    assertEquals(StagingDao.ITEM_DELETE, item.getValue().action());
+    assertEquals("docs/a.bin", item.getValue().logicalPath());
+    assertEquals(12L, item.getValue().sessionId());
+  }
+
+  @Test
+  void compensateRefusesASessionThatWasNeverPromoted() {
+    Fixture fixture = new Fixture();
+
+    org.springframework.web.server.ResponseStatusException notPromoted =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, notPromoted.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    org.springframework.web.server.ResponseStatusException noReport =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, noReport.getStatusCode());
+    verify(fixture.staging, never()).insertSession(any());
+  }
+
   private static StagingSessionRecord sessionWithExpiry(String state, Instant expiresAt) {
     Instant now = Instant.now();
     return new StagingSessionRecord(
