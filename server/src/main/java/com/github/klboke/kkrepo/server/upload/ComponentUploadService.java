@@ -385,7 +385,7 @@ public class ComponentUploadService {
     }
     NormalizedUpload upload = normalize(format, rawFields, rawFiles);
     List<String> paths = switch (runtime.format()) {
-      case MAVEN2 -> uploadMaven(runtime, upload, createdBy, createdByIp);
+      case MAVEN2 -> uploadMaven(runtime, upload, subject, createdBy, createdByIp);
       case NPM -> uploadNpm(runtime, upload, createdBy, createdByIp);
       case PYPI -> uploadPypi(runtime, upload, createdBy, createdByIp);
       case HELM -> uploadHelm(runtime, upload, createdBy, createdByIp);
@@ -410,7 +410,7 @@ public class ComponentUploadService {
       case NUGET -> uploadSingleRaw(runtime, upload, "NuGet", createdBy, createdByIp);
       case RUBYGEMS -> uploadSingleRaw(runtime, upload, "RubyGems", createdBy, createdByIp);
       case YUM -> uploadYum(runtime, upload, createdBy, createdByIp);
-      case RAW -> uploadRaw(runtime, upload, createdBy, createdByIp);
+      case RAW -> uploadRaw(runtime, upload, subject, createdBy, createdByIp);
     };
     return new UploadResult(paths);
   }
@@ -771,6 +771,7 @@ public class ComponentUploadService {
   private List<String> uploadMaven(
       RepositoryRuntime runtime,
       NormalizedUpload upload,
+      AuthenticatedSubject subject,
       String createdBy,
       String createdByIp) throws IOException {
     String groupId = requireField(upload.fields(), "groupId");
@@ -805,6 +806,10 @@ public class ComponentUploadService {
       items.add(new MavenUploadItem(
           path, MediaType.APPLICATION_XML_VALUE, null, pom.getBytes(StandardCharsets.UTF_8)));
     }
+    // Like Nexus MavenUploadHandlerSupport.doValidation: the uploaded assets are authorized; the
+    // generated POM shares their coordinates and is not checked separately.
+    requireEachDestination(runtime, subject,
+        items.stream().filter(item -> item.file() != null).map(MavenUploadItem::path).toList());
     ensureNoExistingAssets(runtime, items.stream().map(MavenUploadItem::path).toList());
     for (MavenUploadItem item : items) {
       MavenPath mavenPath = mavenPathParser.parsePath(item.path());
@@ -908,6 +913,7 @@ public class ComponentUploadService {
   private List<String> uploadRaw(
       RepositoryRuntime runtime,
       NormalizedUpload upload,
+      AuthenticatedSubject subject,
       String createdBy,
       String createdByIp) throws IOException {
     List<RawUploadItem> items = new ArrayList<>(upload.assets().size());
@@ -919,6 +925,10 @@ public class ComponentUploadService {
       items.add(new RawUploadItem(
           rawPath(upload.fields().get("directory"), filename), asset.file()));
     }
+    // NuGet/RubyGems reuse this writer but keep the repository-level check.
+    if (runtime.format() == RepositoryFormat.RAW) {
+      requireEachDestination(runtime, subject, items.stream().map(RawUploadItem::path).toList());
+    }
     ensureNoExistingAssets(runtime, items.stream().map(RawUploadItem::path).toList());
     for (RawUploadItem item : items) {
       try (var input = item.file().getInputStream()) {
@@ -929,6 +939,16 @@ public class ComponentUploadService {
     return items.stream().map(RawUploadItem::path).toList();
   }
 
+  /**
+   * Checks EDIT on every destination before touching storage, so a partially denied batch writes
+   * nothing. Matches Nexus UploadHandlerSupport.ensurePermitted (400 with the denied path).
+   */
+  private void requireEachDestination(RepositoryRuntime runtime, AuthenticatedSubject subject, List<String> paths) {
+    uploadAccess.firstDeniedPath(subject, runtime, paths).ifPresent(denied -> {
+      throw new UploadValidationException("Not authorized for requested path '/" + denied + "'");
+    });
+  }
+
   private List<String> uploadSingleRaw(
       RepositoryRuntime runtime,
       NormalizedUpload upload,
@@ -936,7 +956,7 @@ public class ComponentUploadService {
       String createdBy,
       String createdByIp) throws IOException {
     singleAsset(upload, label);
-    return uploadRaw(runtime, upload, createdBy, createdByIp);
+    return uploadRaw(runtime, upload, null, createdBy, createdByIp);
   }
 
   private List<String> uploadYum(
