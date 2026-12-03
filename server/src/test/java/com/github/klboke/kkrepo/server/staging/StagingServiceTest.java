@@ -24,6 +24,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingGroupChangeRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingPromotionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
@@ -844,6 +845,169 @@ class StagingServiceTest {
             () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
     assertEquals(org.springframework.http.HttpStatus.CONFLICT, noReport.getStatusCode());
     verify(fixture.staging, never()).insertSession(any());
+  }
+
+  @Test
+  void addingARepositoryRequiresAnOpenSessionAndAStagingCapableRepository() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 2));
+    org.springframework.web.server.ResponseStatusException frozen =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "raw", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, frozen.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 0));
+    when(fixture.repositories.findByName("missing")).thenReturn(Optional.empty());
+    org.springframework.web.server.ResponseStatusException unknown =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "missing", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, unknown.getStatusCode());
+
+    RepositoryRecord proxy = new RepositoryRecord(
+        2L, "raw-proxy", RepositoryFormat.RAW, RepositoryType.PROXY, "raw-proxy", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(fixture.repositories.findByName("raw-proxy")).thenReturn(Optional.of(proxy));
+    org.springframework.web.server.ResponseStatusException rejected =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "raw-proxy", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, rejected.getStatusCode());
+
+    RepositoryRecord mavenHosted = new RepositoryRecord(
+        3L, "maven", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, "maven", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(fixture.repositories.findByName("maven")).thenReturn(Optional.of(mavenHosted));
+    org.springframework.web.server.ResponseStatusException noAdapter =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "maven", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, noAdapter.getStatusCode());
+
+    when(fixture.repositories.findByName("raw")).thenReturn(Optional.of(fixture.repository));
+    fixture.service.addRepository(1L, "raw", ALICE, "127.0.0.1");
+    verify(fixture.staging).addRepository(1L, 1L, "raw");
+  }
+
+  @Test
+  void removingARepositoryRequiresNoStagedItemsAndAnExistingMembership() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+
+    org.springframework.web.server.ResponseStatusException hasItems =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, hasItems.getStatusCode());
+
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.removeRepository(1L, 1L)).thenReturn(false);
+    org.springframework.web.server.ResponseStatusException notMember =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, notMember.getStatusCode());
+
+    org.mockito.Mockito.clearInvocations(fixture.staging);
+    when(fixture.staging.removeRepository(1L, 1L)).thenReturn(true);
+    fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1");
+    verify(fixture.staging).removeRepository(1L, 1L);
+  }
+
+  @Test
+  void groupChangesRejectInvalidActionsPairsAndUnknownRepositories() {
+    Fixture fixture = new Fixture();
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    RepositoryRecord rawMember = fixture.repository;
+
+    org.springframework.web.server.ResponseStatusException action =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 1L, "MOVE", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, action.getStatusCode());
+
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(rawMember));
+    org.springframework.web.server.ResponseStatusException notGroup =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 1L, 9L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, notGroup.getStatusCode());
+
+    org.springframework.web.server.ResponseStatusException self =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 9L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, self.getStatusCode());
+
+    RepositoryRecord mavenGroup = groupRepository(10L, "maven-group", RepositoryFormat.MAVEN2);
+    when(fixture.repositories.findById(10L)).thenReturn(Optional.of(mavenGroup));
+    org.springframework.web.server.ResponseStatusException format =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 10L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, format.getStatusCode());
+
+    when(fixture.repositories.findById(77L)).thenReturn(Optional.empty());
+    org.springframework.web.server.ResponseStatusException unknownMember =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 77L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, unknownMember.getStatusCode());
+    verify(fixture.staging, never()).upsertGroupChange(any());
+  }
+
+  @Test
+  void aValidGroupChangeStagesBothRepositoriesAndTheMembershipOperation() {
+    Fixture fixture = new Fixture();
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.staging.findGroupChange(1L, 9L, 1L)).thenReturn(Optional.of(
+        new StagingGroupChangeRecord(
+            5L, 1L, 9L, 1L, StagingDao.GROUP_ADD, 0, StagingDao.GROUP_STAGED,
+            Instant.now(), Instant.now())));
+
+    var change = fixture.service.addGroupChange(
+        1L, 9L, 1L, " add ", 0, ALICE, "127.0.0.1");
+
+    assertEquals(StagingDao.GROUP_ADD, change.action());
+    assertEquals("raw-group", change.groupRepository());
+    verify(fixture.staging).addRepository(1L, 9L, "raw");
+    verify(fixture.staging).addRepository(1L, 1L, "raw");
+    org.mockito.ArgumentCaptor<StagingGroupChangeRecord> staged =
+        org.mockito.ArgumentCaptor.forClass(StagingGroupChangeRecord.class);
+    verify(fixture.staging).upsertGroupChange(staged.capture());
+    assertEquals(StagingDao.GROUP_ADD, staged.getValue().action());
+    assertEquals(0, staged.getValue().position());
+  }
+
+  @Test
+  void removingAnUnknownGroupChangeIsNotFound() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.deleteGroupChange(1L, 4L)).thenReturn(0);
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeGroupChange(1L, 4L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, error.getStatusCode());
+
+    when(fixture.staging.deleteGroupChange(1L, 4L)).thenReturn(1);
+    fixture.service.removeGroupChange(1L, 4L, ALICE, "127.0.0.1");
+  }
+
+  private static RepositoryRecord groupRepository(
+      long id, String name, RepositoryFormat format) {
+    return new RepositoryRecord(
+        id, name, format, RepositoryType.GROUP, name, true, 1L, null, null, null, null,
+        "ALLOW", true, Map.of());
   }
 
   private static StagingSessionRecord sessionWithExpiry(String state, Instant expiresAt) {
