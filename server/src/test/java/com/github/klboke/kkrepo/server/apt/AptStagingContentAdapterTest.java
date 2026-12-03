@@ -121,6 +121,124 @@ class AptStagingContentAdapterTest {
         runtime, 7L, "dists/stable/Release", false).isEmpty());
   }
 
+  @Test
+  void metadataFilesAreStagedWithoutDebInspection() {
+    when(hosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+
+    var upload = adapter.stage(runtime, "dists/stable/Release",
+        new ByteArrayInputStream("Suite: stable".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+        "text/plain", "alice", "127.0.0.1");
+
+    assertEquals("dists/stable/Release", upload.logicalPath());
+    assertEquals(Map.of(), upload.attributes());
+    org.mockito.Mockito.verifyNoInteractions(inspector);
+  }
+
+  @Test
+  void stagedMetadataIgnoresItemsThatBelongElsewhereAndCollectsDeletions() {
+    StagingItemRecord otherRepository = staged("pool/main/d/demo/demo_1.0-1_amd64.deb",
+        2L, RepositoryFormat.APT, "ADD", Map.of());
+    StagingItemRecord otherFormat = staged("pool/main/d/demo/demo_1.0-1_amd64.deb",
+        1L, RepositoryFormat.MAVEN2, "ADD", Map.of());
+    StagingItemRecord notAPackage = staged("dists/stable/Release", 1L,
+        RepositoryFormat.APT, "ADD", Map.of());
+    StagingItemRecord noDescriptor = staged("pool/main/d/bare/bare_1.0-1_amd64.deb",
+        1L, RepositoryFormat.APT, "ADD", Map.of());
+    StagingItemRecord deleted = staged("pool/main/d/gone/gone_1.0-1_amd64.deb",
+        1L, RepositoryFormat.APT, "DELETE", Map.of());
+    when(staging.listItems(7L)).thenReturn(List.of(
+        otherRepository, otherFormat, notAPackage, noDescriptor, deleted));
+    when(aptHosted.stagedMetadataFiles(any(), any(), any(), any()))
+        .thenReturn(new AptService.StagedMetadataFiles("stable", "main",
+            Map.of("dists/stable/main/binary-amd64/Packages", new byte[] {1})));
+
+    assertTrue(adapter.generatedMetadata(
+        runtime, 7L, "dists/stable/main/binary-amd64/Packages", false).isPresent());
+
+    org.mockito.ArgumentCaptor<List<AptRegistryDao.PackageRecord>> records =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(aptHosted).stagedMetadataFiles(eq(runtime), any(), records.capture(),
+        eq(java.util.Set.of("pool/main/d/gone/gone_1.0-1_amd64.deb")));
+    assertTrue(records.getValue().isEmpty());
+  }
+
+  @Test
+  void deletionsAloneStillRegenerateTheStagedMetadata() {
+    when(staging.listItems(7L)).thenReturn(List.of(
+        staged("pool/main/d/gone/gone_1.0-1_amd64.deb", 1L, RepositoryFormat.APT, "DELETE",
+            Map.of())));
+    when(aptHosted.stagedMetadataFiles(any(), any(), any(), any()))
+        .thenReturn(new AptService.StagedMetadataFiles("stable", "main",
+            Map.of("dists/stable/main/binary-amd64/Packages", new byte[] {1})));
+
+    assertTrue(adapter.generatedMetadata(
+        runtime, 7L, "dists/stable/main/binary-amd64/Packages", true).isPresent());
+  }
+
+  @Test
+  void packagePathsAndUnparsablePathsProduceNoMetadata() {
+    when(staging.listItems(7L)).thenReturn(List.of(stagedPackage()));
+
+    assertTrue(adapter.generatedMetadata(runtime, 7L, path, false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 7L, "other/file.txt", false).isEmpty());
+    // A metadata path with no rendered snapshot entry leaves the live file alone.
+    when(aptHosted.stagedMetadataFiles(any(), any(), any(), any()))
+        .thenReturn(new AptService.StagedMetadataFiles("stable", "main", Map.of("Release", new byte[] {1})));
+    assertTrue(adapter.generatedMetadata(runtime, 7L, "dists/stable/Packages", false).isEmpty());
+  }
+
+  @Test
+  void descriptorsWithoutOptionalFieldsStillYieldARecord() {
+    Map<String, Object> descriptor = new LinkedHashMap<>();
+    descriptor.put("filename", "demo_1.0-1_amd64.deb");
+    descriptor.put("packageName", "demo");
+    descriptor.put("version", "1.0-1");
+    descriptor.put("architecture", "amd64");
+    descriptor.put("size", "unknown");
+    when(staging.listItems(7L)).thenReturn(List.of(
+        staged("pool/main/d/demo/demo_1.0-1_amd64.deb", 1L, RepositoryFormat.APT, "ADD",
+            Map.of("aptPackage", descriptor))));
+    when(aptHosted.stagedMetadataFiles(any(), any(), any(), any()))
+        .thenReturn(new AptService.StagedMetadataFiles("stable", "main",
+            Map.of("dists/stable/main/binary-amd64/Packages", new byte[] {1})));
+
+    adapter.generatedMetadata(runtime, 7L, "dists/stable/Release", false);
+
+    org.mockito.ArgumentCaptor<List<AptRegistryDao.PackageRecord>> records =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(aptHosted).stagedMetadataFiles(any(), any(), records.capture(), any());
+    AptRegistryDao.PackageRecord record = records.getValue().getFirst();
+    assertEquals(0L, record.size());
+    assertEquals(null, record.sourcePackage());
+    assertEquals(Map.of(), record.controlFields());
+  }
+
+  @Test
+  void deleteReportsTheAptWriterOutcome() {
+    when(aptHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(MavenResponse.noBody(404));
+
+    assertTrue(!adapter.delete(runtime, path));
+  }
+
+  private StagingItemRecord staged(
+      String logicalPath, long repositoryId, RepositoryFormat format, String action,
+      Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 7L, repositoryId, format, logicalPath, new byte[32], action, "STAGED",
+        1L, 1L, "application/vnd.debian.binary-package", 1L, "2".repeat(64),
+        "3".repeat(32), "1".repeat(40), logicalPath, null, null, attributes,
+        Instant.now(), Instant.now());
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord blob() {
+    Instant now = Instant.now();
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord(
+        1L, 1L, "blob", new byte[32], "objects/blob", new byte[32], "1".repeat(40),
+        "2".repeat(64), "3".repeat(32), 3L, "text/plain", "alice", "127.0.0.1",
+        now, now, Map.of());
+  }
+
   private StagingItemRecord item() {
     return new StagingItemRecord(
         1L, 1L, 1L, RepositoryFormat.APT, path, new byte[32], "ADD", "STAGED",

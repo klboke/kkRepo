@@ -381,23 +381,28 @@ public class TerraformService {
     }
     for (Map<String, Object> staged : stagedPlatforms) {
       String version = String.valueOf(staged.get("version"));
-      Map<String, Object> entry = byVersion.get(version);
-      if (entry == null) {
-        entry = new LinkedHashMap<>();
+      Map<String, Object> existing = byVersion.get(version);
+      // The live document is built from immutable maps and lists; copy before adding a staged
+      // platform so staging a platform for an already published version does not fail with a 500.
+      Map<String, Object> entry = existing == null
+          ? new LinkedHashMap<>()
+          : new LinkedHashMap<>(existing);
+      if (existing == null) {
         entry.put("version", version);
         entry.put("protocols", protocolList(String.valueOf(staged.get("protocols"))));
         entry.put("platforms", new ArrayList<Map<String, Object>>());
-        byVersion.put(version, entry);
       }
+      byVersion.put(version, entry);
       @SuppressWarnings("unchecked")
       List<Map<String, Object>> platforms =
-          (List<Map<String, Object>>) entry.get("platforms");
+          new ArrayList<>((List<Map<String, Object>>) entry.get("platforms"));
       String os = String.valueOf(staged.get("os"));
       String arch = String.valueOf(staged.get("arch"));
       boolean present = platforms.stream().anyMatch(platform ->
           os.equals(platform.get("os")) && arch.equals(platform.get("arch")));
       if (!present) {
         platforms.add(Map.of("os", os, "arch", arch));
+        entry.put("platforms", platforms);
       }
     }
     List<Map<String, Object>> merged = TerraformVersions.descending(byVersion.keySet()).stream()

@@ -9,7 +9,8 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar;
  * Reflection metadata for the cache module's configuration-specific Caffeine implementations.
  * RefreshingSnapshotCache uses the size-bounded SSMS/PSMS configuration without expiration.
  * VersionedSnapshotCache uses the existing size-bounded (SSMS/PSMS) and write-expiring
- * (SSMSW/PSWMS) configurations; both are verified against its actual caches by the hints test.
+ * (SSMSW/PSWMS) configurations. InvalidatableLoadingCache also uses SSMSW/PSWMS.
+ * The hints test verifies the actual backing caches selected by these policies.
  */
 public final class CaffeineRuntimeHints implements RuntimeHintsRegistrar {
   static final String CACHE_PACKAGE = "com.github.benmanes.caffeine.cache.";

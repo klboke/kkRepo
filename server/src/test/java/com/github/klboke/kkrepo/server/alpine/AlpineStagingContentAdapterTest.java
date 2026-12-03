@@ -104,6 +104,104 @@ class AlpineStagingContentAdapterTest {
         runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false).isEmpty());
   }
 
+  @Test
+  void indexPathsCannotBeStagedAsContent() {
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.maven.MavenExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "v3.20/main/x86_64/APKINDEX.tar.gz",
+            new ByteArrayInputStream(new byte[] {1}), "application/gzip", "alice", "127.0.0.1"));
+  }
+
+  @Test
+  void stagedIndexIgnoresUnrelatedAndNamespaceMismatchedItems() {
+    StagingItemRecord otherRepository = staged("v3.20/main/x86_64/demo-1.0.0-r0.apk",
+        2L, RepositoryFormat.ALPINE, "ADD", Map.of());
+    StagingItemRecord otherFormat = staged("v3.20/main/x86_64/demo-1.0.0-r0.apk",
+        1L, RepositoryFormat.MAVEN2, "ADD", Map.of());
+    StagingItemRecord otherNamespace = staged("v3.19/main/x86_64/demo-1.0.0-r0.apk",
+        1L, RepositoryFormat.ALPINE, "ADD", Map.of());
+    StagingItemRecord notAPackage = staged("v3.20/main/x86_64/APKINDEX.tar.gz",
+        1L, RepositoryFormat.ALPINE, "ADD", Map.of());
+    StagingItemRecord noDescriptor = staged("v3.20/main/x86_64/bare-1.0.0-r0.apk",
+        1L, RepositoryFormat.ALPINE, "ADD", Map.of());
+    StagingItemRecord deleted = staged("v3.20/main/x86_64/gone-1.0.0-r0.apk",
+        1L, RepositoryFormat.ALPINE, "DELETE", Map.of());
+    when(staging.listItems(5L)).thenReturn(List.of(
+        otherRepository, otherFormat, otherNamespace, notAPackage, noDescriptor, deleted));
+    when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false)
+        .isPresent());
+
+    org.mockito.ArgumentCaptor<List<com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao.PackageRecord>>
+        rows = org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(alpineHosted).stagedIndex(eq(runtime), any(), rows.capture(),
+        eq(Set.of("v3.20/main/x86_64/gone-1.0.0-r0.apk")), eq(false));
+    assertTrue(rows.getValue().isEmpty());
+  }
+
+  @Test
+  void deletionsAloneStillRegenerateTheStagedIndex() {
+    when(staging.listItems(5L)).thenReturn(List.of(
+        staged("v3.20/main/x86_64/gone-1.0.0-r0.apk", 1L, RepositoryFormat.ALPINE, "DELETE",
+            Map.of())));
+    when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", true)
+        .isPresent());
+  }
+
+  @Test
+  void packageAndRootlessPathsProduceNoIndex() {
+    when(staging.listItems(5L)).thenReturn(List.of(item()));
+
+    assertTrue(adapter.generatedMetadata(runtime, 5L, path, false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "other/file.txt", false).isEmpty());
+  }
+
+  @Test
+  void descriptorsWithoutOptionalFieldsStillYieldARecord() {
+    Map<String, Object> descriptor = new LinkedHashMap<>();
+    descriptor.put("name", "demo");
+    descriptor.put("version", "1.0.0-r0");
+    descriptor.put("architecture", "x86_64");
+    descriptor.put("filename", "demo-1.0.0-r0.apk");
+    descriptor.put("size", "unknown");
+    when(staging.listItems(5L)).thenReturn(List.of(
+        staged("v3.20/main/x86_64/demo-1.0.0-r0.apk", 1L, RepositoryFormat.ALPINE, "ADD",
+            Map.of("alpinePackage", descriptor))));
+    when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(MavenResponse.noBody(200));
+
+    adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false);
+
+    org.mockito.ArgumentCaptor<List<com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao.PackageRecord>>
+        rows = org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(alpineHosted).stagedIndex(any(), any(), rows.capture(), any(), anyBoolean());
+    com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao.PackageRecord record =
+        rows.getValue().getFirst();
+    assertEquals(0L, record.size());
+    assertEquals(Map.of(), record.controlFields());
+  }
+
+  @Test
+  void deleteReportsTheAlpineWriterOutcome() {
+    when(alpineHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(MavenResponse.noBody(404));
+
+    assertTrue(!adapter.delete(runtime, path));
+  }
+
+  private StagingItemRecord staged(
+      String logicalPath, long repositoryId, RepositoryFormat format, String action,
+      Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 5L, repositoryId, format, logicalPath, new byte[32], action, "STAGED",
+        1L, 1L, "application/vnd.alpine.apk", 1L, "2".repeat(64), "3".repeat(32),
+        "1".repeat(40), logicalPath, null, null, attributes, Instant.now(), Instant.now());
+  }
+
   private StagingItemRecord item() {
     return new StagingItemRecord(
         1L, 1L, 1L, RepositoryFormat.ALPINE, path, new byte[32], "ADD", "STAGED",

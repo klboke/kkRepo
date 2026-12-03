@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.support;
 
 import com.github.klboke.kkrepo.server.cache.VersionWatermark;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -24,7 +25,12 @@ public class InMemoryVersionWatermark implements VersionWatermark {
   }
 
   @Override
-  public Map<String, Long> currentAll() {
-    return new LinkedHashMap<>(versions);
+  public Map<String, Long> currentVersions(List<String> names) {
+    var result = new LinkedHashMap<String, Long>();
+    for (String name : names) {
+      Long version = versions.get(name);
+      if (version != null) result.put(name, version);
+    }
+    return result;
   }
 }

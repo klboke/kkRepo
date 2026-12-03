@@ -41,6 +41,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -78,13 +79,18 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
        ORDER BY lease_until, requested_at, id
        LIMIT ?)
       """;
-  private static final Comparator<ClaimCandidate> CLAIM_ORDER =
-      Comparator.comparingInt(ClaimCandidate::priority)
-          .reversed()
-          .thenComparing(ClaimCandidate::eligibleAt)
+  private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
+      List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
+          ScanTaskPriorities.POLICY);
+  private static final int PREFERRED_AUTOMATIC_SORT_PRIORITY =
+      ScanTaskPriorities.VULNERABILITY_DATABASE + 1;
+  private static final Comparator<ClaimCandidate> CLAIM_TIME_ORDER =
+      Comparator.comparing(ClaimCandidate::eligibleAt)
           .thenComparing(ClaimCandidate::requestedAt)
           .thenComparingLong(ClaimCandidate::id);
 
+  // Only admission preference is local. Every claim and lease is fenced in the database.
+  private final AtomicInteger claimRound = new AtomicInteger();
   private final JdbcTemplate jdbc;
   private final DatabaseDialect databaseDialect;
   private final String completionTaskTable;
@@ -1512,10 +1518,18 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     }
     int limit = safeLimit(maxItems);
     List<ClaimCandidate> candidates = new ArrayList<>(limit * 3);
-    candidates.addAll(readyClaimCandidates(TaskStatus.PENDING, now, limit));
-    candidates.addAll(readyClaimCandidates(TaskStatus.RETRY_WAIT, now, limit));
-    candidates.addAll(expiredClaimCandidates(now, limit));
-    candidates.sort(CLAIM_ORDER);
+    int round = claimRound.getAndUpdate(index -> (index + 1) % AUTOMATIC_CLAIM_ROTATION.size());
+    int preferredPriority = AUTOMATIC_CLAIM_ROTATION.get(round);
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.PENDING, false, now, limit, preferredPriority));
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.RETRY_WAIT, false, now, limit, preferredPriority));
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.RUNNING, true, now, limit, preferredPriority));
+    candidates.sort(Comparator.comparingInt((ClaimCandidate candidate) ->
+        candidate.priority() == preferredPriority
+            ? PREFERRED_AUTOMATIC_SORT_PRIORITY : candidate.priority())
+        .reversed().thenComparing(CLAIM_TIME_ORDER));
 
     List<ScanTask> claimed = new ArrayList<>(limit);
     for (ClaimCandidate candidate : candidates) {
@@ -1544,15 +1558,6 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     return List.copyOf(claimed);
   }
 
-  private List<ClaimCandidate> readyClaimCandidates(
-      TaskStatus status, Instant now, int limit) {
-    return eligibleClaimCandidates(status, false, now, limit);
-  }
-
-  private List<ClaimCandidate> expiredClaimCandidates(Instant now, int limit) {
-    return eligibleClaimCandidates(TaskStatus.RUNNING, true, now, limit);
-  }
-
   /**
    * Reads at most {@code limit} rows from each fixed priority range, then merges that bounded set.
    *
@@ -1561,7 +1566,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
    * when a higher-priority class contains a large future backlog.
    */
   private List<ClaimCandidate> eligibleClaimCandidates(
-      TaskStatus status, boolean expired, Instant now, int limit) {
+      TaskStatus status, boolean expired, Instant now, int limit, int preferredPriority) {
     StringBuilder sql = new StringBuilder(
         "SELECT id, priority, requested_at, eligible_at FROM (");
     List<Object> args = new ArrayList<>();
@@ -1575,8 +1580,14 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       args.add(nullableTimestamp(now));
       args.add(limit);
     }
-    sql.append(
-        ") claimable ORDER BY priority DESC, eligible_at, requested_at, id LIMIT ?");
+    sql.append("""
+        ) claimable
+        ORDER BY CASE WHEN priority = ? THEN ? ELSE priority END DESC,
+                 eligible_at, requested_at, id
+        LIMIT ?
+        """);
+    args.add(preferredPriority);
+    args.add(PREFERRED_AUTOMATIC_SORT_PRIORITY);
     args.add(limit);
     return jdbc.query(
         sql.toString(),
@@ -1904,6 +1915,64 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         nullableTimestamp(requestedAt),
         taskId,
         requestedScannerSnapshotId) == 1;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public int cancelQueuedRematchesBefore(
+      long replacementTaskId, ScannerSnapshot snapshot, Instant now) {
+    ScanTask replacement = findTask(replacementTaskId).orElseThrow();
+    return jdbc.update("""
+        UPDATE security_scan_task
+        SET status = 'CANCELLED', finished_at = ?, updated_at = ?,
+            last_error_code = 'SCAN_SNAPSHOT_SUPERSEDED',
+            last_error_summary = NULL
+        WHERE asset_id = ? AND profile_id = ? AND content_generation = ?
+          AND profile_revision <= ?
+          AND stage = 'MATCH_ONLY' AND request_reason = 'VULNERABILITY_DB_CHANGED'
+          AND status IN ('PENDING', 'RETRY_WAIT')
+          AND requested_scanner_snapshot_id IN (
+            SELECT id FROM security_scanner_snapshot
+            WHERE adapter_name = ? AND engine_name = ?
+              AND (
+                vulnerability_database_updated_at < ?
+                OR (vulnerability_database_updated_at = ? AND id < ?)
+              )
+          )
+        """,
+        nullableTimestamp(now), nullableTimestamp(now), replacement.assetId(),
+        replacement.profileId(), replacement.contentGeneration(), replacement.profileRevision(),
+        snapshot.adapterName(), snapshot.engineName(),
+        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()),
+        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()), snapshot.id());
+  }
+
+  @Override
+  public boolean snapshotRematchIsSuperseded(long taskId) {
+    return Boolean.TRUE.equals(jdbc.queryForObject("""
+        SELECT EXISTS (
+          SELECT 1
+          FROM security_scan_task task
+          JOIN security_scanner_snapshot requested ON requested.id = task.requested_scanner_snapshot_id
+          JOIN security_scan_task replacement
+            ON replacement.asset_id = task.asset_id
+           AND replacement.profile_id = task.profile_id
+           AND replacement.content_generation = task.content_generation
+           AND replacement.profile_revision >= task.profile_revision
+          JOIN security_scanner_snapshot newer ON newer.id = replacement.requested_scanner_snapshot_id
+          WHERE task.id = ?
+            AND replacement.stage = 'MATCH_ONLY'
+            AND replacement.request_reason = 'VULNERABILITY_DB_CHANGED'
+            AND replacement.status <> 'CANCELLED'
+            AND newer.adapter_name = requested.adapter_name
+            AND newer.engine_name = requested.engine_name
+            AND (
+              newer.vulnerability_database_updated_at > requested.vulnerability_database_updated_at
+              OR (newer.vulnerability_database_updated_at = requested.vulnerability_database_updated_at
+                  AND newer.id > requested.id)
+            )
+        )
+        """, Boolean.class, taskId));
   }
 
   private void transitionCurrentTaskProjectionToPending(long taskId, Instant requestedAt) {

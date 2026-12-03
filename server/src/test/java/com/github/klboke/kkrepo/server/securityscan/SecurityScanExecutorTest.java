@@ -261,6 +261,18 @@ class SecurityScanExecutorTest {
   }
 
   @Test
+  void skipsScannerIoWhenASnapshotRematchHasBeenSuperseded() {
+    Fixture fixture = new Fixture(ScanStage.MATCH_ONLY, SubjectKind.ASSET_BLOB);
+    when(fixture.task.requestReason()).thenReturn(RequestReason.VULNERABILITY_DB_CHANGED);
+    when(fixture.task.requestedScannerSnapshotId()).thenReturn(fixture.snapshot.id());
+    when(fixture.scans.snapshotRematchIsSuperseded(fixture.task.id())).thenReturn(true);
+
+    assertThrows(SecurityScanExecutor.SupersededSecurityScanTaskException.class,
+        () -> fixture.executor.execute(fixture.task));
+    org.mockito.Mockito.verifyNoInteractions(fixture.adapter);
+  }
+
+  @Test
   void rejectsAResultFromAnotherReplicaSnapshotRequestedByTheTask() throws Exception {
     Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.ASSET_BLOB);
     when(fixture.task.requestedScannerSnapshotId()).thenReturn(fixture.snapshot.id());

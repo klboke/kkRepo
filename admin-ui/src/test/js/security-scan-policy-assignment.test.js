@@ -25,7 +25,7 @@ function setup(repositories = [repository()]) {
   }
   const requests = [], saves = [], toasts = [], opened = [];
   const context = {
-    securityScanState: { summary: { deploymentEnabled: true }, repositories, policies: [], repositoryPolicyOptions: [], repositoryEditRequest: 0 },
+    securityScanState: { deploymentEnabled: true, repositories, policies: [], repositoryPolicyOptions: [], repositoryEditRequest: 0 },
     SECURITY_SCAN_TABS: new Set(['overview', 'repositories', 'policies']),
     currentAdminPermissions: ['nexus:*'], initialDataLoaded: true, updateCurrentSideGroup() {}, loadUiSettings() {},
     securityScanTabFromHash: () => 'repositories',
@@ -147,7 +147,7 @@ test('a slower earlier load cannot reopen or overwrite the latest repository edi
 test('policy loading cannot open a modal after navigation or deployment disablement', async () => {
   for (const change of [
     ({ element }) => { element('security-scanning-view').classList.contains = () => false; },
-    ({ context }) => { context.securityScanState.summary.deploymentEnabled = false; },
+    ({ context }) => { context.securityScanState.deploymentEnabled = false; },
   ]) {
     const state = setup();
     let resolve;

@@ -209,14 +209,15 @@ final class AptMetadataBuilder {
   }
 
   private static byte[] compress(byte[] input, Compression compression) {
-    try (ByteArrayOutputStream output = new ByteArrayOutputStream();
-        OutputStream compressed = compression.wrap(output)) {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    try (OutputStream compressed = compression.wrap(output)) {
       compressed.write(input);
-      compressed.flush();
-      return output.toByteArray();
+      // Closing writes the stream trailer (gzip CRC and size, xz/bz2 blocks); reading the buffer
+      // after a bare flush produced a truncated index that clients rejected.
     } catch (IOException error) {
       throw new IllegalStateException("Failed to compress APT " + compression.filename(), error);
     }
+    return output.toByteArray();
   }
 
   private void storeTopLevel(
