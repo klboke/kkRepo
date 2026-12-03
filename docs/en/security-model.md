@@ -129,7 +129,7 @@ When anonymous access is enabled, a repository request that carries no credentia
 - To accept credential-free publishing on one hosted repository, grant the anonymous user that repository's privileges only, for example `nx-repository-view-maven2-maven-snapshots-edit`. Generic `PUT` and the Components API require `edit`, so `add` alone is not enough for Maven or Raw deploys. Other repositories remain read-only.
 - Deletion requires the separate `delete` privilege.
 - Repository write policies such as `ALLOW_ONCE` and `DENY` still apply after authorization.
-- When the anonymous user lacks the required privilege, kkrepo returns `401` with the format's authentication challenge instead of `403`, so clients that have credentials can retry with them.
+- If the anonymous user lacks permission for a repository content request such as `PUT /repository/...`, kkrepo returns `401` with the format's authentication challenge so the client can retry with credentials. For Raw or Maven uploads through `POST /service/rest/v1/components`, if any uploaded file's destination is outside the user's `edit` permissions, kkrepo returns `400` before writing any files.
 - Explicit credentials that fail authentication never fall back to the anonymous user.
 - Credential-free `POST /service/rest/v1/components` uploads are authorized the same way. Browsers can send such multipart requests cross-site, so grant anonymous write privileges only on trusted networks.
 - Format-specific authentication flows keep their protocol requirements: npm, Swift and Conan login or token routes, the Docker token flow, and Git LFS and OHPM uploads, which still require credentials.
