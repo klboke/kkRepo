@@ -79,6 +79,11 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
        ORDER BY lease_until, requested_at, id
        LIMIT ?)
       """;
+  private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
+      List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
+          ScanTaskPriorities.POLICY);
+  private static final int PREFERRED_AUTOMATIC_SORT_PRIORITY =
+      ScanTaskPriorities.VULNERABILITY_DATABASE + 1;
   private static final Comparator<ClaimCandidate> CLAIM_TIME_ORDER =
       Comparator.comparing(ClaimCandidate::eligibleAt)
           .thenComparing(ClaimCandidate::requestedAt)
@@ -1513,13 +1518,17 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     }
     int limit = safeLimit(maxItems);
     List<ClaimCandidate> candidates = new ArrayList<>(limit * 3);
-    boolean preferContent = (claimRound.getAndIncrement() & 1) == 0;
-    candidates.addAll(eligibleClaimCandidates(TaskStatus.PENDING, false, now, limit, preferContent));
-    candidates.addAll(eligibleClaimCandidates(TaskStatus.RETRY_WAIT, false, now, limit, preferContent));
-    candidates.addAll(eligibleClaimCandidates(TaskStatus.RUNNING, true, now, limit, preferContent));
+    int round = claimRound.getAndUpdate(index -> (index + 1) % AUTOMATIC_CLAIM_ROTATION.size());
+    int preferredPriority = AUTOMATIC_CLAIM_ROTATION.get(round);
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.PENDING, false, now, limit, preferredPriority));
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.RETRY_WAIT, false, now, limit, preferredPriority));
+    candidates.addAll(
+        eligibleClaimCandidates(TaskStatus.RUNNING, true, now, limit, preferredPriority));
     candidates.sort(Comparator.comparingInt((ClaimCandidate candidate) ->
-        preferContent && candidate.priority() == ScanTaskPriorities.CONTENT
-            ? ScanTaskPriorities.VULNERABILITY_DATABASE + 1 : candidate.priority())
+        candidate.priority() == preferredPriority
+            ? PREFERRED_AUTOMATIC_SORT_PRIORITY : candidate.priority())
         .reversed().thenComparing(CLAIM_TIME_ORDER));
 
     List<ScanTask> claimed = new ArrayList<>(limit);
@@ -1557,7 +1566,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
    * when a higher-priority class contains a large future backlog.
    */
   private List<ClaimCandidate> eligibleClaimCandidates(
-      TaskStatus status, boolean expired, Instant now, int limit, boolean preferContent) {
+      TaskStatus status, boolean expired, Instant now, int limit, int preferredPriority) {
     StringBuilder sql = new StringBuilder(
         "SELECT id, priority, requested_at, eligible_at FROM (");
     List<Object> args = new ArrayList<>();
@@ -1571,15 +1580,14 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       args.add(nullableTimestamp(now));
       args.add(limit);
     }
-    sql.append(") claimable ORDER BY ");
-    if (preferContent) {
-      sql.append("CASE WHEN priority = ? THEN ? ELSE priority END DESC");
-      args.add(ScanTaskPriorities.CONTENT);
-      args.add(ScanTaskPriorities.VULNERABILITY_DATABASE + 1);
-    } else {
-      sql.append("priority DESC");
-    }
-    sql.append(", eligible_at, requested_at, id LIMIT ?");
+    sql.append("""
+        ) claimable
+        ORDER BY CASE WHEN priority = ? THEN ? ELSE priority END DESC,
+                 eligible_at, requested_at, id
+        LIMIT ?
+        """);
+    args.add(preferredPriority);
+    args.add(PREFERRED_AUTOMATIC_SORT_PRIORITY);
     args.add(limit);
     return jdbc.query(
         sql.toString(),

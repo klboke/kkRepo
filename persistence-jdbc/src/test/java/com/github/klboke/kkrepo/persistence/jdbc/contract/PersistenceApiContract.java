@@ -88,6 +88,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -4847,7 +4849,7 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
-  void securityScanningSupersedesQueuedRematchesAndInterleavesContent() {
+  void securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("scan-rematch", RepositoryFormat.MAVEN2);
     long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
@@ -4905,32 +4907,69 @@ public abstract class PersistenceApiContract {
     assertFalse(scans.cancelClaimedTask(running, first.leaseToken(), now));
     assertTrue(scans.cancelClaimedTask(running, lease.leaseToken(), now));
 
-    long secondReplacement = rematch.apply(current.id(), "current-second");
-    var claimedRematches = inTransaction(() ->
-        scans.claimTasks("replica-b", now, now.plusSeconds(30), 2));
-    assertEquals(Set.of(replacement, secondReplacement),
-        claimedRematches.stream().map(SecurityScanDao.ScanTask::id).collect(Collectors.toSet()));
-    for (var rematchLease : claimedRematches) {
-      assertTrue(scans.retryTask(rematchLease.id(), rematchLease.leaseToken(),
-          now, "SCANNER_IO", "retry", now));
+    assertEquals(TaskStatus.PENDING, scans.findTask(replacement).orElseThrow().status());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 4})
+  void securityScanningRotatesAllAutomaticPrioritiesUnderBacklog(int batchSize) {
+    SecurityScanDao scans = stores().securityScanning();
+    long repositoryId = createRepository("scan-priority", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "priority-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    var priorities = Map.of(
+        RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT,
+        RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        RequestReason.POLICY_CHANGED, ScanTaskPriorities.POLICY,
+        RequestReason.MANUAL, ScanTaskPriorities.MANUAL);
+    java.util.function.BiFunction<RequestReason, Integer, Long> enqueue = (reason, index) -> {
+      String request = reason.name() + "-" + index;
+      return scans.createTask(new SecurityScanDao.TaskDraft(
+          repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+          1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          reason, priorities.get(reason), 3, "contract", request, request, now));
+    };
+
+    int backlog = 3 * batchSize + 1;
+    for (int i = 0; i < backlog; i++) {
+      enqueue.apply(RequestReason.POLICY_CHANGED, i);
     }
-    // Keep content pending while current rematches retry. The scheduler must apply the
-    // same priority preference when merging candidates selected from different statuses.
-    for (String request : List.of("new-content-a", "new-content-b")) {
-      scans.createTask(new SecurityScanDao.TaskDraft(
-          repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
-          1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED,
-          ScanTaskPriorities.CONTENT, 3, "contract", request, request, now));
+    // Keep eligible POLICY work in both statuses so SQL selection and the JVM merge must
+    // agree on which class has precedence, even when a batch can be filled by either status.
+    var policyRetries = inTransaction(() ->
+        scans.claimTasks("replica-a", now, now.plusSeconds(30), batchSize));
+    assertEquals(batchSize, policyRetries.size());
+    for (var attempt : policyRetries) {
+      assertTrue(scans.retryTask(
+          attempt.id(), attempt.leaseToken(), now, "SCANNER_IO", "retry", now));
     }
-    var scheduled = new ArrayList<RequestReason>();
-    for (int i = 0; i < 4; i++) {
-      var next = inTransaction(() ->
-          scans.claimTasks("replica-a", now, now.plusSeconds(30), 1)).getFirst();
-      scheduled.add(next.requestReason());
+    for (int i = 0; i < backlog; i++) {
+      enqueue.apply(RequestReason.CONTENT_CHANGED, i);
+      enqueue.apply(RequestReason.VULNERABILITY_DB_CHANGED, i);
     }
-    var bothQueues = Set.of(RequestReason.CONTENT_CHANGED, RequestReason.VULNERABILITY_DB_CHANGED);
-    assertEquals(bothQueues, Set.copyOf(scheduled.subList(0, 2)));
-    assertEquals(bothQueues, Set.copyOf(scheduled.subList(2, 4)));
+    long manual = enqueue.apply(RequestReason.MANUAL, 0);
+    assertEquals(manual, inTransaction(() ->
+        scans.claimTasks("replica-a", now, now.plusSeconds(30), 1)).getFirst().id());
+
+    var automatic = Set.of(
+        RequestReason.CONTENT_CHANGED, RequestReason.VULNERABILITY_DB_CHANGED,
+        RequestReason.POLICY_CHANGED);
+    for (int cycle = 0; cycle < 2; cycle++) {
+      var observed = new HashSet<RequestReason>();
+      for (int round = 0; round < automatic.size(); round++) {
+        var batch = inTransaction(() ->
+            scans.claimTasks("replica-a", now, now.plusSeconds(30), batchSize));
+        assertEquals(batchSize, batch.size());
+        var reasons = batch.stream().map(SecurityScanDao.ScanTask::requestReason)
+            .collect(Collectors.toSet());
+        assertEquals(1, reasons.size(), "the preferred queue can fill a complete batch");
+        observed.addAll(reasons);
+      }
+      assertEquals(automatic, observed, "each automatic queue must advance in every three polls");
+    }
   }
 
   @Test

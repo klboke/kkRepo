@@ -22,7 +22,8 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningIsIdempotentFencedAndProtectsImmutableDocuments",
       "securityScanningKeepsNewestScannerSnapshotWhenRematchesCompleteOutOfOrder",
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
-      "securityScanningSupersedesQueuedRematchesAndInterleavesContent",
+      "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
+      "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
       "securityScanningDefersCapacityWithoutSpendingAttempts",
       "securityScanningRecoversFinalAttemptsAndCleansUnreferencedHistory");
 

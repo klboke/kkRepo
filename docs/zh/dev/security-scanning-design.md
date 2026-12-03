@@ -1049,8 +1049,13 @@ BLOCK_VULNERABILITY
 | `POLICY` | 20 | 策略或结果有效期变更 |
 | `CONTENT` | 0 | 新增、替换制品或 backfill |
 
-固定档位由应用层校验和数据库 `CHECK` 约束共同保证。worker 对一个精确 status 使用
-`UNION ALL` 分别读取四个优先级的可执行时间范围，每个分支最多读取一个 batch：
+固定档位由应用层校验和数据库 `CHECK` 约束共同保证。每次普通领取都优先处理 `MANUAL`，
+然后按 `CONTENT` → `VULNERABILITY_DATABASE` → `POLICY` 轮换本轮优先的自动任务档位。
+剩余名额按原优先级补足。每个副本在进程内独立推进轮换，重启后从第一档开始。任务和租约
+由共享数据库保存。
+
+worker 对一个精确 status 使用 `UNION ALL` 分别读取四个优先级的可执行时间范围，
+每个分支最多读取一个 batch：
 
 ```sql
 SELECT id, priority, requested_at, eligible_at
@@ -1066,15 +1071,16 @@ FROM (
   UNION ALL
   -- priority 25、20、0 使用相同的有界分支
 ) claimable
-ORDER BY priority DESC, eligible_at, requested_at, id
+ORDER BY CASE WHEN priority = ? THEN 26 ELSE priority END DESC,
+         eligible_at, requested_at, id
 LIMIT ?;
 ```
 
 `PENDING`、`RETRY_WAIT` 分别执行上述查询；过期 `RUNNING` 候选使用
 `lease_until < CURRENT_TIMESTAMP`。每个 status 的外层排序最多处理四倍 batch size，
-不会随数据库中的未来任务或已耗尽任务数量增长。三个最多为 batch size 的候选集在 JVM
-中按 `priority DESC, eligible_at, requested_at, id` 归并，随后只对准备领取的 id
-用主键重新校验条件并执行
+不会随数据库中的未来任务或已耗尽任务数量增长。排序表达式把本轮选中的自动档位临时排到
+其他自动任务之前。三个最多为 batch size 的候选集在 JVM 中按相同规则归并，同一档位按
+`eligible_at, requested_at, id` 排序，随后只对准备领取的 id 用主键重新校验条件并执行
 `FOR UPDATE SKIP LOCKED`，直到拿满 batch。这样不会为了跨 status 排序而锁住最终不
 领取的行，多个副本选择到同一候选时也只有一个能持有行锁。
 

@@ -27,14 +27,19 @@ class JdbcSecurityScanDaoSchedulingTest {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(false);
     JdbcSecurityScanDao dao = dao(jdbc);
 
-    assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
-
-    assertEquals(3, jdbc.claimQueries.size());
-    assertClaimQuery(jdbc.claimQueries.get(0), "PENDING", "next_attempt_at <= ?", true);
-    assertClaimQuery(jdbc.claimQueries.get(1), "RETRY_WAIT", "next_attempt_at <= ?", true);
-    assertClaimQuery(jdbc.claimQueries.get(2), "RUNNING", "lease_until < ?", true);
-    assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
-    assertClaimQuery(jdbc.claimQueries.get(3), "PENDING", "next_attempt_at <= ?", false);
+    for (int preferredPriority : List.of(
+        ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        ScanTaskPriorities.POLICY, ScanTaskPriorities.CONTENT)) {
+      int offset = jdbc.claimQueries.size();
+      assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
+      assertEquals(offset + 3, jdbc.claimQueries.size());
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset), "PENDING", "next_attempt_at <= ?", preferredPriority);
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset + 1), "RETRY_WAIT", "next_attempt_at <= ?", preferredPriority);
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset + 2), "RUNNING", "lease_until < ?", preferredPriority);
+    }
   }
 
   @Test
@@ -81,12 +86,14 @@ class JdbcSecurityScanDaoSchedulingTest {
   }
 
   private static void assertClaimQuery(
-      RecordedQuery query, String status, String eligibilityPredicate, boolean preferContent) {
+      RecordedQuery query, String status, String eligibilityPredicate, int preferredPriority) {
     assertEquals(4, occurrences(query.sql(), "attempts_remaining = TRUE"));
     assertEquals(3, occurrences(query.sql(), "UNION ALL"));
     assertEquals(4, occurrences(query.sql(), eligibilityPredicate));
-    assertEquals(preferContent ? 19 : 17, query.arguments().size());
-    assertEquals(preferContent, query.sql().contains("CASE WHEN priority = ?"));
+    assertEquals(19, query.arguments().size());
+    assertTrue(query.sql().contains("CASE WHEN priority = ? THEN ? ELSE priority END DESC"));
+    assertEquals(preferredPriority, query.arguments().get(16));
+    assertEquals(ScanTaskPriorities.VULNERABILITY_DATABASE + 1, query.arguments().get(17));
     assertEquals(
         List.of(
             ScanTaskPriorities.MANUAL,
