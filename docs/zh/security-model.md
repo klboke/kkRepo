@@ -117,7 +117,7 @@ CI 用户应使用最小权限角色。除非确实是管理自动化，否则�
 - 如果需要在某一个 hosted 仓库接受免凭据发布，只给 anonymous 用户授予该仓库的权限，例如 `nx-repository-view-maven2-maven-snapshots-edit`。通用 `PUT` 和 Components API 需要 `edit`，只授予 `add` 不足以完成 Maven 或 Raw 部署。其它仓库仍保持只读。
 - 删除需要单独的 `delete` 权限。
 - 授权通过后，`ALLOW_ONCE`、`DENY` 等仓库 write policy 仍然生效。
-- 当 anonymous 用户缺少所需权限时，kkrepo 返回 `401` 和该 format 的认证 challenge，而不是 `403`，以便持有凭据的客户端带凭据重试。
+- 对于 `PUT /repository/...` 等仓库内容请求，如果匿名用户权限不足，kkrepo 会返回 `401` 和该格式的认证质询，客户端可携带凭据重试。通过 `POST /service/rest/v1/components` 上传 Raw 或 Maven 制品时，只要有一个待上传文件的目标路径不在该用户的 `edit` 权限范围内，kkrepo 就会返回 `400`，整批文件均不会写入。
 - 显式提供但认证失败的凭据永远不会降级为 anonymous 用户。
 - 免凭据的 `POST /service/rest/v1/components` 上传也按同样方式授权。浏览器可以跨站发送此类 multipart 请求，因此只应在可信网络中给 anonymous 授予写权限。
 - 各 format 专用的认证流程保持其协议要求：npm、Swift 和 Conan 的登录或 token 入口、Docker token 流程，以及仍然要求凭据的 Git LFS 和 OHPM 上传。
