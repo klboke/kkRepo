@@ -27,12 +27,15 @@ public class SecurityScanRepositoryScope {
   }
 
   public List<RepositoryScanConfig> effectiveConfigsForSource(long sourceRepositoryId) {
-    RepositoryRecord source = repositories.findById(sourceRepositoryId).orElse(null);
+    return effectiveConfigsForSource(repositories.findById(sourceRepositoryId).orElse(null));
+  }
+
+  List<RepositoryScanConfig> effectiveConfigsForSource(RepositoryRecord source) {
     if (source == null || source.type() == RepositoryType.GROUP) return List.of();
     List<RepositoryScanConfig> configs = new ArrayList<>();
     ArrayDeque<Long> pending = new ArrayDeque<>();
     Set<Long> visited = new LinkedHashSet<>();
-    pending.add(sourceRepositoryId);
+    pending.add(source.id());
     while (!pending.isEmpty()) {
       long repositoryId = pending.removeFirst();
       if (!visited.add(repositoryId)) continue;

@@ -83,17 +83,13 @@ class SecurityScanSchedulingServicesTest {
       when(assets.findAssetWithBlobById(id)).thenReturn(Optional.of(content));
       when(repositories.findById(100 + id))
           .thenReturn(Optional.of(repository));
+      when(scope.effectiveConfigsForSource(repository))
+          .thenReturn(id < 5 ? List.of() : List.of(config(100 + id, id * 10)));
     }
     AssetWithBlob mismatch = content(2, 102, 20);
     RepositoryRecord group = repository(103, RepositoryType.GROUP);
     when(assets.findAssetWithBlobById(2L)).thenReturn(Optional.of(mismatch));
     when(repositories.findById(103L)).thenReturn(Optional.of(group));
-    when(scope.effectiveConfigsForSource(104L)).thenReturn(List.of());
-
-    for (long id = 5; id <= 9; id++) {
-      when(scope.effectiveConfigsForSource(100 + id))
-          .thenReturn(List.of(config(100 + id, id * 10)));
-    }
     ScanProfile disabled = profile(60, false);
     ScanProfile scannable = profile(70, true);
     ScanProfile rejected = profile(80, true);
@@ -152,7 +148,7 @@ class SecurityScanSchedulingServicesTest {
     RepositoryRecord repository = repository(7, RepositoryType.HOSTED);
     when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(content));
     when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of(config(7, 3)));
+    when(scope.effectiveConfigsForSource(repository)).thenReturn(List.of(config(7, 3)));
     when(scans.findProfile(3L)).thenReturn(Optional.of(profile));
     when(classifier.classify(any(), any(), eq(profile)))
         .thenReturn(classification(CandidateDisposition.SCANNABLE));
@@ -192,7 +188,7 @@ class SecurityScanSchedulingServicesTest {
     when(scans.claimCandidates(1)).thenReturn(List.of(candidate));
     when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(content));
     when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of(config(7L, 3L)));
+    when(scope.effectiveConfigsForSource(repository)).thenReturn(List.of(config(7L, 3L)));
     when(scans.findProfile(3L)).thenReturn(Optional.of(profile));
     when(classifier.classify(content.asset(), content.blob(), profile))
         .thenReturn(classification(CandidateDisposition.SCANNABLE));
@@ -229,7 +225,7 @@ class SecurityScanSchedulingServicesTest {
     when(scans.claimCandidates(1)).thenReturn(List.of(candidate));
     when(assets.findAssetWithBlobById(12L)).thenReturn(Optional.of(content));
     when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of());
+    when(scope.effectiveConfigsForSource(repository)).thenReturn(List.of());
     ConanRegistryDao.RevisionFile archive = new ConanRegistryDao.RevisionFile(
         1L, ConanRegistryDao.OWNER_PACKAGE, 20L, "conan_package.tgz", 10L,
         "a".repeat(32), "b".repeat(40), "c".repeat(64), 42L,

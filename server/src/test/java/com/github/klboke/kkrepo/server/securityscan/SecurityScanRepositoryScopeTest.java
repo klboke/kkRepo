@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -71,6 +72,9 @@ class SecurityScanRepositoryScopeTest {
     when(scans.findRepositoryConfig(2L)).thenReturn(Optional.of(groupConfig));
 
     assertEquals(List.of(groupConfig), scope.effectiveConfigsForSource(1L));
+    when(scans.findRepositoryConfig(2L)).thenReturn(Optional.empty());
+    assertTrue(scope.effectiveConfigsForSource(source).isEmpty());
+    verify(repositories).findById(1L);
     assertEquals(List.of(1L), scope.sourceRepositoryIds(2L));
   }
 

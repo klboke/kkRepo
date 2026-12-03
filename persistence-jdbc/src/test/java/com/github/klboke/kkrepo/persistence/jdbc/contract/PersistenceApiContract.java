@@ -5406,6 +5406,17 @@ public abstract class PersistenceApiContract {
       long availableTask = worker.get(10, java.util.concurrent.TimeUnit.SECONDS);
       assertEquals(available, scans.findTask(availableTask).orElseThrow().assetId());
     }
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> {
+      var candidate = scans.claimCandidates(1).getFirst();
+      var obsolete = new SecurityScanDao.TaskDraft(
+          repository, candidate.assetId(), SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
+          candidate.contentGeneration() - 1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "contract", "obsolete", null, now);
+      return scans.enqueueCandidateTask(obsolete, effectiveConfig);
+    }));
+    assertTrue(scans.findAssetState(asset, profile.id()).isEmpty(),
+        "an obsolete generation must not create the first pending projection");
+
     long task = inTransaction(() -> {
       var candidate = scans.claimCandidates(1).getFirst();
       assertEquals(asset, candidate.assetId());

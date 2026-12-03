@@ -1235,7 +1235,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         config != null && config.pendingAction() == PolicyAction.BLOCK
             ? PolicyDecision.BLOCK_PENDING
             : PolicyDecision.ALLOW;
-    upsertAssetStateIfCurrent(new AssetSecurityState(
+    AssetSecurityState pending = new AssetSecurityState(
         task.assetId(),
         task.profileId(),
         task.contentGeneration(),
@@ -1252,7 +1252,11 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         "SCAN_PENDING",
         null,
         requestedAt,
-        0));
+        0);
+    if (!writeAssetStateIfCurrent(pending)) {
+      // A skipped write is valid only if there is already a projection for this asset/profile.
+      requireAssetState(pending);
+    }
   }
 
   @Override
@@ -3532,42 +3536,50 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public AssetSecurityState upsertAssetStateIfCurrent(AssetSecurityState state) {
+    writeAssetStateIfCurrent(state);
+    return requireAssetState(state);
+  }
+
+  private boolean writeAssetStateIfCurrent(AssetSecurityState state) {
     lockPolicyReference(state.policyId());
     lockScanCandidate(state.assetId());
-    int updated = updateAssetState(state);
-    if (updated == 0 && candidateGenerationMatches(state.assetId(), state.contentGeneration())) {
-      boolean inserted = JdbcInserts.tryUpdate(jdbc, """
-          INSERT INTO asset_security_state
-            (asset_id, profile_id, repository_id, content_generation, subject_identity_hash,
-             latest_scan_run_id, scan_state, scan_completeness, inventory_complete,
-             max_severity, finding_counts_json, policy_id, policy_revision,
-             policy_decision, policy_reason_code, stale_at, last_evaluated_at, version)
-          SELECT ?, ?, asset.repository_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
-          FROM asset
-          WHERE asset.id = ?
-          """, ps -> {
-        ps.setLong(1, state.assetId());
-        ps.setLong(2, state.profileId());
-        ps.setLong(3, state.contentGeneration());
-        ps.setBytes(4, state.subjectIdentityHash());
-        setNullableLong(ps, 5, state.latestScanRunId());
-        ps.setString(6, state.scanState().name());
-        ps.setString(7, state.scanCompleteness().name());
-        ps.setBoolean(8, state.inventoryComplete());
-        ps.setString(9, state.maxSeverity().name());
-        json.bindSerialized(ps, 10, json.writeValue(state.findingCounts()));
-        setNullableLong(ps, 11, state.policyId());
-        setNullableLong(ps, 12, state.policyRevision());
-        ps.setString(13, state.policyDecision().name());
-        ps.setString(14, state.policyReasonCode());
-        ps.setTimestamp(15, nullableTimestamp(state.staleAt()));
-        ps.setTimestamp(16, nullableTimestamp(state.lastEvaluatedAt()));
-        ps.setLong(17, state.assetId());
-      });
-      if (!inserted) {
-        updateAssetState(state);
-      }
+    if (updateAssetState(state) > 0) {
+      return true;
     }
+    boolean inserted = JdbcInserts.tryUpdate(jdbc, """
+        INSERT INTO asset_security_state
+          (asset_id, profile_id, repository_id, content_generation, subject_identity_hash,
+           latest_scan_run_id, scan_state, scan_completeness, inventory_complete,
+           max_severity, finding_counts_json, policy_id, policy_revision,
+           policy_decision, policy_reason_code, stale_at, last_evaluated_at, version)
+        SELECT ?, ?, asset.repository_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
+        FROM asset
+        JOIN security_scan_candidate c ON c.asset_id = asset.id
+        WHERE asset.id = ? AND c.content_generation = ?
+        """, ps -> {
+      ps.setLong(1, state.assetId());
+      ps.setLong(2, state.profileId());
+      ps.setLong(3, state.contentGeneration());
+      ps.setBytes(4, state.subjectIdentityHash());
+      setNullableLong(ps, 5, state.latestScanRunId());
+      ps.setString(6, state.scanState().name());
+      ps.setString(7, state.scanCompleteness().name());
+      ps.setBoolean(8, state.inventoryComplete());
+      ps.setString(9, state.maxSeverity().name());
+      json.bindSerialized(ps, 10, json.writeValue(state.findingCounts()));
+      setNullableLong(ps, 11, state.policyId());
+      setNullableLong(ps, 12, state.policyRevision());
+      ps.setString(13, state.policyDecision().name());
+      ps.setString(14, state.policyReasonCode());
+      ps.setTimestamp(15, nullableTimestamp(state.staleAt()));
+      ps.setTimestamp(16, nullableTimestamp(state.lastEvaluatedAt()));
+      ps.setLong(17, state.assetId());
+      ps.setLong(18, state.contentGeneration());
+    });
+    return inserted || updateAssetState(state) > 0;
+  }
+
+  private AssetSecurityState requireAssetState(AssetSecurityState state) {
     return findAssetState(state.assetId(), state.profileId()).orElseThrow(
         () -> new IllegalStateException("Asset content generation changed before scan finalization"));
   }

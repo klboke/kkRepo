@@ -81,7 +81,7 @@ public class SecurityScanCandidateService {
     requeueConanPackageArchive(content);
     Map<Long, RepositoryScanConfig> configsByProfile = new LinkedHashMap<>();
     for (RepositoryScanConfig config :
-        repositoryScope.effectiveConfigsForSource(repository.id())) {
+        repositoryScope.effectiveConfigsForSource(repository)) {
       configsByProfile.putIfAbsent(config.profileId(), config);
     }
     if (configsByProfile.isEmpty()) {
