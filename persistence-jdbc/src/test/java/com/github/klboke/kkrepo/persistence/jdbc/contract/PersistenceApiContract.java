@@ -92,6 +92,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 
 /** Reusable black-box contract that every database backend must pass through the public API. */
@@ -5356,15 +5357,35 @@ public abstract class PersistenceApiContract {
         List.of(), "4".repeat(64), 1, now, now));
     assets.updateAssetBlobBinding(asset, replacement, "application/java-archive", 42, now);
 
+    long group = createRepository("scan-claim-group", RepositoryFormat.MAVEN2, RepositoryType.GROUP);
+    var effectiveConfig = scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+        group, true, profile.id(), true, true, EnforcementMode.ENFORCE, PolicyAction.BLOCK,
+        PolicyAction.BLOCK, PolicyAction.ALLOW, 3600L, null, 1, now, now));
     ToLongFunction<SecurityScanDao.ScanCandidate> enqueue = candidate -> {
-      long task = scans.createTask(new SecurityScanDao.TaskDraft(
+      var draft = new SecurityScanDao.TaskDraft(
           repository, candidate.assetId(), SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
           candidate.contentGeneration(), profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
           RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "contract",
-          "claim-" + candidate.assetId(), null, now));
+          "claim-" + candidate.assetId(), null, now);
+      long task = scans.enqueueCandidateTask(draft, effectiveConfig);
+      var pending = scans.findAssetState(candidate.assetId(), profile.id()).orElseThrow();
+      assertEquals(PolicyDecision.BLOCK_PENDING, pending.policyDecision());
+      assertEquals(1, pending.version(), "first pending projection must be written once");
+      assertEquals(task, scans.enqueueCandidateTask(draft, effectiveConfig));
       assertTrue(scans.markCandidateEnqueued(candidate.assetId(), candidate.contentGeneration()));
       return task;
     };
+    var invalidTask = new SecurityScanDao.TaskDraft(
+        repository, asset, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64), 1, profile.id(), 1,
+        Long.MAX_VALUE, ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED,
+        ScanTaskPriorities.CONTENT, 3, "contract", "missing-snapshot", null, now);
+    assertThrows(IllegalArgumentException.class,
+        () -> inTransaction(() -> scans.enqueueCandidateTask(invalidTask, null)));
+    assertThrows(DataIntegrityViolationException.class,
+        () -> inTransaction(() -> scans.enqueueCandidateTask(invalidTask, effectiveConfig)));
+    assertTrue(scans.findAssetState(asset, profile.id()).isEmpty(),
+        "a failed task insert must roll back its pending projection");
+
     CountDownLatch parentLocked = new CountDownLatch(1);
     CountDownLatch claimFinished = new CountDownLatch(1);
     try (var threads = Executors.newFixedThreadPool(2)) {

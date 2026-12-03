@@ -118,11 +118,14 @@ class SecurityScanSchedulingServicesTest {
 
     verify(scans, org.mockito.Mockito.times(9)).markCandidateEnqueued(anyLong(), eq(2L));
     ArgumentCaptor<TaskDraft> draft = ArgumentCaptor.forClass(TaskDraft.class);
-    verify(scans).createTask(draft.capture());
+    ArgumentCaptor<RepositoryScanConfig> policy = ArgumentCaptor.forClass(RepositoryScanConfig.class);
+    verify(scans).enqueueCandidateTask(draft.capture(), policy.capture());
+    assertEquals(107, policy.getValue().repositoryId());
+    assertEquals(70, policy.getValue().profileId());
     assertNull(
         draft.getValue().requestedScannerSnapshotId(),
         "a failed observation must leave new work unpinned for recovery");
-    verify(scans, org.mockito.Mockito.times(4))
+    verify(scans, org.mockito.Mockito.times(3))
         .upsertAssetStateIfCurrent(any(AssetSecurityState.class));
   }
 
@@ -158,7 +161,7 @@ class SecurityScanSchedulingServicesTest {
     assertEquals(1, service.processBatch());
 
     ArgumentCaptor<TaskDraft> drafts = ArgumentCaptor.forClass(TaskDraft.class);
-    verify(scans, org.mockito.Mockito.times(2)).createTask(drafts.capture());
+    verify(scans, org.mockito.Mockito.times(2)).enqueueCandidateTask(drafts.capture(), any());
     assertEquals(
         drafts.getAllValues().getFirst().contentGeneration(),
         drafts.getAllValues().getLast().contentGeneration());
@@ -199,7 +202,7 @@ class SecurityScanSchedulingServicesTest {
 
     assertEquals(1, service.processBatch());
 
-    verify(scans, never()).createTask(any());
+    verify(scans, never()).enqueueCandidateTask(any(), any());
     ArgumentCaptor<AssetSecurityState> state = ArgumentCaptor.forClass(AssetSecurityState.class);
     verify(scans).upsertAssetStateIfCurrent(state.capture());
     assertEquals("CONANINFO_IDENTITY_PENDING", state.getValue().policyReasonCode());

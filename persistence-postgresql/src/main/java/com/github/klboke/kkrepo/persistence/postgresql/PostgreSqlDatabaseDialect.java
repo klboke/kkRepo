@@ -536,6 +536,23 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String claimScanCandidatesSql() {
+      // Keep the parent lookup parameterized even when only a few candidates are pending.
+      return """
+          SELECT c.*
+          FROM security_scan_candidate c
+          JOIN LATERAL (
+            SELECT a.id FROM asset a WHERE a.id = c.asset_id
+            LIMIT 1 FOR KEY SHARE SKIP LOCKED
+          ) locked_asset ON TRUE
+          WHERE c.pending = TRUE
+          ORDER BY c.changed_at, c.asset_id
+          LIMIT ?
+          FOR UPDATE OF c SKIP LOCKED
+          """;
+    }
+
+    @Override
     public void insertPrivilegeIfAbsent(JdbcOperations jdbc, PrivilegeInsert privilege) {
       jdbc.update("""
           INSERT INTO security_privilege

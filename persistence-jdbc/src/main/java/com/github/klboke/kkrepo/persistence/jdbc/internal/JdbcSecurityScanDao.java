@@ -956,18 +956,8 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<ScanCandidate> claimCandidates(int maxItems) {
-    // A claim must also own the parent-key lock needed by task insertion. Skip a busy
-    // parent here instead of waiting for it later while holding the candidate.
-    return jdbc.query("""
-        SELECT c.*
-        FROM asset a
-        JOIN security_scan_candidate c ON c.asset_id = a.id
-        WHERE c.pending = TRUE
-        ORDER BY c.changed_at, c.asset_id
-        LIMIT ?
-        %s OF a SKIP LOCKED
-        FOR UPDATE OF c SKIP LOCKED
-        """.formatted(databaseDialect.foreignKeyReferenceLock()), candidateMapper, safeLimit(maxItems));
+    return jdbc.query(databaseDialect.security().claimScanCandidatesSql(),
+        candidateMapper, safeLimit(maxItems));
   }
 
   @Override
@@ -1116,14 +1106,30 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public long createTask(TaskDraft task) {
-    int priority = ScanTaskPriorities.requireSupported(task.priority());
-    if (task.assetId() != null) {
-      // Task creation and terminal projection share one durable per-asset authority. Once a newer
-      // task exists, an older replica cannot publish a transient or terminal state over it.
-      lockScanCandidate(task.assetId());
+    return persistTask(task, null);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public long enqueueCandidateTask(TaskDraft task, RepositoryScanConfig effectiveConfig) {
+    if (task.assetId() == null || effectiveConfig == null
+        || effectiveConfig.profileId() != task.profileId()) {
+      throw new IllegalArgumentException("Candidate task requires an asset and its effective scan profile");
     }
+    return persistTask(task, effectiveConfig);
+  }
+
+  private long persistTask(TaskDraft task, RepositoryScanConfig candidateConfig) {
+    int priority = ScanTaskPriorities.requireSupported(task.priority());
     Instant requestedAt = requiredNow(task.requestedAt());
     byte[] subjectHash = PersistenceHashes.sha256(task.subjectKey());
+    if (candidateConfig != null) {
+      // The generation-fenced state write takes the asset and candidate locks. Keep them
+      // through the task insert, including when an earlier request already created the task.
+      writePendingTaskState(task, subjectHash, requestedAt, candidateConfig);
+    } else if (task.assetId() != null) {
+      lockScanCandidate(task.assetId());
+    }
     String snapshot = task.requestedScannerSnapshotId() == null
         ? "" : task.requestedScannerSnapshotId().toString();
     byte[] dedupeKey = PersistenceHashes.sha256(
@@ -1172,7 +1178,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setBytes(index, dedupeKey);
     });
     if (inserted.isPresent()) {
-      if (task.assetId() != null) {
+      if (candidateConfig == null && task.assetId() != null) {
         materializePendingTaskProjection(task, subjectHash, requestedAt);
       }
       return inserted.getAsLong();
@@ -1214,6 +1220,11 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         .filter(RepositoryScanConfig::enabled)
         .filter(candidate -> candidate.profileId() == task.profileId())
         .orElse(null);
+    writePendingTaskState(task, subjectIdentityHash, requestedAt, config);
+  }
+
+  private void writePendingTaskState(
+      TaskDraft task, byte[] subjectIdentityHash, Instant requestedAt, RepositoryScanConfig config) {
     Long policyId = config == null
         ? null
         : config.policyId();

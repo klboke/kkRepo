@@ -126,7 +126,7 @@ public class SecurityScanCandidateService {
         return;
       }
       Instant now = Instant.now();
-      scans.createTask(new TaskDraft(
+      scans.enqueueCandidateTask(new TaskDraft(
           content.asset().repositoryId(),
           content.asset().id(),
           classification.subjectKind(),
@@ -142,12 +142,7 @@ public class SecurityScanCandidateService {
           "system",
           requestUuid(candidate, profile),
           null,
-          now));
-      PolicyDecision pending = config.pendingAction() == PolicyAction.BLOCK
-          ? PolicyDecision.BLOCK_PENDING : PolicyDecision.ALLOW;
-      materialize(
-          candidate, config, ScanState.PENDING, ScanCompleteness.UNKNOWN,
-          pending, "SCAN_PENDING", subjectKey);
+          now), config);
     } else if (classification.disposition() == CandidateDisposition.REJECTED_BY_LIMIT) {
       PolicyDecision failed = config.failureAction() == PolicyAction.BLOCK
           ? PolicyDecision.BLOCK_SCAN_FAILED : PolicyDecision.ALLOW;
