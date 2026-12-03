@@ -49,6 +49,11 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
     request.setAttribute(REQUESTED_PERMISSION_ATTRIBUTE, permission.get());
 
     Optional<AuthenticatedSubject> authenticated = authenticationService.authenticate(request);
+    if (authenticated.isEmpty() && anonymousComponentUpload(request)) {
+      // RepositorySecurityFilter authorizes it as the anonymous user against the target repository.
+      filterChain.doFilter(request, response);
+      return;
+    }
     if (authenticated.isEmpty()) {
       challenge(request, response);
       return;
@@ -66,6 +71,15 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
       return;
     }
     filterChain.doFilter(request, response);
+  }
+
+  private boolean anonymousComponentUpload(HttpServletRequest request) {
+    String repository = request.getParameter("repository");
+    return "POST".equalsIgnoreCase(request.getMethod())
+        && SecurityRequestPath.matchingPath(request).equals("/service/rest/v1/components")
+        && repository != null
+        && !repository.isBlank()
+        && !authenticationService.hasPresentedCredentials(request);
   }
 
   private Optional<String> permissionFor(HttpServletRequest request) {
