@@ -80,7 +80,7 @@ kkrepo 使用 Nexus 风格 privilege。仓库权限动作包括：
 | 通用仓库 `POST`、`PATCH` 或 `MKCOL` | `add` |
 | 通用仓库 `PUT` | `edit` |
 | 通用仓库 `DELETE` | `delete` |
-| Nexus Components API `POST /service/rest/v1/components` | 仓库 `edit` |
+| Nexus Components API `POST /service/rest/v1/components` | 仓库 `edit`；Raw 需要对每个目标路径拥有 `edit`（见下文） |
 | 管理仓库配置 | repository administration privilege |
 | 管理用户、角色、realm、blob store | application/security/blob-store privilege |
 
@@ -97,7 +97,7 @@ platform 与重新发布；Docker push 则可能对 blob 和 manifest/tag 使用
 
 仓库权限和 hosted write policy 是两层独立检查。拥有 `edit` 权限不代表
 可以绕过 `ALLOW_ONCE` 或 `DENY` 等 write policy；完成授权后，协议服务
-仍会继续执行重复发布和覆盖规则。Content selector 仍会限制请求路径，
+仍会继续执行重复发布和覆盖规则。对于 Raw 的 Components API 上传，kkrepo 会根据 `raw.directory` 和 asset 文件名计算每个目标路径，并在写入前逐一检查 `edit`；只要有一个目标路径被拒绝，请求就返回 `400`（`Not authorized for requested path ...`），且不会写入任何文件，与 Nexus 一致。Content selector 仍会限制请求路径，
 但不能用 asset 是否存在替代上面的协议专用权限映射。
 
 新增或修改协议入口时，应在对应格式设计文档中记录权限动作映射，并
@@ -117,7 +117,7 @@ CI 用户应使用最小权限角色。除非确实是管理自动化，否则�
 - 如果需要在某一个 hosted 仓库接受免凭据发布，只给 anonymous 用户授予该仓库的权限，例如 `nx-repository-view-maven2-maven-snapshots-edit`。通用 `PUT` 和 Components API 需要 `edit`，只授予 `add` 不足以完成 Maven 或 Raw 部署。其它仓库仍保持只读。
 - 删除需要单独的 `delete` 权限。
 - 授权通过后，`ALLOW_ONCE`、`DENY` 等仓库 write policy 仍然生效。
-- 当 anonymous 用户缺少所需权限时，kkrepo 返回 `401` 和该 format 的认证 challenge，而不是 `403`，以便持有凭据的客户端带凭据重试。REST asset API（`/service/rest/v1/assets/{id}`）行为相同。
+- 当 anonymous 用户缺少所需权限时，kkrepo 返回 `401` 和该 format 的认证 challenge，而不是 `403`，以便持有凭据的客户端带凭据重试。
 - 显式提供但认证失败的凭据永远不会降级为 anonymous 用户。
 - 免凭据的 `POST /service/rest/v1/components` 上传也按同样方式授权。浏览器可以跨站发送此类 multipart 请求，因此只应在可信网络中给 anonymous 授予写权限。
 - 各 format 专用的认证流程保持其协议要求：npm、Swift 和 Conan 的登录或 token 入口、Docker token 流程，以及仍然要求凭据的 Git LFS 和 OHPM 上传。

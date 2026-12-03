@@ -380,14 +380,122 @@ class SecurityAdminBlackBoxCompatibilityTest {
   }
 
   private static String rawUploadBody(String boundary) {
-    return "--" + boundary + "\r\n"
-        + "Content-Disposition: form-data; name=\"raw.directory\"\r\n\r\n/anon\r\n"
-        + "--" + boundary + "\r\n"
-        + "Content-Disposition: form-data; name=\"raw.asset1\"; filename=\"upload.txt\"\r\n"
-        + "Content-Type: text/plain\r\n\r\nuploaded\r\n"
-        + "--" + boundary + "\r\n"
-        + "Content-Disposition: form-data; name=\"raw.asset1.filename\"\r\n\r\nupload.txt\r\n"
-        + "--" + boundary + "--\r\n";
+    return rawUploadBody(boundary, "/anon", List.of("upload.txt"));
+  }
+
+  private static String rawUploadBody(String boundary, String directory, List<String> filenames) {
+    StringBuilder body = new StringBuilder()
+        .append("--").append(boundary).append("\r\n")
+        .append("Content-Disposition: form-data; name=\"raw.directory\"\r\n\r\n")
+        .append(directory).append("\r\n");
+    for (int i = 0; i < filenames.size(); i++) {
+      String field = "raw.asset" + (i + 1);
+      body.append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field)
+          .append("\"; filename=\"upload-").append(i + 1).append(".txt\"\r\n")
+          .append("Content-Type: text/plain\r\n\r\nuploaded\r\n")
+          .append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field).append(".filename\"\r\n\r\n")
+          .append(filenames.get(i)).append("\r\n");
+    }
+    return body.append("--").append(boundary).append("--\r\n").toString();
+  }
+
+  private static Exchange rawUpload(
+      Endpoint endpoint, String repository, String directory, List<String> filenames) throws Exception {
+    String boundary = "kkrepo-raw-" + System.nanoTime();
+    return endpoint.send("POST", "/service/rest/v1/components?repository=" + repository,
+        HttpRequest.BodyPublishers.ofString(rawUploadBody(boundary, directory, filenames), StandardCharsets.UTF_8),
+        "multipart/form-data; boundary=" + boundary);
+  }
+
+  /**
+   * Nexus authorizes each Raw component upload destination separately (RawUploadHandlerSupport):
+   * a batch inside the content-selector scope succeeds, and a batch with any denied destination is
+   * rejected with 400 before anything is written.
+   */
+  @Test
+  void anonymousRawComponentUploadAuthorizesEachDestinationLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String suffix = Long.toString(System.currentTimeMillis());
+    String repository = "anon-raw-sel-" + suffix;
+    String selector = "anon-raw-sel-" + suffix;
+    String privilege = "anon-raw-sel-priv-" + suffix;
+    String role = "anon-raw-sel-role-" + suffix;
+    String user = "anon-raw-sel-user-" + suffix;
+    List<String> written = List.of("team-a/put.txt", "team-a/ok1.txt", "team-a/ok2.txt",
+        "team-a/mixed.txt", "private/mixed.txt", "private/put.txt");
+    Map<String, List<Object>> observed = new java.util.LinkedHashMap<>();
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      List<Object> results = new java.util.ArrayList<>();
+      observed.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", results);
+      try {
+        if (admin.equals(config.candidate())) {
+          admin.postJson("/internal/repositories", Map.of("name", repository, "recipe", "raw-hosted",
+              "online", true, "blobStoreName", "default", "strictContentTypeValidation", false,
+              "hosted", Map.of("writePolicy", "ALLOW"))).assertStatus(201, "create kkrepo Raw repository");
+        } else {
+          admin.postJson("/service/rest/v1/repositories/raw/hosted", Map.of("name", repository, "online", true,
+              "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+                  "writePolicy", "ALLOW"))).assertStatus(201, "create Nexus Raw repository");
+        }
+        admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", selector,
+            "description", "Anonymous Raw upload scope", "expression", "format == 'raw' and path =^ '/team-a/'"))
+            .assertStatus(204, "create content selector");
+        admin.postJson("/service/rest/v1/security/privileges/repository-content-selector", Map.of(
+            "name", privilege, "description", "Anonymous Raw upload scope", "contentSelector", selector,
+            "format", "raw", "repository", repository, "actions", List.of("browse", "read", "edit")))
+            .assertStatus(201, "create content selector privilege");
+        admin.postJson("/service/rest/v1/security/roles", Map.of("id", role, "name", role,
+            "description", "Anonymous Raw upload scope", "privileges", List.of(privilege), "roles", List.of()))
+            .assertStatus(200, "create role");
+        admin.postJson("/service/rest/v1/security/users", Map.of("userId", user, "firstName", "Anonymous",
+            "lastName", "Raw", "emailAddress", user + "@example.invalid", "password", "NxpCompat123!",
+            "status", "active", "roles", List.of(role))).assertStatus(200, "create user");
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of("enabled", true, "userId", user,
+            "realmName", "NexusAuthorizingRealm")).assertStatus(200, "enable scoped anonymous user");
+        Endpoint anonymous = admin.withoutAuthentication();
+
+        Exchange putInside = anonymous.send("PUT", "/repository/" + repository + "/team-a/put.txt",
+            HttpRequest.BodyPublishers.ofString("put"), "text/plain");
+        results.add(putInside.status());
+        Exchange putOutside = anonymous.send("PUT", "/repository/" + repository + "/private/put.txt",
+            HttpRequest.BodyPublishers.ofString("put"), "text/plain");
+        results.add(putOutside.status());
+
+        Exchange inside = rawUpload(anonymous, repository, "/team-a", List.of("ok1.txt", "ok2.txt"));
+        results.add(inside.status());
+        assertTrue(inside.status() >= 200 && inside.status() < 300,
+            "upload within the selector scope: " + inside.status() + " " + inside.bodyText());
+        results.add(admin.get("/repository/" + repository + "/team-a/ok1.txt").status());
+        results.add(admin.get("/repository/" + repository + "/team-a/ok2.txt").status());
+
+        Exchange mixed = rawUpload(anonymous, repository, "/", List.of("team-a/mixed.txt", "private/mixed.txt"));
+        results.add(mixed.status());
+        assertTrue(mixed.bodyText().contains("Not authorized for requested path '/private/mixed.txt'"),
+            "mixed batch denial message: " + mixed.bodyText());
+        results.add(admin.get("/repository/" + repository + "/team-a/mixed.txt").status());
+        results.add(admin.get("/repository/" + repository + "/private/mixed.txt").status());
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        for (String path : written) {
+          admin.delete("/repository/" + repository + "/" + path).assertDeleted("delete " + path);
+        }
+        admin.delete("/service/rest/v1/security/users/" + user).assertDeleted("delete user");
+        admin.delete("/service/rest/v1/security/roles/" + role).assertDeleted("delete role");
+        admin.delete("/service/rest/v1/security/privileges/" + privilege).assertDeleted("delete privilege");
+        admin.delete("/service/rest/v1/security/content-selectors/" + selector).assertDeleted("delete selector");
+        admin.delete((admin.equals(config.candidate()) ? "/internal/repositories/" : "/service/rest/v1/repositories/")
+            + repository).assertDeleted("delete repository");
+      }
+    }
+    // PUT inside 201, PUT outside 401, scoped batch 204 + both readable, mixed batch 400 + nothing written.
+    assertEquals(List.of(201, 401, 204, 200, 200, 400, 404, 404), observed.get("nexus"), "Nexus reference");
+    assertEquals(observed.get("nexus"), observed.get("kkrepo"), "anonymous Raw upload status sequence");
   }
 
   private static void installAnonymousWriteFixture(

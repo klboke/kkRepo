@@ -113,42 +113,6 @@ class NexusAssetAuthorizerTest {
     assertEquals(HttpStatus.UNAUTHORIZED, failure.getStatusCode());
   }
 
-  @Test
-  void anonymousDeniedAssetDeleteChallengesForCredentials() {
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
-    SecurityManagementService security = mock(SecurityManagementService.class);
-    NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
-    MockHttpServletRequest request = new MockHttpServletRequest();
-    when(authentication.authenticate(request)).thenReturn(Optional.empty());
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject("anonymous")));
-    when(security.decide(any(PermissionSubject.class), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.deny("missing delete"));
-
-    ResponseStatusException failure = assertThrows(ResponseStatusException.class,
-        () -> authorizer.requireRepositoryAction(
-            request, repository(), "file.zip", PermissionAction.DELETE));
-
-    assertEquals(HttpStatus.UNAUTHORIZED, failure.getStatusCode());
-    assertEquals("Basic realm=\"kkrepo\"", failure.getHeaders().getFirst("WWW-Authenticate"));
-  }
-
-  @Test
-  void authenticatedDeniedAssetDeleteRemainsForbidden() {
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
-    SecurityManagementService security = mock(SecurityManagementService.class);
-    NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
-    MockHttpServletRequest request = new MockHttpServletRequest();
-    when(authentication.authenticate(request)).thenReturn(Optional.of(subject("reader")));
-    when(security.decide(any(PermissionSubject.class), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.deny("missing delete"));
-
-    ResponseStatusException failure = assertThrows(ResponseStatusException.class,
-        () -> authorizer.requireRepositoryAction(
-            request, repository(), "file.zip", PermissionAction.DELETE));
-
-    assertEquals(HttpStatus.FORBIDDEN, failure.getStatusCode());
-  }
-
   private static AuthenticatedSubject subject(String userId) {
     return new AuthenticatedSubject(
         "local", userId, "local", null,

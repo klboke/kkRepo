@@ -1252,8 +1252,52 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
+        new FakeRepositoryDao(repository("maven-releases")),
+        true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("POST", "/service/rest/v1/components", Map.of("repository", "maven-releases")),
+        response.proxy(),
+        chain);
+
+    assertEquals(1, chain.calls);
+    assertEquals("anonymous", decisions.subject.userId());
+    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals(PermissionAction.EDIT, decisions.permission.action());
+  }
+
+  @Test
+  void rawComponentUploadDefersAuthorizationToEachDestinationPath() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.deny("empty path"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
         new FakeRepositoryDao(repository("raw-hosted", RepositoryFormat.RAW)),
         true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+    HttpServletRequest request =
+        request("POST", "/service/rest/v1/components", Map.of("repository", "raw-hosted"));
+
+    filter.doFilter(request, response.proxy(), chain);
+
+    assertEquals(1, chain.calls);
+    assertEquals(0, decisions.decisions);
+    assertEquals("anonymous",
+        ((AuthenticatedSubject) request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE)).userId());
+  }
+
+  @Test
+  void rawComponentUploadStillChallengesWhenAnonymousAccessIsDisabled() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        new RecordingDecisionService(AccessDecision.allow()),
+        new FakeRepositoryDao(repository("raw-hosted", RepositoryFormat.RAW)),
+        false);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
@@ -1262,10 +1306,8 @@ class RepositorySecurityFilterTest {
         response.proxy(),
         chain);
 
-    assertEquals(1, chain.calls);
-    assertEquals("anonymous", decisions.subject.userId());
-    assertEquals("raw-hosted", decisions.permission.repository());
-    assertEquals(PermissionAction.EDIT, decisions.permission.action());
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
   }
 
   @Test

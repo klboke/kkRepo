@@ -55,6 +55,7 @@ import com.github.klboke.kkrepo.server.yum.YumService;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -81,14 +82,14 @@ class ComponentUploadServiceTest {
   @ParameterizedTest
   @ValueSource(strings = {"/service/rest/v1/components", "/service/rest/internal/ui/upload/private"})
   void uploadEnforcesPermissionsOnTheResolvedRepositoryBeforeProcessingFiles(String path) throws Exception {
-    var runtime = runtime("private", RepositoryFormat.RAW);
+    var runtime = runtime("private", RepositoryFormat.MAVEN2);
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
     var assetDao = mock(AssetDao.class);
     var raw = mock(RawHostedService.class);
     var access = new ComponentUploadAccess((subject, permission) -> {
       assertEquals(PUBLISHER.permissionSubject(), subject);
-      assertEquals(new RepositoryPermission("private", RepositoryFormat.RAW, "", PermissionAction.EDIT), permission);
+      assertEquals(new RepositoryPermission("private", RepositoryFormat.MAVEN2, "", PermissionAction.EDIT), permission);
       return AccessDecision.deny("missing edit");
     });
     var service = new ComponentUploadService(access, registry, assetDao, null, null, null, null,
@@ -359,6 +360,68 @@ class ComponentUploadServiceTest {
     order.verify(rawHosted).put(
         any(), eq("team/releases/local-two.zip"), any(InputStream.class), eq("application/zip"),
         eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  void rawComponentUploadAuthorizesEveryDestinationBeforeWritingAny() throws Exception {
+    RepositoryRuntime runtime = runtime("raw-hosted", RepositoryFormat.RAW);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    AssetDao assets = mock(AssetDao.class);
+    RawHostedService rawHosted = mock(RawHostedService.class);
+    List<RepositoryPermission> checked = new ArrayList<>();
+    ComponentUploadAccess teamOnly = new ComponentUploadAccess((subject, permission) -> {
+      checked.add(permission);
+      return permission.pathPattern().startsWith("team-a/")
+          ? AccessDecision.allow()
+          : AccessDecision.deny("content selector");
+    });
+    ComponentUploadService service = new ComponentUploadService(teamOnly, registry, assets,
+        null, null, null, null, null, null, rawHosted, null);
+    LinkedMultiValueMap<String, MultipartFile> uploads = new LinkedMultiValueMap<>();
+    uploads.add("raw.asset1", new MockMultipartFile("raw.asset1", "a", "text/plain", new byte[] {1}));
+    uploads.add("raw.asset2", new MockMultipartFile("raw.asset2", "b", "text/plain", new byte[] {2}));
+
+    UploadValidationException denied = assertThrows(UploadValidationException.class, () -> service.upload(
+        runtime.name(),
+        Map.of(
+            "raw.directory", new String[] {"/"},
+            "raw.asset1.filename", new String[] {"team-a/ok.txt"},
+            "raw.asset2.filename", new String[] {"private/denied.txt"}),
+        uploads,
+        PUBLISHER,
+        "127.0.0.1"));
+
+    assertEquals("Not authorized for requested path '/private/denied.txt'", denied.getMessage());
+    assertEquals(
+        List.of(
+            new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "team-a/ok.txt", PermissionAction.EDIT),
+            new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "private/denied.txt", PermissionAction.EDIT)),
+        checked);
+    verifyNoInteractions(assets, rawHosted);
+  }
+
+  @Test
+  void rawComponentUploadWithinAllowedDirectoryIsWritten() throws Exception {
+    RepositoryRuntime runtime = runtime("raw-hosted", RepositoryFormat.RAW);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    RawHostedService rawHosted = mock(RawHostedService.class);
+    ComponentUploadAccess teamOnly = new ComponentUploadAccess((subject, permission) ->
+        permission.pathPattern().startsWith("team-a/")
+            ? AccessDecision.allow()
+            : AccessDecision.deny("content selector"));
+    ComponentUploadService service = new ComponentUploadService(teamOnly, registry, mock(AssetDao.class),
+        null, null, null, null, null, null, rawHosted, null);
+    LinkedMultiValueMap<String, MultipartFile> uploads = new LinkedMultiValueMap<>();
+    uploads.add("raw.asset1", new MockMultipartFile("raw.asset1", "ok.txt", "text/plain", new byte[] {1}));
+
+    ComponentUploadService.UploadResult result = service.upload(
+        runtime.name(), Map.of("raw.directory", new String[] {"/team-a/"}), uploads, PUBLISHER, "127.0.0.1");
+
+    assertEquals(List.of("team-a/ok.txt"), result.paths());
+    verify(rawHosted).put(
+        any(), eq("team-a/ok.txt"), any(InputStream.class), eq("text/plain"), eq("alice"), eq("127.0.0.1"));
   }
 
   @Test

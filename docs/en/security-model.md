@@ -82,7 +82,7 @@ For the Nexus-compatible repository entrypoints, the baseline mapping is:
 | Generic repository `POST`, `PATCH`, or `MKCOL` | `add` |
 | Generic repository `PUT` | `edit` |
 | Generic repository `DELETE` | `delete` |
-| Nexus Components API `POST /service/rest/v1/components` | repository `edit` |
+| Nexus Components API `POST /service/rest/v1/components` | repository `edit`; for Raw, `edit` on every destination path (see below) |
 | Manage repository configuration | repository administration privilege |
 | Manage users, roles, realms, blob stores | application/security/blob-store privileges |
 
@@ -104,7 +104,10 @@ target repository.
 Repository permissions and hosted write policy are separate checks. Having
 `edit` permission does not override a repository write policy such as
 `ALLOW_ONCE` or `DENY`; the protocol service still applies its duplicate and
-overwrite rules after authorization. Content selectors continue to restrict
+overwrite rules after authorization. For Raw Components API uploads, kkrepo computes each
+destination from `raw.directory` and the asset filename and checks `edit` on every destination
+before writing; if any destination is denied, the request returns `400` (`Not authorized for
+requested path ...`) and nothing is written, as in Nexus. Content selectors continue to restrict
 the requested path, but asset existence must not be used as a generic
 replacement for the protocol-specific permission mapping above.
 
@@ -125,7 +128,7 @@ When anonymous access is enabled, a repository request that carries no credentia
 - To accept credential-free publishing on one hosted repository, grant the anonymous user that repository's privileges only, for example `nx-repository-view-maven2-maven-snapshots-edit`. Generic `PUT` and the Components API require `edit`, so `add` alone is not enough for Maven or Raw deploys. Other repositories remain read-only.
 - Deletion requires the separate `delete` privilege.
 - Repository write policies such as `ALLOW_ONCE` and `DENY` still apply after authorization.
-- When the anonymous user lacks the required privilege, kkrepo returns `401` with the format's authentication challenge instead of `403`, so clients that have credentials can retry with them. The REST asset API (`/service/rest/v1/assets/{id}`) behaves the same way.
+- When the anonymous user lacks the required privilege, kkrepo returns `401` with the format's authentication challenge instead of `403`, so clients that have credentials can retry with them.
 - Explicit credentials that fail authentication never fall back to the anonymous user.
 - Credential-free `POST /service/rest/v1/components` uploads are authorized the same way. Browsers can send such multipart requests cross-site, so grant anonymous write privileges only on trusted networks.
 - Format-specific authentication flows keep their protocol requirements: npm, Swift and Conan login or token routes, the Docker token flow, and Git LFS and OHPM uploads, which still require credentials.

@@ -391,7 +391,7 @@ public class ComponentUploadService {
       case NUGET -> uploadSingleRaw(runtime, upload, "NuGet", createdBy, createdByIp);
       case RUBYGEMS -> uploadSingleRaw(runtime, upload, "RubyGems", createdBy, createdByIp);
       case YUM -> uploadYum(runtime, upload, createdBy, createdByIp);
-      case RAW -> uploadRaw(runtime, upload, createdBy, createdByIp);
+      case RAW -> uploadRaw(runtime, upload, subject, createdBy, createdByIp);
     };
     return new UploadResult(paths);
   }
@@ -869,6 +869,7 @@ public class ComponentUploadService {
   private List<String> uploadRaw(
       RepositoryRuntime runtime,
       NormalizedUpload upload,
+      AuthenticatedSubject subject,
       String createdBy,
       String createdByIp) throws IOException {
     List<RawUploadItem> items = new ArrayList<>(upload.assets().size());
@@ -879,6 +880,14 @@ public class ComponentUploadService {
       }
       items.add(new RawUploadItem(
           rawPath(upload.fields().get("directory"), filename), asset.file()));
+    }
+    // Raw is authorized per destination, not per repository: check every path before touching
+    // storage so a partially denied batch writes nothing. NuGet/RubyGems keep the repository check.
+    if (runtime.format() == RepositoryFormat.RAW) {
+      uploadAccess.firstDeniedPath(subject, runtime, items.stream().map(RawUploadItem::path).toList())
+          .ifPresent(denied -> {
+            throw new UploadValidationException("Not authorized for requested path '/" + denied + "'");
+          });
     }
     ensureNoExistingAssets(runtime, items.stream().map(RawUploadItem::path).toList());
     for (RawUploadItem item : items) {
@@ -897,7 +906,7 @@ public class ComponentUploadService {
       String createdBy,
       String createdByIp) throws IOException {
     singleAsset(upload, label);
-    return uploadRaw(runtime, upload, createdBy, createdByIp);
+    return uploadRaw(runtime, upload, null, createdBy, createdByIp);
   }
 
   private List<String> uploadYum(

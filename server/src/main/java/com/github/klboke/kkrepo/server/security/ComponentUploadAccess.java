@@ -6,6 +6,7 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -30,7 +31,8 @@ public class ComponentUploadAccess {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     // OHPM checks ADD and, for an existing package, EDIT against the parsed package identity.
-    if (repository.format() == RepositoryFormat.OHPM) {
+    // Raw checks EDIT on each destination path (firstDeniedPath), like Nexus RawUploadHandlerSupport.
+    if (repository.format() == RepositoryFormat.OHPM || repository.format() == RepositoryFormat.RAW) {
       return;
     }
     var permission = new RepositoryPermission(repository.name(), repository.format(), "", action(repository.format()));
@@ -38,5 +40,22 @@ public class ComponentUploadAccess {
     if (decision == null || !decision.allowed()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Repository upload permission required");
     }
+  }
+
+  /** Returns the first destination path the subject may not EDIT, so callers can reject before writing. */
+  public Optional<String> firstDeniedPath(
+      AuthenticatedSubject subject, RepositoryRuntime repository, List<String> paths) {
+    List<RepositoryPermission> permissions = paths.stream()
+        .map(path -> new RepositoryPermission(
+            repository.name(), repository.format(), path, PermissionAction.EDIT))
+        .toList();
+    var results = decisions.decideAllFresh(subject.permissionSubject(), permissions);
+    return permissions.stream()
+        .filter(permission -> {
+          var decision = results.get(permission);
+          return decision == null || !decision.allowed();
+        })
+        .map(RepositoryPermission::pathPattern)
+        .findFirst();
   }
 }
