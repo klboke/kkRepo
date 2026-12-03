@@ -73,7 +73,7 @@ class SecurityScanRepositoryScopeTest {
 
     assertEquals(List.of(groupConfig), scope.effectiveConfigsForSource(1L));
     when(scans.findRepositoryConfig(2L)).thenReturn(Optional.empty());
-    assertTrue(scope.effectiveConfigsForSource(source).isEmpty());
+    assertTrue(scope.effectiveConfigsForSource(source.id(), source.type()).isEmpty());
     verify(repositories).findById(1L);
     assertEquals(List.of(1L), scope.sourceRepositoryIds(2L));
   }

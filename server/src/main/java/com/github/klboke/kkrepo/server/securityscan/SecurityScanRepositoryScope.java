@@ -27,21 +27,23 @@ public class SecurityScanRepositoryScope {
   }
 
   public List<RepositoryScanConfig> effectiveConfigsForSource(long sourceRepositoryId) {
-    return effectiveConfigsForSource(repositories.findById(sourceRepositoryId).orElse(null));
+    return repositories.findById(sourceRepositoryId)
+        .map(source -> effectiveConfigsForSource(sourceRepositoryId, source.type()))
+        .orElseGet(List::of);
   }
 
-  List<RepositoryScanConfig> effectiveConfigsForSource(RepositoryRecord source) {
-    if (source == null || source.type() == RepositoryType.GROUP) return List.of();
+  List<RepositoryScanConfig> effectiveConfigsForSource(long sourceRepositoryId, RepositoryType sourceType) {
+    if (sourceType == RepositoryType.GROUP) return List.of();
     List<RepositoryScanConfig> configs = new ArrayList<>();
     ArrayDeque<Long> pending = new ArrayDeque<>();
     Set<Long> visited = new LinkedHashSet<>();
-    pending.add(source.id());
+    pending.add(sourceRepositoryId);
     while (!pending.isEmpty()) {
       long repositoryId = pending.removeFirst();
       if (!visited.add(repositoryId)) continue;
       scans.findRepositoryConfig(repositoryId)
           .filter(RepositoryScanConfig::enabled)
-          .filter(config -> appliesToSource(config, source.type()))
+          .filter(config -> appliesToSource(config, sourceType))
           .ifPresent(configs::add);
       repositories.listGroupsContaining(repositoryId).stream()
           .map(RepositoryRecord::id)

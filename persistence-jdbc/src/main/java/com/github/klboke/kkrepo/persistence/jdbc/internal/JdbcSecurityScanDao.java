@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
@@ -1126,7 +1127,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     if (candidateConfig != null) {
       // The generation-fenced state write takes the asset and candidate locks. Keep them
       // through the task insert, including when an earlier request already created the task.
-      writePendingTaskState(task, subjectHash, requestedAt, candidateConfig);
+      writePendingTaskState(task, subjectHash, requestedAt, candidateConfig, true);
     } else if (task.assetId() != null) {
       lockScanCandidate(task.assetId());
     }
@@ -1144,7 +1145,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     byte[] idempotencyHash = blank(task.idempotencyKey())
         ? null : PersistenceHashes.sha256(task.idempotencyKey());
 
-    OptionalLong inserted = JdbcInserts.tryInsert(jdbc, """
+    String sql = """
         INSERT INTO security_scan_task
           (repository_id, asset_id, subject_kind, subject_key, subject_key_hash,
            content_generation, profile_id, profile_revision, requested_scanner_snapshot_id,
@@ -1152,7 +1153,8 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
            requested_by, request_uuid, idempotency_key_hash, requested_at, created_at, updated_at,
            dedupe_key)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, ps -> {
+        """;
+    PreparedStatementSetter bind = ps -> {
       int index = 1;
       ps.setLong(index++, task.repositoryId());
       setNullableLong(ps, index++, task.assetId());
@@ -1176,7 +1178,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setTimestamp(index++, nullableTimestamp(requestedAt));
       ps.setTimestamp(index++, nullableTimestamp(requestedAt));
       ps.setBytes(index, dedupeKey);
-    });
+    };
+    OptionalLong inserted = candidateConfig != null && idempotencyHash == null
+        ? databaseDialect.security().insertCandidateTask(jdbc, sql, bind)
+        : JdbcInserts.tryInsert(jdbc, sql, bind);
     if (inserted.isPresent()) {
       if (candidateConfig == null && task.assetId() != null) {
         materializePendingTaskProjection(task, subjectHash, requestedAt);
@@ -1220,11 +1225,12 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         .filter(RepositoryScanConfig::enabled)
         .filter(candidate -> candidate.profileId() == task.profileId())
         .orElse(null);
-    writePendingTaskState(task, subjectIdentityHash, requestedAt, config);
+    writePendingTaskState(task, subjectIdentityHash, requestedAt, config, false);
   }
 
   private void writePendingTaskState(
-      TaskDraft task, byte[] subjectIdentityHash, Instant requestedAt, RepositoryScanConfig config) {
+      TaskDraft task, byte[] subjectIdentityHash, Instant requestedAt, RepositoryScanConfig config,
+      boolean candidateEnqueue) {
     Long policyId = config == null
         ? null
         : config.policyId();
@@ -1253,7 +1259,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         null,
         requestedAt,
         0);
-    if (!writeAssetStateIfCurrent(pending)) {
+    if (!writeAssetStateIfCurrent(pending, candidateEnqueue)) {
       // A skipped write is valid only if there is already a projection for this asset/profile.
       requireAssetState(pending);
     }
@@ -3536,17 +3542,17 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public AssetSecurityState upsertAssetStateIfCurrent(AssetSecurityState state) {
-    writeAssetStateIfCurrent(state);
+    writeAssetStateIfCurrent(state, false);
     return requireAssetState(state);
   }
 
-  private boolean writeAssetStateIfCurrent(AssetSecurityState state) {
+  private boolean writeAssetStateIfCurrent(AssetSecurityState state, boolean candidateEnqueue) {
     lockPolicyReference(state.policyId());
     lockScanCandidate(state.assetId());
     if (updateAssetState(state) > 0) {
       return true;
     }
-    boolean inserted = JdbcInserts.tryUpdate(jdbc, """
+    String sql = """
         INSERT INTO asset_security_state
           (asset_id, profile_id, repository_id, content_generation, subject_identity_hash,
            latest_scan_run_id, scan_state, scan_completeness, inventory_complete,
@@ -3556,7 +3562,8 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         FROM asset
         JOIN security_scan_candidate c ON c.asset_id = asset.id
         WHERE asset.id = ? AND c.content_generation = ?
-        """, ps -> {
+        """;
+    PreparedStatementSetter bind = ps -> {
       ps.setLong(1, state.assetId());
       ps.setLong(2, state.profileId());
       ps.setLong(3, state.contentGeneration());
@@ -3575,7 +3582,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setTimestamp(16, nullableTimestamp(state.lastEvaluatedAt()));
       ps.setLong(17, state.assetId());
       ps.setLong(18, state.contentGeneration());
-    });
+    };
+    boolean inserted = candidateEnqueue
+        ? databaseDialect.security().insertCandidateState(jdbc, sql, bind)
+        : JdbcInserts.tryUpdate(jdbc, sql, bind);
     return inserted || updateAssetState(state) > 0;
   }
 

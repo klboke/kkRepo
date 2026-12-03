@@ -18,10 +18,13 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import org.postgresql.util.PGobject;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 
 /** PostgreSQL 12+ implementation of the shared persistence dialect contracts. */
 public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
@@ -550,6 +553,19 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
           LIMIT ?
           FOR UPDATE OF c SKIP LOCKED
           """;
+    }
+
+    @Override
+    public OptionalLong insertCandidateTask(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.query(sql + " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", bind,
+          rs -> rs.next() ? OptionalLong.of(rs.getLong(1)) : OptionalLong.empty());
+    }
+
+    @Override
+    public boolean insertCandidateState(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.update(sql + " ON CONFLICT (asset_id, profile_id) DO NOTHING", bind) > 0;
     }
 
     @Override

@@ -5340,6 +5340,25 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void repositoryAssetLookupReturnsTheSourceTypeAndCurrentBlob() {
+    var assets = stores().assets();
+    assertTrue(assets.findRepositoryAssetById(Long.MAX_VALUE).isEmpty());
+    for (RepositoryType type : RepositoryType.values()) {
+      long repo = createRepository("scan-source-" + type.name(), RepositoryFormat.MAVEN2, type);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      long blob = assets.insertBlob(blob(store, "source.jar", "source-content"));
+      String path = "content/source.jar";
+      long asset = assets.insertAsset(new AssetRecord(null, repo, null, blob, RepositoryFormat.MAVEN2,
+          path, PersistenceHashes.pathHash(path), "source.jar", "ARTIFACT", "application/java-archive",
+          42L, null, Instant.now(), Map.of()));
+      var source = assets.findRepositoryAssetById(asset).orElseThrow();
+      assertEquals(type, source.repositoryType());
+      assertEquals(repo, source.content().asset().repositoryId());
+      assertEquals(blob, source.content().blob().id());
+    }
+  }
+
+  @Test
   void scanTaskClaimSkipsAssetLockedByCandidateFold() throws Exception {
     var scans = stores().securityScanning();
     var assets = stores().assets();
@@ -5424,6 +5443,14 @@ public abstract class PersistenceApiContract {
       return enqueue.applyAsLong(candidate);
     });
     assertEquals(2, scans.findTask(task).orElseThrow().contentGeneration());
+
+    // Explicit idempotency keys can identify a retry even when it has a different dedupe key.
+    java.util.function.Function<String, Long> keyedRequest = uuid -> inTransaction(() ->
+        scans.enqueueCandidateTask(new SecurityScanDao.TaskDraft(repository, asset,
+            SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64), 2, profile.id(), 1, null,
+            ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT,
+            3, "contract", uuid, "stable-key", now), effectiveConfig));
+    assertEquals(keyedRequest.apply("keyed-first"), keyedRequest.apply("keyed-retry"));
   }
 
   private long insertPendingScanAsset(long repository, long blob, String path, Instant now) {
