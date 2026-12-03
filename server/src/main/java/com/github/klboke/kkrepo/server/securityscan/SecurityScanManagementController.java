@@ -81,6 +81,12 @@ public class SecurityScanManagementController {
         "code", conflict.code(), "message", conflict.getReason()));
   }
 
+  @GetMapping("/capability")
+  public Map<String, Boolean> capability(HttpServletRequest request) {
+    actor(request);
+    return Map.of("deploymentEnabled", service.deploymentEnabled());
+  }
+
   @GetMapping("/summary")
   public Overview summary(HttpServletRequest request) {
     return service.overview(actor(request));
