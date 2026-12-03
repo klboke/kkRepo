@@ -1698,7 +1698,7 @@ kkrepo.security-scanning.metrics-count-limit=10000
 kkrepo.security-scanning.max-response-bytes=67108864
 kkrepo.security-scanning.max-response-tokens=262144
 kkrepo.security-scanning.response-memory-budget-bytes=268435456
-kkrepo.security-scanning.worker.batch-size=4
+kkrepo.security-scanning.worker.batch-size=1
 kkrepo.security-scanning.worker.lease-seconds=300
 kkrepo.security-scanning.worker.heartbeat-seconds=60
 kkrepo.security-scanning.worker.max-attempts=5
@@ -1743,8 +1743,11 @@ component/finding 投影数量、嵌套列表和 component property 数量；不
 
 ```text
 reservation = 3 * max-response-bytes + 256 * max-response-tokens
-concurrency = min(worker.batch-size, response-memory-budget-bytes / reservation)
+concurrency = min(worker.batch-size, floor(response-memory-budget-bytes / reservation))
 ```
+
+每个 kkRepo 进程每轮最多领取 `concurrency` 个任务。按默认配置，每个任务预留 256 MiB，
+等于进程的响应内存预算，因此每个进程一次领取并执行一个任务，其他任务继续在数据库中等待。
 
 其中 byte 项覆盖 UTF-8/Base64 临时缓冲和 record 对文档 `byte[]` 的防御性复制，token
 项覆盖 record、集合、引用和标量对象开销。预算租约覆盖解析、校验和持久化全过程。
