@@ -55,6 +55,11 @@ public class AssetDaoAdapter implements AssetDao {
   }
 
   @Override
+  public Optional<RepositoryAsset> findRepositoryAssetById(long assetId) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public Optional<AssetRecord> findAssetById(long arg0) {
     throw new UnsupportedOperationException();
   }

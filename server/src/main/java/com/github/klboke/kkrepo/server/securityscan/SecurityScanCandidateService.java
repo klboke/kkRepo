@@ -3,14 +3,12 @@ package com.github.klboke.kkrepo.server.securityscan;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.AssetSecurityState;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.RepositoryScanConfig;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
-import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.CandidateDisposition;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyAction;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
@@ -34,7 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class SecurityScanCandidateService {
   private final SecurityScanDao scans;
   private final AssetDao assets;
-  private final RepositoryDao repositories;
   private final SecurityScanCandidateClassifier classifier;
   private final SecurityScanningProperties properties;
   private final SecurityScanRepositoryScope repositoryScope;
@@ -42,13 +39,11 @@ public class SecurityScanCandidateService {
   public SecurityScanCandidateService(
       SecurityScanDao scans,
       AssetDao assets,
-      RepositoryDao repositories,
       SecurityScanCandidateClassifier classifier,
       SecurityScanningProperties properties,
       SecurityScanRepositoryScope repositoryScope) {
     this.scans = scans;
     this.assets = assets;
-    this.repositories = repositories;
     this.classifier = classifier;
     this.properties = properties;
     this.repositoryScope = repositoryScope;
@@ -66,22 +61,18 @@ public class SecurityScanCandidateService {
   }
 
   private void process(ScanCandidate candidate) {
-    AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(candidate.assetId()).orElse(null);
-    if (content == null || content.blob() == null
-        || !Objects.equals(candidate.assetBlobId(), content.blob().id())) {
+    var source = assets.findRepositoryAssetById(candidate.assetId()).orElse(null);
+    if (source == null || source.repositoryType() == RepositoryType.GROUP
+        || source.content().blob() == null
+        || !Objects.equals(candidate.assetBlobId(), source.content().blob().id())) {
       scans.markCandidateEnqueued(candidate.assetId(), candidate.contentGeneration());
       return;
     }
-    RepositoryRecord repository =
-        repositories.findById(content.asset().repositoryId()).orElse(null);
-    if (repository == null || repository.type() == RepositoryType.GROUP) {
-      scans.markCandidateEnqueued(candidate.assetId(), candidate.contentGeneration());
-      return;
-    }
+    var content = source.content();
     requeueConanPackageArchive(content);
     Map<Long, RepositoryScanConfig> configsByProfile = new LinkedHashMap<>();
     for (RepositoryScanConfig config :
-        repositoryScope.effectiveConfigsForSource(repository.id())) {
+        repositoryScope.effectiveConfigsForSource(content.asset().repositoryId(), source.repositoryType())) {
       configsByProfile.putIfAbsent(config.profileId(), config);
     }
     if (configsByProfile.isEmpty()) {
@@ -126,7 +117,7 @@ public class SecurityScanCandidateService {
         return;
       }
       Instant now = Instant.now();
-      scans.createTask(new TaskDraft(
+      scans.enqueueCandidateTask(new TaskDraft(
           content.asset().repositoryId(),
           content.asset().id(),
           classification.subjectKind(),
@@ -142,12 +133,7 @@ public class SecurityScanCandidateService {
           "system",
           requestUuid(candidate, profile),
           null,
-          now));
-      PolicyDecision pending = config.pendingAction() == PolicyAction.BLOCK
-          ? PolicyDecision.BLOCK_PENDING : PolicyDecision.ALLOW;
-      materialize(
-          candidate, config, ScanState.PENDING, ScanCompleteness.UNKNOWN,
-          pending, "SCAN_PENDING", subjectKey);
+          now), config);
     } else if (classification.disposition() == CandidateDisposition.REJECTED_BY_LIMIT) {
       PolicyDecision failed = config.failureAction() == PolicyAction.BLOCK
           ? PolicyDecision.BLOCK_SCAN_FAILED : PolicyDecision.ALLOW;
