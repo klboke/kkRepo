@@ -65,7 +65,8 @@ public class SecurityScanTaskWorker {
     this.adapter = adapter;
     this.workerId = hostName() + "-" + UUID.randomUUID();
     this.taskExecutor =
-        Executors.newFixedThreadPool(properties.getWorker().getBatchSize(), Thread.ofVirtual().factory());
+        Executors.newFixedThreadPool(
+            Math.max(1, responseMemoryBudget.maxConcurrentTasks()), Thread.ofVirtual().factory());
     this.heartbeatExecutor =
         Executors.newScheduledThreadPool(
             Math.min(2, properties.getWorker().getBatchSize()), Thread.ofVirtual().factory());
@@ -81,7 +82,8 @@ public class SecurityScanTaskWorker {
     reapExpiredExhaustedTasks();
     List<ScanTask> tasks;
     try {
-      tasks = coordinator.claim(workerId);
+      // Fixed-delay polling waits for this batch to finish before claiming the next one.
+      tasks = coordinator.claim(workerId, responseMemoryBudget.maxConcurrentTasks());
     } catch (RuntimeException e) {
       log.warn("Failed claiming security scan tasks", e);
       return;

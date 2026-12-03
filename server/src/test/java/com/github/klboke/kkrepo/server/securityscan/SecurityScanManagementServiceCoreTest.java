@@ -132,6 +132,14 @@ class SecurityScanManagementServiceCoreTest {
   }
 
   @Test
+  void deploymentCapabilityReadsOnlyTheDeploymentSetting() {
+    assertTrue(service.deploymentEnabled());
+    properties.setEnabled(false);
+    assertFalse(service.deploymentEnabled());
+    verifyNoInteractions(scans, repositories, security);
+  }
+
+  @Test
   void readOnlyCapabilitiesNeverAuthorizeMutationEvenWithRepositoryAdministration() {
     when(security.decide(actor.permissionSubject(), "nexus:security-scanning:update"))
         .thenReturn(AccessDecision.deny("read only"));

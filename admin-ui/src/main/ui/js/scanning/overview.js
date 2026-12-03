@@ -1,18 +1,5 @@
 import { escapeHtml, formatDateTime, shortText } from "../controls/display.js";
-import { renderSecurityScanFindings } from "./findings.js";
-import {
-  fetchSecurityScanPage,
-  loadSecurityScanList,
-  renderSecurityScanPagination,
-  securityScanListEndpoints,
-  securityScanListItems,
-  securityScanPages,
-  securityScanState,
-  setSecurityScanListItems,
-} from "./pages.js";
-import { renderSecurityScanPolicies, renderSecurityScanRepositories } from "./policies.js";
-import { renderSecurityScanTasks } from "./tasks.js";
-import { renderSecurityScanWaivers } from "./waivers.js";
+import { loadSecurityScanList, securityScanListEndpoints, securityScanState } from "./pages.js";
 import { fetchJson } from "../shell/http.js";
 import { SECURITY_SCAN_TABS, updateHashForSecurityScanTab } from "../shell/routes.js";
 import { canAdmin } from "../shell/session.js";
@@ -45,7 +32,7 @@ function renderSecurityScanSeverity(severity) {
 }
 
 function securityScanCanMutate(permission = "nexus:security-scanning:update") {
-  return securityScanState.summary?.deploymentEnabled === true && canAdmin(permission);
+  return securityScanState.deploymentEnabled === true && canAdmin(permission);
 }
 
 function applySecurityScanDeploymentState(enabled, options = {}) {
@@ -110,7 +97,7 @@ function renderSecurityScanSummary() {
   const target = document.getElementById("security-scan-summary");
   if (!payload) {
     target.innerHTML = '<div><span>Status</span><strong>Unavailable</strong></div>';
-    document.getElementById("security-scan-status").textContent = "Capability status unavailable";
+    document.getElementById("security-scan-status").textContent = "Scan summary unavailable";
     return;
   }
   const summary = payload.summary || {};
@@ -200,48 +187,30 @@ function renderSecurityScanRuns() {
       || '<tr><td colspan="9" class="placeholder">No scan runs are visible.</td></tr>';
 }
 
-function renderSecurityScanning() {
-  renderSecurityScanSummary();
-  renderSecurityScanRuns();
-  renderSecurityScanTasks();
-  renderSecurityScanFindings();
-  renderSecurityScanRepositories();
-  renderSecurityScanPolicies();
-  renderSecurityScanWaivers();
-  const deploymentEnabled = securityScanState.summary?.deploymentEnabled === true;
-  applySecurityScanDeploymentState(
-    deploymentEnabled,
-    { unavailable: securityScanState.summary == null });
-  if (deploymentEnabled) {
-    Object.keys(securityScanListEndpoints).forEach(renderSecurityScanPagination);
-  }
-}
+let securityScanLoadVersion = 0;
 
 async function loadSecurityScanning() {
+  const loadVersion = ++securityScanLoadVersion;
+  securityScanState.deploymentEnabled = null;
   applySecurityScanDeploymentState(false, { pending: true });
-  document.getElementById("security-scan-status").textContent = "Loading…";
-  const keys = Object.keys(securityScanListEndpoints);
-  const [summary, ...pages] = await Promise.all([
-    fetchJson("/internal/security/scanning/summary", null, "Failed to load scan summary"),
-    ...keys.map(fetchSecurityScanPage)
-  ]);
-  securityScanState.summary = summary;
-  keys.forEach((key, index) => {
-    const payload = pages[index];
-    if (payload.requestVersion !== securityScanPages[key].requestVersion) return;
-    securityScanPages[key].nextAfter = payload?.nextCursor ?? payload?.nextAfter ?? null;
-    setSecurityScanListItems(key, Array.isArray(payload?.items) ? payload.items : []);
+
+  const capability = await fetchJson(
+    "/internal/security/scanning/capability", null, "Failed to check scan capability");
+  if (loadVersion !== securityScanLoadVersion) return;
+  securityScanState.deploymentEnabled = capability?.deploymentEnabled ?? null;
+  applySecurityScanDeploymentState(securityScanState.deploymentEnabled, {
+    unavailable: securityScanState.deploymentEnabled == null
   });
-  renderSecurityScanning();
-  const emptyLaterPages = keys.filter(
-    (key) => securityScanListItems(key).length === 0 && securityScanPages[key].page > 0);
-  await Promise.all(emptyLaterPages.map((key) => {
-    const page = securityScanPages[key];
-    page.cursors.pop();
-    page.page -= 1;
-    page.after = page.cursors.at(-1) || 0;
-    return loadSecurityScanList(key);
-  }));
+  if (securityScanState.deploymentEnabled !== true) return;
+
+  document.getElementById("security-scan-status").textContent = "Loading summary…";
+  const summary = fetchJson("/internal/security/scanning/summary", null, "Failed to load scan summary")
+    .then((payload) => {
+      if (loadVersion !== securityScanLoadVersion) return;
+      securityScanState.summary = payload;
+      renderSecurityScanSummary();
+    });
+  await Promise.all([summary, ...Object.keys(securityScanListEndpoints).map(loadSecurityScanList)]);
 }
 
 function selectSecurityScanTab(tab, options = {}) {

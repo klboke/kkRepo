@@ -154,7 +154,7 @@ public class SecurityScanningProperties {
   }
 
   public static final class Worker {
-    private int batchSize = 4;
+    private int batchSize = 1;
     private int leaseSeconds = 300;
     private int heartbeatSeconds = 60;
     private int maxAttempts = 5;

@@ -40,7 +40,6 @@ import org.springframework.stereotype.Service;
 public class AssetMetadataCache {
   private static final Logger log = LoggerFactory.getLogger(AssetMetadataCache.class);
   private static final String NAMESPACE = "asset-metadata";
-  private static final String VERSION_PREFIX = "asset-metadata:repo:";
   private static final String MISSING_MARKER = "\"__missing__\"";
 
   private final SharedCache sharedCache;
@@ -194,7 +193,7 @@ public class AssetMetadataCache {
 
   /** Evict immediately. Prefer {@link #evictAfterCommit} from inside a transaction. */
   public void evict(long repositoryId, String storagePath) {
-    invalidateRepositoryVersion(repositoryId);
+    invalidateVersion(repositoryId, writeCounter(repositoryId, storagePath));
     if (enabled) {
       evictLocal(repositoryId, storagePath);
     }
@@ -228,14 +227,14 @@ public class AssetMetadataCache {
 
   /**
    * Commit the durable repository generation with the asset write, then evict local entries.
-   * Repeated writes in one transaction share one generation bump, performed after cascading
+   * Repeated writes to one counter in a transaction share one bump, performed after cascading
    * group mutations. A failed bump aborts the write so its owner can retry safely.
    */
   public void evictAfterCommit(long repositoryId, String storagePath) {
     if (storagePath == null) return;
     if (watermark != null) {
-      CacheInvalidation.watermarkBeforeCommit(versionName(repositoryId),
-          () -> watermark.bump(versionName(repositoryId)));
+      String counter = writeCounter(repositoryId, storagePath);
+      CacheInvalidation.watermarkBeforeCommit(counter, () -> watermark.bump(counter));
     }
     if (enabled) {
       CacheInvalidation.afterCommit(new EvictionKey(repositoryId, storagePath),
@@ -247,7 +246,7 @@ public class AssetMetadataCache {
 
   /** Bulk-evict every entry under a repository. Use on repository delete / format wipe. */
   public void evictRepository(long repositoryId) {
-    invalidateRepositoryVersion(repositoryId);
+    invalidateVersion(repositoryId, AssetMetadataVersions.repository(repositoryId));
     if (enabled) {
       evictRepositoryLocal(repositoryId);
     }
@@ -261,7 +260,7 @@ public class AssetMetadataCache {
    * by older replicas that do not know about the protocol-specific cache.
    */
   public long currentRepositoryVersion(long repositoryId) {
-    return watermark == null ? 0L : watermark.current(versionName(repositoryId));
+    return watermark == null ? 0L : watermark.currentAssetVersion(repositoryId);
   }
 
   private void evictRepositoryLocal(long repositoryId) {
@@ -280,7 +279,7 @@ public class AssetMetadataCache {
       return true;
     }
     try {
-      long current = watermark.current(versionName(repositoryId));
+      long current = watermark.currentAssetVersion(repositoryId);
       Long observed = observedVersions.getIfPresent(repositoryId);
       if (observed != null && observed.longValue() != current) {
         evictRepositoryLocal(repositoryId);
@@ -294,20 +293,21 @@ public class AssetMetadataCache {
     }
   }
 
-  private void invalidateRepositoryVersion(long repositoryId) {
+  private void invalidateVersion(long repositoryId, String counter) {
     if (watermark == null) {
       return;
     }
     try {
-      observedVersions.put(repositoryId, watermark.bump(versionName(repositoryId)));
+      watermark.bump(counter);
     } catch (RuntimeException e) {
       observedVersions.invalidate(repositoryId);
       log.warn("Failed invalidating asset metadata cache version for repo {}", repositoryId, e);
     }
   }
 
-  private static String versionName(long repositoryId) {
-    return VERSION_PREFIX + repositoryId;
+  private static String writeCounter(long repositoryId, String path) {
+    String repository = AssetMetadataVersions.repository(repositoryId);
+    return path == null ? repository : AssetMetadataVersions.stripe(repository, path);
   }
 
   private Optional<CachedAssetMetadata> readSnapshot(String key, String raw) {
