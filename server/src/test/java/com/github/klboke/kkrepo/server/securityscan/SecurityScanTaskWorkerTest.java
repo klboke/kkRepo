@@ -40,9 +40,10 @@ import org.mockito.ArgumentCaptor;
 class SecurityScanTaskWorkerTest {
   @Test
   void claimsExecutesAndRecordsACompletedTask() {
-    Fixture fixture = new Fixture();
+    Fixture fixture = new Fixture(4);
     try {
       fixture.worker.runOnce();
+      verify(fixture.coordinator).claim(anyString(), eq(1));
       verify(fixture.executor).execute(fixture.task);
       verify(fixture.metrics).recordTask(
           eq("MAVEN2"), eq(ScanStage.CATALOG_AND_MATCH),
@@ -56,7 +57,7 @@ class SecurityScanTaskWorkerTest {
   void containsClaimFailureAndSupersededTask() {
     Fixture claimFailure = new Fixture();
     try {
-      when(claimFailure.coordinator.claim(anyString()))
+      when(claimFailure.coordinator.claim(anyString(), eq(1)))
           .thenThrow(new IllegalStateException("database unavailable"));
       claimFailure.worker.runOnce();
       verify(claimFailure.executor, never()).execute(any());
@@ -351,7 +352,7 @@ class SecurityScanTaskWorkerTest {
     try {
       when(fixture.coordinator.claimExpiredExhausted(anyString()))
           .thenReturn(List.of(fixture.task));
-      when(fixture.coordinator.claim(anyString())).thenReturn(List.of());
+      when(fixture.coordinator.claim(anyString(), eq(1))).thenReturn(List.of());
 
       fixture.worker.runOnce();
 
@@ -381,8 +382,12 @@ class SecurityScanTaskWorkerTest {
     final SecurityScanTaskWorker worker;
 
     Fixture() {
+      this(1);
+    }
+
+    Fixture(int batchSize) {
       properties.setEnabled(true);
-      properties.getWorker().setBatchSize(1);
+      properties.getWorker().setBatchSize(batchSize);
       properties.getWorker().setLeaseSeconds(30);
       properties.getWorker().setHeartbeatSeconds(5);
       properties.getWorker().setMaxBackoffSeconds(30);
@@ -394,7 +399,7 @@ class SecurityScanTaskWorkerTest {
       when(task.requestReason()).thenReturn(RequestReason.MANUAL);
       when(task.attempts()).thenReturn(1);
       when(task.maxAttempts()).thenReturn(5);
-      when(coordinator.claim(anyString())).thenReturn(List.of(task));
+      when(coordinator.claim(anyString(), eq(1))).thenReturn(List.of(task));
       when(assets.findAssetById(10L)).thenReturn(Optional.of(new AssetRecord(
           10L, 1L, null, 11L, RepositoryFormat.MAVEN2, "demo.jar", new byte[32],
           "demo.jar", "artifact", "application/java-archive", 8L,
