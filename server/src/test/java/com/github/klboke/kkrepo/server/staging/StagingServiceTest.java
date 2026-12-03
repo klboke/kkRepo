@@ -24,6 +24,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingGroupChangeRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingPromotionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
@@ -646,6 +647,381 @@ class StagingServiceTest {
       releaseStore.countDown();
       pool.shutdownNow();
     }
+  }
+
+  @Test
+  void closeFreezesAnOpenSessionAndOnlyFromOpen() {
+    Fixture fixture = new Fixture();
+
+    assertEquals(StagingDao.SESSION_FROZEN,
+        fixture.service.close(1L, ALICE, "127.0.0.1").session().state());
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.close(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void cancelReleasesStagedContentAndRefusesTerminalSessions() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+
+    assertEquals(StagingDao.SESSION_CANCELLED,
+        fixture.service.cancel(1L, ALICE, "127.0.0.1").session().state());
+    verify(fixture.blobReferences).releaseOwner(StagingService.BLOB_OWNER_TYPE, 4L);
+    verify(fixture.staging).deleteGroupChanges(1L);
+    verify(fixture.staging).deleteItems(1L);
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.cancel(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void deleteRequiresAnAdministratorAndATerminalSession() {
+    Fixture fixture = new Fixture();
+
+    org.springframework.web.server.ResponseStatusException forbidden =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.delete(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+    verify(fixture.staging, never()).deleteSession(anyLong());
+
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    org.springframework.web.server.ResponseStatusException conflict =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.delete(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, conflict.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_CANCELLED, 4));
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(5L, "docs/b.bin")));
+    fixture.service.delete(1L, ALICE, "127.0.0.1");
+
+    verify(fixture.blobReferences).releaseOwner(StagingService.BLOB_OWNER_TYPE, 5L);
+    verify(fixture.staging).deleteSession(1L);
+  }
+
+  @Test
+  void expireOnlyCancelsAnActiveSessionPastItsDeadline() {
+    Fixture fixture = new Fixture();
+    Instant now = Instant.now();
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, now.minus(1, ChronoUnit.MINUTES)));
+
+    assertTrue(fixture.service.expire(1L));
+    assertEquals(StagingDao.SESSION_CANCELLED, fixture.session.get().state());
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, now.plus(1, ChronoUnit.HOURS)));
+    assertFalse(fixture.service.expire(1L));
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_PROMOTED, now.minus(1, ChronoUnit.HOURS)));
+    assertFalse(fixture.service.expire(1L));
+
+    fixture.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, null));
+    assertFalse(fixture.service.expire(1L));
+  }
+
+  @Test
+  void approveRejectsTheOwnerAndRecordsTheReviewerOtherwise() {
+    Fixture fixture = new Fixture();
+    PermissionSubject bob = new PermissionSubject("Local", "bob", Set.of(), null);
+
+    org.springframework.web.server.ResponseStatusException selfApproval =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, selfApproval.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
+    org.springframework.web.server.ResponseStatusException terminal =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, bob, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, terminal.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(true);
+    fixture.service.approve(1L, bob, "127.0.0.1");
+
+    org.mockito.ArgumentCaptor<Map<String, Object>> attributes =
+        org.mockito.ArgumentCaptor.forClass(Map.class);
+    verify(fixture.staging).updateSessionMetadata(
+        eq(1L), eq(2L), any(), attributes.capture());
+    assertEquals("bob", attributes.getValue().get("approvedByUserId"));
+    assertEquals("Local", attributes.getValue().get("approvedBySource"));
+    org.junit.jupiter.api.Assertions.assertNotNull(attributes.getValue().get("approvedAt"));
+  }
+
+  @Test
+  void approveFailsWhenAnotherReplicaChangedTheSession() {
+    Fixture fixture = new Fixture();
+    PermissionSubject bob = new PermissionSubject("Local", "bob", Set.of(), null);
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 1));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(false);
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.approve(1L, bob, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+  }
+
+  @Test
+  void metricsAreReservedToStagingAdministrators() {
+    Fixture fixture = new Fixture();
+    org.springframework.web.server.ResponseStatusException forbidden =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.metrics(ALICE));
+    assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    when(fixture.staging.countSessionsByState()).thenReturn(Map.of("OPEN", 2L));
+    when(fixture.staging.countItemsByStatus()).thenReturn(Map.of("STAGED", 5L));
+    when(fixture.staging.countGroupChangesByStatus()).thenReturn(Map.of());
+
+    StagingService.StagingMetrics metrics = fixture.service.metrics(ALICE);
+
+    assertEquals(Map.of("OPEN", 2L), metrics.sessionsByState());
+    assertEquals(Map.of("STAGED", 5L), metrics.itemsByStatus());
+    assertEquals(Map.of(), metrics.groupChangesByStatus());
+  }
+
+  @Test
+  void compensateBuildsTheInverseSessionFromThePromotionReport() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    Map<String, Object> report = Map.of("items", List.of(Map.of(
+        "repositoryId", 1L, "path", "docs/a.bin", "action", StagingDao.ITEM_ADD,
+        "result", "published")));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        new StagingPromotionRecord(
+            9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64), report,
+            Instant.now(), Instant.now(), Instant.now())));
+    when(fixture.staging.insertSession(any())).thenReturn(12L);
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(13L));
+
+    fixture.service.compensate(1L, ALICE, "127.0.0.1");
+
+    org.mockito.ArgumentCaptor<StagingSessionRecord> created =
+        org.mockito.ArgumentCaptor.forClass(StagingSessionRecord.class);
+    verify(fixture.staging).insertSession(created.capture());
+    assertEquals(1L, created.getValue().attributes().get("compensates"));
+    assertTrue(created.getValue().name().startsWith("release-compensate-"));
+    org.mockito.ArgumentCaptor<StagingItemRecord> item =
+        org.mockito.ArgumentCaptor.forClass(StagingItemRecord.class);
+    verify(fixture.staging).tryInsertItem(item.capture());
+    // An ADD is undone by staging a DELETE of the same path in the new session.
+    assertEquals(StagingDao.ITEM_DELETE, item.getValue().action());
+    assertEquals("docs/a.bin", item.getValue().logicalPath());
+    assertEquals(12L, item.getValue().sessionId());
+  }
+
+  @Test
+  void compensateRefusesASessionThatWasNeverPromoted() {
+    Fixture fixture = new Fixture();
+
+    org.springframework.web.server.ResponseStatusException notPromoted =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, notPromoted.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    org.springframework.web.server.ResponseStatusException noReport =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, noReport.getStatusCode());
+    verify(fixture.staging, never()).insertSession(any());
+  }
+
+  @Test
+  void addingARepositoryRequiresAnOpenSessionAndAStagingCapableRepository() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 2));
+    org.springframework.web.server.ResponseStatusException frozen =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "raw", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, frozen.getStatusCode());
+
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 0));
+    when(fixture.repositories.findByName("missing")).thenReturn(Optional.empty());
+    org.springframework.web.server.ResponseStatusException unknown =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "missing", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, unknown.getStatusCode());
+
+    RepositoryRecord proxy = new RepositoryRecord(
+        2L, "raw-proxy", RepositoryFormat.RAW, RepositoryType.PROXY, "raw-proxy", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(fixture.repositories.findByName("raw-proxy")).thenReturn(Optional.of(proxy));
+    org.springframework.web.server.ResponseStatusException rejected =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "raw-proxy", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, rejected.getStatusCode());
+
+    RepositoryRecord mavenHosted = new RepositoryRecord(
+        3L, "maven", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, "maven", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(fixture.repositories.findByName("maven")).thenReturn(Optional.of(mavenHosted));
+    org.springframework.web.server.ResponseStatusException noAdapter =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addRepository(1L, "maven", ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, noAdapter.getStatusCode());
+
+    when(fixture.repositories.findByName("raw")).thenReturn(Optional.of(fixture.repository));
+    fixture.service.addRepository(1L, "raw", ALICE, "127.0.0.1");
+    verify(fixture.staging).addRepository(1L, 1L, "raw");
+  }
+
+  @Test
+  void removingARepositoryRequiresNoStagedItemsAndAnExistingMembership() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+
+    org.springframework.web.server.ResponseStatusException hasItems =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.CONFLICT, hasItems.getStatusCode());
+
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.removeRepository(1L, 1L)).thenReturn(false);
+    org.springframework.web.server.ResponseStatusException notMember =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, notMember.getStatusCode());
+
+    org.mockito.Mockito.clearInvocations(fixture.staging);
+    when(fixture.staging.removeRepository(1L, 1L)).thenReturn(true);
+    fixture.service.removeRepository(1L, 1L, ALICE, "127.0.0.1");
+    verify(fixture.staging).removeRepository(1L, 1L);
+  }
+
+  @Test
+  void groupChangesRejectInvalidActionsPairsAndUnknownRepositories() {
+    Fixture fixture = new Fixture();
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    RepositoryRecord rawMember = fixture.repository;
+
+    org.springframework.web.server.ResponseStatusException action =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 1L, "MOVE", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, action.getStatusCode());
+
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(rawMember));
+    org.springframework.web.server.ResponseStatusException notGroup =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 1L, 9L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, notGroup.getStatusCode());
+
+    org.springframework.web.server.ResponseStatusException self =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 9L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, self.getStatusCode());
+
+    RepositoryRecord mavenGroup = groupRepository(10L, "maven-group", RepositoryFormat.MAVEN2);
+    when(fixture.repositories.findById(10L)).thenReturn(Optional.of(mavenGroup));
+    org.springframework.web.server.ResponseStatusException format =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 10L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, format.getStatusCode());
+
+    when(fixture.repositories.findById(77L)).thenReturn(Optional.empty());
+    org.springframework.web.server.ResponseStatusException unknownMember =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.addGroupChange(
+                1L, 9L, 77L, "ADD", null, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, unknownMember.getStatusCode());
+    verify(fixture.staging, never()).upsertGroupChange(any());
+  }
+
+  @Test
+  void aValidGroupChangeStagesBothRepositoriesAndTheMembershipOperation() {
+    Fixture fixture = new Fixture();
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.staging.findGroupChange(1L, 9L, 1L)).thenReturn(Optional.of(
+        new StagingGroupChangeRecord(
+            5L, 1L, 9L, 1L, StagingDao.GROUP_ADD, 0, StagingDao.GROUP_STAGED,
+            Instant.now(), Instant.now())));
+
+    var change = fixture.service.addGroupChange(
+        1L, 9L, 1L, " add ", 0, ALICE, "127.0.0.1");
+
+    assertEquals(StagingDao.GROUP_ADD, change.action());
+    assertEquals("raw-group", change.groupRepository());
+    verify(fixture.staging).addRepository(1L, 9L, "raw");
+    verify(fixture.staging).addRepository(1L, 1L, "raw");
+    org.mockito.ArgumentCaptor<StagingGroupChangeRecord> staged =
+        org.mockito.ArgumentCaptor.forClass(StagingGroupChangeRecord.class);
+    verify(fixture.staging).upsertGroupChange(staged.capture());
+    assertEquals(StagingDao.GROUP_ADD, staged.getValue().action());
+    assertEquals(0, staged.getValue().position());
+  }
+
+  @Test
+  void removingAnUnknownGroupChangeIsNotFound() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.deleteGroupChange(1L, 4L)).thenReturn(0);
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.removeGroupChange(1L, 4L, ALICE, "127.0.0.1"));
+    assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, error.getStatusCode());
+
+    when(fixture.staging.deleteGroupChange(1L, 4L)).thenReturn(1);
+    fixture.service.removeGroupChange(1L, 4L, ALICE, "127.0.0.1");
+  }
+
+  private static RepositoryRecord groupRepository(
+      long id, String name, RepositoryFormat format) {
+    return new RepositoryRecord(
+        id, name, format, RepositoryType.GROUP, name, true, 1L, null, null, null, null,
+        "ALLOW", true, Map.of());
+  }
+
+  private static StagingSessionRecord sessionWithExpiry(String state, Instant expiresAt) {
+    Instant now = Instant.now();
+    return new StagingSessionRecord(
+        1L, "release", state, 0, "Local", "alice", now, now, null, null, expiresAt, null, Map.of());
+  }
+
+  private static StagingItemRecord item(long id, String path) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, 1L, RepositoryFormat.RAW, path, PersistenceHashes.pathHash(path),
+        "ADD", "STAGED", 1L, null, "text/plain", 3L, null, null, null, path, null, null,
+        Map.of(), now, now);
   }
 
   private static final class Fixture {

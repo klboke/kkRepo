@@ -126,6 +126,88 @@ class YumStagingContentAdapterTest {
     assertTrue(adapter.generatedMetadata(runtime, 5L, "repodata/repomd.xml", false).isEmpty());
   }
 
+  @Test
+  void nonRpmContentIsStagedWithoutRpmInspection() {
+    when(hosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+
+    var upload = adapter.stage(runtime, "repodata/repomd.xml",
+        new ByteArrayInputStream("<repomd/>".getBytes(StandardCharsets.UTF_8)),
+        "application/xml", "alice", "127.0.0.1");
+
+    assertEquals("repodata/repomd.xml", upload.logicalPath());
+    assertEquals(Map.of(), upload.attributes());
+    verify(hosted).storeStagedBlob(eq(runtime), eq("repodata/repomd.xml"), any(), eq("application/xml"),
+        any(), eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  void anUnparsableRpmIsRejectedWithoutStoringIt() {
+    java.io.InputStream broken = new ByteArrayInputStream("not an rpm".getBytes(StandardCharsets.UTF_8));
+
+    // The RPM reader rejects a body without a valid header before anything is stored.
+    org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        () -> adapter.stage(runtime, path, broken, "application/x-rpm", "alice", "127.0.0.1"));
+    verify(hosted, org.mockito.Mockito.never())
+        .storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void stagedItemsOutsideTheRequestedRootDoNotLeakIntoRepodata() {
+    RpmMetadata metadata = RpmMetadata.fallback(
+        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
+    when(yumHosted.liveAssets(any())).thenReturn(List.of());
+    when(staging.listItems(5L)).thenReturn(List.of(
+        // Other repository, other format, other root and an item without RPM metadata.
+        item(attributes, "Packages/d/demo-1.0-1.x86_64.rpm", 2L, RepositoryFormat.YUM),
+        item(attributes, "Packages/d/demo-1.0-1.x86_64.rpm", 1L, RepositoryFormat.MAVEN2),
+        item(Map.of(), "Packages/d/other-1.0-1.x86_64.rpm", 1L, RepositoryFormat.YUM)));
+
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "repodata/repomd.xml", false).isEmpty());
+  }
+
+  @Test
+  void unknownRepodataFilesAndNonRepodataPathsProduceNoResponse() {
+    RpmMetadata metadata = RpmMetadata.fallback(
+        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
+    when(yumHosted.liveAssets(any())).thenReturn(List.of());
+    when(staging.listItems(5L)).thenReturn(List.of(item(attributes)));
+
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "repodata/missing.xml", false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "Packages/d/demo-1.0-1.x86_64.rpm", false)
+        .isEmpty());
+    // There is no repository root to derive from this path.
+    assertTrue(adapter.generatedMetadata(runtime, 5L, "repodata/", false).isEmpty());
+  }
+
+  @Test
+  void stagingPathsThatEscapeOrAreEmptyAreRejected() {
+    assertTrue(adapter.normalizePath("").isEmpty());
+    assertTrue(adapter.normalizePath("   ").isEmpty());
+    assertTrue(adapter.normalizePath("Packages/../../etc/passwd").isEmpty());
+    assertEquals("Packages/d/demo.rpm", adapter.normalizePath("  /Packages/d/demo.rpm  ").orElseThrow());
+  }
+
+  @Test
+  void deleteReportsTheYumWriterOutcome() {
+    when(yumHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(404));
+
+    assertTrue(!adapter.delete(runtime, path));
+  }
+
+  private StagingItemRecord item(
+      Map<String, Object> attributes, String logicalPath, long repositoryId,
+      RepositoryFormat format) {
+    return new StagingItemRecord(
+        1L, 5L, repositoryId, format, logicalPath, new byte[32], "ADD", "STAGED",
+        1L, 1L, "application/x-rpm", 1L, "2".repeat(64), "3".repeat(32), "1".repeat(40),
+        logicalPath, null, null, attributes, Instant.now(), Instant.now());
+  }
+
   private StagingItemRecord item() {
     return item(Map.of());
   }

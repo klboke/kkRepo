@@ -102,7 +102,8 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
           parentId = inserted.getAsLong();
         } else {
           // Another replica inserted this segment after the batch read. Reconcile the mutable
-          // linkage, then continue from the winner's generated id.
+          // linkage, then continue from the winner's generated id. A common ancestor that already
+          // has the expected state should not become a write lock shared by all sibling uploads.
           jdbcTemplate.update(
               """
               UPDATE browse_node
@@ -111,9 +112,11 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
                   asset_id = CASE WHEN ? THEN ? ELSE asset_id END,
                   has_asset_subtree = CASE WHEN ? THEN true ELSE has_asset_subtree END
               WHERE repository_id = ? AND path_hash = ?
+                AND ((parent_id IS NULL AND ?) OR ? OR (? AND has_asset_subtree = false))
               """,
               expectedParentId, assetForRow != null, componentForRow,
-              assetForRow != null, assetForRow, containsAsset, repositoryId, level.pathHash);
+              assetForRow != null, assetForRow, containsAsset, repositoryId, level.pathHash,
+              expectedParentId != null, assetForRow != null, containsAsset);
           parentId = findIdByPathHash(repositoryId, level.pathHash);
         }
       } else {

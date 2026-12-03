@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,6 +29,7 @@ import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementServic
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -336,6 +338,10 @@ class SecurityScanManagementControllerTest {
     when(download.input()).thenReturn(new ByteArrayInputStream("{}".getBytes()));
     when(service.sbom(actor, 23L)).thenReturn(download);
 
+    when(service.deploymentEnabled()).thenReturn(true);
+    assertEquals(Map.of("deploymentEnabled", true), controller.capability(request));
+    verify(service, never()).overview(actor);
+
     controller.summary(request);
     assertEquals(List.of(), controller.repositories("repo", 1L, 2, request).items());
     assertEquals(
@@ -411,5 +417,8 @@ class SecurityScanManagementControllerTest {
         assertThrows(ResponseStatusException.class, () -> controller.summary(request));
 
     assertEquals(HttpStatus.UNAUTHORIZED, failure.getStatusCode());
+    assertEquals(HttpStatus.UNAUTHORIZED,
+        assertThrows(ResponseStatusException.class, () -> controller.capability(request))
+            .getStatusCode());
   }
 }

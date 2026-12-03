@@ -32,9 +32,10 @@ class CaffeineRuntimeHintsTest {
         }, key -> Optional.empty(), value -> value, (key, error) -> {});
     List<ConcurrentMap<Object, Object>> cacheMaps =
         List.of(
-            snapshotMap(new RefreshingSnapshotCache<>("native-refreshing-snapshot", Object::new), "snapshots"),
-            snapshotMap(snapshots, "snapshots"),
-            snapshotMap(snapshots, "observedVersions"),
+            backingMap(new InvalidatableLoadingCache<>("native-loading", Duration.ofSeconds(2), 100_000), "slots"),
+            backingMap(new RefreshingSnapshotCache<>("native-refreshing-snapshot", Object::new), "snapshots"),
+            backingMap(snapshots, "snapshots"),
+            backingMap(snapshots, "observedVersions"),
             Caffeine.newBuilder()
                 .maximumSize(100_000)
                 .build()
@@ -98,7 +99,7 @@ class CaffeineRuntimeHintsTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static ConcurrentMap<Object, Object> snapshotMap(Object cache, String fieldName)
+  private static ConcurrentMap<Object, Object> backingMap(Object cache, String fieldName)
       throws Exception {
     Field field = cache.getClass().getDeclaredField(fieldName);
     field.setAccessible(true);

@@ -1663,12 +1663,17 @@ class BrowseAssetDetailServiceTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void dockerIndexDetailSummarizesPlatformsAndCachedChildImage() {
+  void dockerIndexDetailSeparatesAttestationsFromRunnablePlatforms() {
     RepositoryRecord repository = repository(1L, "docker-proxy", RepositoryFormat.DOCKER, RepositoryType.PROXY);
     String indexDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     String childDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     String armDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     String layerDigest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    String unknownDigest = "sha256:" + "e".repeat(64);
+    String attestationDigest = "sha256:" + "f".repeat(64);
+    String unmatchedAttestationDigest = "sha256:" + "1".repeat(64);
+    String missingSubjectDigest = "sha256:" + "2".repeat(64);
+    Map<String, Object> unknownPlatform = Map.of("os", "unknown", "architecture", "unknown");
     String path = "docker/manifests/library/redis/sha256/" + indexDigest.substring("sha256:".length());
     AssetRecord indexAsset = dockerManifestAsset(
         10L,
@@ -1686,18 +1691,25 @@ class BrowseAssetDetailServiceTest {
         childDigest,
         "application/vnd.oci.image.manifest.v1+json",
         700L);
+    AssetRecord attestationAsset = dockerManifestAsset(
+        12L, repository.id(), 102L, "library/redis", attestationDigest,
+        "application/vnd.oci.image.manifest.v1+json", 512L);
     AssetRecord layerAsset = dockerBlobAsset(20L, repository.id(), 200L, layerDigest);
     AssetBlobRecord indexBlob = dockerManifestBlob(100L, indexDigest, 2048L, "application/vnd.oci.image.index.v1+json");
     AssetBlobRecord childBlob = dockerManifestBlob(101L, childDigest, 700L, "application/vnd.oci.image.manifest.v1+json");
+    AssetBlobRecord attestationBlob = dockerManifestBlob(
+        102L, attestationDigest, 512L, "application/vnd.oci.image.manifest.v1+json");
     AssetBlobRecord layerBlob = dockerBlob(200L, layerDigest, 8192L);
     StubAssetDao assets = new StubAssetDao(
         Map.of(
             key(repository.id(), indexAsset.path()), indexAsset,
             key(repository.id(), childAsset.path()), childAsset,
+            key(repository.id(), attestationAsset.path()), attestationAsset,
             key(repository.id(), layerAsset.path()), layerAsset),
         Map.of(
             indexBlob.id(), indexBlob,
             childBlob.id(), childBlob,
+            attestationBlob.id(), attestationBlob,
             layerBlob.id(), layerBlob));
     DockerManifestRecord indexRecord = dockerManifest(
         50L, repository.id(), indexAsset.id(), "library/redis", indexDigest,
@@ -1705,24 +1717,31 @@ class BrowseAssetDetailServiceTest {
     DockerManifestRecord childRecord = dockerManifest(
         51L, repository.id(), childAsset.id(), "library/redis", childDigest,
         "application/vnd.oci.image.manifest.v1+json", 700L);
+    DockerManifestRecord attestationRecord = dockerManifest(
+        52L, repository.id(), attestationAsset.id(), "library/redis", attestationDigest,
+        "application/vnd.oci.image.manifest.v1+json", 512L);
     StubDockerRegistryDao docker = new StubDockerRegistryDao(
-        List.of(indexRecord, childRecord),
+        List.of(indexRecord, childRecord, attestationRecord),
         Map.of(
             indexRecord.id(), List.of(
+                reference(indexRecord, "MANIFEST", attestationDigest, 512L, unknownPlatform, Map.of(
+                    "vnd.docker.reference.type", "attestation-manifest",
+                    "vnd.docker.reference.digest", childDigest)),
                 reference(indexRecord, "MANIFEST", childDigest, 700L, Map.of(
                     "os", "linux", "architecture", "amd64")),
                 reference(indexRecord, "MANIFEST", armDigest, 701L, Map.of(
                     "os", "linux", "architecture", "arm64", "variant", "v8")),
-                reference(indexRecord, "MANIFEST",
-                    "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-                    512L,
-                    Map.of("os", "unknown", "architecture", "unknown"))),
+                reference(indexRecord, "MANIFEST", unknownDigest, 512L, unknownPlatform),
+                reference(indexRecord, "MANIFEST", unmatchedAttestationDigest, 512L, unknownPlatform, Map.of(
+                    "vnd.docker.reference.type", "attestation-manifest",
+                    "vnd.docker.reference.digest", missingSubjectDigest))),
             childRecord.id(), List.of(
                 reference(childRecord, "CONFIG",
                     "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
                     256L,
                     Map.of()),
-                reference(childRecord, "LAYER", layerDigest, 8192L, Map.of()))));
+                reference(childRecord, "LAYER", layerDigest, 8192L, Map.of())),
+            attestationRecord.id(), List.of(reference(attestationRecord, "LAYER", layerDigest, 8192L, Map.of()))));
     BrowseAssetDetailService service = new BrowseAssetDetailService(
         new StubRepositoryDao(),
         assets,
@@ -1735,21 +1754,29 @@ class BrowseAssetDetailServiceTest {
     assertEquals("library/redis", detail.docker().get("image_name"));
     assertEquals(indexDigest, detail.docker().get("digest"));
     assertEquals(2048L, detail.docker().get("manifest_size_bytes"));
-    assertEquals(3, detail.docker().get("manifest_descriptor_count"));
+    assertEquals(5, detail.docker().get("manifest_descriptor_count"));
     assertEquals(2, detail.docker().get("platform_count"));
     assertEquals("linux/amd64, linux/arm64/v8", detail.docker().get("platform_summary"));
     assertEquals(1, detail.docker().get("cached_platform_count"));
     assertEquals(8192L, detail.docker().get("cached_image_size_bytes"));
     assertEquals("linux/amd64", detail.docker().get("cached_image_platform"));
     List<Map<String, Object>> platforms = (List<Map<String, Object>>) detail.docker().get("platforms");
-    assertEquals(3, platforms.size());
+    assertEquals(2, platforms.size());
     assertEquals("linux/amd64", platforms.get(0).get("platform"));
     assertEquals(8192L, platforms.get(0).get("cached_image_size_bytes"));
     assertEquals("linux/arm64/v8", platforms.get(1).get("platform"));
     List<Map<String, Object>> manifestDescriptors =
         (List<Map<String, Object>>) detail.docker().get("manifest_descriptors");
-    assertEquals(3, manifestDescriptors.size());
-    assertEquals(childDigest, manifestDescriptors.get(0).get("digest"));
+    assertEquals(5, manifestDescriptors.size());
+    assertEquals(unknownDigest, manifestDescriptors.get(3).get("digest"));
+    assertEquals("unknown/unknown", manifestDescriptors.get(3).get("platform"));
+    List<Map<String, Object>> attestations = (List<Map<String, Object>>) detail.docker().get("attestations");
+    assertEquals(2, attestations.size());
+    assertEquals(attestationDigest, attestations.getFirst().get("digest"));
+    assertEquals(childDigest, attestations.getFirst().get("subject_digest"));
+    assertEquals("linux/amd64", attestations.getFirst().get("subject_platform"));
+    assertEquals(missingSubjectDigest, attestations.get(1).get("subject_digest"));
+    assertEquals(null, attestations.get(1).get("subject_platform"));
   }
 
   @Test
@@ -2162,6 +2189,16 @@ class BrowseAssetDetailServiceTest {
       String digest,
       long size,
       Map<String, Object> platform) {
+    return reference(manifest, kind, digest, size, platform, Map.of());
+  }
+
+  private static DockerManifestReferenceRecord reference(
+      DockerManifestRecord manifest,
+      String kind,
+      String digest,
+      long size,
+      Map<String, Object> platform,
+      Map<String, Object> annotations) {
     return new DockerManifestReferenceRecord(
         null,
         manifest.id(),
@@ -2173,7 +2210,7 @@ class BrowseAssetDetailServiceTest {
         "application/vnd.oci.image.manifest.v1+json",
         size,
         platform,
-        Map.of());
+        annotations);
   }
 
   private static DockerTagRecord tag(DockerManifestRecord manifest, String tag) {

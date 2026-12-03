@@ -197,6 +197,10 @@ KKREPO_SECURITY_AUTHORIZATION_CACHE_TTL_MINUTES=10
 KKREPO_CATALOG_CACHE_BROADCAST_BACKEND=mysql
 ```
 
+Asset writes update one of 16 database counters per repository, selected by storage path. Readers sum these counters and the original repository counter, which also tracks bulk invalidation.
+
+During a rolling upgrade from 1.5.2, older replicas read only the original counter and may serve cached metadata for a changed or deleted path until the entry expires or the replica stops. The default entry TTL is 60 seconds for hits and 5 seconds for misses.
+
 If cache issues are suspected, restart one replica at a time and verify behavior through shared database state.
 
 ## Monitoring

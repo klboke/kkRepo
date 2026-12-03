@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.persistence.jdbc.api;
 
+import java.util.List;
 import java.util.Map;
 
 public interface CacheVersionDao {
@@ -7,5 +8,7 @@ public interface CacheVersionDao {
 
   long current(String name);
 
-  Map<String, Long> selectAll();
+  long sum(List<String> names);
+
+  Map<String, Long> select(List<String> names);
 }
