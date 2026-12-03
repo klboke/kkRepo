@@ -20,6 +20,7 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "markerClaimsPartitionConcurrentWorkersAndFailuresReenqueue",
       "yumScopesCoalesceAndFullRebuildsCannotOvertakeAnotherReplica",
       "securityScanningIsIdempotentFencedAndProtectsImmutableDocuments",
+      "scanTaskClaimSkipsAssetLockedByCandidateFold",
       "securityScanningKeepsNewestScannerSnapshotWhenRematchesCompleteOutOfOrder",
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",

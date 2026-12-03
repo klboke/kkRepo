@@ -87,6 +87,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -5335,6 +5336,71 @@ public abstract class PersistenceApiContract {
     } finally {
       releaseWriter.countDown();
     }
+  }
+
+  @Test
+  void scanTaskClaimSkipsAssetLockedByCandidateFold() throws Exception {
+    var scans = stores().securityScanning();
+    var assets = stores().assets();
+    long repository = createRepository("scan-claim-lock", RepositoryFormat.MAVEN2);
+    long store = stores().repositories().findById(repository).orElseThrow().blobStoreId();
+    long original = assets.insertBlob(blob(store, "scan/original", "original"));
+    long replacement = assets.insertBlob(blob(store, "scan/replacement", "replacement"));
+    Instant now = Instant.parse("2026-07-24T14:30:00Z");
+    String path = "scan/busy.jar";
+    long asset = insertPendingScanAsset(repository, original, path, now);
+    long available = insertPendingScanAsset(repository, original, "scan/available.jar", now);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "claim-lock", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "4".repeat(64), 1, now, now));
+    assets.updateAssetBlobBinding(asset, replacement, "application/java-archive", 42, now);
+
+    ToLongFunction<SecurityScanDao.ScanCandidate> enqueue = candidate -> {
+      long task = scans.createTask(new SecurityScanDao.TaskDraft(
+          repository, candidate.assetId(), SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
+          candidate.contentGeneration(), profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "contract",
+          "claim-" + candidate.assetId(), null, now));
+      assertTrue(scans.markCandidateEnqueued(candidate.assetId(), candidate.contentGeneration()));
+      return task;
+    };
+    CountDownLatch parentLocked = new CountDownLatch(1);
+    CountDownLatch claimFinished = new CountDownLatch(1);
+    try (var threads = Executors.newFixedThreadPool(2)) {
+      var fold = threads.submit(() -> inTransaction(() -> {
+        // Pause with the same parent lock recordArtifactContentChange takes before its UPDATE.
+        assets.findAssetByPathForUpdate(repository, path).orElseThrow();
+        parentLocked.countDown();
+        await(claimFinished);
+        return scans.recordArtifactContentChange(asset);
+      }));
+      var worker = threads.submit(() -> inTransaction(() -> {
+        await(parentLocked);
+        var candidates = scans.claimCandidates(1);
+        claimFinished.countDown();
+        return enqueue.applyAsLong(candidates.getFirst());
+      }));
+      assertEquals(1, fold.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      long availableTask = worker.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(available, scans.findTask(availableTask).orElseThrow().assetId());
+    }
+    long task = inTransaction(() -> {
+      var candidate = scans.claimCandidates(1).getFirst();
+      assertEquals(asset, candidate.assetId());
+      assertEquals(replacement, candidate.assetBlobId());
+      return enqueue.applyAsLong(candidate);
+    });
+    assertEquals(2, scans.findTask(task).orElseThrow().contentGeneration());
+  }
+
+  private long insertPendingScanAsset(long repository, long blob, String path, Instant now) {
+    long asset = stores().assets().insertAsset(new AssetRecord(
+        null, repository, null, blob, RepositoryFormat.MAVEN2, path, PersistenceHashes.pathHash(path),
+        path.substring(path.lastIndexOf('/') + 1), "ARTIFACT", "application/java-archive",
+        42L, null, now, Map.of()));
+    assertEquals(1, inTransaction(() -> stores().securityScanning().recordArtifactContentChange(asset)));
+    return asset;
   }
 
   @Test

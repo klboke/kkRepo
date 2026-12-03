@@ -53,6 +53,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
   }
 
   @Override
+  public String foreignKeyReferenceLock() {
+    return "FOR KEY SHARE";
+  }
+
+  @Override
   public String materializedCteModifier() {
     return "MATERIALIZED";
   }

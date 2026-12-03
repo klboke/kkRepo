@@ -956,14 +956,18 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<ScanCandidate> claimCandidates(int maxItems) {
+    // A claim must also own the parent-key lock needed by task insertion. Skip a busy
+    // parent here instead of waiting for it later while holding the candidate.
     return jdbc.query("""
-        SELECT *
-        FROM security_scan_candidate
-        WHERE pending = TRUE
-        ORDER BY changed_at, asset_id
+        SELECT c.*
+        FROM asset a
+        JOIN security_scan_candidate c ON c.asset_id = a.id
+        WHERE c.pending = TRUE
+        ORDER BY c.changed_at, c.asset_id
         LIMIT ?
-        FOR UPDATE SKIP LOCKED
-        """, candidateMapper, safeLimit(maxItems));
+        %s OF a SKIP LOCKED
+        FOR UPDATE OF c SKIP LOCKED
+        """.formatted(databaseDialect.foreignKeyReferenceLock()), candidateMapper, safeLimit(maxItems));
   }
 
   @Override
@@ -3837,6 +3841,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
    * waiting for another updater.
    */
   private void lockScanCandidate(long assetId) {
+    // Direct callers do not necessarily own a queue claim. Match the asset -> candidate
+    // order used by content-change folding before any child insert can check its asset FK.
+    jdbc.queryForList("SELECT id FROM asset WHERE id = ? " + databaseDialect.foreignKeyReferenceLock(),
+        Long.class, assetId);
     jdbc.queryForList("""
         SELECT asset_id
         FROM security_scan_candidate
