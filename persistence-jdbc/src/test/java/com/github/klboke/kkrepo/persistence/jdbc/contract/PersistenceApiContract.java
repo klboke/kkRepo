@@ -2889,6 +2889,10 @@ public abstract class PersistenceApiContract {
     SecurityScanDao.ScanSummary groupOnlySummary = scans.summary(List.of(groupRepositoryId));
     assertEquals(1, groupOnlySummary.completeAssets());
     assertEquals(1, groupOnlySummary.blockedAssets());
+    var sourceAndGroupSummary = scans.summary(List.of(repositoryId, groupRepositoryId));
+    assertEquals(1, sourceAndGroupSummary.completeAssets());
+    assertEquals(1, sourceAndGroupSummary.blockedAssets(),
+        "a blocking context must count even when another visible context for the profile allows");
     assertEquals(
         1,
         groupOnlySummary.highFindings(),
@@ -2931,6 +2935,8 @@ public abstract class PersistenceApiContract {
         1,
         scans.summary(List.of(groupRepositoryId)).blockedAssets(),
         "a current blocking pending action must count before a policy row is rematerialized");
+    assertEquals(1, scans.summary(List.of(repositoryId, groupRepositoryId)).blockedAssets(),
+        "an authoritative allow must not suppress another context's pending action");
     long outerGroupRepositoryId =
         createRepository("scan-contract-outer", RepositoryFormat.MAVEN2, RepositoryType.GROUP);
     stores().repositories().addMember(outerGroupRepositoryId, groupRepositoryId, 0);

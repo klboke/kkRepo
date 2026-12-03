@@ -100,8 +100,8 @@ final class JdbcSecurityScanSummaryDao {
           )
         """, repositoryScope);
     Instant summaryAt = Instant.now();
-    // Resolve candidates before expanding group contexts. Only current complete or partial
-    // states need an authoritative policy lookup, and each flag counts once across contexts.
+    // Resolve each asset once per eligible profile. Fallback actions can be folded across
+    // contexts, but authoritative decisions for current scans are still context-specific.
     Map<String, Object> states = jdbc.queryForMap(
         scope.recursiveRepositoryScopeCte() + """
         ,
@@ -118,7 +118,9 @@ final class JdbcSecurityScanSummaryDao {
             ON member.repository_id = context.source_repository_id
         ),
         eligible_policy_context AS (
-          SELECT scope.context_repository_id, scope.source_repository_id
+          SELECT scope.context_repository_id, scope.source_repository_id,
+                 config.profile_id, config.config_revision, config.policy_id,
+                 config.pending_action, config.failure_action
           FROM policy_context_source scope
           JOIN repository_security_scan_config config
             ON config.repository_id = scope.context_repository_id
@@ -126,6 +128,13 @@ final class JdbcSecurityScanSummaryDao {
           JOIN repository source_repository ON source_repository.id = scope.source_repository_id
           WHERE (source_repository.type = 'hosted' AND config.scan_hosted_content = TRUE)
              OR (source_repository.type = 'proxy' AND config.scan_proxy_content = TRUE)
+        ),
+        source_profile_scope AS (
+          SELECT source_repository_id, profile_id,
+                 MAX(CASE WHEN pending_action = 'BLOCK' THEN 1 ELSE 0 END) AS pending_blocks,
+                 MAX(CASE WHEN failure_action = 'BLOCK' THEN 1 ELSE 0 END) AS failure_blocks
+          FROM eligible_policy_context
+          GROUP BY source_repository_id, profile_id
         ),
         policy_source AS (
           SELECT DISTINCT source_repository_id FROM eligible_policy_context
@@ -149,65 +158,76 @@ final class JdbcSecurityScanSummaryDao {
             state.scan_state,
             CASE
               WHEN profile.id IS NULL OR profile.enabled = FALSE
-                THEN CASE WHEN config.failure_action = 'BLOCK' THEN 1 ELSE 0 END
+                THEN profile_scope.failure_blocks
               WHEN state.asset_id IS NULL
                 OR subject.candidate_content_generation IS NULL
                 OR state.content_generation <> subject.candidate_content_generation
-                THEN CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END
+                THEN profile_scope.pending_blocks
               WHEN state.scan_state IN ('PENDING', 'RUNNING', 'STALE')
-                THEN CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END
+                THEN profile_scope.pending_blocks
               WHEN state.scan_state IN ('FAILED', 'CANCELLED')
-                THEN CASE WHEN config.failure_action = 'BLOCK' THEN 1 ELSE 0 END
+                THEN profile_scope.failure_blocks
               WHEN state.scan_state IN ('PARTIAL', 'COMPLETE')
-                THEN COALESCE((
-                  SELECT CASE WHEN policy_state.policy_decision <> 'ALLOW' THEN 1 ELSE 0 END
-                  FROM asset_security_policy_state policy_state
-                  WHERE policy_state.asset_id = subject.asset_id
-                    AND policy_state.profile_id = config.profile_id
-                    AND policy_state.repository_id = config.repository_id
-                    AND policy_state.content_generation = subject.candidate_content_generation
+                THEN CASE WHEN EXISTS (
+                  SELECT 1
+                  FROM eligible_policy_context context
+                  LEFT JOIN security_scan_policy current_policy
+                    ON current_policy.id = context.policy_id
+                  LEFT JOIN asset_security_policy_state policy_state
+                    ON policy_state.asset_id = subject.asset_id
+                   AND policy_state.profile_id = context.profile_id
+                   AND policy_state.repository_id = context.context_repository_id
+                   AND policy_state.content_generation = subject.candidate_content_generation
+                   AND (
+                     policy_state.latest_scan_run_id = state.latest_scan_run_id
+                     OR (
+                       policy_state.latest_scan_run_id IS NULL
+                       AND state.latest_scan_run_id IS NULL
+                     )
+                   )
+                   AND policy_state.config_revision = context.config_revision
+                   AND policy_state.waiver_revision
+                       >= waiver_revision.global_invalidation_revision
+                   AND (
+                     (
+                       context.policy_id IS NULL
+                       AND policy_state.policy_id IS NULL
+                       AND policy_state.policy_revision IS NULL
+                     )
+                     OR (
+                       context.policy_id IS NOT NULL
+                       AND current_policy.id IS NOT NULL
+                       AND policy_state.policy_id = current_policy.id
+                       AND policy_state.policy_revision = current_policy.revision
+                     )
+                   )
+                   AND (policy_state.stale_at IS NULL OR policy_state.stale_at > ?)
+                   AND (policy_state.next_waiver_expiry IS NULL OR policy_state.next_waiver_expiry > ?)
+                  WHERE context.source_repository_id = subject.source_repository_id
+                    AND context.profile_id = profile_scope.profile_id
                     AND (
-                      policy_state.latest_scan_run_id = state.latest_scan_run_id
-                      OR (
-                        policy_state.latest_scan_run_id IS NULL
-                        AND state.latest_scan_run_id IS NULL
-                      )
+                      policy_state.policy_decision <> 'ALLOW'
+                      OR (policy_state.asset_id IS NULL AND context.pending_action = 'BLOCK')
                     )
-                    AND policy_state.config_revision = config.config_revision
-                    AND policy_state.waiver_revision
-                        >= waiver_revision.global_invalidation_revision
-                    AND (
-                      (
-                        config.policy_id IS NULL
-                        AND policy_state.policy_id IS NULL
-                        AND policy_state.policy_revision IS NULL
-                      )
-                      OR (
-                        config.policy_id IS NOT NULL
-                        AND current_policy.id IS NOT NULL
-                        AND policy_state.policy_id = current_policy.id
-                        AND policy_state.policy_revision = current_policy.revision
-                      )
-                    )
-                    AND (policy_state.stale_at IS NULL OR policy_state.stale_at > ?)
-                    AND (policy_state.next_waiver_expiry IS NULL OR policy_state.next_waiver_expiry > ?)
-                ), CASE WHEN config.pending_action = 'BLOCK' THEN 1 ELSE 0 END)
+                ) THEN 1 ELSE 0 END
               ELSE 0
             END AS blocked_asset
           FROM policy_subject subject
-          JOIN eligible_policy_context context
-            ON context.source_repository_id = subject.source_repository_id
-          JOIN repository_security_scan_config config
-            ON config.repository_id = context.context_repository_id
+          JOIN source_profile_scope profile_scope
+            ON profile_scope.source_repository_id = subject.source_repository_id
           JOIN security_scan_waiver_revision waiver_revision
             ON waiver_revision.singleton_id = 1
           LEFT JOIN asset_security_state state
             ON state.asset_id = subject.asset_id
-           AND state.profile_id = config.profile_id
+           AND state.profile_id = profile_scope.profile_id
           LEFT JOIN security_scan_profile profile
-            ON profile.id = config.profile_id
-          LEFT JOIN security_scan_policy current_policy
-            ON current_policy.id = config.policy_id
+            ON profile.id = profile_scope.profile_id
+          WHERE NOT COALESCE(
+            profile.enabled = TRUE
+              AND state.scan_state = 'NOT_APPLICABLE'
+              AND state.content_generation = subject.candidate_content_generation,
+            FALSE
+          )
         ),
         asset_flags AS (
           SELECT asset_id,
