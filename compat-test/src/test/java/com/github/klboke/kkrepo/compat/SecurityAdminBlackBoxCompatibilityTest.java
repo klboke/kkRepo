@@ -603,6 +603,132 @@ class SecurityAdminBlackBoxCompatibilityTest {
     }
   }
 
+  /**
+   * Nexus authorizes Maven Components API uploads on each uploaded asset's coordinate path
+   * (MavenUploadHandlerSupport.doValidation), so a path-scoped content selector permits an
+   * in-scope upload and rejects an out-of-scope one before anything is written.
+   */
+  @Test
+  void anonymousMavenComponentUploadAuthorizesCoordinatePathsLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String suffix = Long.toString(System.currentTimeMillis());
+    String repository = "anon-mvn-sel-" + suffix;
+    String selector = "anon-mvn-sel-" + suffix;
+    String privilege = "anon-mvn-sel-priv-" + suffix;
+    String role = "anon-mvn-sel-role-" + suffix;
+    String user = "anon-mvn-sel-user-" + suffix;
+    String permittedJar = "org/example/permitted/1.0/permitted-1.0.jar";
+    Map<String, List<Object>> observed = new java.util.LinkedHashMap<>();
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      List<Object> results = new java.util.ArrayList<>();
+      observed.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", results);
+      try {
+        if (admin.equals(config.candidate())) {
+          admin.postJson("/internal/repositories", Map.of("name", repository, "recipe", "maven2-hosted",
+              "online", true, "blobStoreName", "default",
+              "hosted", Map.of("writePolicy", "ALLOW", "versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+              .assertStatus(201, "create kkrepo Maven repository");
+        } else {
+          admin.postJson("/service/rest/v1/repositories/maven/hosted", Map.of("name", repository, "online", true,
+              "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+                  "writePolicy", "ALLOW"),
+              "maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+              .assertStatus(201, "create Nexus Maven repository");
+        }
+        admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", selector,
+            "description", "Anonymous Maven upload scope", "expression", "format == 'maven2' and path =^ '/org/example/'"))
+            .assertStatus(204, "create content selector");
+        admin.postJson("/service/rest/v1/security/privileges/repository-content-selector", Map.of(
+            "name", privilege, "description", "Anonymous Maven upload scope", "contentSelector", selector,
+            "format", "maven2", "repository", repository, "actions", List.of("browse", "read", "edit")))
+            .assertStatus(201, "create content selector privilege");
+        admin.postJson("/service/rest/v1/security/roles", Map.of("id", role, "name", role,
+            "description", "Anonymous Maven upload scope", "privileges", List.of(privilege), "roles", List.of()))
+            .assertStatus(200, "create role");
+        admin.postJson("/service/rest/v1/security/users", Map.of("userId", user, "firstName", "Anonymous",
+            "lastName", "Maven", "emailAddress", user + "@example.invalid", "password", "NxpCompat123!",
+            "status", "active", "roles", List.of(role))).assertStatus(200, "create user");
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of("enabled", true, "userId", user,
+            "realmName", "NexusAuthorizingRealm")).assertStatus(200, "enable scoped anonymous user");
+        Endpoint anonymous = admin.withoutAuthentication();
+
+        Exchange put = anonymous.send("PUT", "/repository/" + repository + "/org/example/put/1.0/put-1.0.jar",
+            HttpRequest.BodyPublishers.ofString("put-jar"), "application/java-archive");
+        results.add(put.status());
+
+        Exchange permitted = mavenUpload(anonymous, repository, "org.example", "permitted", "permitted-jar");
+        results.add(permitted.status());
+        assertTrue(permitted.status() >= 200 && permitted.status() < 300,
+            "in-scope Maven component upload: " + permitted.status() + " " + permitted.bodyText());
+        Exchange readBack = admin.get("/repository/" + repository + "/" + permittedJar);
+        results.add(readBack.status());
+        assertEquals("permitted-jar", readBack.bodyText(), "uploaded JAR content");
+
+        Exchange denied = mavenUpload(anonymous, repository, "org.other", "denied", "denied-jar");
+        results.add(denied.status());
+        assertTrue(denied.bodyText().contains(
+                "Not authorized for requested path '/org/other/denied/1.0/denied-1.0.jar'"),
+            "out-of-scope denial message: " + denied.bodyText());
+        results.add(admin.get("/repository/" + repository + "/org/other/denied/1.0/denied-1.0.jar").status());
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        if (admin.equals(config.candidate())) {
+          emptyKkRepoDirectory(admin, repository, "org");
+        }
+        admin.delete("/service/rest/v1/security/users/" + user).assertDeleted("delete user");
+        admin.delete("/service/rest/v1/security/roles/" + role).assertDeleted("delete role");
+        admin.delete("/service/rest/v1/security/privileges/" + privilege).assertDeleted("delete privilege");
+        admin.delete("/service/rest/v1/security/content-selectors/" + selector).assertDeleted("delete selector");
+        admin.delete((admin.equals(config.candidate()) ? "/internal/repositories/" : "/service/rest/v1/repositories/")
+            + repository).assertDeleted("delete repository");
+      }
+    }
+    // PUT inside 201, in-scope component upload 204 + JAR readable, out-of-scope upload 400 + not written.
+    assertEquals(List.of(201, 204, 200, 400, 404), observed.get("nexus"), "Nexus reference");
+    assertEquals(observed.get("nexus"), observed.get("kkrepo"), "anonymous Maven upload status sequence");
+  }
+
+  private static Exchange mavenUpload(
+      Endpoint endpoint, String repository, String groupId, String artifactId, String jar) throws Exception {
+    String boundary = "kkrepo-maven-" + System.nanoTime();
+    StringBuilder body = new StringBuilder();
+    for (var field : List.of(
+        Map.entry("maven2.groupId", groupId),
+        Map.entry("maven2.artifactId", artifactId),
+        Map.entry("maven2.version", "1.0"),
+        Map.entry("maven2.generate-pom", "true"),
+        Map.entry("maven2.packaging", "jar"),
+        Map.entry("maven2.asset1.extension", "jar"))) {
+      body.append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field.getKey()).append("\"\r\n\r\n")
+          .append(field.getValue()).append("\r\n");
+    }
+    body.append("--").append(boundary).append("\r\n")
+        .append("Content-Disposition: form-data; name=\"maven2.asset1\"; filename=\"")
+        .append(artifactId).append("-1.0.jar\"\r\n")
+        .append("Content-Type: application/java-archive\r\n\r\n").append(jar).append("\r\n")
+        .append("--").append(boundary).append("--\r\n");
+    return endpoint.send("POST", "/service/rest/v1/components?repository=" + repository,
+        HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8),
+        "multipart/form-data; boundary=" + boundary);
+  }
+
+  /** kkrepo refuses to delete a repository that still has components. */
+  private static void emptyKkRepoDirectory(Endpoint admin, String repository, String directory) throws Exception {
+    Exchange preview = admin.get("/internal/browse/" + repository + "/directory-deletion?path=" + directory);
+    if (preview.status() != 200) {
+      return;
+    }
+    String token = MAPPER.readTree(preview.bodyText()).path("selectionToken").asText();
+    admin.postJson("/internal/browse/" + repository + "/directory-deletion",
+        Map.of("path", directory, "confirmationPath", directory, "selectionToken", token))
+        .assertStatus(200, "empty kkrepo directory " + directory);
+  }
+
   @Test
   void nonAdminRepositoryRoleCanBrowseButCannotUseSecurityAdministration() throws Exception {
     Config config = Config.load();

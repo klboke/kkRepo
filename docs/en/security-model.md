@@ -82,7 +82,7 @@ For the Nexus-compatible repository entrypoints, the baseline mapping is:
 | Generic repository `POST`, `PATCH`, or `MKCOL` | `add` |
 | Generic repository `PUT` | `edit` |
 | Generic repository `DELETE` | `delete` |
-| Nexus Components API `POST /service/rest/v1/components` | repository `edit`; for Raw, `edit` on every destination path (see below) |
+| Nexus Components API `POST /service/rest/v1/components` | repository `edit`; for Raw and Maven, `edit` on every destination path (see below) |
 | Manage repository configuration | repository administration privilege |
 | Manage users, roles, realms, blob stores | application/security/blob-store privileges |
 
@@ -104,9 +104,10 @@ target repository.
 Repository permissions and hosted write policy are separate checks. Having
 `edit` permission does not override a repository write policy such as
 `ALLOW_ONCE` or `DENY`; the protocol service still applies its duplicate and
-overwrite rules after authorization. For Raw Components API uploads, kkrepo computes each
-destination from `raw.directory` and the asset filename and checks `edit` on every destination
-before writing; if any destination is denied, the request returns `400` (`Not authorized for
+overwrite rules after authorization. For Raw and Maven Components API uploads, kkrepo computes each
+destination (Raw: `raw.directory` plus the asset filename; Maven: the path of each uploaded
+asset's coordinates) and checks `edit` on every destination before writing, so path-scoped
+content selectors apply as they do to `PUT`; if any destination is denied, the request returns `400` (`Not authorized for
 requested path ...`) and nothing is written, as in Nexus. Content selectors continue to restrict
 the requested path, but asset existence must not be used as a generic
 replacement for the protocol-specific permission mapping above.

@@ -49,6 +49,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
@@ -1252,35 +1253,36 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("maven-releases")),
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("POST", "/service/rest/v1/components", Map.of("repository", "maven-releases")),
+        request("POST", "/service/rest/v1/components", Map.of("repository", "npm-hosted")),
         response.proxy(),
         chain);
 
     assertEquals(1, chain.calls);
     assertEquals("anonymous", decisions.subject.userId());
-    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals("npm-hosted", decisions.permission.repository());
     assertEquals(PermissionAction.EDIT, decisions.permission.action());
   }
 
-  @Test
-  void rawComponentUploadDefersAuthorizationToEachDestinationPath() throws Exception {
+  @ParameterizedTest
+  @EnumSource(value = RepositoryFormat.class, names = {"RAW", "MAVEN2"})
+  void componentUploadDefersAuthorizationToEachDestinationPath(RepositoryFormat format) throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
     RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.deny("empty path"));
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("raw-hosted", RepositoryFormat.RAW)),
+        new FakeRepositoryDao(repository("hosted", format)),
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
     HttpServletRequest request =
-        request("POST", "/service/rest/v1/components", Map.of("repository", "raw-hosted"));
+        request("POST", "/service/rest/v1/components", Map.of("repository", "hosted"));
 
     filter.doFilter(request, response.proxy(), chain);
 
@@ -1647,20 +1649,20 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("maven-releases")),
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
         false,
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("POST", path, Map.of("repository", "maven-releases")),
+        request("POST", path, Map.of("repository", "npm-hosted")),
         response.proxy(),
         chain);
 
     assertEquals(1, chain.calls);
     assertEquals(PermissionAction.EDIT, decisions.permission.action());
-    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals("npm-hosted", decisions.permission.repository());
   }
 
   @Test
@@ -1730,20 +1732,20 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("maven-releases")),
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
         false,
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("POST", "/service/rest/internal/ui/upload/maven-releases"),
+        request("POST", "/service/rest/internal/ui/upload/npm-hosted"),
         response.proxy(),
         chain);
 
     assertEquals(1, chain.calls);
     assertEquals(PermissionAction.EDIT, decisions.permission.action());
-    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals("npm-hosted", decisions.permission.repository());
   }
 
   @Test

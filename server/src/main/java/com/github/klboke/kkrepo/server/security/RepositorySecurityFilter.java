@@ -258,9 +258,10 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, authenticated.get());
 
-    if (target.componentUploadRoute() && repository.get().format() == RepositoryFormat.RAW) {
-      // Like Nexus, Raw uploads are authorized per destination path; ComponentUploadService checks
-      // every computed path before writing, since the request itself names no path.
+    if (target.componentUploadRoute()
+        && ComponentUploadAccess.authorizesEachDestination(repository.get().format())) {
+      // Like Nexus, Raw and Maven uploads are authorized per destination path; ComponentUploadService
+      // checks every computed path before writing, since the request itself names no path.
       filterChain.doFilter(request, response);
       return;
     }

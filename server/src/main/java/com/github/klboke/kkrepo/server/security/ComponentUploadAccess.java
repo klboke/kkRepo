@@ -26,13 +26,20 @@ public class ComponentUploadAccess {
     };
   }
 
+  /**
+   * Formats whose Components API uploads are authorized per destination path once the upload is
+   * parsed (firstDeniedPath), like Nexus Raw and Maven upload handlers, instead of per repository.
+   */
+  public static boolean authorizesEachDestination(RepositoryFormat format) {
+    return format == RepositoryFormat.RAW || format == RepositoryFormat.MAVEN2;
+  }
+
   public void require(AuthenticatedSubject subject, RepositoryRuntime repository) {
     if (subject == null || subject.permissionSubject() == null) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     // OHPM checks ADD and, for an existing package, EDIT against the parsed package identity.
-    // Raw checks EDIT on each destination path (firstDeniedPath), like Nexus RawUploadHandlerSupport.
-    if (repository.format() == RepositoryFormat.OHPM || repository.format() == RepositoryFormat.RAW) {
+    if (repository.format() == RepositoryFormat.OHPM || authorizesEachDestination(repository.format())) {
       return;
     }
     var permission = new RepositoryPermission(repository.name(), repository.format(), "", action(repository.format()));
