@@ -128,6 +128,9 @@ public class SecurityScanExecutor {
       throw new ScannerAdapterException(
           "TASK_SUBJECT_INVALID", "Scan task has no asset or lease", false);
     }
+    if (isSnapshotRematch(task) && scans.snapshotRematchIsSuperseded(task.id())) {
+      throw new SupersededSecurityScanTaskException(task.id());
+    }
     AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(task.assetId())
         .orElseThrow(() -> new ScannerAdapterException(
             "ASSET_NOT_FOUND", "Scan subject no longer exists", false));
@@ -598,6 +601,12 @@ public class SecurityScanExecutor {
         .filter(run -> task.requestedScannerSnapshotId() == null
             || task.requestedScannerSnapshotId().equals(run.scannerSnapshotId()))
         .orElse(null);
+  }
+
+  static boolean isSnapshotRematch(ScanTask task) {
+    return task.requestedScannerSnapshotId() != null
+        && task.stage() == ScanStage.MATCH_ONLY
+        && task.requestReason() == RequestReason.VULNERABILITY_DB_CHANGED;
   }
 
   private ScannerSnapshot executionSnapshot(ScanTask task) {
