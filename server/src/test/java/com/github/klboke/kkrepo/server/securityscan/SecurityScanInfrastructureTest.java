@@ -412,12 +412,12 @@ class SecurityScanInfrastructureTest {
     SecurityScanTaskCoordinator tasks = new SecurityScanTaskCoordinator(scans, properties);
     SecurityScanBackfillCoordinator backfills =
         new SecurityScanBackfillCoordinator(scans, properties);
-    when(scans.claimTasks(eq("worker"), any(), any(), eq(6))).thenReturn(List.of());
+    when(scans.claimTasks(eq("worker"), any(), any(), eq(2))).thenReturn(List.of());
     when(scans.claimExpiredExhaustedTasks(eq("worker"), any(), any(), eq(6)))
         .thenReturn(List.of());
     when(scans.claimBackfillJobs(eq("worker"), any(), any(), eq(1))).thenReturn(List.of());
 
-    assertEquals(List.of(), tasks.claim("worker"));
+    assertEquals(List.of(), tasks.claim("worker", 2));
     assertEquals(List.of(), tasks.claimExpiredExhausted("worker"));
     assertEquals(List.of(), backfills.claim("worker"));
   }

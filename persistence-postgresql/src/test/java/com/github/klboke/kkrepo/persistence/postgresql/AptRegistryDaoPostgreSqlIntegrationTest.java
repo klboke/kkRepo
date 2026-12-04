@@ -164,8 +164,12 @@ class AptRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTestS
     assertTrue(dao.listSnapshots(repositoryId, "racing", 2).isEmpty());
 
     dao.releaseLease(leaseKey, "first", first.fencingToken());
+    // releaseLease stamps the row with the wall clock, so re-acquiring must not compare against
+    // the instant captured at the start of the test: on a loaded runner the released lease still
+    // looks live and the acquire fails with "No value present".
+    Instant afterRelease = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
     AptRegistryDao.Lease second = dao.tryAcquireLease(
-        leaseKey, "second", now.plusSeconds(1), now.plusSeconds(61)).orElseThrow();
+        leaseKey, "second", afterRelease, afterRelease.plusSeconds(60)).orElseThrow();
     assertTrue(second.fencingToken() > first.fencingToken());
     assertFalse(dao.renewLease(
         leaseKey, "first", first.fencingToken(), now.plusSeconds(1), now.plusSeconds(62)));

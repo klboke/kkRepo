@@ -145,6 +145,7 @@ public class SecurityScannerSnapshotRematchService {
     // make that terminal row a permanent barrier when this snapshot is still required.
     scans.reactivateSnapshotTask(
         taskId, snapshot.id(), now, "security-scan-worker");
+    scans.cancelQueuedRematchesBefore(taskId, snapshot, now);
     return true;
   }
 

@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -55,6 +56,7 @@ import com.github.klboke.kkrepo.server.yum.YumService;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -81,14 +83,14 @@ class ComponentUploadServiceTest {
   @ParameterizedTest
   @ValueSource(strings = {"/service/rest/v1/components", "/service/rest/internal/ui/upload/private"})
   void uploadEnforcesPermissionsOnTheResolvedRepositoryBeforeProcessingFiles(String path) throws Exception {
-    var runtime = runtime("private", RepositoryFormat.RAW);
+    var runtime = runtime("private", RepositoryFormat.NPM);
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
     var assetDao = mock(AssetDao.class);
     var raw = mock(RawHostedService.class);
     var access = new ComponentUploadAccess((subject, permission) -> {
       assertEquals(PUBLISHER.permissionSubject(), subject);
-      assertEquals(new RepositoryPermission("private", RepositoryFormat.RAW, "", PermissionAction.EDIT), permission);
+      assertEquals(new RepositoryPermission("private", RepositoryFormat.NPM, "", PermissionAction.EDIT), permission);
       return AccessDecision.deny("missing edit");
     });
     var service = new ComponentUploadService(access, registry, assetDao, null, null, null, null,
@@ -359,6 +361,131 @@ class ComponentUploadServiceTest {
     order.verify(rawHosted).put(
         any(), eq("team/releases/local-two.zip"), any(InputStream.class), eq("application/zip"),
         eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  void rawComponentUploadAuthorizesEveryDestinationBeforeWritingAny() throws Exception {
+    RepositoryRuntime runtime = runtime("raw-hosted", RepositoryFormat.RAW);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    AssetDao assets = mock(AssetDao.class);
+    RawHostedService rawHosted = mock(RawHostedService.class);
+    List<RepositoryPermission> checked = new ArrayList<>();
+    ComponentUploadAccess teamOnly = new ComponentUploadAccess((subject, permission) -> {
+      checked.add(permission);
+      return permission.pathPattern().startsWith("team-a/")
+          ? AccessDecision.allow()
+          : AccessDecision.deny("content selector");
+    });
+    ComponentUploadService service = new ComponentUploadService(teamOnly, registry, assets,
+        null, null, null, null, null, null, rawHosted, null);
+    LinkedMultiValueMap<String, MultipartFile> uploads = new LinkedMultiValueMap<>();
+    uploads.add("raw.asset1", new MockMultipartFile("raw.asset1", "a", "text/plain", new byte[] {1}));
+    uploads.add("raw.asset2", new MockMultipartFile("raw.asset2", "b", "text/plain", new byte[] {2}));
+
+    UploadValidationException denied = assertThrows(UploadValidationException.class, () -> service.upload(
+        runtime.name(),
+        Map.of(
+            "raw.directory", new String[] {"/"},
+            "raw.asset1.filename", new String[] {"team-a/ok.txt"},
+            "raw.asset2.filename", new String[] {"private/denied.txt"}),
+        uploads,
+        PUBLISHER,
+        "127.0.0.1"));
+
+    assertEquals("Not authorized for requested path '/private/denied.txt'", denied.getMessage());
+    assertEquals(
+        List.of(
+            new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "team-a/ok.txt", PermissionAction.EDIT),
+            new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "private/denied.txt", PermissionAction.EDIT)),
+        checked);
+    verifyNoInteractions(assets, rawHosted);
+  }
+
+  @Test
+  void rawComponentUploadWithinAllowedDirectoryIsWritten() throws Exception {
+    RepositoryRuntime runtime = runtime("raw-hosted", RepositoryFormat.RAW);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    RawHostedService rawHosted = mock(RawHostedService.class);
+    ComponentUploadAccess teamOnly = new ComponentUploadAccess((subject, permission) ->
+        permission.pathPattern().startsWith("team-a/")
+            ? AccessDecision.allow()
+            : AccessDecision.deny("content selector"));
+    ComponentUploadService service = new ComponentUploadService(teamOnly, registry, mock(AssetDao.class),
+        null, null, null, null, null, null, rawHosted, null);
+    LinkedMultiValueMap<String, MultipartFile> uploads = new LinkedMultiValueMap<>();
+    uploads.add("raw.asset1", new MockMultipartFile("raw.asset1", "ok.txt", "text/plain", new byte[] {1}));
+
+    ComponentUploadService.UploadResult result = service.upload(
+        runtime.name(), Map.of("raw.directory", new String[] {"/team-a/"}), uploads, PUBLISHER, "127.0.0.1");
+
+    assertEquals(List.of("team-a/ok.txt"), result.paths());
+    verify(rawHosted).put(
+        any(), eq("team-a/ok.txt"), any(InputStream.class), eq("text/plain"), eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  void mavenComponentUploadIsAuthorizedOnTheCoordinatePathsBeforeWriting() throws Exception {
+    RepositoryRuntime runtime = runtime("maven-releases", RepositoryFormat.MAVEN2);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    MavenHostedService mavenHosted = mock(MavenHostedService.class);
+    List<String> checked = new ArrayList<>();
+    ComponentUploadAccess orgExampleOnly = new ComponentUploadAccess((subject, permission) -> {
+      checked.add(permission.pathPattern());
+      return permission.pathPattern().startsWith("org/example/")
+          ? AccessDecision.allow()
+          : AccessDecision.deny("content selector");
+    });
+    ComponentUploadService service = new ComponentUploadService(orgExampleOnly, registry, mock(AssetDao.class),
+        mavenHosted, null, null, null, null, null, null, null);
+
+    ComponentUploadService.UploadResult result = service.upload(
+        runtime.name(), mavenFields("org.example", "permitted"), mavenJar(), PUBLISHER, "127.0.0.1");
+
+    assertEquals(List.of("org/example/permitted/1.0/permitted-1.0.jar",
+        "org/example/permitted/1.0/permitted-1.0.pom"), result.paths());
+    // Only the uploaded JAR is authorized; the generated POM shares its coordinates, as in Nexus.
+    assertEquals(List.of("org/example/permitted/1.0/permitted-1.0.jar"), checked);
+    verify(mavenHosted, times(2)).put(any(), any(), any(InputStream.class), any(), eq("alice"), eq("127.0.0.1"), eq(true));
+  }
+
+  @Test
+  void mavenComponentUploadOutsideTheAllowedPathWritesNothing() throws Exception {
+    RepositoryRuntime runtime = runtime("maven-releases", RepositoryFormat.MAVEN2);
+    RepositoryRuntimeRegistry registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    AssetDao assets = mock(AssetDao.class);
+    MavenHostedService mavenHosted = mock(MavenHostedService.class);
+    ComponentUploadAccess orgExampleOnly = new ComponentUploadAccess((subject, permission) ->
+        permission.pathPattern().startsWith("org/example/")
+            ? AccessDecision.allow()
+            : AccessDecision.deny("content selector"));
+    ComponentUploadService service = new ComponentUploadService(orgExampleOnly, registry, assets,
+        mavenHosted, null, null, null, null, null, null, null);
+
+    UploadValidationException denied = assertThrows(UploadValidationException.class, () -> service.upload(
+        runtime.name(), mavenFields("org.other", "denied"), mavenJar(), PUBLISHER, "127.0.0.1"));
+
+    assertEquals("Not authorized for requested path '/org/other/denied/1.0/denied-1.0.jar'", denied.getMessage());
+    verifyNoInteractions(assets, mavenHosted);
+  }
+
+  private static Map<String, String[]> mavenFields(String groupId, String artifactId) {
+    return Map.of(
+        "maven2.groupId", new String[] {groupId},
+        "maven2.artifactId", new String[] {artifactId},
+        "maven2.version", new String[] {"1.0"},
+        "maven2.generate-pom", new String[] {"true"},
+        "maven2.asset1.extension", new String[] {"jar"});
+  }
+
+  private static LinkedMultiValueMap<String, MultipartFile> mavenJar() {
+    LinkedMultiValueMap<String, MultipartFile> uploads = new LinkedMultiValueMap<>();
+    uploads.add("maven2.asset1", new MockMultipartFile(
+        "maven2.asset1", "app.jar", "application/java-archive", new byte[] {1}));
+    return uploads;
   }
 
   @Test

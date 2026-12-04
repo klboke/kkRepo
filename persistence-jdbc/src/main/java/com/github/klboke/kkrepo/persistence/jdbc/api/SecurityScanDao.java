@@ -114,6 +114,12 @@ public interface SecurityScanDao {
 
   long createTask(TaskDraft task);
 
+  /**
+   * Enqueues a task for a candidate held by {@link #claimCandidates} and writes its pending
+   * state in the same transaction. The effective configuration may belong to a parent group.
+   */
+  long enqueueCandidateTask(TaskDraft task, RepositoryScanConfig effectiveConfig);
+
   Optional<ScanTask> findTask(long taskId);
 
   /**
@@ -212,6 +218,12 @@ public interface SecurityScanDao {
 
   boolean reactivateSnapshotTask(
       long taskId, long requestedScannerSnapshotId, Instant requestedAt, String requestedBy);
+
+  /** Cancels queued older rematches after a replacement for this asset has been enqueued. */
+  int cancelQueuedRematchesBefore(long replacementTaskId, ScannerSnapshot snapshot, Instant now);
+
+  /** Checks whether newer snapshot work already exists for the same asset generation. */
+  boolean snapshotRematchIsSuperseded(long taskId);
 
   ScannerSnapshot insertSnapshotOrFindExisting(ScannerSnapshot snapshot);
 
