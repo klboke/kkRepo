@@ -7,6 +7,11 @@ public interface DatabaseDialect {
   /** SQL equivalent of PersistenceHashes.sha256 for a single non-null UTF-8 field. */
   String persistenceHash(String expression);
 
+  /** Weakest row lock that protects a parent key for a subsequent foreign-key check. */
+  default String foreignKeyReferenceLock() {
+    return "FOR SHARE";
+  }
+
   /** Invalid datetime format or overflow after conversion in the JDBC connection timezone. */
   default boolean isInvalidDatetime(java.sql.SQLException exception) {
     return "22007".equals(exception.getSQLState()) || "22008".equals(exception.getSQLState());
