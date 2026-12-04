@@ -11,11 +11,11 @@
 
 kkRepo is a community-driven, open-source, self-hosted artifact repository. We built it to address the limitations and operational challenges of Sonatype Nexus Community Edition and give the community an open, reliable artifact manager it can maintain and improve over time.
 
-Use it to publish private packages, cache upstream dependencies, or migrate existing Sonatype Nexus Repository installations. It supports 24 formats, including Maven, npm, and Docker/OCI.
+Use it to publish private packages, cache upstream dependencies, or migrate existing Sonatype Nexus Repository installations. It supports 25 formats, including Maven, npm, and Docker/OCI.
 
 [Why kkRepo?](docs/en/why-kkrepo.md) · [Quick start](#quick-start) · [Supported repositories](#supported-repositories) · [Core features](#core-features) · [Migrate from Nexus](#migrating-from-sonatype-nexus-repository) · [Production deployment](docs/en/build-deployment-guide.md)
 
-![kkRepo welcome page showing 24 repository formats and their supported repository types](docs/img/browse-welcome.png)
+![kkRepo welcome page showing the supported repository formats and their repository types](docs/img/browse-welcome.png)
 
 ## Quick Start
 
@@ -77,6 +77,7 @@ The default runtime and database are JVM and MySQL. For PostgreSQL, replace `| b
 | [NuGet](docs/en/repository-guides/nuget.md) | ✓ | ✓ | ✓ | ✓ |
 | [RubyGems](docs/en/repository-guides/rubygems.md) | ✓ | ✓ | ✓ | ✓ |
 | [Yum](docs/en/repository-guides/yum.md) | ✓ | ✓ | ✓ | ✓ |
+| [WinGet](docs/en/repository-guides/winget.md) | ✓ | ✓ | ✓ | ✗ |
 | [Git LFS](docs/en/repository-guides/git-lfs.md) | ✓ | ✗ | ✗ | ✓ |
 | [Raw](docs/en/repository-guides/raw.md) | ✓ | ✓ | ✓ | ✓ |
 
