@@ -38,6 +38,7 @@ const SEARCH_ROUTE_FORMAT = {
   r: "r",
   huggingface: "huggingface",
   gitlfs: "gitlfs",
+  openvsx: "openvsx",
   pypi: "pypi",
   rubygems: "rubygems",
   yum: "yum",
@@ -67,6 +68,7 @@ const FORMAT_ROUTE_SEGMENT = {
   r: "r",
   huggingface: "huggingface",
   gitlfs: "gitlfs",
+  openvsx: "openvsx",
   pypi: "pypi",
   rubygems: "rubygems",
   yum: "yum",
@@ -96,6 +98,7 @@ const SEARCH_FORMAT_LABEL = {
   r: "R / CRAN",
   huggingface: "Hugging Face Models",
   gitlfs: "Git LFS",
+  openvsx: "VS Code / Open VSX",
   pypi: "PyPI",
   rubygems: "RubyGems",
   yum: "Yum",
@@ -210,6 +213,9 @@ function componentBrowsePath(component) {
     return [group, name, version].filter(Boolean).join("/");
   }
   if (format === "huggingface") {
+    return [group, name, version].filter(Boolean).join("/");
+  }
+  if (format === "openvsx") {
     return [group, name, version].filter(Boolean).join("/");
   }
   return "";
