@@ -216,7 +216,7 @@
       },
       {
         "returnType": "size_t",
-        "parameterTypes": ["void*", "size_t", "void*", "void*", "int", "int"]
+        "parameterTypes": ["void*", "size_t", "void*", "void*", "int"]
       },
       {
         "returnType": "size_t",
