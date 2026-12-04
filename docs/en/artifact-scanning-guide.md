@@ -659,7 +659,7 @@ replaced and created waiver is audited like a single waiver change.
 | `KKREPO_SECURITY_SCANNING_MAX_RESPONSE_BYTES` | `67108864` | Maximum adapter JSON response accepted by kkRepo, including raw-document Base64, JSON fields, and projections |
 | `KKREPO_SECURITY_SCANNING_MAX_RESPONSE_TOKENS` | `262144` | Aggregate JSON-token ceiling enforced while decoding one adapter response |
 | `KKREPO_SECURITY_SCANNING_RESPONSE_MEMORY_BUDGET_BYTES` | `268435456` | Process-local admission budget derived from the byte and token ceilings; it must admit one bounded response and remain no more than half the JVM max heap |
-| `KKREPO_SECURITY_SCANNING_WORKER_BATCH_SIZE` | `4` | Tasks claimed per worker cycle |
+| `KKREPO_SECURITY_SCANNING_WORKER_BATCH_SIZE` | `1` | Upper limit on tasks claimed per cycle, subject to the response-memory budget |
 | `KKREPO_SECURITY_SCANNING_WORKER_MAX_ATTEMPTS` | `5` | Automatic attempt limit |
 | `KKREPO_SECURITY_SCANNING_ARTIFACT_RECONCILE_BATCH_SIZE` | `1000` | Maximum assets checked in each recent-change and cyclic-primary-key pass |
 | `KKREPO_SECURITY_SCANNING_ARTIFACT_RECONCILE_RECENT_WINDOW` | `1d` | Window prioritized for recently changed assets |
@@ -721,6 +721,15 @@ references, and scalars. The lease remains held until validation and persistence
 `KKREPO_SCANNER_MAX_OUTPUT_BYTES` is increased, raise the response envelope for Base64 expansion
 and projections, then raise the memory budget and JVM heap together. The budget must admit at least
 one derived reservation and remain no more than half the JVM max heap.
+
+Each kkRepo process claims up to
+`min(WORKER_BATCH_SIZE, floor(RESPONSE_MEMORY_BUDGET_BYTES / per-task reservation))`
+tasks per cycle. At the defaults, a task reserves 256 MiB and a process claims and executes
+one task at a time. Additional tasks remain eligible in the database until a worker has capacity.
+A RUNNING task holds a durable lease and can include preparation, adapter admission, or persistence.
+When scaling, multiply the effective worker concurrency by the number of kkRepo replicas.
+Compare it with the total scanner slots across adapter replicas, accounting for scratch-space
+admission. Increasing the worker batch size alone cannot increase concurrency past the memory limit.
 
 ## Monitoring And Alerts
 

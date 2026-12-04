@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.persistence.jdbc.internal;
 
 import com.github.klboke.kkrepo.persistence.jdbc.spi.CoordinationPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,18 +36,29 @@ public class JdbcCacheVersionDao implements com.github.klboke.kkrepo.persistence
     return values.isEmpty() ? 0 : values.get(0);
   }
 
-  public Map<String, Long> selectAll() {
-    return jdbcTemplate.query("""
-        SELECT name, version
-        FROM cache_version
-        ORDER BY name
-        """, rs -> {
+  @Override
+  public long sum(List<String> names) {
+    if (names.isEmpty()) return 0;
+    return jdbcTemplate.queryForObject(
+        "SELECT COALESCE(SUM(version), 0) FROM cache_version WHERE name IN (" + placeholders(names) + ")",
+        Long.class, names.toArray());
+  }
+
+  @Override
+  public Map<String, Long> select(List<String> names) {
+    if (names.isEmpty()) return Map.of();
+    return jdbcTemplate.query(
+        "SELECT name, version FROM cache_version WHERE name IN (" + placeholders(names) + ")", rs -> {
           Map<String, Long> versions = new LinkedHashMap<>();
           while (rs.next()) {
             versions.put(rs.getString("name"), rs.getLong("version"));
           }
           return versions;
-        });
+        }, names.toArray());
+  }
+
+  private static String placeholders(List<String> names) {
+    return String.join(",", Collections.nCopies(names.size(), "?"));
   }
 
   private static String normalize(String name) {

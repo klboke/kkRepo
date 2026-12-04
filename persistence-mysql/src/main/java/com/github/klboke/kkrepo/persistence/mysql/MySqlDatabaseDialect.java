@@ -654,6 +654,20 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String claimScanCandidatesSql() {
+      return """
+          SELECT c.*
+          FROM asset a
+          JOIN security_scan_candidate c ON c.asset_id = a.id
+          WHERE c.pending = TRUE
+          ORDER BY c.changed_at, c.asset_id
+          LIMIT ?
+          FOR SHARE OF a SKIP LOCKED
+          FOR UPDATE OF c SKIP LOCKED
+          """;
+    }
+
+    @Override
     public void insertPrivilegeIfAbsent(JdbcOperations jdbc, PrivilegeInsert privilege) {
       jdbc.update("""
           INSERT IGNORE INTO security_privilege
