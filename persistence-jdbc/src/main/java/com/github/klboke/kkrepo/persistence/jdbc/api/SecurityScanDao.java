@@ -114,6 +114,12 @@ public interface SecurityScanDao {
 
   long createTask(TaskDraft task);
 
+  /**
+   * Enqueues a task for a candidate held by {@link #claimCandidates} and writes its pending
+   * state in the same transaction. The effective configuration may belong to a parent group.
+   */
+  long enqueueCandidateTask(TaskDraft task, RepositoryScanConfig effectiveConfig);
+
   Optional<ScanTask> findTask(long taskId);
 
   /**

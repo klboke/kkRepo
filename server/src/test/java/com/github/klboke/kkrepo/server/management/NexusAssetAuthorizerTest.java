@@ -1,6 +1,8 @@
 package com.github.klboke.kkrepo.server.management;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -20,6 +22,8 @@ import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -54,6 +58,55 @@ class NexusAssetAuthorizerTest {
         anonymous.permissionSubject(),
         new RepositoryPermission(
             "raw-hosted", RepositoryFormat.RAW, "file.zip", PermissionAction.READ));
+  }
+
+  @Test
+  void anonymousSelectorGrantAllowsRepositoryLookupButHidesUnmatchedPaths() {
+    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    SecurityManagementService security = mock(SecurityManagementService.class);
+    NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
+    RepositoryRecord repository = repository();
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    AuthenticatedSubject anonymous = subject("scoped-user");
+    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(anonymous));
+    RepositoryPermission browse = new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "", PermissionAction.BROWSE);
+    RepositoryPermission read = new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "", PermissionAction.READ);
+    when(security.repositoryAccessModes(anonymous.permissionSubject(), List.of(browse, read)))
+        .thenReturn(Map.of(browse, RepositoryAccessMode.CONTENT_SELECTOR, read, RepositoryAccessMode.DENIED));
+    RepositoryPermission hiddenBrowse = new RepositoryPermission(
+        "raw-hosted", RepositoryFormat.RAW, "private/file.zip", PermissionAction.BROWSE);
+    RepositoryPermission hiddenRead = new RepositoryPermission(
+        "raw-hosted", RepositoryFormat.RAW, "private/file.zip", PermissionAction.READ);
+    when(security.decideAll(anonymous.permissionSubject(), List.of(hiddenBrowse, hiddenRead)))
+        .thenReturn(Map.of(hiddenBrowse, AccessDecision.deny("hidden"), hiddenRead, AccessDecision.deny("hidden")));
+    RepositoryPermission visibleBrowse = new RepositoryPermission(
+        "raw-hosted", RepositoryFormat.RAW, "team/file.zip", PermissionAction.BROWSE);
+    RepositoryPermission visibleRead = new RepositoryPermission(
+        "raw-hosted", RepositoryFormat.RAW, "team/file.zip", PermissionAction.READ);
+    when(security.decideAll(anonymous.permissionSubject(), List.of(visibleBrowse, visibleRead)))
+        .thenReturn(Map.of(visibleBrowse, AccessDecision.allow(), visibleRead, AccessDecision.deny("no read")));
+
+    authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.DELETE);
+
+    assertTrue(authorizer.assetHiddenFromAnonymous(request, repository, "private/file.zip"));
+    assertFalse(authorizer.assetHiddenFromAnonymous(request, repository, "team/file.zip"));
+    assertEquals(
+        "nexus:repository-view:raw:raw-hosted:delete",
+        request.getAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE));
+  }
+
+  @Test
+  void anonymousCallerWithoutRepositoryVisibilityGetsForbiddenBeforeAssetLookup() {
+    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    SecurityManagementService security = mock(SecurityManagementService.class);
+    NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject("anonymous")));
+
+    ResponseStatusException failure = assertThrows(ResponseStatusException.class,
+        () -> authorizer.checkAssetRepositoryAccess(request, repository(), PermissionAction.READ));
+
+    assertEquals(HttpStatus.FORBIDDEN, failure.getStatusCode());
   }
 
   @Test

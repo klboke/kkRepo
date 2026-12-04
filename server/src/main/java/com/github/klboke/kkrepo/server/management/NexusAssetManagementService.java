@@ -200,8 +200,10 @@ public class NexusAssetManagementService {
     DecodedAssetId decoded = idCodec.decodeAssetId(encodedId);
     RepositoryRecord repository = repositoryDao.findByName(decoded.repositoryName())
         .orElseThrow(AssetNotFoundException::new);
+    authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.READ);
     AssetWithBlob stored = assetDao.findAssetWithBlobById(decoded.assetId())
         .filter(candidate -> belongsTo(candidate.asset(), repository))
+        .filter(candidate -> !authorizer.assetHiddenFromAnonymous(request, repository, candidate.asset().path()))
         .orElseThrow(AssetNotFoundException::new);
     authorizer.requireRepositoryAction(
         request, repository, stored.asset().path(), PermissionAction.READ);
@@ -212,8 +214,10 @@ public class NexusAssetManagementService {
     DecodedAssetId decoded = idCodec.decodeAssetId(encodedId);
     RepositoryRecord repository = repositoryDao.findByName(decoded.repositoryName())
         .orElseThrow(AssetNotFoundException::new);
+    authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.DELETE);
     AssetRecord asset = assetDao.findAssetById(decoded.assetId())
         .filter(candidate -> belongsTo(candidate, repository))
+        .filter(candidate -> !authorizer.assetHiddenFromAnonymous(request, repository, candidate.path()))
         .orElseThrow(AssetNotFoundException::new);
     authorizer.requireRepositoryAction(request, repository, asset.path(), PermissionAction.DELETE);
     if (repository.format() == RepositoryFormat.GITLFS && repository.type() == RepositoryType.HOSTED) {

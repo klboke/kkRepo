@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -74,14 +75,14 @@ class JdbcSecurityScanDaoSchedulingTest {
   }
 
   @Test
-  void locksTheCandidateBeforeTheAdministrativeTaskRow() {
+  void locksTheAssetThenCandidateBeforeTheAdministrativeTaskRow() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(true);
     JdbcSecurityScanDao dao = dao(jdbc);
 
     assertTrue(dao.findTaskForUpdate(9).isEmpty());
 
     assertEquals(
-        List.of("read-task-asset", "lock-candidate", "lock-task"),
+        List.of("read-task-asset", "lock-asset", "lock-candidate", "lock-task"),
         jdbc.lockEvents);
   }
 
@@ -120,7 +121,9 @@ class JdbcSecurityScanDaoSchedulingTest {
     DatabaseDialect dialect = (DatabaseDialect) Proxy.newProxyInstance(
         DatabaseDialect.class.getClassLoader(),
         new Class<?>[] {DatabaseDialect.class},
-        (proxy, method, arguments) -> null);
+        (proxy, method, arguments) -> method.isDefault()
+            ? InvocationHandler.invokeDefault(proxy, method, arguments)
+            : null);
     return new JdbcSecurityScanDao(jdbc, null, dialect);
   }
 
@@ -154,6 +157,9 @@ class JdbcSecurityScanDaoSchedulingTest {
       if (normalized.startsWith("SELECT asset_id FROM security_scan_task")) {
         lockEvents.add("read-task-asset");
         return returnTaskAsset ? (List<T>) List.of(17L) : List.of();
+      }
+      if (normalized.equals("SELECT id FROM asset WHERE id = ? FOR SHARE")) {
+        lockEvents.add("lock-asset");
       }
       if (normalized.startsWith("SELECT asset_id")
           && normalized.contains("FROM security_scan_candidate")) {

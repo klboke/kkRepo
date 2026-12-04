@@ -19,6 +19,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.RepositoryAsset;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MaintenanceCursorDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
@@ -65,34 +66,24 @@ class SecurityScanSchedulingServicesTest {
   void candidateBatchHandlesEveryDispositionAndAlwaysAdvancesTheMarker() {
     SecurityScanDao scans = mock(SecurityScanDao.class);
     AssetDao assets = mock(AssetDao.class);
-    RepositoryDao repositories = mock(RepositoryDao.class);
     SecurityScanCandidateClassifier classifier = mock(SecurityScanCandidateClassifier.class);
     SecurityScanningProperties properties = new SecurityScanningProperties();
     properties.getWorker().setCandidateBatchSize(20);
     SecurityScanRepositoryScope scope = mock(SecurityScanRepositoryScope.class);
     SecurityScanCandidateService service = new SecurityScanCandidateService(
-        scans, assets, repositories, classifier, properties, scope);
+        scans, assets, classifier, properties, scope);
     List<ScanCandidate> candidates = java.util.stream.LongStream.rangeClosed(1, 9)
         .mapToObj(id -> new ScanCandidate(id, id, 2, 1, Instant.now(), Instant.now()))
         .toList();
     when(scans.claimCandidates(20)).thenReturn(candidates);
 
     for (long id = 2; id <= 9; id++) {
-      AssetWithBlob content = content(id, 100 + id, id);
-      RepositoryRecord repository = repository(100 + id, RepositoryType.HOSTED);
-      when(assets.findAssetWithBlobById(id)).thenReturn(Optional.of(content));
-      when(repositories.findById(100 + id))
-          .thenReturn(Optional.of(repository));
-    }
-    AssetWithBlob mismatch = content(2, 102, 20);
-    RepositoryRecord group = repository(103, RepositoryType.GROUP);
-    when(assets.findAssetWithBlobById(2L)).thenReturn(Optional.of(mismatch));
-    when(repositories.findById(103L)).thenReturn(Optional.of(group));
-    when(scope.effectiveConfigsForSource(104L)).thenReturn(List.of());
-
-    for (long id = 5; id <= 9; id++) {
-      when(scope.effectiveConfigsForSource(100 + id))
-          .thenReturn(List.of(config(100 + id, id * 10)));
+      AssetWithBlob content = content(id, 100 + id, id == 2 ? 20 : id);
+      RepositoryType type = id == 3 ? RepositoryType.GROUP : RepositoryType.HOSTED;
+      when(assets.findRepositoryAssetById(id))
+          .thenReturn(Optional.of(new RepositoryAsset(content, type)));
+      when(scope.effectiveConfigsForSource(100 + id, type))
+          .thenReturn(id < 5 ? List.of() : List.of(config(100 + id, id * 10)));
     }
     ScanProfile disabled = profile(60, false);
     ScanProfile scannable = profile(70, true);
@@ -116,13 +107,17 @@ class SecurityScanSchedulingServicesTest {
 
     assertEquals(9, service.processBatch());
 
+    verify(scope, never()).effectiveConfigsForSource(103L, RepositoryType.GROUP);
     verify(scans, org.mockito.Mockito.times(9)).markCandidateEnqueued(anyLong(), eq(2L));
     ArgumentCaptor<TaskDraft> draft = ArgumentCaptor.forClass(TaskDraft.class);
-    verify(scans).createTask(draft.capture());
+    ArgumentCaptor<RepositoryScanConfig> policy = ArgumentCaptor.forClass(RepositoryScanConfig.class);
+    verify(scans).enqueueCandidateTask(draft.capture(), policy.capture());
+    assertEquals(107, policy.getValue().repositoryId());
+    assertEquals(70, policy.getValue().profileId());
     assertNull(
         draft.getValue().requestedScannerSnapshotId(),
         "a failed observation must leave new work unpinned for recovery");
-    verify(scans, org.mockito.Mockito.times(4))
+    verify(scans, org.mockito.Mockito.times(3))
         .upsertAssetStateIfCurrent(any(AssetSecurityState.class));
   }
 
@@ -130,13 +125,12 @@ class SecurityScanSchedulingServicesTest {
   void unchangedCandidateBackfillCreatesFreshDeterministicWork() {
     SecurityScanDao scans = mock(SecurityScanDao.class);
     AssetDao assets = mock(AssetDao.class);
-    RepositoryDao repositories = mock(RepositoryDao.class);
     SecurityScanCandidateClassifier classifier = mock(SecurityScanCandidateClassifier.class);
     SecurityScanningProperties properties = new SecurityScanningProperties();
     properties.getWorker().setCandidateBatchSize(1);
     SecurityScanRepositoryScope scope = mock(SecurityScanRepositoryScope.class);
     SecurityScanCandidateService service = new SecurityScanCandidateService(
-        scans, assets, repositories, classifier, properties, scope);
+        scans, assets, classifier, properties, scope);
     Instant firstMarker = Instant.parse("2026-07-28T12:00:00Z");
     Instant secondMarker = firstMarker.plusSeconds(1);
     ScanCandidate first = new ScanCandidate(11, 21L, 1, 0, firstMarker, firstMarker);
@@ -146,10 +140,9 @@ class SecurityScanSchedulingServicesTest {
         .thenReturn(List.of(requeued));
     AssetWithBlob content = content(11, 7, 21);
     ScanProfile profile = profile(3L, true);
-    RepositoryRecord repository = repository(7, RepositoryType.HOSTED);
-    when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(content));
-    when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of(config(7, 3)));
+    when(assets.findRepositoryAssetById(11L))
+        .thenReturn(Optional.of(new RepositoryAsset(content, RepositoryType.HOSTED)));
+    when(scope.effectiveConfigsForSource(7L, RepositoryType.HOSTED)).thenReturn(List.of(config(7, 3)));
     when(scans.findProfile(3L)).thenReturn(Optional.of(profile));
     when(classifier.classify(any(), any(), eq(profile)))
         .thenReturn(classification(CandidateDisposition.SCANNABLE));
@@ -158,7 +151,7 @@ class SecurityScanSchedulingServicesTest {
     assertEquals(1, service.processBatch());
 
     ArgumentCaptor<TaskDraft> drafts = ArgumentCaptor.forClass(TaskDraft.class);
-    verify(scans, org.mockito.Mockito.times(2)).createTask(drafts.capture());
+    verify(scans, org.mockito.Mockito.times(2)).enqueueCandidateTask(drafts.capture(), any());
     assertEquals(
         drafts.getAllValues().getFirst().contentGeneration(),
         drafts.getAllValues().getLast().contentGeneration());
@@ -173,23 +166,21 @@ class SecurityScanSchedulingServicesTest {
   void keepsConanPackagePendingUntilItsConanInfoIdentityIsComplete() {
     SecurityScanDao scans = mock(SecurityScanDao.class);
     AssetDao assets = mock(AssetDao.class);
-    RepositoryDao repositories = mock(RepositoryDao.class);
     SecurityScanCandidateClassifier classifier = mock(SecurityScanCandidateClassifier.class);
     SecurityScanningProperties properties = new SecurityScanningProperties();
     properties.getWorker().setCandidateBatchSize(1);
     SecurityScanRepositoryScope scope = mock(SecurityScanRepositoryScope.class);
     SecurityScanCandidateService service = new SecurityScanCandidateService(
-        scans, assets, repositories, classifier, properties, scope);
+        scans, assets, classifier, properties, scope);
     ScanCandidate candidate = new ScanCandidate(
         11L, 21L, 2L, 0L, Instant.now(), Instant.now());
     AssetWithBlob content = content(11L, 7L, 21L);
     when(content.asset().format()).thenReturn(RepositoryFormat.CONAN);
     ScanProfile profile = profile(3L, true);
-    RepositoryRecord repository = repository(7L, RepositoryType.HOSTED);
     when(scans.claimCandidates(1)).thenReturn(List.of(candidate));
-    when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(content));
-    when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of(config(7L, 3L)));
+    when(assets.findRepositoryAssetById(11L))
+        .thenReturn(Optional.of(new RepositoryAsset(content, RepositoryType.HOSTED)));
+    when(scope.effectiveConfigsForSource(7L, RepositoryType.HOSTED)).thenReturn(List.of(config(7L, 3L)));
     when(scans.findProfile(3L)).thenReturn(Optional.of(profile));
     when(classifier.classify(content.asset(), content.blob(), profile))
         .thenReturn(classification(CandidateDisposition.SCANNABLE));
@@ -199,7 +190,7 @@ class SecurityScanSchedulingServicesTest {
 
     assertEquals(1, service.processBatch());
 
-    verify(scans, never()).createTask(any());
+    verify(scans, never()).enqueueCandidateTask(any(), any());
     ArgumentCaptor<AssetSecurityState> state = ArgumentCaptor.forClass(AssetSecurityState.class);
     verify(scans).upsertAssetStateIfCurrent(state.capture());
     assertEquals("CONANINFO_IDENTITY_PENDING", state.getValue().policyReasonCode());
@@ -211,22 +202,20 @@ class SecurityScanSchedulingServicesTest {
   void requeuesTheConanPackageArchiveWhenItsSidecarChanges() {
     SecurityScanDao scans = mock(SecurityScanDao.class);
     AssetDao assets = mock(AssetDao.class);
-    RepositoryDao repositories = mock(RepositoryDao.class);
     SecurityScanCandidateClassifier classifier = mock(SecurityScanCandidateClassifier.class);
     SecurityScanningProperties properties = new SecurityScanningProperties();
     properties.getWorker().setCandidateBatchSize(1);
     SecurityScanRepositoryScope scope = mock(SecurityScanRepositoryScope.class);
     SecurityScanCandidateService service = new SecurityScanCandidateService(
-        scans, assets, repositories, classifier, properties, scope);
+        scans, assets, classifier, properties, scope);
     ScanCandidate candidate = new ScanCandidate(
         12L, 22L, 1L, 0L, Instant.now(), Instant.now());
     AssetWithBlob content = content(12L, 7L, 22L);
     when(content.asset().format()).thenReturn(RepositoryFormat.CONAN);
-    RepositoryRecord repository = repository(7L, RepositoryType.HOSTED);
     when(scans.claimCandidates(1)).thenReturn(List.of(candidate));
-    when(assets.findAssetWithBlobById(12L)).thenReturn(Optional.of(content));
-    when(repositories.findById(7L)).thenReturn(Optional.of(repository));
-    when(scope.effectiveConfigsForSource(7L)).thenReturn(List.of());
+    when(assets.findRepositoryAssetById(12L))
+        .thenReturn(Optional.of(new RepositoryAsset(content, RepositoryType.HOSTED)));
+    when(scope.effectiveConfigsForSource(7L, RepositoryType.HOSTED)).thenReturn(List.of());
     ConanRegistryDao.RevisionFile archive = new ConanRegistryDao.RevisionFile(
         1L, ConanRegistryDao.OWNER_PACKAGE, 20L, "conan_package.tgz", 10L,
         "a".repeat(32), "b".repeat(40), "c".repeat(64), 42L,
