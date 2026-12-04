@@ -324,6 +324,25 @@ class NexusAssetManagementServiceTest {
   }
 
   @Test
+  void hiddenAssetIsNotFoundForBothGetAndDeleteBeforeCheckingTheAction() {
+    RepositoryRecord raw = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
+    AssetWithBlob stored = stored(12L, raw, null, "private/file.zip");
+    String id = codec.encodeAssetId(raw.name(), 12L);
+    when(repositoryDao.findByName(raw.name())).thenReturn(Optional.of(raw));
+    when(assetDao.findAssetWithBlobById(12L)).thenReturn(Optional.of(stored));
+    when(assetDao.findAssetById(12L)).thenReturn(Optional.of(stored.asset()));
+    when(authorizer.assetHiddenFromAnonymous(request, raw, "private/file.zip")).thenReturn(true);
+
+    assertThrows(AssetNotFoundException.class, () -> service.get(id, request));
+    assertThrows(AssetNotFoundException.class, () -> service.delete(id, request));
+
+    verify(authorizer).checkAssetRepositoryAccess(request, raw, PermissionAction.READ);
+    verify(authorizer).checkAssetRepositoryAccess(request, raw, PermissionAction.DELETE);
+    verify(authorizer, never()).requireRepositoryAction(eq(request), eq(raw), eq("private/file.zip"), any());
+    verifyNoInteractions(rawHostedService);
+  }
+
+  @Test
   void gitLfsDeletionRequiresDeletePermissionAndUsesTheFencedMetadataPath() {
     RepositoryRecord repository = repository(RepositoryFormat.GITLFS, RepositoryType.HOSTED);
     String oid = "a".repeat(64);
