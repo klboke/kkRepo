@@ -119,6 +119,10 @@ public class SecurityScanManagementService {
     this.classifier = classifier;
   }
 
+  public boolean deploymentEnabled() {
+    return properties.isEnabled();
+  }
+
   public Overview overview(AuthenticatedSubject actor) {
     List<RepositoryRecord> visible = visibleRepositories(actor);
     ScanSummary aggregate =

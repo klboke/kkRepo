@@ -20,13 +20,13 @@ public class SecurityScanTaskCoordinator {
   }
 
   @Transactional
-  public List<ScanTask> claim(String workerId) {
+  public List<ScanTask> claim(String workerId, int availableSlots) {
     Instant now = Instant.now();
     return scans.claimTasks(
         workerId,
         now,
         now.plusSeconds(properties.getWorker().getLeaseSeconds()),
-        properties.getWorker().getBatchSize());
+        availableSlots);
   }
 
   @Transactional

@@ -161,7 +161,7 @@ class AssetMetadataCacheTest {
 
     assertEquals(2, loads.get());
     assertEquals(2L, refreshed.orElseThrow().assetId());
-    assertEquals(0L, watermark.current("asset-metadata:repo:7"));
+    assertEquals(0L, cache.currentRepositoryVersion(7L));
   }
 
   @Test
@@ -283,9 +283,26 @@ class AssetMetadataCacheTest {
   }
 
   @Test
+  void pathWritesAndBulkEvictionRefreshNegativeAndPositiveEntriesAcrossReplicas() {
+    var versions = new InMemoryVersionWatermark();
+    var first = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
+    var second = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
+    String path = "x.jar";
+    assertTrue(first.find(7, path, Optional::empty).isEmpty());
+    second.evictAfterCommit(7, path);
+    assertEquals(1L, first.find(7, path,
+        () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
+    assertEquals(1L, second.find(7, path,
+        () -> Optional.of(new Loaded(asset(1L, 7L, path), blob(10L)))).orElseThrow().assetId());
+    first.evictRepository(7);
+    assertTrue(second.find(7, path, Optional::empty).isEmpty());
+    assertEquals(2, first.currentRepositoryVersion(7));
+  }
+
+  @Test
   void watermarkReadFailureBypassesCacheForReadsAndTouches() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.current("asset-metadata:repo:7"))
+    when(watermark.currentAssetVersion(7L))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);
@@ -306,8 +323,8 @@ class AssetMetadataCacheTest {
   @Test
   void watermarkBumpFailureStillEvictsTheLocalEntry() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.current("asset-metadata:repo:7")).thenReturn(0L);
-    when(watermark.bump("asset-metadata:repo:7"))
+    when(watermark.currentAssetVersion(7L)).thenReturn(0L);
+    when(watermark.bump(AssetMetadataVersions.stripe(AssetMetadataVersions.repository(7), "x.jar")))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);

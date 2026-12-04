@@ -149,6 +149,13 @@ public class SecurityScanFinalizer {
   @Transactional
   public void failCurrentTask(
       ScanTask task, String errorCode, String errorSummary, boolean retryable, Instant nextAttemptAt) {
+    if (SecurityScanExecutor.isSnapshotRematch(task)
+        && scans.snapshotRematchIsSuperseded(task.id())) {
+      if (!cancelCurrentTask(task, Instant.now())) {
+        throw new LostSecurityScanLeaseException(task.id());
+      }
+      return;
+    }
     if (retryable && task.attempts() < task.maxAttempts()) {
       if (!scans.retryTask(
           task.id(), task.leaseToken(), nextAttemptAt, errorCode, errorSummary, Instant.now())) {
