@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.persistence.jdbc.api;
 
+import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import java.time.Instant;
@@ -68,6 +69,9 @@ public interface AssetDao {
         asset,
         asset.assetBlobId() == null ? null : findBlobById(asset.assetBlobId()).orElse(null)));
   }
+
+  /** Loads the asset, its current blob and source repository type in a single read. */
+  Optional<RepositoryAsset> findRepositoryAssetById(long assetId);
 
   /**
    * Returns a stable keyset page for management API asset enumeration.
@@ -282,6 +286,8 @@ public interface AssetDao {
   List<HelmIndexRow> listHelmIndexRows(long repositoryId);
 
   List<PypiProjectIndexRow> listPypiProjectIndexRows(long repositoryId, String normalizedName);
+
+  record RepositoryAsset(AssetWithBlob content, RepositoryType repositoryType) {}
 
   record AssetWithBlob(AssetRecord asset, AssetBlobRecord blob) {}
 

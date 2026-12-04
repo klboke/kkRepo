@@ -8,12 +8,14 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -433,15 +435,7 @@ class SecurityAdminBlackBoxCompatibilityTest {
       List<Object> results = new java.util.ArrayList<>();
       observed.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", results);
       try {
-        if (admin.equals(config.candidate())) {
-          admin.postJson("/internal/repositories", Map.of("name", repository, "recipe", "raw-hosted",
-              "online", true, "blobStoreName", "default", "strictContentTypeValidation", false,
-              "hosted", Map.of("writePolicy", "ALLOW"))).assertStatus(201, "create kkrepo Raw repository");
-        } else {
-          admin.postJson("/service/rest/v1/repositories/raw/hosted", Map.of("name", repository, "online", true,
-              "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
-                  "writePolicy", "ALLOW"))).assertStatus(201, "create Nexus Raw repository");
-        }
+        createRawHostedRepository(admin, repository, admin.equals(config.candidate()));
         admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", selector,
             "description", "Anonymous Raw upload scope", "expression", "format == 'raw' and path =^ '/team-a/'"))
             .assertStatus(204, "create content selector");
@@ -496,6 +490,119 @@ class SecurityAdminBlackBoxCompatibilityTest {
     // PUT inside 201, PUT outside 401, scoped batch 204 + both readable, mixed batch 400 + nothing written.
     assertEquals(List.of(201, 401, 204, 200, 200, 400, 404, 404), observed.get("nexus"), "Nexus reference");
     assertEquals(observed.get("nexus"), observed.get("kkrepo"), "anonymous Raw upload status sequence");
+  }
+
+  @Test
+  void anonymousAssetLookupHidesPathsExcludedByTheContentSelectorLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String name = "anon-asset-" + System.nanoTime();
+    String search = "/service/rest/v1/search/assets?repository=" + name;
+    List<String> paths = List.of("team-a/visible.txt", "private/hidden.txt", "team-a/missing.txt");
+    Map<String, Object> role = Map.of("id", name, "name", name, "description", name,
+        "roles", List.of(), "privileges", List.of(name, "nx-search-read"));
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      boolean candidate = admin.equals(config.candidate());
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      try {
+        createRawHostedRepository(admin, name, candidate);
+        for (String path : paths) {
+          admin.send("PUT", "/repository/" + name + "/" + path,
+              HttpRequest.BodyPublishers.ofString(path), "text/plain").assertStatus(201, "publish " + path);
+        }
+        Map<String, String> assets = awaitAssetLookupPaths(admin, search, paths);
+        String visible = assets.get("team-a/visible.txt");
+        String hidden = assets.get("private/hidden.txt");
+        String missing = assets.get("team-a/missing.txt");
+        admin.delete(missing).assertStatus(204, "remove asset to obtain a valid missing ID");
+
+        admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", name,
+            "description", name, "expression", "format == 'raw' and path =^ '/team-a/'"))
+            .assertStatus(204, "create scoped selector");
+        admin.postJson("/service/rest/v1/security/privileges/repository-content-selector", Map.of(
+            "name", name, "description", name, "contentSelector", name, "format", "raw",
+            "repository", name, "actions", List.of("browse", "read")))
+            .assertStatus(201, "create scoped privilege");
+        admin.postJson("/service/rest/v1/security/roles", role).assertStatus(200, "create scoped role");
+        admin.postJson("/service/rest/v1/security/users", Map.of("userId", name, "firstName", "Anonymous",
+            "lastName", "Asset", "emailAddress", name + "@example.invalid", "password", "NxpCompat123!",
+            "status", "active", "roles", List.of(name))).assertStatus(200, "create scoped user");
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of("enabled", true, "userId", name,
+            "realmName", "NexusAuthorizingRealm")).assertStatus(200, "enable scoped anonymous user");
+
+        Endpoint anonymous = admin.withoutAuthentication();
+        anonymous.get(visible).assertStatus(200, "visible asset lookup");
+        anonymous.delete(visible).assertStatus(403, "visible asset without a delete grant");
+        for (String unreadable : List.of(hidden, missing)) {
+          Exchange read = anonymous.get(unreadable);
+          Exchange delete = anonymous.delete(unreadable);
+          read.assertStatus(404, "hidden or missing asset lookup");
+          delete.assertStatus(404, "hidden or missing asset deletion");
+          assertTrue(read.wwwAuthenticate().isEmpty() && delete.wwwAuthenticate().isEmpty(),
+              "a filtered or missing asset cannot trigger a credential challenge");
+        }
+        Exchange scopedSearch = anonymous.get(search);
+        scopedSearch.assertStatus(200, "search with a scoped repository grant");
+        assertTrue(!scopedSearch.bodyText().contains("private/hidden.txt"), "search must hide the excluded path");
+
+        Exchange roleUpdate = admin.putJson("/service/rest/v1/security/roles/" + name, Map.of(
+            "id", name, "name", name, "description", name, "roles", List.of(),
+            "privileges", List.of("nx-search-read")));
+        assertTrue(roleUpdate.status() == 200 || roleUpdate.status() == 204, roleUpdate.bodyText());
+        anonymous.get(hidden).assertStatus(403, "lookup without repository access");
+        anonymous.get(missing).assertStatus(403, "missing ID without repository access");
+        anonymous.delete(hidden).assertStatus(403, "delete without repository access");
+        Exchange noRepositorySearch = anonymous.get(search);
+        noRepositorySearch.assertStatus(200, "search without repository access");
+        assertTrue(MAPPER.readTree(noRepositorySearch.bodyText()).path("items").isEmpty());
+        admin.get(hidden).assertStatus(200, "denied delete keeps the hidden asset");
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        for (String path : paths) {
+          admin.delete("/repository/" + name + "/" + path).assertDeleted("remove raw fixture " + path);
+        }
+        admin.delete("/service/rest/v1/security/users/" + name).assertDeleted("remove scoped user");
+        admin.delete("/service/rest/v1/security/roles/" + name).assertDeleted("remove scoped role");
+        admin.delete("/service/rest/v1/security/privileges/" + name).assertDeleted("remove scoped privilege");
+        admin.delete("/service/rest/v1/security/content-selectors/" + name).assertDeleted("remove scoped selector");
+        admin.delete((candidate ? "/internal/repositories/" : "/service/rest/v1/repositories/") + name)
+            .assertDeleted("remove raw fixture repository");
+      }
+    }
+  }
+
+  private static Map<String, String> awaitAssetLookupPaths(Endpoint admin, String search, List<String> paths)
+      throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(25).toNanos();
+    while (System.nanoTime() < deadline) {
+      Exchange result = admin.get(search);
+      result.assertStatus(200, "find test asset IDs");
+      Map<String, String> ids = new HashMap<>();
+      for (JsonNode asset : MAPPER.readTree(result.bodyText()).path("items")) {
+        String path = asset.path("path").asText().replaceFirst("^/", "");
+        ids.put(path, "/service/rest/v1/assets/"
+            + URLEncoder.encode(asset.path("id").asText(), StandardCharsets.UTF_8));
+      }
+      if (ids.keySet().containsAll(paths)) {
+        return ids;
+      }
+      Thread.sleep(200);
+    }
+    throw new AssertionError("Assets did not become searchable: " + paths);
+  }
+
+  private static void createRawHostedRepository(Endpoint admin, String name, boolean candidate) throws Exception {
+    if (candidate) {
+      admin.postJson("/internal/repositories", Map.of("name", name, "recipe", "raw-hosted",
+          "online", true, "blobStoreName", "default", "strictContentTypeValidation", false,
+          "hosted", Map.of("writePolicy", "ALLOW"))).assertStatus(201, "create kkrepo Raw repository");
+    } else {
+      admin.postJson("/service/rest/v1/repositories/raw/hosted", Map.of("name", name, "online", true,
+          "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+              "writePolicy", "ALLOW"))).assertStatus(201, "create Nexus Raw repository");
+    }
   }
 
   private static void installAnonymousWriteFixture(
