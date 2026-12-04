@@ -106,7 +106,10 @@ class ManagementPathSecurityRuntimeTest {
         + "Content-Type: text/plain\r\n\r\nsample content\r\n--upload-check--\r\n";
 
     assertEquals(401, send("POST", path, null, body, type).statusCode());
-    assertEquals(403, send("POST", path, "reader", body, type).statusCode());
+    // Like Nexus RawUploadHandlerSupport, Raw destinations are authorized per path and a denial is a 400.
+    var denied = send("POST", path, "reader", body, type);
+    assertEquals(400, denied.statusCode());
+    assertTrue(denied.body().contains("Not authorized for requested path '/sample.txt'"), denied.body());
     assertTrue(assets.findAssetByPath(repository.id(), "sample.txt").isEmpty());
     assertEquals(204, send("POST", path, "admin", body, type).statusCode());
     assertEquals("sample content", send("GET", "/repository/" + repository.name() + "/sample.txt",

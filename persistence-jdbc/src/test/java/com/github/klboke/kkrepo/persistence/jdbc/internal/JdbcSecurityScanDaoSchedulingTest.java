@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,12 +28,19 @@ class JdbcSecurityScanDaoSchedulingTest {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(false);
     JdbcSecurityScanDao dao = dao(jdbc);
 
-    assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
-
-    assertEquals(3, jdbc.claimQueries.size());
-    assertClaimQuery(jdbc.claimQueries.get(0), "PENDING", "next_attempt_at <= ?");
-    assertClaimQuery(jdbc.claimQueries.get(1), "RETRY_WAIT", "next_attempt_at <= ?");
-    assertClaimQuery(jdbc.claimQueries.get(2), "RUNNING", "lease_until < ?");
+    for (int preferredPriority : List.of(
+        ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        ScanTaskPriorities.POLICY, ScanTaskPriorities.CONTENT)) {
+      int offset = jdbc.claimQueries.size();
+      assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
+      assertEquals(offset + 3, jdbc.claimQueries.size());
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset), "PENDING", "next_attempt_at <= ?", preferredPriority);
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset + 1), "RETRY_WAIT", "next_attempt_at <= ?", preferredPriority);
+      assertClaimQuery(
+          jdbc.claimQueries.get(offset + 2), "RUNNING", "lease_until < ?", preferredPriority);
+    }
   }
 
   @Test
@@ -67,23 +75,26 @@ class JdbcSecurityScanDaoSchedulingTest {
   }
 
   @Test
-  void locksTheCandidateBeforeTheAdministrativeTaskRow() {
+  void locksTheAssetThenCandidateBeforeTheAdministrativeTaskRow() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(true);
     JdbcSecurityScanDao dao = dao(jdbc);
 
     assertTrue(dao.findTaskForUpdate(9).isEmpty());
 
     assertEquals(
-        List.of("read-task-asset", "lock-candidate", "lock-task"),
+        List.of("read-task-asset", "lock-asset", "lock-candidate", "lock-task"),
         jdbc.lockEvents);
   }
 
   private static void assertClaimQuery(
-      RecordedQuery query, String status, String eligibilityPredicate) {
+      RecordedQuery query, String status, String eligibilityPredicate, int preferredPriority) {
     assertEquals(4, occurrences(query.sql(), "attempts_remaining = TRUE"));
     assertEquals(3, occurrences(query.sql(), "UNION ALL"));
     assertEquals(4, occurrences(query.sql(), eligibilityPredicate));
-    assertEquals(17, query.arguments().size());
+    assertEquals(19, query.arguments().size());
+    assertTrue(query.sql().contains("CASE WHEN priority = ? THEN ? ELSE priority END DESC"));
+    assertEquals(preferredPriority, query.arguments().get(16));
+    assertEquals(ScanTaskPriorities.VULNERABILITY_DATABASE + 1, query.arguments().get(17));
     assertEquals(
         List.of(
             ScanTaskPriorities.MANUAL,
@@ -99,7 +110,7 @@ class JdbcSecurityScanDaoSchedulingTest {
     assertEquals(status, query.arguments().get(4));
     assertEquals(status, query.arguments().get(8));
     assertEquals(status, query.arguments().get(12));
-    assertEquals(4, query.arguments().get(16));
+    assertEquals(4, query.arguments().getLast());
   }
 
   private static int occurrences(String value, String needle) {
@@ -110,7 +121,9 @@ class JdbcSecurityScanDaoSchedulingTest {
     DatabaseDialect dialect = (DatabaseDialect) Proxy.newProxyInstance(
         DatabaseDialect.class.getClassLoader(),
         new Class<?>[] {DatabaseDialect.class},
-        (proxy, method, arguments) -> null);
+        (proxy, method, arguments) -> method.isDefault()
+            ? InvocationHandler.invokeDefault(proxy, method, arguments)
+            : null);
     return new JdbcSecurityScanDao(jdbc, null, dialect);
   }
 
@@ -144,6 +157,9 @@ class JdbcSecurityScanDaoSchedulingTest {
       if (normalized.startsWith("SELECT asset_id FROM security_scan_task")) {
         lockEvents.add("read-task-asset");
         return returnTaskAsset ? (List<T>) List.of(17L) : List.of();
+      }
+      if (normalized.equals("SELECT id FROM asset WHERE id = ? FOR SHARE")) {
+        lockEvents.add("lock-asset");
       }
       if (normalized.startsWith("SELECT asset_id")
           && normalized.contains("FROM security_scan_candidate")) {

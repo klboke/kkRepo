@@ -279,6 +279,456 @@ class SecurityAdminBlackBoxCompatibilityTest {
     }
   }
 
+  /**
+   * Nexus authorizes credential-free writes against the anonymous user's privileges: generic PUT
+   * needs edit (add alone challenges), delete is separate, and other repositories stay protected.
+   */
+  @Test
+  void anonymousWritesFollowTheAnonymousUserPrivilegesLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String suffix = Long.toString(System.currentTimeMillis());
+    AnonymousWriteFixture fixture = new AnonymousWriteFixture(
+        "anon-w-mvn-" + suffix,
+        "anon-ro-mvn-" + suffix,
+        "anon-w-raw-" + suffix,
+        "anon-w-mvn-priv-" + suffix,
+        "anon-w-raw-priv-" + suffix,
+        "anon-w-role-" + suffix,
+        "anon-w-user-" + suffix,
+        "NxpCompat123!");
+    String jar = "/com/acme/anon/app/1.0/app-1.0.jar";
+    Map<String, List<Integer>> statuses = new java.util.LinkedHashMap<>();
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      List<Integer> observed = new java.util.ArrayList<>();
+      statuses.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", observed);
+      try {
+        installAnonymousWriteFixture(admin, config, fixture);
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of(
+            "enabled", true,
+            "userId", fixture.userId(),
+            "realmName", "NexusAuthorizingRealm"))
+            .assertStatus(200, "enable anonymous write user");
+        Endpoint anonymous = admin.withoutAuthentication();
+
+        Exchange addOnly = anonymous.send("PUT", "/repository/" + fixture.writableMaven() + jar,
+            HttpRequest.BodyPublishers.ofString("jar"), "application/java-archive");
+        observed.add(addOnly.status());
+        assertChallenge(addOnly, "anonymous Maven PUT with only add");
+
+        updateMavenWritePrivilege(admin, fixture, List.of("browse", "read", "add", "edit"));
+        Exchange deployed = anonymous.send("PUT", "/repository/" + fixture.writableMaven() + jar,
+            HttpRequest.BodyPublishers.ofString("jar"), "application/java-archive");
+        observed.add(deployed.status());
+        assertTrue(deployed.status() >= 200 && deployed.status() < 300,
+            "anonymous Maven PUT with edit: " + deployed.status() + " " + deployed.bodyText());
+        anonymous.get("/repository/" + fixture.writableMaven() + jar)
+            .assertStatus(200, "anonymous read back");
+
+        Exchange protectedRepository = anonymous.send("PUT", "/repository/" + fixture.protectedMaven() + jar,
+            HttpRequest.BodyPublishers.ofString("jar"), "application/java-archive");
+        observed.add(protectedRepository.status());
+        assertChallenge(protectedRepository, "anonymous PUT to a repository without privileges");
+
+        Exchange deleteWithoutPrivilege = anonymous.delete("/repository/" + fixture.writableMaven() + jar);
+        observed.add(deleteWithoutPrivilege.status());
+        assertChallenge(deleteWithoutPrivilege, "anonymous DELETE without delete privilege");
+
+        updateMavenWritePrivilege(admin, fixture, List.of("browse", "read", "add", "edit", "delete"));
+        Exchange deleted = anonymous.delete("/repository/" + fixture.writableMaven() + jar);
+        observed.add(deleted.status());
+        assertTrue(deleted.status() >= 200 && deleted.status() < 300,
+            "anonymous DELETE with delete privilege: " + deleted.status() + " " + deleted.bodyText());
+
+        Exchange rawPut = anonymous.send("PUT", "/repository/" + fixture.writableRaw() + "/anon/put.txt",
+            HttpRequest.BodyPublishers.ofString("put"), "text/plain");
+        observed.add(rawPut.status());
+        assertTrue(rawPut.status() >= 200 && rawPut.status() < 300,
+            "anonymous Raw PUT: " + rawPut.status() + " " + rawPut.bodyText());
+
+        String boundary = "kkrepo-anon-" + suffix;
+        Exchange rawUpload = anonymous.send("POST",
+            "/service/rest/v1/components?repository=" + fixture.writableRaw(),
+            HttpRequest.BodyPublishers.ofString(rawUploadBody(boundary), StandardCharsets.UTF_8),
+            "multipart/form-data; boundary=" + boundary);
+        observed.add(rawUpload.status());
+        assertTrue(rawUpload.status() >= 200 && rawUpload.status() < 300,
+            "anonymous Raw component upload: " + rawUpload.status() + " " + rawUpload.bodyText());
+        anonymous.get("/repository/" + fixture.writableRaw() + "/anon/upload.txt")
+            .assertStatus(200, "anonymous read back uploaded component");
+
+        Exchange invalidCredentials = anonymous.as("missing-" + suffix, "invalid")
+            .send("PUT", "/repository/" + fixture.writableRaw() + "/anon/invalid.txt",
+                HttpRequest.BodyPublishers.ofString("invalid"), "text/plain");
+        observed.add(invalidCredentials.status());
+        invalidCredentials.assertStatus(401, "invalid credentials never fall back to anonymous");
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        cleanupAnonymousWriteFixture(admin, config, fixture, jar);
+      }
+    }
+    assertEquals(statuses.get("nexus"), statuses.get("kkrepo"), "anonymous write status sequence");
+  }
+
+  private static void assertChallenge(Exchange exchange, String label) {
+    exchange.assertStatus(401, label + " should challenge");
+    assertTrue(exchange.wwwAuthenticate().orElse("").toLowerCase(Locale.ROOT).startsWith("basic "),
+        label + " should advertise Basic authentication");
+  }
+
+  private static String rawUploadBody(String boundary) {
+    return rawUploadBody(boundary, "/anon", List.of("upload.txt"));
+  }
+
+  private static String rawUploadBody(String boundary, String directory, List<String> filenames) {
+    StringBuilder body = new StringBuilder()
+        .append("--").append(boundary).append("\r\n")
+        .append("Content-Disposition: form-data; name=\"raw.directory\"\r\n\r\n")
+        .append(directory).append("\r\n");
+    for (int i = 0; i < filenames.size(); i++) {
+      String field = "raw.asset" + (i + 1);
+      body.append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field)
+          .append("\"; filename=\"upload-").append(i + 1).append(".txt\"\r\n")
+          .append("Content-Type: text/plain\r\n\r\nuploaded\r\n")
+          .append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field).append(".filename\"\r\n\r\n")
+          .append(filenames.get(i)).append("\r\n");
+    }
+    return body.append("--").append(boundary).append("--\r\n").toString();
+  }
+
+  private static Exchange rawUpload(
+      Endpoint endpoint, String repository, String directory, List<String> filenames) throws Exception {
+    String boundary = "kkrepo-raw-" + System.nanoTime();
+    return endpoint.send("POST", "/service/rest/v1/components?repository=" + repository,
+        HttpRequest.BodyPublishers.ofString(rawUploadBody(boundary, directory, filenames), StandardCharsets.UTF_8),
+        "multipart/form-data; boundary=" + boundary);
+  }
+
+  /**
+   * Nexus authorizes each Raw component upload destination separately (RawUploadHandlerSupport):
+   * a batch inside the content-selector scope succeeds, and a batch with any denied destination is
+   * rejected with 400 before anything is written.
+   */
+  @Test
+  void anonymousRawComponentUploadAuthorizesEachDestinationLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String suffix = Long.toString(System.currentTimeMillis());
+    String repository = "anon-raw-sel-" + suffix;
+    String selector = "anon-raw-sel-" + suffix;
+    String privilege = "anon-raw-sel-priv-" + suffix;
+    String role = "anon-raw-sel-role-" + suffix;
+    String user = "anon-raw-sel-user-" + suffix;
+    List<String> written = List.of("team-a/put.txt", "team-a/ok1.txt", "team-a/ok2.txt",
+        "team-a/mixed.txt", "private/mixed.txt", "private/put.txt");
+    Map<String, List<Object>> observed = new java.util.LinkedHashMap<>();
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      List<Object> results = new java.util.ArrayList<>();
+      observed.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", results);
+      try {
+        if (admin.equals(config.candidate())) {
+          admin.postJson("/internal/repositories", Map.of("name", repository, "recipe", "raw-hosted",
+              "online", true, "blobStoreName", "default", "strictContentTypeValidation", false,
+              "hosted", Map.of("writePolicy", "ALLOW"))).assertStatus(201, "create kkrepo Raw repository");
+        } else {
+          admin.postJson("/service/rest/v1/repositories/raw/hosted", Map.of("name", repository, "online", true,
+              "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+                  "writePolicy", "ALLOW"))).assertStatus(201, "create Nexus Raw repository");
+        }
+        admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", selector,
+            "description", "Anonymous Raw upload scope", "expression", "format == 'raw' and path =^ '/team-a/'"))
+            .assertStatus(204, "create content selector");
+        admin.postJson("/service/rest/v1/security/privileges/repository-content-selector", Map.of(
+            "name", privilege, "description", "Anonymous Raw upload scope", "contentSelector", selector,
+            "format", "raw", "repository", repository, "actions", List.of("browse", "read", "edit")))
+            .assertStatus(201, "create content selector privilege");
+        admin.postJson("/service/rest/v1/security/roles", Map.of("id", role, "name", role,
+            "description", "Anonymous Raw upload scope", "privileges", List.of(privilege), "roles", List.of()))
+            .assertStatus(200, "create role");
+        admin.postJson("/service/rest/v1/security/users", Map.of("userId", user, "firstName", "Anonymous",
+            "lastName", "Raw", "emailAddress", user + "@example.invalid", "password", "NxpCompat123!",
+            "status", "active", "roles", List.of(role))).assertStatus(200, "create user");
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of("enabled", true, "userId", user,
+            "realmName", "NexusAuthorizingRealm")).assertStatus(200, "enable scoped anonymous user");
+        Endpoint anonymous = admin.withoutAuthentication();
+
+        Exchange putInside = anonymous.send("PUT", "/repository/" + repository + "/team-a/put.txt",
+            HttpRequest.BodyPublishers.ofString("put"), "text/plain");
+        results.add(putInside.status());
+        Exchange putOutside = anonymous.send("PUT", "/repository/" + repository + "/private/put.txt",
+            HttpRequest.BodyPublishers.ofString("put"), "text/plain");
+        results.add(putOutside.status());
+
+        Exchange inside = rawUpload(anonymous, repository, "/team-a", List.of("ok1.txt", "ok2.txt"));
+        results.add(inside.status());
+        assertTrue(inside.status() >= 200 && inside.status() < 300,
+            "upload within the selector scope: " + inside.status() + " " + inside.bodyText());
+        results.add(admin.get("/repository/" + repository + "/team-a/ok1.txt").status());
+        results.add(admin.get("/repository/" + repository + "/team-a/ok2.txt").status());
+
+        Exchange mixed = rawUpload(anonymous, repository, "/", List.of("team-a/mixed.txt", "private/mixed.txt"));
+        results.add(mixed.status());
+        assertTrue(mixed.bodyText().contains("Not authorized for requested path '/private/mixed.txt'"),
+            "mixed batch denial message: " + mixed.bodyText());
+        results.add(admin.get("/repository/" + repository + "/team-a/mixed.txt").status());
+        results.add(admin.get("/repository/" + repository + "/private/mixed.txt").status());
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        for (String path : written) {
+          admin.delete("/repository/" + repository + "/" + path).assertDeleted("delete " + path);
+        }
+        admin.delete("/service/rest/v1/security/users/" + user).assertDeleted("delete user");
+        admin.delete("/service/rest/v1/security/roles/" + role).assertDeleted("delete role");
+        admin.delete("/service/rest/v1/security/privileges/" + privilege).assertDeleted("delete privilege");
+        admin.delete("/service/rest/v1/security/content-selectors/" + selector).assertDeleted("delete selector");
+        admin.delete((admin.equals(config.candidate()) ? "/internal/repositories/" : "/service/rest/v1/repositories/")
+            + repository).assertDeleted("delete repository");
+      }
+    }
+    // PUT inside 201, PUT outside 401, scoped batch 204 + both readable, mixed batch 400 + nothing written.
+    assertEquals(List.of(201, 401, 204, 200, 200, 400, 404, 404), observed.get("nexus"), "Nexus reference");
+    assertEquals(observed.get("nexus"), observed.get("kkrepo"), "anonymous Raw upload status sequence");
+  }
+
+  private static void installAnonymousWriteFixture(
+      Endpoint endpoint, Config config, AnonymousWriteFixture fixture) throws Exception {
+    for (String repository : List.of(fixture.writableMaven(), fixture.protectedMaven())) {
+      if (endpoint.equals(config.candidate())) {
+        endpoint.postJson("/internal/repositories", Map.of(
+            "name", repository,
+            "recipe", "maven2-hosted",
+            "online", true,
+            "blobStoreName", "default",
+            "hosted", Map.of("writePolicy", "ALLOW", "versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+            .assertStatus(201, "create kkrepo Maven repository " + repository);
+      } else {
+        endpoint.postJson("/service/rest/v1/repositories/maven/hosted", Map.of(
+            "name", repository,
+            "online", true,
+            "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+                "writePolicy", "ALLOW"),
+            "maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+            .assertStatus(201, "create Nexus Maven repository " + repository);
+      }
+    }
+    if (endpoint.equals(config.candidate())) {
+      endpoint.postJson("/internal/repositories", Map.of(
+          "name", fixture.writableRaw(),
+          "recipe", "raw-hosted",
+          "online", true,
+          "blobStoreName", "default",
+          "strictContentTypeValidation", false,
+          "hosted", Map.of("writePolicy", "ALLOW")))
+          .assertStatus(201, "create kkrepo Raw repository");
+    } else {
+      endpoint.postJson("/service/rest/v1/repositories/raw/hosted", Map.of(
+          "name", fixture.writableRaw(),
+          "online", true,
+          "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+              "writePolicy", "ALLOW")))
+          .assertStatus(201, "create Nexus Raw repository");
+    }
+    endpoint.postJson("/service/rest/v1/security/privileges/repository-view",
+        mavenWritePrivilege(fixture, List.of("browse", "read", "add")))
+        .assertStatus(201, "create anonymous Maven write privilege");
+    endpoint.postJson("/service/rest/v1/security/privileges/repository-view", Map.of(
+        "name", fixture.rawPrivilegeId(),
+        "description", "Anonymous write compatibility",
+        "format", "raw",
+        "repository", fixture.writableRaw(),
+        "actions", List.of("browse", "read", "edit")))
+        .assertStatus(201, "create anonymous Raw write privilege");
+    endpoint.postJson("/service/rest/v1/security/roles", Map.of(
+        "id", fixture.roleId(),
+        "name", fixture.roleId(),
+        "description", "Anonymous write compatibility",
+        "privileges", List.of(fixture.mavenPrivilegeId(), fixture.rawPrivilegeId(), "nx-healthcheck-read"),
+        "roles", List.of()))
+        .assertStatus(200, "create anonymous write role");
+    endpoint.postJson("/service/rest/v1/security/users", Map.of(
+        "userId", fixture.userId(),
+        "firstName", "Anonymous",
+        "lastName", "Writer",
+        "emailAddress", fixture.userId() + "@example.invalid",
+        "password", fixture.password(),
+        "status", "active",
+        "roles", List.of(fixture.roleId())))
+        .assertStatus(200, "create anonymous write user");
+  }
+
+  private static Map<String, Object> mavenWritePrivilege(AnonymousWriteFixture fixture, List<String> actions) {
+    return Map.of(
+        "name", fixture.mavenPrivilegeId(),
+        "description", "Anonymous write compatibility",
+        "format", "maven2",
+        "repository", fixture.writableMaven(),
+        "actions", actions);
+  }
+
+  private static void updateMavenWritePrivilege(
+      Endpoint endpoint, AnonymousWriteFixture fixture, List<String> actions) throws Exception {
+    endpoint.putJson("/service/rest/v1/security/privileges/repository-view/" + fixture.mavenPrivilegeId(),
+        mavenWritePrivilege(fixture, actions))
+        .assertStatus(204, "update anonymous Maven write privilege");
+  }
+
+  private static void cleanupAnonymousWriteFixture(
+      Endpoint endpoint, Config config, AnonymousWriteFixture fixture, String jar) throws Exception {
+    // kkrepo refuses to delete repositories that still hold components.
+    endpoint.delete("/repository/" + fixture.writableMaven() + jar).assertDeleted("delete anonymous Maven asset");
+    for (String path : List.of("/anon/put.txt", "/anon/upload.txt")) {
+      endpoint.delete("/repository/" + fixture.writableRaw() + path).assertDeleted("delete anonymous Raw asset");
+    }
+    endpoint.delete("/service/rest/v1/security/users/" + fixture.userId())
+        .assertDeleted("delete anonymous write user");
+    endpoint.delete("/service/rest/v1/security/roles/" + fixture.roleId())
+        .assertDeleted("delete anonymous write role");
+    endpoint.delete("/service/rest/v1/security/privileges/" + fixture.mavenPrivilegeId())
+        .assertDeleted("delete anonymous Maven write privilege");
+    endpoint.delete("/service/rest/v1/security/privileges/" + fixture.rawPrivilegeId())
+        .assertDeleted("delete anonymous Raw write privilege");
+    String repositories = endpoint.equals(config.candidate())
+        ? "/internal/repositories/"
+        : "/service/rest/v1/repositories/";
+    for (String repository : List.of(fixture.writableMaven(), fixture.protectedMaven(), fixture.writableRaw())) {
+      endpoint.delete(repositories + repository).assertDeleted("delete anonymous write repository " + repository);
+    }
+  }
+
+  /**
+   * Nexus authorizes Maven Components API uploads on each uploaded asset's coordinate path
+   * (MavenUploadHandlerSupport.doValidation), so a path-scoped content selector permits an
+   * in-scope upload and rejects an out-of-scope one before anything is written.
+   */
+  @Test
+  void anonymousMavenComponentUploadAuthorizesCoordinatePathsLikeNexus() throws Exception {
+    Config config = Config.load();
+    assumeTrue(config.enabled(), "Set COMPAT_SECURITY_ENABLED=true to run security admin compatibility checks");
+
+    String suffix = Long.toString(System.currentTimeMillis());
+    String repository = "anon-mvn-sel-" + suffix;
+    String selector = "anon-mvn-sel-" + suffix;
+    String privilege = "anon-mvn-sel-priv-" + suffix;
+    String role = "anon-mvn-sel-role-" + suffix;
+    String user = "anon-mvn-sel-user-" + suffix;
+    String permittedJar = "org/example/permitted/1.0/permitted-1.0.jar";
+    Map<String, List<Object>> observed = new java.util.LinkedHashMap<>();
+    for (Endpoint admin : List.of(config.reference(), config.candidate())) {
+      Map<String, Object> originalAnonymous = anonymousSettings(admin);
+      List<Object> results = new java.util.ArrayList<>();
+      observed.put(admin.equals(config.reference()) ? "nexus" : "kkrepo", results);
+      try {
+        if (admin.equals(config.candidate())) {
+          admin.postJson("/internal/repositories", Map.of("name", repository, "recipe", "maven2-hosted",
+              "online", true, "blobStoreName", "default",
+              "hosted", Map.of("writePolicy", "ALLOW", "versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+              .assertStatus(201, "create kkrepo Maven repository");
+        } else {
+          admin.postJson("/service/rest/v1/repositories/maven/hosted", Map.of("name", repository, "online", true,
+              "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false,
+                  "writePolicy", "ALLOW"),
+              "maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT")))
+              .assertStatus(201, "create Nexus Maven repository");
+        }
+        admin.postJson("/service/rest/v1/security/content-selectors", Map.of("name", selector,
+            "description", "Anonymous Maven upload scope", "expression", "format == 'maven2' and path =^ '/org/example/'"))
+            .assertStatus(204, "create content selector");
+        admin.postJson("/service/rest/v1/security/privileges/repository-content-selector", Map.of(
+            "name", privilege, "description", "Anonymous Maven upload scope", "contentSelector", selector,
+            "format", "maven2", "repository", repository, "actions", List.of("browse", "read", "edit")))
+            .assertStatus(201, "create content selector privilege");
+        admin.postJson("/service/rest/v1/security/roles", Map.of("id", role, "name", role,
+            "description", "Anonymous Maven upload scope", "privileges", List.of(privilege), "roles", List.of()))
+            .assertStatus(200, "create role");
+        admin.postJson("/service/rest/v1/security/users", Map.of("userId", user, "firstName", "Anonymous",
+            "lastName", "Maven", "emailAddress", user + "@example.invalid", "password", "NxpCompat123!",
+            "status", "active", "roles", List.of(role))).assertStatus(200, "create user");
+        admin.putJson("/service/rest/v1/security/anonymous", Map.of("enabled", true, "userId", user,
+            "realmName", "NexusAuthorizingRealm")).assertStatus(200, "enable scoped anonymous user");
+        Endpoint anonymous = admin.withoutAuthentication();
+
+        Exchange put = anonymous.send("PUT", "/repository/" + repository + "/org/example/put/1.0/put-1.0.jar",
+            HttpRequest.BodyPublishers.ofString("put-jar"), "application/java-archive");
+        results.add(put.status());
+
+        Exchange permitted = mavenUpload(anonymous, repository, "org.example", "permitted", "permitted-jar");
+        results.add(permitted.status());
+        assertTrue(permitted.status() >= 200 && permitted.status() < 300,
+            "in-scope Maven component upload: " + permitted.status() + " " + permitted.bodyText());
+        Exchange readBack = admin.get("/repository/" + repository + "/" + permittedJar);
+        results.add(readBack.status());
+        assertEquals("permitted-jar", readBack.bodyText(), "uploaded JAR content");
+
+        Exchange denied = mavenUpload(anonymous, repository, "org.other", "denied", "denied-jar");
+        results.add(denied.status());
+        assertTrue(denied.bodyText().contains(
+                "Not authorized for requested path '/org/other/denied/1.0/denied-1.0.jar'"),
+            "out-of-scope denial message: " + denied.bodyText());
+        results.add(admin.get("/repository/" + repository + "/org/other/denied/1.0/denied-1.0.jar").status());
+      } finally {
+        admin.putJson("/service/rest/v1/security/anonymous", originalAnonymous)
+            .assertStatus(200, "restore anonymous settings");
+        if (admin.equals(config.candidate())) {
+          emptyKkRepoDirectory(admin, repository, "org");
+        }
+        admin.delete("/service/rest/v1/security/users/" + user).assertDeleted("delete user");
+        admin.delete("/service/rest/v1/security/roles/" + role).assertDeleted("delete role");
+        admin.delete("/service/rest/v1/security/privileges/" + privilege).assertDeleted("delete privilege");
+        admin.delete("/service/rest/v1/security/content-selectors/" + selector).assertDeleted("delete selector");
+        admin.delete((admin.equals(config.candidate()) ? "/internal/repositories/" : "/service/rest/v1/repositories/")
+            + repository).assertDeleted("delete repository");
+      }
+    }
+    // PUT inside 201, in-scope component upload 204 + JAR readable, out-of-scope upload 400 + not written.
+    assertEquals(List.of(201, 204, 200, 400, 404), observed.get("nexus"), "Nexus reference");
+    assertEquals(observed.get("nexus"), observed.get("kkrepo"), "anonymous Maven upload status sequence");
+  }
+
+  private static Exchange mavenUpload(
+      Endpoint endpoint, String repository, String groupId, String artifactId, String jar) throws Exception {
+    String boundary = "kkrepo-maven-" + System.nanoTime();
+    StringBuilder body = new StringBuilder();
+    for (var field : List.of(
+        Map.entry("maven2.groupId", groupId),
+        Map.entry("maven2.artifactId", artifactId),
+        Map.entry("maven2.version", "1.0"),
+        Map.entry("maven2.generate-pom", "true"),
+        Map.entry("maven2.packaging", "jar"),
+        Map.entry("maven2.asset1.extension", "jar"))) {
+      body.append("--").append(boundary).append("\r\n")
+          .append("Content-Disposition: form-data; name=\"").append(field.getKey()).append("\"\r\n\r\n")
+          .append(field.getValue()).append("\r\n");
+    }
+    body.append("--").append(boundary).append("\r\n")
+        .append("Content-Disposition: form-data; name=\"maven2.asset1\"; filename=\"")
+        .append(artifactId).append("-1.0.jar\"\r\n")
+        .append("Content-Type: application/java-archive\r\n\r\n").append(jar).append("\r\n")
+        .append("--").append(boundary).append("--\r\n");
+    return endpoint.send("POST", "/service/rest/v1/components?repository=" + repository,
+        HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8),
+        "multipart/form-data; boundary=" + boundary);
+  }
+
+  /** kkrepo refuses to delete a repository that still has components. */
+  private static void emptyKkRepoDirectory(Endpoint admin, String repository, String directory) throws Exception {
+    Exchange preview = admin.get("/internal/browse/" + repository + "/directory-deletion?path=" + directory);
+    if (preview.status() != 200) {
+      return;
+    }
+    String token = MAPPER.readTree(preview.bodyText()).path("selectionToken").asText();
+    admin.postJson("/internal/browse/" + repository + "/directory-deletion",
+        Map.of("path", directory, "confirmationPath", directory, "selectionToken", token))
+        .assertStatus(200, "empty kkrepo directory " + directory);
+  }
+
   @Test
   void nonAdminRepositoryRoleCanBrowseButCannotUseSecurityAdministration() throws Exception {
     Config config = Config.load();
@@ -689,6 +1139,17 @@ class SecurityAdminBlackBoxCompatibilityTest {
 
   private record AnonymousChallengeFixture(
       String repository,
+      String roleId,
+      String userId,
+      String password) {
+  }
+
+  private record AnonymousWriteFixture(
+      String writableMaven,
+      String protectedMaven,
+      String writableRaw,
+      String mavenPrivilegeId,
+      String rawPrivilegeId,
       String roleId,
       String userId,
       String password) {

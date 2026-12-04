@@ -205,8 +205,10 @@ class AptRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
     assertTrue(dao.listSnapshots(repositoryId, "racing", 2).isEmpty());
 
     dao.releaseLease(leaseKey, "first", first.fencingToken());
+    // releaseLease records the wall clock, so sample the takeover time after it returns.
+    Instant afterRelease = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
     AptRegistryDao.Lease second = dao.tryAcquireLease(
-        leaseKey, "second", now.plusSeconds(1), now.plusSeconds(61)).orElseThrow();
+        leaseKey, "second", afterRelease, afterRelease.plusSeconds(60)).orElseThrow();
     assertTrue(second.fencingToken() > first.fencingToken());
     assertFalse(dao.renewLease(
         leaseKey, "first", first.fencingToken(), now.plusSeconds(1), now.plusSeconds(62)));

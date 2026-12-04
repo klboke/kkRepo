@@ -78,6 +78,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -86,8 +87,12 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 
 /** Reusable black-box contract that every database backend must pass through the public API. */
@@ -2889,6 +2894,10 @@ public abstract class PersistenceApiContract {
     SecurityScanDao.ScanSummary groupOnlySummary = scans.summary(List.of(groupRepositoryId));
     assertEquals(1, groupOnlySummary.completeAssets());
     assertEquals(1, groupOnlySummary.blockedAssets());
+    var sourceAndGroupSummary = scans.summary(List.of(repositoryId, groupRepositoryId));
+    assertEquals(1, sourceAndGroupSummary.completeAssets());
+    assertEquals(1, sourceAndGroupSummary.blockedAssets(),
+        "a blocking context must count even when another visible context for the profile allows");
     assertEquals(
         1,
         groupOnlySummary.highFindings(),
@@ -2931,6 +2940,8 @@ public abstract class PersistenceApiContract {
         1,
         scans.summary(List.of(groupRepositoryId)).blockedAssets(),
         "a current blocking pending action must count before a policy row is rematerialized");
+    assertEquals(1, scans.summary(List.of(repositoryId, groupRepositoryId)).blockedAssets(),
+        "an authoritative allow must not suppress another context's pending action");
     long outerGroupRepositoryId =
         createRepository("scan-contract-outer", RepositoryFormat.MAVEN2, RepositoryType.GROUP);
     stores().repositories().addMember(outerGroupRepositoryId, groupRepositoryId, 0);
@@ -4846,6 +4857,130 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases() {
+    SecurityScanDao scans = stores().securityScanning();
+    long repositoryId = createRepository("scan-rematch", RepositoryFormat.MAVEN2);
+    long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    long blobId = stores().assets().insertBlob(blob(blobStoreId, "scan/rematch.jar", "rematch"));
+    String path = "com/acme/rematch/1.0/rematch-1.0.jar";
+    long assetId = stores().assets().insertAsset(new AssetRecord(
+        null, repositoryId, null, blobId, RepositoryFormat.MAVEN2, path,
+        PersistenceHashes.pathHash(path), "rematch-1.0.jar", "ARTIFACT",
+        "application/java-archive", 42L, null, now, Map.of()));
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "rematch-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    // Insert the older database second to ensure snapshot ID order alone cannot supersede it.
+    var current = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "current", now.minusSeconds(10),
+        "1".repeat(64), "2".repeat(64), now, true, Map.of()));
+    var old = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "old", now.minusSeconds(30),
+        "1".repeat(64), "3".repeat(64), now.plusSeconds(1), true, Map.of()));
+    java.util.function.BiFunction<Long, String, Long> rematch = (snapshotId, request) ->
+        scans.createTask(new SecurityScanDao.TaskDraft(
+            repositoryId, assetId, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+            1, profile.id(), 1, snapshotId, ScanStage.MATCH_ONLY,
+            RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+            3, "contract", request, request, now));
+    long retry = rematch.apply(old.id(), "old-retry");
+    var first = inTransaction(() -> scans.claimTasks("replica-a", now, now.plusSeconds(30), 1))
+        .getFirst();
+    assertEquals(retry, first.id());
+    assertTrue(scans.retryTask(
+        retry, first.leaseToken(), now.plusSeconds(100), "SCANNER_SNAPSHOT_MISMATCH", "old", now));
+    long running = rematch.apply(old.id(), "old-running");
+    var lease = inTransaction(() -> scans.claimTasks("replica-b", now, now.plusSeconds(30), 1))
+        .getFirst();
+    assertEquals(running, lease.id());
+    long pending = rematch.apply(old.id(), "old-pending");
+    assertFalse(scans.snapshotRematchIsSuperseded(running),
+        "a newer observation alone must not retire work for this subject");
+
+    long replacement = inTransaction(() -> {
+      long taskId = rematch.apply(current.id(), "current");
+      assertEquals(2, scans.cancelQueuedRematchesBefore(taskId, current, now));
+      return taskId;
+    });
+    for (long id : List.of(retry, pending)) {
+      var cancelled = scans.findTask(id).orElseThrow();
+      assertEquals(TaskStatus.CANCELLED, cancelled.status());
+      assertEquals("SCAN_SNAPSHOT_SUPERSEDED", cancelled.lastErrorCode());
+    }
+    assertEquals(TaskStatus.RUNNING, scans.findTask(running).orElseThrow().status());
+    assertTrue(scans.snapshotRematchIsSuperseded(running));
+    assertFalse(scans.snapshotRematchIsSuperseded(replacement));
+    assertFalse(scans.cancelClaimedTask(running, first.leaseToken(), now));
+    assertTrue(scans.cancelClaimedTask(running, lease.leaseToken(), now));
+
+    assertEquals(TaskStatus.PENDING, scans.findTask(replacement).orElseThrow().status());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 4})
+  void securityScanningRotatesAllAutomaticPrioritiesUnderBacklog(int batchSize) {
+    SecurityScanDao scans = stores().securityScanning();
+    long repositoryId = createRepository("scan-priority", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "priority-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    var priorities = Map.of(
+        RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT,
+        RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        RequestReason.POLICY_CHANGED, ScanTaskPriorities.POLICY,
+        RequestReason.MANUAL, ScanTaskPriorities.MANUAL);
+    java.util.function.BiFunction<RequestReason, Integer, Long> enqueue = (reason, index) -> {
+      String request = reason.name() + "-" + index;
+      return scans.createTask(new SecurityScanDao.TaskDraft(
+          repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+          1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          reason, priorities.get(reason), 3, "contract", request, request, now));
+    };
+
+    int backlog = 3 * batchSize + 1;
+    for (int i = 0; i < backlog; i++) {
+      enqueue.apply(RequestReason.POLICY_CHANGED, i);
+    }
+    // Keep eligible POLICY work in both statuses so SQL selection and the JVM merge must
+    // agree on which class has precedence, even when a batch can be filled by either status.
+    var policyRetries = inTransaction(() ->
+        scans.claimTasks("replica-a", now, now.plusSeconds(30), batchSize));
+    assertEquals(batchSize, policyRetries.size());
+    for (var attempt : policyRetries) {
+      assertTrue(scans.retryTask(
+          attempt.id(), attempt.leaseToken(), now, "SCANNER_IO", "retry", now));
+    }
+    for (int i = 0; i < backlog; i++) {
+      enqueue.apply(RequestReason.CONTENT_CHANGED, i);
+      enqueue.apply(RequestReason.VULNERABILITY_DB_CHANGED, i);
+    }
+    long manual = enqueue.apply(RequestReason.MANUAL, 0);
+    assertEquals(manual, inTransaction(() ->
+        scans.claimTasks("replica-a", now, now.plusSeconds(30), 1)).getFirst().id());
+
+    var automatic = Set.of(
+        RequestReason.CONTENT_CHANGED, RequestReason.VULNERABILITY_DB_CHANGED,
+        RequestReason.POLICY_CHANGED);
+    for (int cycle = 0; cycle < 2; cycle++) {
+      var observed = new HashSet<RequestReason>();
+      for (int round = 0; round < automatic.size(); round++) {
+        var batch = inTransaction(() ->
+            scans.claimTasks("replica-a", now, now.plusSeconds(30), batchSize));
+        assertEquals(batchSize, batch.size());
+        var reasons = batch.stream().map(SecurityScanDao.ScanTask::requestReason)
+            .collect(Collectors.toSet());
+        assertEquals(1, reasons.size(), "the preferred queue can fill a complete batch");
+        observed.addAll(reasons);
+      }
+      assertEquals(automatic, observed, "each automatic queue must advance in every three polls");
+    }
+  }
+
+  @Test
   void securityScanningDefersCapacityWithoutSpendingAttempts() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("scan-capacity", RepositoryFormat.MAVEN2);
@@ -5202,6 +5337,129 @@ public abstract class PersistenceApiContract {
     } finally {
       releaseWriter.countDown();
     }
+  }
+
+  @Test
+  void repositoryAssetLookupReturnsTheSourceTypeAndCurrentBlob() {
+    var assets = stores().assets();
+    assertTrue(assets.findRepositoryAssetById(Long.MAX_VALUE).isEmpty());
+    for (RepositoryType type : RepositoryType.values()) {
+      long repo = createRepository("scan-source-" + type.name(), RepositoryFormat.MAVEN2, type);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      long blob = assets.insertBlob(blob(store, "source.jar", "source-content"));
+      String path = "content/source.jar";
+      long asset = assets.insertAsset(new AssetRecord(null, repo, null, blob, RepositoryFormat.MAVEN2,
+          path, PersistenceHashes.pathHash(path), "source.jar", "ARTIFACT", "application/java-archive",
+          42L, null, Instant.now(), Map.of()));
+      var source = assets.findRepositoryAssetById(asset).orElseThrow();
+      assertEquals(type, source.repositoryType());
+      assertEquals(repo, source.content().asset().repositoryId());
+      assertEquals(blob, source.content().blob().id());
+    }
+  }
+
+  @Test
+  void scanTaskClaimSkipsAssetLockedByCandidateFold() throws Exception {
+    var scans = stores().securityScanning();
+    var assets = stores().assets();
+    long repository = createRepository("scan-claim-lock", RepositoryFormat.MAVEN2);
+    long store = stores().repositories().findById(repository).orElseThrow().blobStoreId();
+    long original = assets.insertBlob(blob(store, "scan/original", "original"));
+    long replacement = assets.insertBlob(blob(store, "scan/replacement", "replacement"));
+    Instant now = Instant.parse("2026-07-24T14:30:00Z");
+    String path = "scan/busy.jar";
+    long asset = insertPendingScanAsset(repository, original, path, now);
+    long available = insertPendingScanAsset(repository, original, "scan/available.jar", now);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "claim-lock", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "4".repeat(64), 1, now, now));
+    assets.updateAssetBlobBinding(asset, replacement, "application/java-archive", 42, now);
+
+    long group = createRepository("scan-claim-group", RepositoryFormat.MAVEN2, RepositoryType.GROUP);
+    var effectiveConfig = scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+        group, true, profile.id(), true, true, EnforcementMode.ENFORCE, PolicyAction.BLOCK,
+        PolicyAction.BLOCK, PolicyAction.ALLOW, 3600L, null, 1, now, now));
+    ToLongFunction<SecurityScanDao.ScanCandidate> enqueue = candidate -> {
+      var draft = new SecurityScanDao.TaskDraft(
+          repository, candidate.assetId(), SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
+          candidate.contentGeneration(), profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "contract",
+          "claim-" + candidate.assetId(), null, now);
+      long task = scans.enqueueCandidateTask(draft, effectiveConfig);
+      var pending = scans.findAssetState(candidate.assetId(), profile.id()).orElseThrow();
+      assertEquals(PolicyDecision.BLOCK_PENDING, pending.policyDecision());
+      assertEquals(1, pending.version(), "first pending projection must be written once");
+      assertEquals(task, scans.enqueueCandidateTask(draft, effectiveConfig));
+      assertTrue(scans.markCandidateEnqueued(candidate.assetId(), candidate.contentGeneration()));
+      return task;
+    };
+    var invalidTask = new SecurityScanDao.TaskDraft(
+        repository, asset, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64), 1, profile.id(), 1,
+        Long.MAX_VALUE, ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED,
+        ScanTaskPriorities.CONTENT, 3, "contract", "missing-snapshot", null, now);
+    assertThrows(IllegalArgumentException.class,
+        () -> inTransaction(() -> scans.enqueueCandidateTask(invalidTask, null)));
+    assertThrows(DataIntegrityViolationException.class,
+        () -> inTransaction(() -> scans.enqueueCandidateTask(invalidTask, effectiveConfig)));
+    assertTrue(scans.findAssetState(asset, profile.id()).isEmpty(),
+        "a failed task insert must roll back its pending projection");
+
+    CountDownLatch parentLocked = new CountDownLatch(1);
+    CountDownLatch claimFinished = new CountDownLatch(1);
+    try (var threads = Executors.newFixedThreadPool(2)) {
+      var fold = threads.submit(() -> inTransaction(() -> {
+        // Pause with the same parent lock recordArtifactContentChange takes before its UPDATE.
+        assets.findAssetByPathForUpdate(repository, path).orElseThrow();
+        parentLocked.countDown();
+        await(claimFinished);
+        return scans.recordArtifactContentChange(asset);
+      }));
+      var worker = threads.submit(() -> inTransaction(() -> {
+        await(parentLocked);
+        var candidates = scans.claimCandidates(1);
+        claimFinished.countDown();
+        return enqueue.applyAsLong(candidates.getFirst());
+      }));
+      assertEquals(1, fold.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      long availableTask = worker.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(available, scans.findTask(availableTask).orElseThrow().assetId());
+    }
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> {
+      var candidate = scans.claimCandidates(1).getFirst();
+      var obsolete = new SecurityScanDao.TaskDraft(
+          repository, candidate.assetId(), SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64),
+          candidate.contentGeneration() - 1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "contract", "obsolete", null, now);
+      return scans.enqueueCandidateTask(obsolete, effectiveConfig);
+    }));
+    assertTrue(scans.findAssetState(asset, profile.id()).isEmpty(),
+        "an obsolete generation must not create the first pending projection");
+
+    long task = inTransaction(() -> {
+      var candidate = scans.claimCandidates(1).getFirst();
+      assertEquals(asset, candidate.assetId());
+      assertEquals(replacement, candidate.assetBlobId());
+      return enqueue.applyAsLong(candidate);
+    });
+    assertEquals(2, scans.findTask(task).orElseThrow().contentGeneration());
+
+    // Explicit idempotency keys can identify a retry even when it has a different dedupe key.
+    java.util.function.Function<String, Long> keyedRequest = uuid -> inTransaction(() ->
+        scans.enqueueCandidateTask(new SecurityScanDao.TaskDraft(repository, asset,
+            SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64), 2, profile.id(), 1, null,
+            ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT,
+            3, "contract", uuid, "stable-key", now), effectiveConfig));
+    assertEquals(keyedRequest.apply("keyed-first"), keyedRequest.apply("keyed-retry"));
+  }
+
+  private long insertPendingScanAsset(long repository, long blob, String path, Instant now) {
+    long asset = stores().assets().insertAsset(new AssetRecord(
+        null, repository, null, blob, RepositoryFormat.MAVEN2, path, PersistenceHashes.pathHash(path),
+        path.substring(path.lastIndexOf('/') + 1), "ARTIFACT", "application/java-archive",
+        42L, null, now, Map.of()));
+    assertEquals(1, inTransaction(() -> stores().securityScanning().recordArtifactContentChange(asset)));
+    return asset;
   }
 
   @Test
