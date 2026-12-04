@@ -1350,20 +1350,27 @@ public class BrowseAssetDetailService {
       DockerManifestRecord parent,
       List<DockerManifestReferenceRecord> manifests) {
     List<Map<String, Object>> platforms = new ArrayList<>();
-    int runnablePlatforms = 0;
+    Map<String, String> platformsByDigest = new LinkedHashMap<>();
+    List<DockerManifestReferenceRecord> attestations = new ArrayList<>();
     int cachedPlatforms = 0;
     Long firstCachedSize = null;
     String firstCachedPlatform = null;
     for (DockerManifestReferenceRecord reference : manifests) {
+      Map<String, Object> annotations = reference.annotations();
+      if (annotations != null && "attestation-manifest".equals(annotations.get("vnd.docker.reference.type"))) {
+        attestations.add(reference);
+        continue;
+      }
+      if (!isRunnablePlatform(reference.platform())) {
+        continue;
+      }
       LinkedHashMap<String, Object> platform = new LinkedHashMap<>();
       String label = platformLabel(reference.platform());
+      platformsByDigest.putIfAbsent(reference.digest(), label);
       putNonBlank(platform, "platform", label);
       putNonBlank(platform, "digest", reference.digest());
       putNonBlank(platform, "media_type", reference.mediaType());
       putSize(platform, "manifest_size_bytes", reference.size());
-      if (isRunnablePlatform(reference.platform())) {
-        runnablePlatforms++;
-      }
       DockerManifestRecord child = dockerDao
           .findManifestByDigest(source.id(), parent.imageName(), reference.digest())
           .orElse(null);
@@ -1382,14 +1389,28 @@ public class BrowseAssetDetailService {
       platforms.add(Collections.unmodifiableMap(platform));
     }
     docker.put("manifest_descriptor_count", manifests.size());
-    docker.put("platform_count", runnablePlatforms > 0 ? runnablePlatforms : manifests.size());
+    docker.put("platform_count", platforms.size());
     docker.put("platform_summary", platformSummary(platforms));
     docker.put("platforms", List.copyOf(platforms));
+    if (!attestations.isEmpty()) {
+      docker.put("attestations", attestations.stream()
+          .map(reference -> attestationDescriptor(reference, platformsByDigest))
+          .toList());
+    }
     putCount(docker, "cached_platform_count", cachedPlatforms);
     if (cachedPlatforms == 1) {
       putSize(docker, "cached_image_size_bytes", firstCachedSize);
       putNonBlank(docker, "cached_image_platform", firstCachedPlatform);
     }
+  }
+
+  private static Map<String, Object> attestationDescriptor(
+      DockerManifestReferenceRecord reference, Map<String, String> platformsByDigest) {
+    Map<String, Object> descriptor = new LinkedHashMap<>(descriptorMap(reference));
+    String subjectDigest = text(reference.annotations().get("vnd.docker.reference.digest"));
+    putNonBlank(descriptor, "subject_digest", subjectDigest);
+    putNonBlank(descriptor, "subject_platform", platformsByDigest.get(subjectDigest));
+    return Collections.unmodifiableMap(descriptor);
   }
 
   private CachedLayerSummary cachedLayerSummary(long repositoryId, List<DockerManifestReferenceRecord> layers) {
@@ -1509,16 +1530,8 @@ public class BrowseAssetDetailService {
   private static String platformSummary(List<Map<String, Object>> platforms) {
     List<String> labels = platforms.stream()
         .map(platform -> text(platform.get("platform")))
-        .filter(label -> label != null && !label.startsWith("unknown/"))
         .distinct()
         .toList();
-    if (labels.isEmpty()) {
-      labels = platforms.stream()
-          .map(platform -> text(platform.get("platform")))
-          .filter(label -> label != null)
-          .distinct()
-          .toList();
-    }
     if (labels.isEmpty()) {
       return null;
     }

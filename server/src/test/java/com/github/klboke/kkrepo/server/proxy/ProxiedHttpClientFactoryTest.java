@@ -827,16 +827,30 @@ class ProxiedHttpClientFactoryTest {
 
   @Test
   void invalidateEvictsAndClosesCachedClient() throws Exception {
-    try (ProxiedHttpClientFactory factory = new ProxiedHttpClientFactory(60000, 10000)) {
+    try (FakeHttpProxyServer proxy = FakeHttpProxyServer.start(request ->
+            FakeHttpProxyServer.FakeResponse.status(200, Map.of()));
+        ProxiedHttpClientFactory factory = new ProxiedHttpClientFactory(60000, 10000)) {
       OutboundProxyConfig config =
-          new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "10.0.0.8", 7890, "u", "pw");
+          new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "127.0.0.1", proxy.port(), "u", "pw");
       CloseableHttpClient cached = factory.clientFor("repo-a", config);
       assertSame(cached, factory.clientFor("repo-a", config));
+      probeClient(cached);
       factory.invalidate("repo-a", config);
       assertNotSame(cached, factory.clientFor("repo-a", config),
           "invalidate must drop the cached client so the next lookup rebuilds it");
-      assertThrows(IllegalStateException.class, () ->
-          probeClient(cached));
+      // Cache eviction is immediate, but the removal listener closes the old pool asynchronously.
+      assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+        while (true) {
+          try {
+            probeClient(cached);
+          } catch (IllegalStateException closed) {
+            return;
+          } catch (IOException closing) {
+            // The pool can close during a request. The next lease must confirm shutdown.
+          }
+          Thread.sleep(25);
+        }
+      }, "the evicted client's connection pool should close");
     }
   }
 

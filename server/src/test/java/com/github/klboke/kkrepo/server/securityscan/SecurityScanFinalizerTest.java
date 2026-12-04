@@ -30,7 +30,9 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.EnforcementMode;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.OciPlatformPolicy;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyAction;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanCompleteness;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
@@ -108,6 +110,32 @@ class SecurityScanFinalizerTest {
     assertThrows(
         SecurityScanFinalizer.LostSecurityScanLeaseException.class,
         () -> finalizer.failCurrentTask(task, "SCANNER_BUSY", "busy", true, nextAttemptAt));
+  }
+
+  @Test
+  void cancelsSupersededRematchesWithoutRetryingOrChangingAssetState() {
+    var scans = mock(SecurityScanDao.class);
+    var documents = mock(SecurityScanDocumentPersistence.class);
+    var finalizer = new SecurityScanFinalizer(
+        scans, mock(RepositoryDao.class), mock(SecurityScanAuditService.class), documents);
+    ScanTask task = mock(ScanTask.class);
+    when(task.id()).thenReturn(5L);
+    when(task.leaseToken()).thenReturn("lease");
+    when(task.requestedScannerSnapshotId()).thenReturn(10L);
+    when(task.stage()).thenReturn(ScanStage.MATCH_ONLY);
+    when(task.requestReason()).thenReturn(RequestReason.VULNERABILITY_DB_CHANGED);
+    when(scans.snapshotRematchIsSuperseded(5L)).thenReturn(true);
+    when(scans.cancelClaimedTask(eq(5L), eq("lease"), any())).thenReturn(true, false);
+
+    finalizer.failCurrentTask(task, "SCANNER_SNAPSHOT_MISMATCH", "obsolete", true, Instant.now());
+    assertThrows(SecurityScanFinalizer.LostSecurityScanLeaseException.class,
+        () -> finalizer.failCurrentTask(
+            task, "SCANNER_SNAPSHOT_MISMATCH", "obsolete", true, Instant.now()));
+
+    verify(documents).releaseOwner(5L);
+    verify(scans, never()).retryTask(anyLong(), any(), any(), any(), any(), any());
+    verify(scans, never()).upsertAssetStateIfCurrent(any());
+    verify(scans, never()).upsertAssetPolicyStateIfCurrent(any());
   }
 
   @Test
