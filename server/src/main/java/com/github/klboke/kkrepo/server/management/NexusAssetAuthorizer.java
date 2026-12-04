@@ -10,7 +10,9 @@ import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
@@ -19,6 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class NexusAssetAuthorizer {
+  private static final String ANONYMOUS_ATTRIBUTE = NexusAssetAuthorizer.class.getName() + ".anonymous";
+
   private final SecurityAuthenticationService authenticationService;
   private final SecurityManagementService securityService;
 
@@ -34,6 +38,31 @@ public class NexusAssetAuthorizer {
     String permission = "nexus:search:read";
     request.setAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE, permission);
     requireAllowed(securityService.decide(subject.permissionSubject(), permission));
+  }
+
+  public void checkAssetRepositoryAccess(
+      HttpServletRequest request, RepositoryRecord repository, PermissionAction action) {
+    Optional<AuthenticatedSubject> subject = resolveSubject(request);
+    if (subject.isPresent() && isAnonymous(request)) {
+      setRepositoryActionContext(request, repository, action);
+      boolean visible = securityService.repositoryAccessModes(
+              subject.get().permissionSubject(), visibilityPermissions(repository, ""))
+          .values().stream().anyMatch(mode -> mode != RepositoryAccessMode.DENIED);
+      if (!visible) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Repository access denied");
+      }
+    }
+  }
+
+  public boolean assetHiddenFromAnonymous(
+      HttpServletRequest request, RepositoryRecord repository, String path) {
+    if (!isAnonymous(request)) {
+      return false;
+    }
+    AuthenticatedSubject subject = requireSubject(request);
+    return securityService.decideAll(
+            subject.permissionSubject(), visibilityPermissions(repository, path))
+        .values().stream().noneMatch(AccessDecision::allowed);
   }
 
   public void requireRepositoryAction(
@@ -55,35 +84,52 @@ public class NexusAssetAuthorizer {
   private AccessDecision repositoryActionDecision(
       HttpServletRequest request, RepositoryRecord repository, String path, PermissionAction action) {
     AuthenticatedSubject subject = requireSubject(request);
-    String permission = "nexus:repository-view:"
-        + nexusFormat(repository.format()) + ":" + repository.name() + ":" + action.nexusAction();
-    setRequestContext(request, repository, permission);
-    AccessDecision decision = securityService.decide(
-        subject.permissionSubject(),
-        new RepositoryPermission(repository.name(), repository.format(), path == null ? "" : path, action));
-    return decision;
+    setRepositoryActionContext(request, repository, action);
+    return securityService.decide(
+        subject.permissionSubject(), repositoryPermission(repository, path, action));
   }
 
   private AuthenticatedSubject requireSubject(HttpServletRequest request) {
-    Optional<AuthenticatedSubject> subject = currentSubject(request)
-        .or(() -> authenticationService.authenticate(request));
+    return resolveSubject(request).orElseThrow(
+        () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+  }
+
+  private Optional<AuthenticatedSubject> resolveSubject(HttpServletRequest request) {
+    Object current = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
+    if (current instanceof AuthenticatedSubject subject) {
+      return Optional.of(subject);
+    }
+    Optional<AuthenticatedSubject> subject = authenticationService.authenticate(request);
     if (subject.isEmpty() && !authenticationService.hasPresentedCredentials(request)) {
       subject = authenticationService.authenticateAnonymous();
+      if (subject.isPresent()) {
+        request.setAttribute(ANONYMOUS_ATTRIBUTE, Boolean.TRUE);
+      }
     }
-    if (subject.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-    }
-    request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
-    return subject.get();
+    subject.ifPresent(value -> request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, value));
+    return subject;
   }
 
-  private static Optional<AuthenticatedSubject> currentSubject(HttpServletRequest request) {
-    Object value = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
-    return value instanceof AuthenticatedSubject subject ? Optional.of(subject) : Optional.empty();
+  private static boolean isAnonymous(HttpServletRequest request) {
+    return Boolean.TRUE.equals(request.getAttribute(ANONYMOUS_ATTRIBUTE));
   }
 
-  private static void setRequestContext(
-      HttpServletRequest request, RepositoryRecord repository, String permission) {
+  private static List<RepositoryPermission> visibilityPermissions(
+      RepositoryRecord repository, String path) {
+    return List.of(
+        repositoryPermission(repository, path, PermissionAction.BROWSE),
+        repositoryPermission(repository, path, PermissionAction.READ));
+  }
+
+  private static RepositoryPermission repositoryPermission(
+      RepositoryRecord repository, String path, PermissionAction action) {
+    return new RepositoryPermission(repository.name(), repository.format(), path == null ? "" : path, action);
+  }
+
+  private static void setRepositoryActionContext(
+      HttpServletRequest request, RepositoryRecord repository, PermissionAction action) {
+    String permission = "nexus:repository-view:"
+        + nexusFormat(repository.format()) + ":" + repository.name() + ":" + action.nexusAction();
     request.setAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, repository);
     request.setAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE, permission);
   }
