@@ -114,6 +114,7 @@ jobs:
         env:
           BUILD_ARGUMENT: ${{ matrix.build-argument }}
           KKREPO_KEEP_NATIVE_IMAGE: ${{ matrix.keep-native-image }}
+          KKREPO_NATIVE_ARM64_COMPATIBILITY: ${{ matrix.id == 'native-linux-arm64' }}
           KKREPO_NATIVE_IMAGE: ghcr.io/klboke/kkrepo:${{ inputs.version }}${{ matrix.image-suffix }}
           MAVEN_OPTS: -Xmx3g
         run: scripts/build-dist.sh "$BUILD_ARGUMENT"
