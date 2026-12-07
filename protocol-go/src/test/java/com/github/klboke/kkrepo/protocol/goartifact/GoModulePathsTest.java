@@ -59,4 +59,18 @@ class GoModulePathsTest {
             "example.com/acme/demo/v999999999999999999999999999999", "v2.0.0"));
     GoModulePaths.requireVersionSuffix("gopkg.in/yaml.v2-unstable", "v2.0.0");
   }
+
+  @Test
+  void readsGopkgInMajorFromDotVSuffixWhenLeafStartsWithV() {
+    GoModulePaths.requireVersionSuffix("gopkg.in/go-playground/validator.v8", "v8.18.2");
+    GoModulePaths.requireVersionSuffix("gopkg.in/go-playground/validator.v9", "v9.31.0");
+    GoModulePaths.requireVersionSuffix("gopkg.in/validator.v2", "v2.0.1");
+    GoModulePaths.requireVersionSuffix("gopkg.in/vmihailenco/vmsgpack.v1", "v1.0.0");
+    GoModulePaths.requireVersionSuffix("gopkg.in/v2.v2-unstable", "v2.0.0");
+
+    assertThrows(IllegalArgumentException.class,
+        () -> GoModulePaths.requireVersionSuffix("gopkg.in/go-playground/validator.v8", "v9.0.0"));
+    assertThrows(IllegalArgumentException.class,
+        () -> GoModulePaths.requireVersionSuffix("gopkg.in/validator.v2", "v1.0.0"));
+  }
 }
