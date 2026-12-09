@@ -180,6 +180,12 @@ public class DockerRegistryDaoAdapter implements DockerRegistryDao {
   }
 
   @Override
+  public Optional<String> findMissingReferencedDigest(
+      long repositoryId, String imageName, List<String> digests) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public void replaceManifestReferences(long arg0, List<DockerManifestReferenceRecord> arg1) {
     throw new UnsupportedOperationException();
   }

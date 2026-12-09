@@ -89,7 +89,7 @@ public final class JdbcPersistenceStoreFactory implements PersistenceStoreFactor
         new JdbcCondaRegistryDao(jdbc, json, dialect),
         new JdbcConanRegistryDao(jdbc, json, dialect),
         new JdbcDockerAuthTokenDao(jdbc, json),
-        new JdbcDockerRegistryDao(jdbc, json),
+        new JdbcDockerRegistryDao(jdbc, json, dialect),
         new JdbcDockerUploadDao(jdbc, json),
         new JdbcHuggingFaceRegistryDao(jdbc, dialect),
         new JdbcGitLfsDao(jdbc),

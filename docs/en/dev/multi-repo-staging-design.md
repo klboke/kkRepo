@@ -444,7 +444,7 @@ to upload staged content without being able to publish it.
 
 | Area | Location |
 | --- | --- |
-| Schema | `V74__multi_repo_staging.sql`, `V75__staging_group_change.sql` and `V76__arch_signing_key.sql` (MySQL and PostgreSQL) |
+| Schema | `V75__multi_repo_staging.sql`, `V76__staging_group_change.sql` and `V77__arch_signing_key.sql` (MySQL and PostgreSQL) |
 | Durable state | `StagingDao`, `JdbcStagingDao`, `staging_session`, `staging_session_repository`, `staging_item`, `staging_promotion` |
 | Lifecycle | `server/staging/StagingService.java` |
 | Internal API | `server/staging/StagingController.java` |

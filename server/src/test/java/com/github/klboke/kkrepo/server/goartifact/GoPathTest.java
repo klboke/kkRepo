@@ -26,6 +26,34 @@ class GoPathTest {
   }
 
   @Test
+  void parsesGopkgInAndIncompatibleModulePaths() {
+    for (String module : new String[] {
+        "gopkg.in/yaml.v2", "gopkg.in/go-playground/validator.v8", "gopkg.in/validator.v2"}) {
+      assertEquals(module, GoPath.parse(module + "/@latest").module());
+      assertEquals(module, GoPath.parse(module + "/@v/list").module());
+    }
+    assertEquals("v2.4.0", GoPath.parse("gopkg.in/yaml.v2/@v/v2.4.0.mod").version());
+    for (String extension : new String[] {"info", "mod", "zip"}) {
+      GoPath parsed = GoPath.parse("gopkg.in/go-playground/validator.v8/@v/v8.18.2." + extension);
+      assertEquals("gopkg.in/go-playground/validator.v8", parsed.module());
+      assertEquals("v8.18.2", parsed.version());
+      assertEquals(GoAssetKind.fromExtension(extension), parsed.kind());
+    }
+    assertEquals("gopkg.in/go-playground/validator.v9",
+        GoPath.parse("gopkg.in/go-playground/validator.v9/@v/v9.31.0.zip").module());
+    assertEquals("gopkg.in/DataDog/dd-trace-go.v1",
+        GoPath.parse("gopkg.in/!data!dog/dd-trace-go.v1/@v/v1.74.8.mod").module());
+    assertEquals("v20.10.24+incompatible",
+        GoPath.parse("github.com/docker/docker/@v/v20.10.24+incompatible.info").version());
+    assertEquals("gopkg.in/go-playground/validator.v8/@v/v8.18.2.zip",
+        GoPath.versioned("gopkg.in/go-playground/validator.v8", "v8.18.2", GoAssetKind.PACKAGE)
+            .path());
+
+    assertThrows(IllegalArgumentException.class,
+        () -> GoPath.parse("gopkg.in/go-playground/validator.v8/@v/v9.0.0.mod"));
+  }
+
+  @Test
   void exposesProtocolContentTypesAndMetadataKinds() {
     assertEquals("application/zip",
         GoPath.parse("example.com/demo/@v/v1.0.0.zip").contentType());
