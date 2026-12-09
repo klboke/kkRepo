@@ -558,22 +558,20 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
     byte[] digestHash = hash(digest);
     String sha256 = sha256Hex(digest);
     String storedDigest = jsonColumns.extractText("a.attributes_json", "docker", "digest");
-    String assetSql = """
-        SELECT COUNT(*)
+    String liveBlob = """
+        SELECT 1
         FROM asset a
         JOIN asset_blob b ON b.id = a.asset_blob_id
         WHERE a.repository_id = ?
           AND a.format = 'docker'
           AND a.kind = 'BLOB'
           AND b.deleted_at IS NULL
-          AND (
-            %s = ?
-            OR (? IS NOT NULL AND b.sha256 = ?)
-          )
-        """.formatted(storedDigest);
-    Integer assetCount = jdbcTemplate.queryForObject(
-        assetSql, Integer.class, repositoryId, digest, sha256, sha256);
-    if (assetCount != null && assetCount > 0) {
+        """;
+    String assetSql = "SELECT EXISTS (" + liveBlob + " AND b.sha256 = ?)"
+        + " OR EXISTS (" + liveBlob + " AND " + storedDigest + " = ?)";
+    Boolean exists = jdbcTemplate.queryForObject(
+        assetSql, Boolean.class, repositoryId, sha256, repositoryId, digest);
+    if (Boolean.TRUE.equals(exists)) {
       return true;
     }
     Integer manifestCount = jdbcTemplate.queryForObject("""
