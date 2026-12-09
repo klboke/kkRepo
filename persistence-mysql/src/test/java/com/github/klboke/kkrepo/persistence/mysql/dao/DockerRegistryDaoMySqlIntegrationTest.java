@@ -25,7 +25,7 @@ class DockerRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
     long assetId = assetDao.insertAsset(asset(repositoryId, "docker/manifests/acme/app/v1"));
     long otherAssetId =
         assetDao.insertAsset(asset(repositoryId, "docker/manifests/acme/other/v1"));
-    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     DockerManifestRecord first = manifest(repositoryId, assetId, "sha256:" + "a".repeat(64), 10);
 
     DockerManifestRecord inserted = inTransaction(() -> dao.upsertManifest(first));
@@ -81,7 +81,7 @@ class DockerRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
   void paginationAndBrowsePathsReturnOnlyLiveImages() {
     long repositoryId = insertRepository("docker-browse", "docker");
     AssetDao assetDao = new JdbcAssetDao(jdbc(), jsonColumns());
-    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     long alphaAssetId = assetDao.insertAsset(asset(repositoryId, "docker/manifests/acme/alpha/v1"));
     long betaAssetId = assetDao.insertAsset(asset(repositoryId, "docker/manifests/acme/beta/v1"));
     DockerManifestRecord alpha = inTransaction(() -> dao.upsertManifest(

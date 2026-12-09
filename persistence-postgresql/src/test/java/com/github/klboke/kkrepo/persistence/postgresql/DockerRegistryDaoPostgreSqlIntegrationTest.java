@@ -34,7 +34,7 @@ class DockerRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
     long repositoryId = insertRepository("docker-tags", "docker");
     AssetDao assetDao = new JdbcAssetDao(jdbc(), jsonColumns());
     long assetId = assetDao.insertAsset(asset(repositoryId));
-    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     inTransaction(() -> {
       DockerManifestRecord manifest = dao.upsertManifest(manifest(repositoryId, assetId, 0));
       for (String tag : List.of("v3", "v1", "v2")) {
@@ -62,7 +62,7 @@ class DockerRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
   void catalogSupportsCursorPagination() {
     long repositoryId = insertRepository("docker-catalog", "docker");
     long assetId = new JdbcAssetDao(jdbc(), jsonColumns()).insertAsset(asset(repositoryId));
-    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     for (String image : List.of("acme/alpha", "acme/beta", "acme/gamma")) {
       dao.upsertManifest(manifest(repositoryId, assetId, 0, image));
     }
@@ -94,7 +94,7 @@ class DockerRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
     assertEquals(1, manifestIds.stream().distinct().count());
     assertEquals(1, jdbc().queryForObject(
         "SELECT COUNT(*) FROM docker_manifest WHERE repository_id = ?", Integer.class, repositoryId));
-    var search = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    var search = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     var rows = search.searchTagsByRepositoryIds(List.of(repositoryId), "ACME", null, 10);
     assertEquals(1, rows.size());
     assertEquals("latest", rows.getFirst().version());
@@ -109,7 +109,7 @@ class DockerRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
     assertTrue(search.searchTagsByRepositoryIds(List.of(repositoryId), null,
         com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor.after(rows.getFirst()), 10).isEmpty());
 
-    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+    DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
     DockerManifestRecord manifest = dao.findManifestByDigest(
         repositoryId, IMAGE_NAME, MANIFEST_DIGEST).orElseThrow();
     assertEquals(manifest.id(), dao.findManifestByTag(
@@ -127,7 +127,7 @@ class DockerRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
       long repositoryId, long assetId, CyclicBarrier start, int writerIndex) {
     return () -> {
       start.await();
-      DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns());
+      DockerRegistryDao dao = new JdbcDockerRegistryDao(jdbc(), jsonColumns(), dialect());
       return inTransaction(() -> {
         DockerManifestRecord manifest = dao.upsertManifest(
             manifest(repositoryId, assetId, writerIndex));
