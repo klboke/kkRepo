@@ -6734,6 +6734,58 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void dockerDigestLookupChecksLiveBlobsInTheRequestedRepository() {
+    class RollbackFixture extends RuntimeException {}
+    assertThrows(RollbackFixture.class, () -> inTransaction(() -> {
+      DockerManifestRecord child = dockerBrowseFixture("digest-lookup");
+      long repo = child.repositoryId();
+      String image = child.imageName();
+      long other = createRepository("digest-lookup-other", RepositoryFormat.DOCKER);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      AssetBlobRecord blob = blob(store, "docker/layer", "digest-lookup-ref");
+      long id = stores().assets().insertBlob(blob);
+      String checksum = "sha256:" + blob.sha256();
+      String legacyPrefix = "sha512:" + "a".repeat(191);
+      String legacyDigest = legacyPrefix + "b";
+      String differentDigest = legacyPrefix + "c";
+      String path = "v2/acme/other/blobs/" + legacyDigest;
+      stores().assets().insertAsset(new AssetRecord(
+          null, repo, null, id, RepositoryFormat.DOCKER, path, sha256(path), legacyDigest,
+          "BLOB", "application/octet-stream", blob.size(), null, Instant.now(),
+          Map.of("docker", Map.of("digest", legacyDigest))));
+
+      DockerRegistryDao registry = stores().dockerRegistry();
+      assertTrue(registry.referencedDigestExists(repo, image, checksum));
+      assertTrue(registry.referencedDigestExists(repo, image, legacyDigest));
+      assertTrue(registry.referencedDigestExists(repo, image, child.digest()));
+      assertFalse(registry.referencedDigestExists(other, image, checksum));
+      assertFalse(registry.referencedDigestExists(other, image, legacyDigest));
+      assertFalse(registry.referencedDigestExists(repo, "acme/other", child.digest()));
+      assertFalse(registry.referencedDigestExists(repo, image, differentDigest));
+      assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of()));
+      assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(checksum)));
+      assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(child.digest())));
+      assertEquals(Optional.empty(), registry.findMissingReferencedDigest(
+          repo, image, List.of(checksum, child.digest(), legacyDigest, checksum)));
+      assertEquals(Optional.of(differentDigest), registry.findMissingReferencedDigest(
+          repo, image, List.of(legacyDigest, differentDigest)));
+      assertEquals(Optional.of(differentDigest), registry.findMissingReferencedDigest(
+          repo, image, List.of(checksum, legacyDigest, differentDigest, "sha256:" + "f".repeat(64))));
+      assertEquals(Optional.of(checksum), registry.findMissingReferencedDigest(
+          other, image, List.of(checksum, legacyDigest)));
+
+      stores().assets().markBlobDeletedById(id, "digest-lookup-test");
+      assertFalse(registry.referencedDigestExists(repo, image, checksum));
+      assertFalse(registry.referencedDigestExists(repo, image, legacyDigest));
+      assertEquals(Optional.of(checksum), registry.findMissingReferencedDigest(
+          repo, image, List.of(child.digest(), checksum, legacyDigest)));
+      registry.deleteManifest(repo, image, child.digest());
+      assertFalse(registry.referencedDigestExists(repo, image, child.digest()));
+      throw new RollbackFixture();
+    }));
+  }
+
+  @Test
   void dockerUnreferencedBlobCleanupSqlIsPortable() {
     long dockerRepositoryId = createRepository("docker-cleanup", RepositoryFormat.DOCKER);
     long dockerBlobStoreId = stores().repositories().findById(dockerRepositoryId)

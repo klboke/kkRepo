@@ -511,13 +511,13 @@ public class DockerManifestStore {
 
   private void validateReferences(
       RepositoryRuntime runtime, String imageName, DockerManifestMetadata metadata) {
-    for (DockerManifestDescriptor ref : metadata.references()) {
-      if (!dockerDao.referencedDigestExists(runtime.id(), imageName, ref.digest())) {
-        throw new DockerProtocolException(
-            DockerErrorCode.MANIFEST_BLOB_UNKNOWN,
-            "manifest references unknown digest " + ref.digest(),
-            400);
-      }
+    var digests = metadata.references().stream().map(DockerManifestDescriptor::digest).toList();
+    var missing = dockerDao.findMissingReferencedDigest(runtime.id(), imageName, digests);
+    if (missing.isPresent()) {
+      throw new DockerProtocolException(
+          DockerErrorCode.MANIFEST_BLOB_UNKNOWN,
+          "manifest references unknown digest " + missing.orElseThrow(),
+          400);
     }
   }
 

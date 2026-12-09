@@ -356,6 +356,31 @@
   </build>
   <profiles>
     <profile>
+      <id>native-arm64-compatibility</id>
+      <activation>
+        <property>
+          <name>env.KKREPO_NATIVE_ARM64_COMPATIBILITY</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-maven-plugin</artifactId>
+            <configuration>
+              <image>
+                <env>
+                  <!-- Include Armv8.0-A hosts without LSE in the ARM64 release baseline. -->
+                  <BP_NATIVE_IMAGE_BUILD_ARGUMENTS>-march=compatibility</BP_NATIVE_IMAGE_BUILD_ARGUMENTS>
+                </env>
+              </image>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
       <id>native-ci-cache</id>
       <activation>
         <property>

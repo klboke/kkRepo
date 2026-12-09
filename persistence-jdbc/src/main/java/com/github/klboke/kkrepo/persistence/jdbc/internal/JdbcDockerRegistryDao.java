@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchRow;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao.BrowseImageRow;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao.BrowseReferenceRow;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao.CleanupManifestCandidate;
@@ -22,15 +23,20 @@ import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcUpserts;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -39,10 +45,20 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
-public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao {
+public class JdbcDockerRegistryDao implements DockerRegistryDao {
   private static final int ASSET_ID_QUERY_BATCH_SIZE = 500;
+  private static final int DIGEST_QUERY_BATCH_SIZE = 500;
+  private static final String LIVE_DOCKER_BLOB = """
+      FROM asset a
+      JOIN asset_blob b ON b.id = a.asset_blob_id
+      WHERE a.repository_id = ?
+        AND a.format = 'docker'
+        AND a.kind = 'BLOB'
+        AND b.deleted_at IS NULL
+      """;
   private final JdbcTemplate jdbcTemplate;
   private final JsonColumns jsonColumns;
+  private final String referencedDigestSql;
   private final RowMapper<DockerManifestRecord> manifestMapper;
   private final RowMapper<DockerTagRecord> tagMapper;
   private final RowMapper<DockerManifestReferenceRecord> referenceMapper;
@@ -91,9 +107,22 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
         """, Long.class, repositoryId, hash(digest)).isEmpty();
   }
 
-  public JdbcDockerRegistryDao(JdbcTemplate jdbcTemplate, JsonColumns jsonColumns) {
+  public JdbcDockerRegistryDao(
+      JdbcTemplate jdbcTemplate, JsonColumns jsonColumns, DatabaseDialect dialect) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonColumns = jsonColumns;
+    this.referencedDigestSql = """
+        SELECT CASE
+          WHEN EXISTS (SELECT 1 %s AND b.sha256 = ?) THEN TRUE
+          WHEN EXISTS (
+            SELECT 1 FROM docker_manifest
+            WHERE repository_id = ? AND image_name_hash = ? AND digest_hash = ?
+              AND deleted_at IS NULL
+          ) THEN TRUE
+          ELSE EXISTS (SELECT 1 %s AND %s = LEFT(?, 191) AND %s = ?)
+        END
+        """.formatted(LIVE_DOCKER_BLOB, LIVE_DOCKER_BLOB, dialect.dockerDigestPrefix("a"),
+            jsonColumns.extractText("a.attributes_json", "docker", "digest"));
     this.manifestMapper = (rs, rowNum) -> new DockerManifestRecord(
         rs.getLong("id"),
         rs.getLong("repository_id"),
@@ -554,37 +583,45 @@ public class JdbcDockerRegistryDao implements com.github.klboke.kkrepo.persisten
     return new DeletedManifest(1, null, null);
   }
 
+  @Override
   public boolean referencedDigestExists(long repositoryId, String imageName, String digest) {
-    byte[] digestHash = hash(digest);
-    String sha256 = sha256Hex(digest);
-    String storedDigest = jsonColumns.extractText("a.attributes_json", "docker", "digest");
-    String assetSql = """
-        SELECT COUNT(*)
-        FROM asset a
-        JOIN asset_blob b ON b.id = a.asset_blob_id
-        WHERE a.repository_id = ?
-          AND a.format = 'docker'
-          AND a.kind = 'BLOB'
-          AND b.deleted_at IS NULL
-          AND (
-            %s = ?
-            OR (? IS NOT NULL AND b.sha256 = ?)
-          )
-        """.formatted(storedDigest);
-    Integer assetCount = jdbcTemplate.queryForObject(
-        assetSql, Integer.class, repositoryId, digest, sha256, sha256);
-    if (assetCount != null && assetCount > 0) {
-      return true;
+    return Boolean.TRUE.equals(jdbcTemplate.queryForObject(referencedDigestSql, Boolean.class,
+        repositoryId, sha256Hex(digest), repositoryId, hash(imageName), hash(digest),
+        repositoryId, digest, digest));
+  }
+
+  @Override
+  public Optional<String> findMissingReferencedDigest(
+      long repositoryId, String imageName, List<String> digests) {
+    var ordered = new ArrayList<>(new LinkedHashSet<>(digests));
+    for (int start = 0; start < ordered.size(); start += DIGEST_QUERY_BATCH_SIZE) {
+      var batch = ordered.subList(start, Math.min(ordered.size(), start + DIGEST_QUERY_BATCH_SIZE));
+      var checksums = batch.stream().map(JdbcDockerRegistryDao::sha256Hex)
+          .filter(Objects::nonNull).distinct().toList();
+      Set<String> found = findLiveBlobChecksums(repositoryId, checksums);
+      for (String digest : batch) {
+        String checksum = sha256Hex(digest);
+        if (checksum != null && found.contains(checksum)) {
+          continue;
+        }
+        if (!referencedDigestExists(repositoryId, imageName, digest)) {
+          return Optional.of(digest);
+        }
+      }
     }
-    Integer manifestCount = jdbcTemplate.queryForObject("""
-        SELECT COUNT(*)
-        FROM docker_manifest
-        WHERE repository_id = ?
-          AND image_name_hash = ?
-          AND digest_hash = ?
-          AND deleted_at IS NULL
-        """, Integer.class, repositoryId, hash(imageName), digestHash);
-    return manifestCount != null && manifestCount > 0;
+    return Optional.empty();
+  }
+
+  private Set<String> findLiveBlobChecksums(long repositoryId, List<String> checksums) {
+    if (checksums.isEmpty()) {
+      return Set.of();
+    }
+    var args = new ArrayList<Object>();
+    args.add(repositoryId);
+    args.addAll(checksums);
+    String sql = "SELECT DISTINCT b.sha256 " + LIVE_DOCKER_BLOB
+        + " AND b.sha256 IN (" + placeholders(checksums.size()) + ")";
+    return new HashSet<>(jdbcTemplate.queryForList(sql, String.class, args.toArray()));
   }
 
   public boolean imageReferencesDigest(long repositoryId, String imageName, String digest) {
