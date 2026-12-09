@@ -594,10 +594,6 @@ public class JdbcDockerRegistryDao implements DockerRegistryDao {
   public Optional<String> findMissingReferencedDigest(
       long repositoryId, String imageName, List<String> digests) {
     var ordered = new ArrayList<>(new LinkedHashSet<>(digests));
-    if (ordered.size() < 2) {
-      return DockerRegistryDao.super.findMissingReferencedDigest(repositoryId, imageName, ordered);
-    }
-
     for (int start = 0; start < ordered.size(); start += DIGEST_QUERY_BATCH_SIZE) {
       var batch = ordered.subList(start, Math.min(ordered.size(), start + DIGEST_QUERY_BATCH_SIZE));
       var checksums = batch.stream().map(JdbcDockerRegistryDao::sha256Hex)

@@ -6762,6 +6762,7 @@ public abstract class PersistenceApiContract {
       assertFalse(registry.referencedDigestExists(repo, "acme/other", child.digest()));
       assertFalse(registry.referencedDigestExists(repo, image, differentDigest));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of()));
+      assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(checksum)));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(child.digest())));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(
           repo, image, List.of(checksum, child.digest(), legacyDigest, checksum)));
