@@ -77,6 +77,11 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
   }
 
   @Override
+  public String dockerDigestPrefix(String assetAlias) {
+    return assetAlias + ".docker_digest_prefix";
+  }
+
+  @Override
   public ComponentPersistenceDialect components() {
     return components;
   }
