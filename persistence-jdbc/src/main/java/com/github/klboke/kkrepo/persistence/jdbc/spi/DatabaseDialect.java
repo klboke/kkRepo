@@ -35,6 +35,11 @@ public interface DatabaseDialect {
     return expression;
   }
 
+  /** Indexed prefix for the legacy Docker blob digest on the asset row. */
+  default String dockerDigestPrefix(String assetAlias) {
+    return "LEFT(" + json().extractText(assetAlias + ".attributes_json", "docker", "digest") + ", 191)";
+  }
+
   /** Optional keyword that prevents a bounded CTE from being merged into an outer fetch. */
   default String materializedCteModifier() {
     return "";

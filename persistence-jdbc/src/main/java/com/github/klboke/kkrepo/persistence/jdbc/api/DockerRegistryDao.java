@@ -114,6 +114,14 @@ public interface DockerRegistryDao {
 
   boolean referencedDigestExists(long repositoryId, String imageName, String digest);
 
+  /** Returns the first missing reference in the caller's order. */
+  default Optional<String> findMissingReferencedDigest(
+      long repositoryId, String imageName, List<String> digests) {
+    return digests.stream()
+        .filter(digest -> !referencedDigestExists(repositoryId, imageName, digest))
+        .findFirst();
+  }
+
   boolean imageReferencesDigest(long repositoryId, String imageName, String digest);
 
   /**
