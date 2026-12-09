@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -247,8 +248,10 @@ class DockerManifestStoreTest {
         metadata.mediaType(),
         "alice",
         "127.0.0.1",
-        false);
+        true);
 
+    verify(dockerDao, times(2))
+        .findMissingReferencedDigest(runtime.id(), "team/app", List.of(referencedDigest));
     ArgumentCaptor<AssetBlobRecord> blobCaptor = ArgumentCaptor.forClass(AssetBlobRecord.class);
     ArgumentCaptor<AssetRecord> assetCaptor = ArgumentCaptor.forClass(AssetRecord.class);
     ArgumentCaptor<DockerManifestRecord> manifestCaptor = ArgumentCaptor.forClass(DockerManifestRecord.class);
@@ -273,6 +276,35 @@ class DockerManifestStoreTest {
     assertEquals(22L, stored.asset().id());
     assertEquals(33L, stored.manifest().id());
     verify(assetMetadataCache).evictAfterCommit(runtime.id(), asset.path());
+  }
+
+  @Test
+  void rejectsMissingManifestReferenceBeforeOpeningStorage() {
+    RepositoryRuntime runtime = runtime("ALLOW");
+    DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
+    DockerBlobStore blobStore = mock(DockerBlobStore.class);
+    DockerManifestParser parser = mock(DockerManifestParser.class);
+    DockerManifestStore store = new DockerManifestStore(
+        mock(AssetDao.class), dockerDao, blobStore, parser, null, null);
+    String config = "sha256:" + "a".repeat(64);
+    String layer = "sha256:" + "b".repeat(64);
+    String mediaType = "application/vnd.oci.image.manifest.v1+json";
+    byte[] body = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    when(parser.parse(body, mediaType)).thenReturn(new DockerManifestMetadata(
+        mediaType, null, null, Map.of(), List.of(
+            new DockerManifestDescriptor("config", config, null, 42L, Map.of(), Map.of()),
+            new DockerManifestDescriptor("layer", layer, null, 42L, Map.of(), Map.of()))));
+    when(dockerDao.findMissingReferencedDigest(runtime.id(), "team/app", List.of(config, layer)))
+        .thenReturn(Optional.of(layer));
+
+    DockerProtocolException thrown = assertThrows(DockerProtocolException.class,
+        () -> store.putManifest(runtime, "team/app", "latest", body, mediaType, "alice",
+            "127.0.0.1", true));
+
+    assertEquals(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, thrown.code());
+    assertEquals(400, thrown.status());
+    assertEquals("manifest references unknown digest " + layer, thrown.getMessage());
+    verify(blobStore, never()).storage(any());
   }
 
   @Test

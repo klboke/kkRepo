@@ -111,9 +111,13 @@ public final class GoModulePaths {
     if (module.startsWith("gopkg.in/") && leaf.endsWith("-unstable")) {
       leaf = leaf.substring(0, leaf.length() - "-unstable".length());
     }
-    String candidate = leaf.startsWith("v") ? leaf.substring(1) : null;
-    if (candidate == null && module.startsWith("gopkg.in/") && leaf.contains(".v")) {
-      candidate = leaf.substring(leaf.lastIndexOf(".v") + 2);
+    String candidate;
+    if (module.startsWith("gopkg.in/")) {
+      // gopkg.in majors come only from the trailing .vN, e.g. validator.v8.
+      int marker = leaf.lastIndexOf(".v");
+      candidate = marker < 0 ? null : leaf.substring(marker + 2);
+    } else {
+      candidate = leaf.startsWith("v") ? leaf.substring(1) : null;
     }
     if (candidate == null || candidate.isEmpty() || !candidate.chars().allMatch(Character::isDigit)) {
       return null;
