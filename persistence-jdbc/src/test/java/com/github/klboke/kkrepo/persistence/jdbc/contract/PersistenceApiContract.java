@@ -6734,28 +6734,32 @@ public abstract class PersistenceApiContract {
 
   @Test
   void dockerDigestLookupChecksLiveBlobsInTheRequestedRepository() {
-    long repo = createRepository("digest-lookup", RepositoryFormat.DOCKER);
-    long other = createRepository("digest-lookup-other", RepositoryFormat.DOCKER);
-    long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
-    AssetBlobRecord blob = blob(store, "docker/layer", "digest-lookup-ref");
-    long id = stores().assets().insertBlob(blob);
-    String checksum = "sha256:" + blob.sha256();
-    String legacyDigest = "sha256:" + "a".repeat(64);
-    String path = "v2/acme/app/blobs/" + legacyDigest;
-    stores().assets().insertAsset(new AssetRecord(
-        null, repo, null, id, RepositoryFormat.DOCKER, path, sha256(path), legacyDigest,
-        "BLOB", "application/octet-stream", blob.size(), null, Instant.now(),
-        Map.of("docker", Map.of("digest", legacyDigest))));
+    class RollbackFixture extends RuntimeException {}
+    assertThrows(RollbackFixture.class, () -> inTransaction(() -> {
+      long repo = createRepository("digest-lookup", RepositoryFormat.DOCKER);
+      long other = createRepository("digest-lookup-other", RepositoryFormat.DOCKER);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      AssetBlobRecord blob = blob(store, "docker/layer", "digest-lookup-ref");
+      long id = stores().assets().insertBlob(blob);
+      String checksum = "sha256:" + blob.sha256();
+      String legacyDigest = "sha256:" + "a".repeat(64);
+      String path = "v2/acme/app/blobs/" + legacyDigest;
+      stores().assets().insertAsset(new AssetRecord(
+          null, repo, null, id, RepositoryFormat.DOCKER, path, sha256(path), legacyDigest,
+          "BLOB", "application/octet-stream", blob.size(), null, Instant.now(),
+          Map.of("docker", Map.of("digest", legacyDigest))));
 
-    DockerRegistryDao registry = stores().dockerRegistry();
-    assertTrue(registry.referencedDigestExists(repo, "acme/app", checksum));
-    assertTrue(registry.referencedDigestExists(repo, "acme/app", legacyDigest));
-    assertFalse(registry.referencedDigestExists(other, "acme/app", checksum));
-    assertFalse(registry.referencedDigestExists(other, "acme/app", legacyDigest));
+      DockerRegistryDao registry = stores().dockerRegistry();
+      assertTrue(registry.referencedDigestExists(repo, "acme/app", checksum));
+      assertTrue(registry.referencedDigestExists(repo, "acme/app", legacyDigest));
+      assertFalse(registry.referencedDigestExists(other, "acme/app", checksum));
+      assertFalse(registry.referencedDigestExists(other, "acme/app", legacyDigest));
 
-    stores().assets().markBlobDeletedById(id, "digest-lookup-test");
-    assertFalse(registry.referencedDigestExists(repo, "acme/app", checksum));
-    assertFalse(registry.referencedDigestExists(repo, "acme/app", legacyDigest));
+      stores().assets().markBlobDeletedById(id, "digest-lookup-test");
+      assertFalse(registry.referencedDigestExists(repo, "acme/app", checksum));
+      assertFalse(registry.referencedDigestExists(repo, "acme/app", legacyDigest));
+      throw new RollbackFixture();
+    }));
   }
 
   @Test
