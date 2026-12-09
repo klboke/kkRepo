@@ -4,6 +4,7 @@ import * as downloadOffload from "../download-offload.js";
 import * as proxySettings from "../proxy-settings.js";
 import * as routingRules from "../routing-rules.js";
 import * as contentSelectors from "../content-selectors.js";
+import * as staging from "../staging/staging.js";
 import { loadAuditLogs } from "../audit/log.js";
 import { loadCleanupPolicies, selectCleanupTab } from "../cleanup/policies.js";
 import { enterRepositoryDataMigration, leaveRepositoryDataMigration } from "../migration/repository-data.js";
@@ -85,6 +86,10 @@ const adminViews = {
     hash: "#admin/repository/docker",
     aliases: ["#admin/repository/docker-registry"],
     enter: () => loadDockerOperations(),
+  },
+  staging: {
+    hash: "#admin/repository/staging",
+    enter: () => staging.load(),
   },
   "security-users": {
     hash: "#admin/security/users",
