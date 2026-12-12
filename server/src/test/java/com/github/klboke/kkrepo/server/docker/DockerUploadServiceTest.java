@@ -83,6 +83,32 @@ class DockerUploadServiceTest {
   }
 
   @Test
+  void knownLengthFinalPutVerifiesTheOriginalStreamWithoutStagingAChunk() {
+    var uploads = mock(DockerUploadDao.class);
+    var blobs = mock(DockerBlobStore.class);
+    var runtime = hostedRuntime();
+    var service = service(uploads, blobs, null, 3600);
+    var digest = DockerDigest.parse(
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    var body = new ByteArrayInputStream("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    when(uploads.lockSession("whole")).thenReturn(Optional.of(session("whole", runtime, 0)));
+    when(blobs.putVerifiedBlob(eq(runtime), eq(digest), eq(body), eq(3L), eq("application/octet-stream"),
+        eq("user"), eq("127.0.0.1"), any())).thenAnswer(call -> {
+          java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>,
+              DockerBlobStore.StoredBlob> publish = call.getArgument(7);
+          return publish.apply(() -> storedBlob(runtime, digest));
+        });
+
+    assertThrows(DockerProtocolException.class, () -> service.complete(
+        runtime, "whole", body, 3L, "1-3", digest, "user", "127.0.0.1"));
+    var result = service.complete(runtime, "whole", body, 3L, "0-2", digest, "user", "127.0.0.1");
+
+    assertEquals(3L, result.size());
+    verify(uploads).completeSession("whole", digest.value(), digest.algorithm(), 3L);
+    verify(blobs, never()).storage(runtime);
+  }
+
+  @Test
   void completeReadsFinalChunkWhenContentLengthIsUnknown() {
     DockerUploadDao uploadDao = mock(DockerUploadDao.class);
     DockerBlobStore blobStore = mock(DockerBlobStore.class);
@@ -142,7 +168,7 @@ class DockerUploadServiceTest {
     assertEquals(digest, result.digest());
     assertEquals(3L, result.size());
     assertArrayEquals("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8), storedBody.get());
-    verify(uploadDao).completeSession("upload-1", digest.value(), digest.algorithm());
+    verify(uploadDao).completeSession("upload-1", digest.value(), digest.algorithm(), 3L);
   }
 
   @Test
@@ -216,7 +242,7 @@ class DockerUploadServiceTest {
         DockerUploadService.uploadChunkPath("upload-2", 0),
         DockerUploadService.uploadChunkPath("upload-2", 1)),
         storage.logicalPaths());
-    verify(uploadDao).completeSession("upload-2", digest.value(), digest.algorithm());
+    verify(uploadDao).completeSession("upload-2", digest.value(), digest.algorithm(), 6L);
   }
 
   @Test

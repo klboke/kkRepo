@@ -7366,7 +7366,7 @@ public abstract class PersistenceApiContract {
         invokeConcurrently(chunkAppends, 4).stream().sorted().toList());
     inTransaction(() -> {
       stores().dockerUploads().lockSession("docker-session").orElseThrow();
-      stores().dockerUploads().completeSession("docker-session", "sha256:abcd", "sha256");
+      stores().dockerUploads().completeSession("docker-session", "sha256:abcd", "sha256", 16L);
       return null;
     });
     assertEquals(16L,

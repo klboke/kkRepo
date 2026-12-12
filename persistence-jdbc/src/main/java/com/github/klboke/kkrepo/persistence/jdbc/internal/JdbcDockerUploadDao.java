@@ -139,12 +139,12 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public void completeSession(String uuid, String expectedDigest, String digestAlgorithm) {
+  public void completeSession(String uuid, String expectedDigest, String digestAlgorithm, long size) {
     jdbcTemplate.update("""
         UPDATE docker_upload_session
-        SET status = 'COMPLETED', expected_digest = ?, digest_algorithm = ?
+        SET status = 'COMPLETED', expected_digest = ?, digest_algorithm = ?, next_offset = ?
         WHERE uuid = ?
-        """, expectedDigest, digestAlgorithm, uuid);
+        """, expectedDigest, digestAlgorithm, size, uuid);
   }
 
   public int cancelSession(String uuid) {
