@@ -8,10 +8,14 @@ public interface VersionWatermark {
 
   long current(String name);
 
-  /** Sum of the legacy repository counter and the bounded path stripes. */
+  /** An immutable snapshot of the bulk counter and path stripes from a single read. */
+  default Map<String, Long> currentAssetVersions(long repositoryId) {
+    return Map.copyOf(currentVersions(AssetMetadataVersions.counters(AssetMetadataVersions.repository(repositoryId))));
+  }
+
+  /** Protocol caches still fence the whole repository on any asset change. */
   default long currentAssetVersion(long repositoryId) {
-    return AssetMetadataVersions.counters(AssetMetadataVersions.repository(repositoryId))
-        .stream().mapToLong(this::current).sum();
+    return currentAssetVersions(repositoryId).values().stream().mapToLong(Long::longValue).sum();
   }
 
   /** Reads the committed database value without consulting a node-local cache. */

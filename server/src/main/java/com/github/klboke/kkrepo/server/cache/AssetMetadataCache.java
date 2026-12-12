@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Node-local TTL cache for {@code asset + asset_blob} hot reads on the download path.
@@ -26,9 +27,10 @@ import org.springframework.stereotype.Service;
  * HEAD in every format. Both are point queries on indexed columns, but at high QPS they dominate
  * MySQL load. This cache stores a {@link CachedAssetMetadata} snapshot under a per-repository,
  * per-storage-path key so a single cache lookup replaces both. The entry is a recoverable
- * performance cache; writers commit a database-backed repository watermark with asset changes
- * and evict the local copy after commit so sibling replicas discard stale entries. The TTL
- * remains a safety net.
+ * performance cache. Each key contains the durable bulk generation and the path stripe generation.
+ * The writer invalidates its generation snapshot at transaction completion. Other replicas refresh
+ * it on the watermark TTL. Old keys expire within the bounded data caches, so a late loader cannot
+ * repopulate a new generation with an older value.
  *
  * <p>Negative hits (path that doesn't exist) are cached with a much shorter TTL to absorb
  * tight-loop misses (e.g. clients probing siblings) without inviting long-lived staleness.
@@ -45,7 +47,6 @@ public class AssetMetadataCache {
   private final SharedCache sharedCache;
   private final ObjectMapper objectMapper;
   private final VersionWatermark watermark;
-  private final LocalCache<Long, Long> observedVersions;
   private final LocalCache<String, CachedAssetMetadata> localSnapshots;
   private final LocalCache<String, Boolean> localMissing;
   private final boolean enabled;
@@ -63,10 +64,6 @@ public class AssetMetadataCache {
     this.sharedCache = sharedCache;
     this.objectMapper = objectMapper;
     this.watermark = watermark;
-    this.observedVersions = LocalCacheFactory.standard()
-        .<Long, Long>builder("asset-metadata-versions")
-        .maximumSize(100_000)
-        .build();
     this.enabled = enabled;
     this.positiveTtl = ttlSeconds <= 0 ? Duration.ZERO : Duration.ofSeconds(ttlSeconds);
     this.missingTtl = missingTtlSeconds <= 0 ? Duration.ZERO : Duration.ofSeconds(missingTtlSeconds);
@@ -110,13 +107,10 @@ public class AssetMetadataCache {
       long repositoryId,
       String storagePath,
       Supplier<Optional<Loaded>> loader) {
-    if (!enabled) {
+    String key = readKey(repositoryId, storagePath);
+    if (key == null) {
       return loader.get().map(loaded -> CachedAssetMetadata.of(loaded.asset(), loaded.blob()));
     }
-    if (!synchronizeRepositoryVersion(repositoryId)) {
-      return loader.get().map(loaded -> CachedAssetMetadata.of(loaded.asset(), loaded.blob()));
-    }
-    String key = key(repositoryId, storagePath);
     if (!positiveTtl.isZero()) {
       CachedAssetMetadata local = localSnapshots.getIfPresent(key);
       if (local != null) return Optional.of(local);
@@ -173,10 +167,8 @@ public class AssetMetadataCache {
     if (!enabled || verifiedAt == null || positiveTtl.isZero()) {
       return;
     }
-    if (!synchronizeRepositoryVersion(repositoryId)) {
-      return;
-    }
-    String key = key(repositoryId, storagePath);
+    String key = readKey(repositoryId, storagePath);
+    if (key == null) return;
     try {
       CachedAssetMetadata local = localSnapshots.getIfPresent(key);
       Optional<CachedAssetMetadata> existing = local == null
@@ -193,9 +185,10 @@ public class AssetMetadataCache {
 
   /** Evict immediately. Prefer {@link #evictAfterCommit} from inside a transaction. */
   public void evict(long repositoryId, String storagePath) {
-    invalidateVersion(repositoryId, writeCounter(repositoryId, storagePath));
-    if (enabled) {
-      evictLocal(repositoryId, storagePath);
+    if (watermark == null) {
+      evictEntry(repositoryId, storagePath);
+    } else {
+      invalidateVersion(repositoryId, writeCounter(repositoryId, storagePath));
     }
   }
 
@@ -214,7 +207,11 @@ public class AssetMetadataCache {
   }
 
   private void evictLocal(long repositoryId, String storagePath) {
-    String key = key(repositoryId, storagePath);
+    String key = currentKey(repositoryId, storagePath);
+    if (key == null) {
+      evictRepositoryLocal(repositoryId);
+      return;
+    }
     localSnapshots.invalidate(key);
     localMissing.invalidate(key);
     try {
@@ -234,9 +231,9 @@ public class AssetMetadataCache {
     if (storagePath == null) return;
     if (watermark != null) {
       String counter = writeCounter(repositoryId, storagePath);
+      // Changing the generation retires the previous key. No post-commit SQL or prefix scan.
       CacheInvalidation.watermarkBeforeCommit(counter, () -> watermark.bump(counter));
-    }
-    if (enabled) {
+    } else if (enabled) {
       CacheInvalidation.afterCommit(new EvictionKey(repositoryId, storagePath),
           () -> evictLocal(repositoryId, storagePath));
     }
@@ -274,33 +271,34 @@ public class AssetMetadataCache {
     }
   }
 
-  private boolean synchronizeRepositoryVersion(long repositoryId) {
-    if (watermark == null) {
-      return true;
+  private String readKey(long repositoryId, String storagePath) {
+    // A rolled-back write can reuse the same counter value later. Never publish its data.
+    if (!enabled || (watermark != null && TransactionSynchronizationManager.isActualTransactionActive()
+        && !TransactionSynchronizationManager.isCurrentTransactionReadOnly())) {
+      return null;
     }
+    return currentKey(repositoryId, storagePath);
+  }
+
+  private String currentKey(long repositoryId, String storagePath) {
+    if (watermark == null) return repositoryId + ":" + storagePath;
     try {
-      long current = watermark.currentAssetVersion(repositoryId);
-      Long observed = observedVersions.getIfPresent(repositoryId);
-      if (observed != null && observed.longValue() != current) {
-        evictRepositoryLocal(repositoryId);
-      }
-      observedVersions.put(repositoryId, current);
-      return true;
+      Map<String, Long> versions = watermark.currentAssetVersions(repositoryId);
+      String repository = AssetMetadataVersions.repository(repositoryId);
+      return repositoryId + ":" + versions.getOrDefault(repository, 0L) + ":"
+          + versions.getOrDefault(writeCounter(repositoryId, storagePath), 0L) + ":" + storagePath;
     } catch (RuntimeException e) {
-      log.warn("Failed reading asset metadata cache version for repo {}, bypassing cache",
-          repositoryId, e);
-      return false;
+      log.warn("Failed reading asset metadata cache version for repo {}, bypassing cache", repositoryId, e);
+      return null;
     }
   }
 
   private void invalidateVersion(long repositoryId, String counter) {
-    if (watermark == null) {
-      return;
-    }
+    if (watermark == null) return;
     try {
       watermark.bump(counter);
     } catch (RuntimeException e) {
-      observedVersions.invalidate(repositoryId);
+      if (enabled) evictRepositoryLocal(repositoryId);
       log.warn("Failed invalidating asset metadata cache version for repo {}", repositoryId, e);
     }
   }
@@ -348,10 +346,6 @@ public class AssetMetadataCache {
     } catch (RuntimeException e) {
       log.warn("Failed writing asset metadata missing-marker", e);
     }
-  }
-
-  private static String key(long repositoryId, String storagePath) {
-    return repositoryId + ":" + storagePath;
   }
 
   /** Loader payload for {@link #find}: a database-resident asset and its blob. */
