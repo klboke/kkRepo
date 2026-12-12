@@ -228,9 +228,14 @@ public class ComponentSearchController {
             ComponentSearchRow::lastUpdatedAt,
             Comparator.nullsLast(Comparator.reverseOrder()))
         .thenComparing(ComponentSearchRow::id, Comparator.reverseOrder());
-    List<ComponentSearchItem> items = visible.stream()
+    // Only APT filters can remove rows after enrichment. Keep their full candidate window.
+    List<ComponentSearchRow> page = visible.stream()
         .sorted(newestFirst)
-        .map(this::toItem)
+        .limit(filters.present() ? visible.size() : effectiveLimit)
+        .toList();
+    var huggingFace = huggingFaceDetails(page);
+    List<ComponentSearchItem> items = page.stream()
+        .map(row -> toItem(row, huggingFace))
         .filter(filters::matches)
         .limit(effectiveLimit)
         .toList();
@@ -517,7 +522,8 @@ public class ComponentSearchController {
         browsePath);
   }
 
-  private ComponentSearchItem toItem(ComponentSearchRow row) {
+  private ComponentSearchItem toItem(
+      ComponentSearchRow row, Map<ComponentSearchRow, Map<String, Object>> huggingFace) {
     return new ComponentSearchItem(
         row.repositoryName(),
         formatLabel(row.format()),
@@ -527,7 +533,7 @@ public class ComponentSearchController {
         row.kind(),
         row.lastUpdatedAt(),
         browsePath(row),
-        componentDetails(row));
+        row.format() == RepositoryFormat.HUGGINGFACE ? huggingFace.get(row) : componentDetails(row));
   }
 
   private Map<String, Object> componentDetails(ComponentSearchRow row) {
@@ -552,38 +558,49 @@ public class ComponentSearchController {
     if (row.format() == RepositoryFormat.R) {
       return rDetails(row);
     }
-    if (row.format() == RepositoryFormat.HUGGINGFACE) {
-      return huggingFaceDetails(row);
-    }
     return swiftDetails(row);
   }
 
-  private Map<String, Object> huggingFaceDetails(ComponentSearchRow row) {
-    LinkedHashMap<String, Object> details = new LinkedHashMap<>();
-    componentDao.findById(row.id()).ifPresent(component -> {
-      Map<String, Object> attributes = component.attributes() == null
-          ? Map.of() : component.attributes();
-      for (String key : List.of(
-          "repoId", "commit", "requestedRef", "library", "pipeline", "license",
-          "private", "gated")) {
-        Object value = attributes.get(key);
-        if (value != null) details.put(key, value);
+  private Map<ComponentSearchRow, Map<String, Object>> huggingFaceDetails(List<ComponentSearchRow> page) {
+    var rows = page.stream().filter(row -> row.format() == RepositoryFormat.HUGGINGFACE).toList();
+    if (rows.isEmpty()) return Map.of();
+
+    var attributes = componentDao.findAttributesByIds(rows.stream().map(ComponentSearchRow::id).distinct().toList());
+    // Use the source repository ID for storage lookups even when browsing through a group.
+    Map<Long, List<String>> paths = new LinkedHashMap<>();
+    for (var row : rows) {
+      if (row.storagePath() != null) {
+        paths.computeIfAbsent(row.repositoryId(), ignored -> new ArrayList<>()).add(row.storagePath());
       }
-    });
-    if (row.storagePath() != null) {
-      assetDao.findAssetByPath(row.repositoryId(), row.storagePath()).ifPresent(asset -> {
-        Map<String, Object> attributes = asset.attributes() == null
-            ? Map.of() : asset.attributes();
-        for (String key : List.of(
-            "filePath", "fileKind", "gitOid", "lfsSha256", "expectedSize")) {
-          Object value = attributes.get(key);
-          if (value != null) details.put(key, value);
-        }
-        details.put("cacheState", "READY");
-        details.put("sourceRepository", row.repositoryName());
-      });
     }
-    return Map.copyOf(details);
+    Map<Long, Map<String, AssetRecord>> files = new LinkedHashMap<>();
+    paths.forEach((id, names) -> files.put(id, assetDao.findAssetsByPaths(id, names)));
+
+    Map<ComponentSearchRow, Map<String, Object>> result = new LinkedHashMap<>();
+    for (var row : rows) {
+      Map<String, Object> details = new LinkedHashMap<>();
+      copyDetails(details, attributes.get(row.id()), List.of(
+          "repoId", "commit", "requestedRef", "library", "pipeline", "license", "private", "gated"));
+      if (row.storagePath() != null) {
+        AssetRecord asset = files.get(row.repositoryId()).get(row.storagePath());
+        if (asset != null) {
+          copyDetails(details, asset.attributes(), List.of(
+              "filePath", "fileKind", "gitOid", "lfsSha256", "expectedSize"));
+          details.put("cacheState", "READY");
+          details.put("sourceRepository", row.repositoryName());
+        }
+      }
+      result.put(row, Map.copyOf(details));
+    }
+    return result;
+  }
+
+  private static void copyDetails(Map<String, Object> details, Map<String, Object> attributes, List<String> keys) {
+    if (attributes == null) return;
+    for (String key : keys) {
+      Object value = attributes.get(key);
+      if (value != null) details.put(key, value);
+    }
   }
 
   private Map<String, Object> aptDetails(ComponentSearchRow row) {

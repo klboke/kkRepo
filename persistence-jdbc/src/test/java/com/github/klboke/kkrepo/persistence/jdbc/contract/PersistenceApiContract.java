@@ -6314,6 +6314,9 @@ public abstract class PersistenceApiContract {
     Map<String, Object> updated = Map.of("description", "telemetry platform", "verified", false);
     stores().components().updateAttributes(componentId, updated, Instant.parse("2026-07-13T09:00:00Z"));
     assertEquals(updated, stores().components().findById(componentId).orElseThrow().attributes());
+    assertTrue(stores().components().findAttributesByIds(List.of()).isEmpty());
+    assertEquals(Map.of(componentId, updated), stores().components()
+        .findAttributesByIds(List.of(componentId, -1L, componentId)));
   }
 
   @Test

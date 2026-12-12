@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import static com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRows.nullableInstant;
 import static com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRows.nullableTimestamp;
 
+import com.github.klboke.kkrepo.cache.InvalidatableLoadingCache;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchRow;
@@ -20,6 +21,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -35,9 +37,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao {
   private static final int FULLTEXT_PLAN_PROBE_THRESHOLD = 5_000;
-  private static final int FULLTEXT_PLAN_PROBE_LIMIT = FULLTEXT_PLAN_PROBE_THRESHOLD + 1;
-  private static final int SEARCH_PLAN_CACHE_MAX_ENTRIES = 256;
-  private static final long SEARCH_PLAN_CACHE_TTL_NANOS = 30_000_000_000L;
   private static final String INSERT_SQL = """
       INSERT INTO component
         (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -65,8 +64,8 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   private final RowMapper<ComponentRecord> rowMapper;
   // Advisory node-local cache only: both plans enforce identical repository predicates and
   // ordering. Cache loss, expiry, or disagreement across replicas can only change query cost.
-  private final LinkedHashMap<ComponentSearchPlanKey, ComponentSearchPlanEntry> searchPlanCache =
-      new LinkedHashMap<>(16, 0.75f, true);
+  private final InvalidatableLoadingCache<ComponentSearchPlanKey, Boolean> searchPlanCache =
+      new InvalidatableLoadingCache<>("component-search-plans", Duration.ofSeconds(30), 256);
 
   @Autowired
   public JdbcComponentDao(
@@ -141,6 +140,20 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
         SELECT * FROM component
         WHERE id = ?
         """, rowMapper, componentId).stream().findFirst();
+  }
+
+  @Override
+  public Map<Long, Map<String, Object>> findAttributesByIds(List<Long> ids) {
+    if (ids.isEmpty()) return Map.of();
+    String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+    return jdbcTemplate.query(
+        "SELECT id, attributes_json FROM component WHERE id IN (" + placeholders + ")", rs -> {
+          Map<Long, Map<String, Object>> attributes = new LinkedHashMap<>();
+          while (rs.next()) {
+            attributes.put(rs.getLong("id"), jsonColumns.read(rs.getString("attributes_json")));
+          }
+          return attributes;
+        }, ids.toArray());
   }
 
   @Override
@@ -445,20 +458,14 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       String placeholders) {
     ComponentSearchPlanKey key = new ComponentSearchPlanKey(
         repositoryIds.stream().distinct().sorted().toList(), format, booleanQuery);
-    long now = System.nanoTime();
-    synchronized (searchPlanCache) {
-      ComponentSearchPlanEntry cached = searchPlanCache.get(key);
-      if (cached != null && cached.expiresAtNanos() > now) {
-        return cached.dense();
-      }
-      if (cached != null) {
-        searchPlanCache.remove(key);
-      }
-    }
+    return searchPlanCache.get(key, () -> probeFullTextSearch(repositoryIds, format, booleanQuery, placeholders));
+  }
 
+  private boolean probeFullTextSearch(
+      List<Long> repositoryIds, RepositoryFormat format, String booleanQuery, String placeholders) {
     List<Object> args = new ArrayList<>(repositoryIds);
     StringBuilder sql = new StringBuilder("""
-        SELECT cs.component_id
+        SELECT 1
         FROM component_search cs
         WHERE cs.repository_id IN (
         """).append(placeholders).append(")\n");
@@ -468,24 +475,10 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     }
     sql.append("  AND ").append(searchDialect.componentSearchPredicate("cs")).append('\n');
     args.add(booleanQuery);
-    sql.append("LIMIT ?\n");
-    args.add(FULLTEXT_PLAN_PROBE_LIMIT);
-    boolean dense = jdbcTemplate.queryForList(
-        sql.toString(), Long.class, args.toArray()).size() > FULLTEXT_PLAN_PROBE_THRESHOLD;
-
-    synchronized (searchPlanCache) {
-      if (!searchPlanCache.containsKey(key)
-          && searchPlanCache.size() >= SEARCH_PLAN_CACHE_MAX_ENTRIES) {
-        var oldest = searchPlanCache.keySet().iterator();
-        if (oldest.hasNext()) {
-          oldest.next();
-          oldest.remove();
-        }
-      }
-      searchPlanCache.put(
-          key, new ComponentSearchPlanEntry(dense, now + SEARCH_PLAN_CACHE_TTL_NANOS));
-    }
-    return dense;
+    // Only the existence of the first match beyond the threshold affects the plan.
+    sql.append("LIMIT 1 OFFSET ?");
+    args.add(FULLTEXT_PLAN_PROBE_THRESHOLD);
+    return !jdbcTemplate.queryForList(sql.toString(), Long.class, args.toArray()).isEmpty();
   }
 
   private String hintedSearchProjection(String hint) {
@@ -653,9 +646,6 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     private ComponentSearchPlanKey {
       repositoryIds = List.copyOf(repositoryIds);
     }
-  }
-
-  private record ComponentSearchPlanEntry(boolean dense, long expiresAtNanos) {
   }
 
 }
