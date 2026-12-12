@@ -300,9 +300,46 @@ class AssetMetadataCacheTest {
   }
 
   @Test
+  void unrelatedStripeRetainsHotHitsAndMissesWhileBulkVersionStillFencesEveryPath() {
+    var versions = new InMemoryVersionWatermark();
+    var writer = new AssetMetadataCache(new InMemorySharedCache(), versions, true, 120, 5);
+    var reader = new AssetMetadataCache(sharedCache, versions, true, 120, 5);
+    var hit = new Loaded(asset(1L, 7L, "a"), blob(10L));
+    reader.find(7, "a", () -> Optional.of(hit));
+    reader.find(7, "b", Optional::empty);
+    writer.evictAfterCommit(7, "c");
+    assertEquals(1L, reader.currentRepositoryVersion(7));
+    assertTrue(reader.find(7, "a", Optional::empty).isPresent());
+    assertTrue(reader.find(7, "b", () -> Optional.of(hit)).isEmpty());
+    writer.evictAfterCommit(7, "q"); // 'a' and 'q' occupy the same stripe.
+    assertTrue(reader.find(7, "a", Optional::empty).isEmpty());
+    writer.evictRepository(7);
+    assertTrue(reader.find(7, "b", () -> Optional.of(hit)).isPresent());
+    assertEquals(3L, reader.currentRepositoryVersion(7));
+  }
+
+  @Test
+  void lateLoaderAndUncommittedReadsCannotPopulateTheCurrentGeneration() {
+    var versions = new InMemoryVersionWatermark();
+    var reader = new AssetMetadataCache(sharedCache, versions, true, 120, 5);
+    var old = new Loaded(asset(1L, 7L, "a"), blob(10L));
+    reader.find(7, "a", () -> {
+      reader.evictAfterCommit(7, "a");
+      return Optional.of(old);
+    });
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    try {
+      assertTrue(reader.find(7, "a", () -> Optional.of(old)).isPresent());
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+    assertTrue(reader.find(7, "a", Optional::empty).isEmpty());
+  }
+
+  @Test
   void watermarkReadFailureBypassesCacheForReadsAndTouches() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.currentAssetVersion(7L))
+    when(watermark.currentAssetVersions(7L))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);
@@ -316,25 +353,25 @@ class AssetMetadataCacheTest {
 
     assertEquals(1, loads.get());
     assertEquals(1L, loaded.orElseThrow().assetId());
-    assertFalse(sharedCache.getString("asset-metadata", "7:x.jar").isPresent(),
+    assertFalse(sharedCache.getString("asset-metadata", "7:0:0:x.jar").isPresent(),
         "watermark failures must bypass shared cache reads and writes");
   }
 
   @Test
   void watermarkBumpFailureStillEvictsTheLocalEntry() {
     VersionWatermark watermark = mock(VersionWatermark.class);
-    when(watermark.currentAssetVersion(7L)).thenReturn(0L);
+    when(watermark.currentAssetVersions(7L)).thenReturn(Map.of());
     when(watermark.bump(AssetMetadataVersions.stripe(AssetMetadataVersions.repository(7), "x.jar")))
         .thenThrow(new IllegalStateException("watermark unavailable"));
     AssetMetadataCache cache = new AssetMetadataCache(
         sharedCache, watermark, true, 120, 5);
     cache.find(7L, "x.jar",
         () -> Optional.of(new Loaded(asset(1L, 7L, "x.jar"), blob(10L))));
-    assertTrue(sharedCache.getString("asset-metadata", "7:x.jar").isPresent());
+    assertTrue(sharedCache.getString("asset-metadata", "7:0:0:x.jar").isPresent());
 
     cache.evict(7L, "x.jar");
 
-    assertFalse(sharedCache.getString("asset-metadata", "7:x.jar").isPresent());
+    assertFalse(sharedCache.getString("asset-metadata", "7:0:0:x.jar").isPresent());
   }
 
   @Test

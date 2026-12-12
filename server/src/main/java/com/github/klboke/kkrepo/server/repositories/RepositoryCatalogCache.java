@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
@@ -74,6 +75,12 @@ public class RepositoryCatalogCache {
 
   RepositoryCatalogCache(RepositoryDao repositoryDao, BlobStoreDao blobStoreDao, boolean enabled) {
     this(repositoryDao, blobStoreDao, enabled, (CatalogCacheBroadcaster) null);
+  }
+
+  /** Scheduling hint only. Never trigger a catalog load just to decide whether to poll. */
+  boolean mayContain(RepositoryFormat format) {
+    RepositoryCatalog local = catalog.get();
+    return local == null || local.records().stream().anyMatch(record -> record.format() == format);
   }
 
   public Optional<RepositoryCatalog> current() {

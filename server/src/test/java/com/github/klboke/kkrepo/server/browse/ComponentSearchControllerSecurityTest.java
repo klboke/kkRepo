@@ -490,7 +490,7 @@ class ComponentSearchControllerSecurityTest {
             "private", false, "gated", true),
         Instant.EPOCH));
     AssetDao assets = mock(AssetDao.class);
-    when(assets.findAssetByPath(42L, storagePath)).thenReturn(Optional.of(new AssetRecord(
+    when(assets.findAssetsByPaths(42L, List.of(storagePath))).thenReturn(Map.of(storagePath, new AssetRecord(
         77L, 42L, 42L, 88L, RepositoryFormat.HUGGINGFACE, storagePath, null,
         "model.safetensors", "SAFETENSORS", "application/octet-stream", 1024L,
         null, Instant.EPOCH,
@@ -518,6 +518,34 @@ class ComponentSearchControllerSecurityTest {
     assertEquals("c".repeat(64), item.details().get("lfsSha256"));
     assertEquals("READY", item.details().get("cacheState"));
     assertEquals("hf-proxy", item.details().get("sourceRepository"));
+  }
+
+  @Test
+  void huggingFaceBatchesVisibleRevisionsAndKeepsEqualPathsInDifferentRepositoriesSeparate() {
+    var components = new StubComponentDao();
+    components.rows = List.of(
+        row(42L, "hf-a", RepositoryFormat.HUGGINGFACE, "org", "model", "rev", "model.bin"),
+        row(43L, "hf-b", RepositoryFormat.HUGGINGFACE, "org", "model", "rev", "model.bin"),
+        row(44L, "denied", RepositoryFormat.HUGGINGFACE, "org", "model", "rev", "model.bin"));
+    AssetDao assets = mock(AssetDao.class);
+    for (long id : List.of(42L, 43L)) {
+      var file = new AssetRecord(id, id, id, id, RepositoryFormat.HUGGINGFACE, "model.bin", null,
+          "model.bin", "file", "application/octet-stream", 1L, null, Instant.EPOCH,
+          Map.of("expectedSize", id, "extra", "ignored"));
+      when(assets.findAssetsByPaths(id, List.of("model.bin"))).thenReturn(Map.of("model.bin", file));
+    }
+    var security = new RecordingSecurityService(permission ->
+        permission.contains(":denied:") ? AccessDecision.deny("hidden") : AccessDecision.allow());
+    RepositoryCatalogCache catalogCache = mock(RepositoryCatalogCache.class);
+    when(catalogCache.snapshot()).thenReturn(catalog(components.rows));
+    var controller = new ComponentSearchController(components, assets,
+        new StubAuthenticationService(subject("alice"), null), security, null, catalogCache);
+
+    var items = controller.search(null, "huggingface", 20, request("GET", "/internal/search/components")).items();
+
+    assertEquals(List.of(List.of(43L, 42L)), components.attributeReads);
+    assertEquals(List.of(43L, 42L), items.stream().map(i -> i.details().get("expectedSize")).toList());
+    assertFalse(items.getFirst().details().containsKey("extra"));
   }
 
   private static ComponentSearchController controller(
@@ -674,11 +702,17 @@ class ComponentSearchControllerSecurityTest {
   private static class StubComponentDao extends ComponentDaoAdapter {
     private List<ComponentSearchRow> rows = List.of();
     private Map<Long, ComponentRecord> records = Map.of();
+    private final List<List<Long>> attributeReads = new ArrayList<>();
     private final List<String> calls = new ArrayList<>();
 
     @Override
-    public Optional<ComponentRecord> findById(long componentId) {
-      return Optional.ofNullable(records.get(componentId));
+    public Map<Long, Map<String, Object>> findAttributesByIds(List<Long> ids) {
+      attributeReads.add(ids);
+      Map<Long, Map<String, Object>> result = new LinkedHashMap<>();
+      ids.forEach(id -> {
+        if (records.containsKey(id)) result.put(id, records.get(id).attributes());
+      });
+      return result;
     }
 
     private StubComponentDao() {

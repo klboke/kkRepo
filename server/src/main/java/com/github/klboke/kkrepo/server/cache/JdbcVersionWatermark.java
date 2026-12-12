@@ -15,13 +15,15 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class JdbcVersionWatermark implements VersionWatermark {
   private final CacheVersionDao dao;
   private final InvalidatableLoadingCache<String, Long> localVersions;
+  private final InvalidatableLoadingCache<String, Map<String, Long>> assetVersions;
 
   public JdbcVersionWatermark(
       CacheVersionDao dao,
       @Value("${kkrepo.cache.version.local-ttl-seconds:2}") long localTtlSeconds) {
     this.dao = dao;
-    this.localVersions = new InvalidatableLoadingCache<>(
-        "jdbc-version-watermarks", Duration.ofSeconds(Math.max(1, localTtlSeconds)), 100_000);
+    Duration ttl = Duration.ofSeconds(Math.max(1, localTtlSeconds));
+    this.localVersions = new InvalidatableLoadingCache<>("jdbc-version-watermarks", ttl, 100_000);
+    this.assetVersions = new InvalidatableLoadingCache<>("asset-version-watermarks", ttl, 100_000);
   }
 
   @Override
@@ -47,10 +49,12 @@ public class JdbcVersionWatermark implements VersionWatermark {
   }
 
   @Override
-  public long currentAssetVersion(long repositoryId) {
-    String repository = AssetMetadataVersions.repository(repositoryId);
-    return cached(AssetMetadataVersions.aggregateCacheKey(repository),
-        () -> dao.sum(AssetMetadataVersions.counters(repository)));
+  public Map<String, Long> currentAssetVersions(long repositoryId) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      return VersionWatermark.super.currentAssetVersions(repositoryId);
+    }
+    String key = AssetMetadataVersions.aggregateCacheKey(AssetMetadataVersions.repository(repositoryId));
+    return assetVersions.get(key, () -> VersionWatermark.super.currentAssetVersions(repositoryId));
   }
 
   private long cached(String key, Supplier<Long> load) {
@@ -61,7 +65,7 @@ public class JdbcVersionWatermark implements VersionWatermark {
   private void invalidate(String name) {
     localVersions.invalidate(name);
     String aggregate = AssetMetadataVersions.aggregateCacheKey(name);
-    if (aggregate != null) localVersions.invalidate(aggregate);
+    if (aggregate != null) assetVersions.invalidate(aggregate);
   }
 
   @Override

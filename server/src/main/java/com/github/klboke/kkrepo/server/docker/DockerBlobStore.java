@@ -506,11 +506,14 @@ public class DockerBlobStore {
       if (verified) {
         return;
       }
-      verified = true;
+      if (size != expectedSize) {
+        throw new DockerProtocolException(DockerErrorCode.SIZE_INVALID, "chunk size mismatch", 400);
+      }
       String actual = HexFormat.of().formatHex(sha256.digest());
-      if (size != expectedSize || !actual.equals(expectedDigest.hex())) {
+      if (!actual.equals(expectedDigest.hex())) {
         throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "uploaded blob digest mismatch", 400);
       }
+      verified = true;
     }
   }
 }

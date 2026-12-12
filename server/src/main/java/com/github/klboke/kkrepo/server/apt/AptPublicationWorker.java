@@ -4,6 +4,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.PublicationPoll;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,7 @@ final class AptPublicationWorker {
   private final RepositoryRuntimeRegistry runtimes;
   private final AptRepositorySettings settings;
   private final AptService service;
+  private final PublicationPoll poll;
   private final boolean enabled;
   private final int batchSize;
   private final long debounceMillis;
@@ -29,6 +32,7 @@ final class AptPublicationWorker {
   AptPublicationWorker(
       AptRegistryDao registry,
       RepositoryRuntimeRegistry runtimes,
+      RepositoryCatalogCache catalog,
       AptRepositorySettings settings,
       AptService service,
       @Value("${kkrepo.apt.publication.enabled:true}") boolean enabled,
@@ -38,6 +42,7 @@ final class AptPublicationWorker {
       @Value("${kkrepo.apt.publication.retry-ms:30000}") long retryMillis) {
     this.registry = registry;
     this.runtimes = runtimes;
+    this.poll = new PublicationPoll(catalog, RepositoryFormat.APT);
     this.settings = settings;
     this.service = service;
     this.enabled = enabled;
@@ -51,7 +56,7 @@ final class AptPublicationWorker {
       fixedDelayString = "${kkrepo.apt.publication.poll-interval-ms:500}",
       initialDelayString = "${kkrepo.apt.publication.initial-delay-ms:1000}")
   void publishPending() {
-    if (!enabled) return;
+    if (!enabled || !poll.due()) return;
     Instant now = Instant.now();
     for (AptRegistryDao.SuiteState suite : registry.listPendingSuites(
         now.minusMillis(debounceMillis),

@@ -28,7 +28,7 @@ public interface DockerUploadDao {
 
   int nextChunkIndex(String uuid);
 
-  void completeSession(String uuid, String expectedDigest, String digestAlgorithm);
+  void completeSession(String uuid, String expectedDigest, String digestAlgorithm, long size);
 
   int cancelSession(String uuid);
 

@@ -161,11 +161,17 @@ public class DockerUploadService {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "digest query parameter is required", 400);
     }
     UploadSnapshot snapshot = snapshot(runtime, uuid, true);
+    // A complete, sized body can be verified directly. Even a zero-byte PATCH must
+    // keep its chunk sequence so publication still fences concurrent appends.
+    boolean whole = finalChunkLength != null && finalChunkLength > 0
+        && snapshot.offset() == 0 && snapshot.chunkIndex() == 0 && snapshot.chunks().isEmpty();
     ChunkUpload extra = null;
     if (finalChunkLength == null || finalChunkLength != 0) {
       validateRange(snapshot, finalChunkLength, contentRange);
-      extra = uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk,
-          finalChunkLength == null ? -1 : finalChunkLength);
+      if (!whole) {
+        extra = uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk,
+            finalChunkLength == null ? -1 : finalChunkLength);
+      }
     }
     ChunkUpload finalUpload = extra;
     List<DockerUploadChunkRecord> chunks = new ArrayList<>(snapshot.chunks());
@@ -174,14 +180,15 @@ public class DockerUploadService {
           snapshot.offset() + Math.max(0, extra.size() - 1), extra.blobRef(), extra.objectKey(),
           extra.sha256(), extra.size(), Instant.now()));
     }
-    try (InputStream in = chunkStream(runtime, chunks)) {
-      var stored = blobStore.putVerifiedBlob(runtime, expectedDigest, in, totalChunkSize(chunks),
+    long size = whole ? finalChunkLength : totalChunkSize(chunks);
+    try (InputStream in = whole ? finalChunk : chunkStream(runtime, chunks)) {
+      var stored = blobStore.putVerifiedBlob(runtime, expectedDigest, in, size,
           "application/octet-stream", createdBy, createdByIp,
           persist -> transactions.execute("Complete Docker upload", () -> {
             ensureUnchanged(runtime, uuid, snapshot);
             if (finalUpload != null) appendChunk(uuid, snapshot, finalUpload);
             var result = persist.get();
-            uploadDao.completeSession(uuid, expectedDigest.value(), expectedDigest.algorithm());
+            uploadDao.completeSession(uuid, expectedDigest.value(), expectedDigest.algorithm(), size);
             return result;
           }));
       recordUpload(runtime, "complete", "stored");

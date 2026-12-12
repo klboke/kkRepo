@@ -95,6 +95,28 @@ class DockerRegistryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void wholeBlobFinalPutReturnsTheDigestAndDownloadableContent() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),
+        "Docker write compatibility is not configured");
+    String image = config.repositoryPath(config.uploadImage() + "/whole-" + System.nanoTime());
+    byte[] body = image.getBytes(StandardCharsets.UTF_8);
+    String digest = "sha256:" + sha256(body);
+    for (Endpoint endpoint : List.of(config.nexus(), config.nexusPlus())) {
+      Exchange started = post(endpoint, endpoint.v2(image + "/blobs/uploads/"), true);
+      assertEquals(202, started.status());
+      String location = started.header("Location").orElseThrow();
+      Exchange complete = put(endpoint, endpoint.resolve(location + (location.contains("?") ? "&" : "?")
+          + "digest=" + encode(digest)), "application/octet-stream", body, true);
+      assertEquals(201, complete.status());
+      assertEquals(digest, complete.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+      Exchange downloaded = get(endpoint, endpoint.v2(image + "/blobs/" + digest), "*/*", true);
+      assertEquals(200, downloaded.status());
+      assertArrayEquals(body, downloaded.body());
+    }
+  }
+
+  @Test
   void chunkedUploadsPreserveOffsetsAndSupportCancellation() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),

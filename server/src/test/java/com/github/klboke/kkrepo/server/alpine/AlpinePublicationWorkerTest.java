@@ -14,6 +14,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -94,7 +95,7 @@ class AlpinePublicationWorkerTest {
 
   private AlpinePublicationWorker worker(boolean enabled) {
     return new AlpinePublicationWorker(
-        registry, runtimes, settings, service, enabled, 16, -1, 10, -1);
+        registry, runtimes, mock(RepositoryCatalogCache.class), settings, service, enabled, 16, -1, 10, -1);
   }
 
   private static AlpineRegistryDao.SuiteState suite(long repositoryId, String namespace) {

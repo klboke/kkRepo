@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.repositories;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -19,6 +20,26 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RepositoryCatalogCacheTest {
+
+  @Test
+  void idlePollsRetryDurableQueueAndImmediatelyFollowCatalogChanges() {
+    StubRepositoryDao repositories = new StubRepositoryDao();
+    var cache = new RepositoryCatalogCache(repositories, new StubBlobStoreDao(), true);
+    var poll = new PublicationPoll(cache, RepositoryFormat.NPM);
+    long start = System.nanoTime();
+    assertTrue(poll.due(start));
+    assertEquals(0, repositories.listAllCalls);
+    cache.warmUp();
+    assertTrue(poll.due(start));
+    assertFalse(poll.due(start + 500_000_000L));
+    assertTrue(poll.due(start + 5_000_000_000L));
+    assertFalse(poll.due(start + 5_500_000_000L));
+    assertEquals(1, repositories.listAllCalls);
+    repositories.add(hosted(1L, "npm-hosted"));
+    cache.refreshAfterCommit();
+    assertTrue(poll.due(start + 6_000_000_000L));
+    assertTrue(poll.due(start + 6_500_000_000L));
+  }
 
   @Test
   void loadsMembersWithoutPerGroupQueries() {

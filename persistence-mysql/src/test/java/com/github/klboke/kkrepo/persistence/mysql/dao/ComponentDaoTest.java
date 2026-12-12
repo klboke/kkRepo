@@ -16,6 +16,9 @@ import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -213,8 +216,46 @@ class ComponentDaoTest {
   }
 
   @Test
+  void concurrentPlanMissesShareOneProbeButEachCallerExecutesItsOwnSearch() throws Exception {
+    var probes = new AtomicInteger();
+    var queries = new AtomicInteger();
+    var jdbc = new JdbcTemplate() {
+      @Override
+      public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+        probes.incrementAndGet();
+        return List.of();
+      }
+
+      @Override
+      public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
+        queries.incrementAndGet();
+        return List.of();
+      }
+    };
+    var dao = new JdbcComponentDao(jdbc, new JsonColumns(new ObjectMapper(), DIALECT), DIALECT);
+    var ready = new CyclicBarrier(8);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var tasks = new ArrayList<java.util.concurrent.Future<?>>();
+      for (int i = 0; i < 8; i++) {
+        List<Long> ids = i % 2 == 0 ? List.of(1L, 2L) : List.of(2L, 1L);
+        tasks.add(executor.submit(() -> {
+          ready.await(5, TimeUnit.SECONDS);
+          return dao.searchPageByRepositoryIds(ids, RepositoryFormat.NPM, "common", null, 20);
+        }));
+      }
+      for (var task : tasks) task.get(10, TimeUnit.SECONDS);
+    }
+    Assertions.assertEquals(1, probes.get());
+    Assertions.assertEquals(8, queries.get());
+    dao.searchPageByRepositoryIds(List.of(1L), RepositoryFormat.NPM, "common", null, 20);
+    dao.searchPageByRepositoryIds(List.of(1L, 2L), RepositoryFormat.NPM, "other", null, 20);
+    dao.searchPageByRepositoryIds(List.of(1L, 2L), RepositoryFormat.RAW, "common", null, 20);
+    Assertions.assertEquals(4, probes.get());
+  }
+
+  @Test
   void broadFulltextSearchSwitchesToTheTimeOrderedPlan() {
-    RecordingJdbcTemplate jdbcTemplate = new RecordingJdbcTemplate(5_001);
+    RecordingJdbcTemplate jdbcTemplate = new RecordingJdbcTemplate(1);
     ComponentDao dao = new JdbcComponentDao(
         jdbcTemplate,
         new JsonColumns(new ObjectMapper(), DIALECT),
@@ -226,7 +267,9 @@ class ComponentDaoTest {
         List.of(1L, 2L), RepositoryFormat.NPM, "common", null, 20);
 
     assertTrue(jdbcTemplate.probeSql.contains("FROM component_search cs"));
-    assertTrue(jdbcTemplate.probeSql.contains("LIMIT ?"));
+    assertTrue(jdbcTemplate.probeSql.contains("SELECT 1"));
+    assertTrue(jdbcTemplate.probeSql.contains("LIMIT 1 OFFSET ?"));
+    Assertions.assertEquals(5_000, jdbcTemplate.probeArgs[jdbcTemplate.probeArgs.length - 1]);
     Assertions.assertEquals(1, jdbcTemplate.probeCalls);
     assertTrue(jdbcTemplate.sql.contains(
         "/*+ JOIN_ORDER(search_order, cs, c, r) "

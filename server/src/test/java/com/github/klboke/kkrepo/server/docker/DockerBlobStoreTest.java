@@ -154,6 +154,21 @@ class DockerBlobStoreTest {
   }
 
   @Test
+  void truncatedWholePutRetainsTheSizeErrorAndCannotPublish() {
+    var storage = new RecordingBlobStorage();
+    var assets = new RecordingAssetDao(null);
+    var blobs = new DockerBlobStore(assets, new FixedBlobStorageRegistry(storage),
+        mock(AssetMetadataCache.class), null);
+    var failure = org.junit.jupiter.api.Assertions.assertThrows(DockerProtocolException.class,
+        () -> blobs.putVerifiedBlob(runtime(), DockerDigest.parse("sha256:" + "a".repeat(64)),
+            new ByteArrayInputStream(new byte[2]), 3, "application/octet-stream", "alice", "127.0.0.1"));
+
+    assertEquals(400, failure.status());
+    assertEquals(DockerErrorCode.SIZE_INVALID, failure.code());
+    assertTrue(assets.reusedAssetPaths.isEmpty());
+  }
+
+  @Test
   void putVerifiedBlobDeletesUploadedObjectWhenStreamDigestDoesNotMatchExpectedDigest() {
     DockerDigest expected = DockerDigest.parse(
         "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
@@ -318,6 +333,13 @@ class DockerBlobStoreTest {
     @Override
     public BlobReference put(String repository, String logicalPath, InputStream content, long size, String sha256) {
       putCalls++;
+      // Simulate a length-bound storage client that returns before reading EOF.
+      try {
+        byte[] bytes = new byte[Math.toIntExact(size)];
+        content.readNBytes(bytes, 0, bytes.length);
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
       return new BlobReference("test", logicalPath, sha256, size);
     }
 

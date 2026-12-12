@@ -46,6 +46,11 @@ public class ComponentDaoAdapter implements ComponentDao {
   }
 
   @Override
+  public Map<Long, Map<String, Object>> findAttributesByIds(List<Long> ids) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public Optional<ComponentRecord> findById(long arg0) {
     throw new UnsupportedOperationException();
   }

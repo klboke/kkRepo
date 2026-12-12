@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -37,7 +38,7 @@ class AptPublicationWorkerTest {
     when(service.publishPendingIfAvailable(online, "stable")).thenReturn(true);
 
     new AptPublicationWorker(
-        registry, runtimes, settings, service, true, 16, 500, 30_000, 30_000)
+        registry, runtimes, mock(RepositoryCatalogCache.class), settings, service, true, 16, 500, 30_000, 30_000)
         .publishPending();
 
     verify(service).publishPendingIfAvailable(online, "stable");
@@ -60,7 +61,7 @@ class AptPublicationWorkerTest {
         .thenThrow(new IllegalStateException("generation failed"));
 
     new AptPublicationWorker(
-        registry, runtimes, settings, service, true, 1, 0, 1_000, 1_000)
+        registry, runtimes, mock(RepositoryCatalogCache.class), settings, service, true, 1, 0, 1_000, 1_000)
         .publishPending();
 
     verify(service).publishPendingIfAvailable(runtime, "stable");
@@ -84,7 +85,7 @@ class AptPublicationWorkerTest {
     when(settings.get(hosted)).thenThrow(new IllegalArgumentException("bad APT settings"));
 
     new AptPublicationWorker(
-        registry, runtimes, settings, service, true, 8, 0, 1_000, 1_000)
+        registry, runtimes, mock(RepositoryCatalogCache.class), settings, service, true, 8, 0, 1_000, 1_000)
         .publishPending();
 
     verify(service, never()).publishPendingIfAvailable(any(), any());

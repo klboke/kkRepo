@@ -24,11 +24,11 @@ class JdbcVersionWatermarkTest {
     var started = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var counters = AssetMetadataVersions.counters(AssetMetadataVersions.repository(7));
-    when(dao.sum(counters)).thenAnswer(call -> {
+    when(dao.select(counters)).thenAnswer(call -> {
       started.countDown();
       assertTrue(release.await(8, TimeUnit.SECONDS));
-      return 1L;
-    }).thenReturn(2L);
+      return Map.of(counters.getFirst(), 1L);
+    }).thenReturn(Map.of(counters.getFirst(), 2L));
     JdbcVersionWatermark watermark = new JdbcVersionWatermark(dao, 60);
     try (var workers = Executors.newFixedThreadPool(2)) {
       var olderRead = workers.submit(() -> watermark.currentAssetVersion(7));
@@ -50,7 +50,7 @@ class JdbcVersionWatermarkTest {
       }
       assertEquals(1L, olderRead.get(5, TimeUnit.SECONDS));
       assertEquals(2L, watermark.currentAssetVersion(7));
-      verify(dao, times(2)).sum(counters);
+      verify(dao, times(2)).select(counters);
     }
   }
 

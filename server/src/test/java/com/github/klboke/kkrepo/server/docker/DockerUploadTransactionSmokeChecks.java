@@ -48,6 +48,7 @@ public final class DockerUploadTransactionSmokeChecks {
       fixture.verifyLostAppend(false);
       fixture.verifyLostAppend(true);
       fixture.verifyCancelledCompletion();
+      fixture.verifyWholePutFencesConcurrentChanges();
       fixture.verifyChangedCompletion();
       fixture.verifyConcurrentCompletion();
       fixture.verifyReusableBlobCompletion();
@@ -176,6 +177,20 @@ public final class DockerUploadTransactionSmokeChecks {
       assertEquals(before, objects.size());
     }
 
+    void verifyWholePutFencesConcurrentChanges() throws Exception {
+      String cancelled = start();
+      int before = objects.size();
+      blocked("blob", () -> first.complete(runtime, cancelled, input("whole"), 5L, null, digest("whole"),
+          "test", "127.0.0.1"), () -> second.cancel(runtime, cancelled), DockerErrorCode.BLOB_UPLOAD_UNKNOWN);
+      assertEquals(before, objects.size());
+      String changed = start();
+      blocked("blob", () -> first.complete(runtime, changed, input("whole"), 5L, null, digest("whole"),
+          "test", "127.0.0.1"), () -> append(second, changed, ""), DockerErrorCode.BLOB_UPLOAD_INVALID);
+      assertEquals(1, stores.dockerUploads().listChunks(changed).size());
+      assertEquals(before + 1, objects.size(), "only the winning zero-byte chunk may survive");
+      assertTrue(blobs.findBlob(runtime, digest("whole")).isEmpty());
+    }
+
     void verifyChangedCompletion() throws Exception {
       String id = start(); append(first, id, "changing");
       blocked("blob", () -> complete(first, id, "changing"), () -> append(second, id, "tail"), DockerErrorCode.BLOB_UPLOAD_INVALID);
@@ -228,7 +243,13 @@ public final class DockerUploadTransactionSmokeChecks {
       var oldBlob = blobs.findBlob(runtime, digest(data)).orElseThrow().blob();
       String replacement = start();
       int priorPuts = puts.get();
-      blocked("read-body", () -> first.complete(runtime, replacement, input(data), (long) data.length(),
+      var body = new ByteArrayInputStream(data.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+        @Override public synchronized int read(byte[] bytes, int offset, int length) {
+          io("direct-body");
+          return super.read(bytes, offset, length);
+        }
+      };
+      blocked("direct-body", () -> first.complete(runtime, replacement, body, (long) data.length(),
           null, digest(data), "test", "127.0.0.1"), () -> {
         transactions.execute("Delete original blob during verification", () -> blobs.deleteBlob(runtime, digest(data)));
         assertTrue(stores.assets().findReusableBlobBySha256(runtime.blobStoreId(), digest(data).hex(), data.length()).isEmpty());
@@ -242,7 +263,8 @@ public final class DockerUploadTransactionSmokeChecks {
       var session = stores.dockerUploads().findSession(replacement).orElseThrow();
       assertEquals("COMPLETED", session.status());
       assertEquals(data.length(), session.nextOffset());
-      assertEquals(1, stores.dockerUploads().listChunks(replacement).size(), "failed reuse must roll back the final chunk insertion");
+      assertTrue(stores.dockerUploads().listChunks(replacement).isEmpty(),
+          "whole PUT must never stage a chunk, including after failed reuse");
       if (!collectBeforePublication) collectDeletedBlob(oldBlob);
       assertArrayEquals(data.getBytes(java.nio.charset.StandardCharsets.UTF_8), objects.get(published.objectKey()),
           "collecting the old object must not destroy the completed upload");
@@ -262,7 +284,7 @@ public final class DockerUploadTransactionSmokeChecks {
       String id = start();
       var dao = spy(stores.dockerUploads());
       doThrow(new org.springframework.dao.DataIntegrityViolationException("forced publication failure"))
-          .when(dao).completeSession(eq(id), anyString(), anyString());
+          .when(dao).completeSession(eq(id), anyString(), anyString(), eq(8L));
       var failing = new DockerUploadService(dao, blobs, null, 3600, null, transactions);
       int before = objects.size();
       assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> failing.complete(runtime, id,
@@ -270,9 +292,9 @@ public final class DockerUploadTransactionSmokeChecks {
       assertTrue(stores.dockerUploads().listChunks(id).isEmpty());
       assertEquals(0, stores.dockerUploads().findSession(id).orElseThrow().nextOffset());
       assertTrue(blobs.findBlob(runtime, digest("rollback")).isEmpty());
-      assertEquals(before, objects.size(), "failed publication must clean both staged objects");
+      assertEquals(before, objects.size(), "failed publication must clean the unpublished object");
       doThrow(new org.springframework.dao.CannotAcquireLockException("transient publication failure"))
-          .doCallRealMethod().when(dao).completeSession(eq(id), anyString(), anyString());
+          .doCallRealMethod().when(dao).completeSession(eq(id), anyString(), anyString(), eq(8L));
       int priorPuts = puts.get();
       failing.complete(runtime, id, input("rollback"), 8L, null, digest("rollback"), "test", "127.0.0.1");
       assertEquals(1, puts.get() - priorPuts, "transaction retries must not replay storage I/O");

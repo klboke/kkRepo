@@ -4,6 +4,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.PublicationPoll;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,7 @@ final class AlpinePublicationWorker {
   private final RepositoryRuntimeRegistry runtimes;
   private final AlpineRepositorySettings settings;
   private final AlpineService service;
+  private final PublicationPoll poll;
   private final boolean enabled;
   private final int batchSize;
   private final long debounceMillis;
@@ -29,6 +32,7 @@ final class AlpinePublicationWorker {
   AlpinePublicationWorker(
       AlpineRegistryDao registry,
       RepositoryRuntimeRegistry runtimes,
+      RepositoryCatalogCache catalog,
       AlpineRepositorySettings settings,
       AlpineService service,
       @Value("${kkrepo.alpine.publication.enabled:true}") boolean enabled,
@@ -38,6 +42,7 @@ final class AlpinePublicationWorker {
       @Value("${kkrepo.alpine.publication.retry-ms:30000}") long retryMillis) {
     this.registry = registry;
     this.runtimes = runtimes;
+    this.poll = new PublicationPoll(catalog, RepositoryFormat.ALPINE);
     this.settings = settings;
     this.service = service;
     this.enabled = enabled;
@@ -51,7 +56,7 @@ final class AlpinePublicationWorker {
       fixedDelayString = "${kkrepo.alpine.publication.poll-interval-ms:500}",
       initialDelayString = "${kkrepo.alpine.publication.initial-delay-ms:1000}")
   void publishPending() {
-    if (!enabled) return;
+    if (!enabled || !poll.due()) return;
     Instant now = Instant.now();
     for (AlpineRegistryDao.SuiteState suite : registry.listPendingSuites(
         now.minusMillis(debounceMillis),
