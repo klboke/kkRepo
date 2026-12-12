@@ -14,6 +14,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -66,7 +67,7 @@ class RPublicationWorkerTest {
   }
 
   private RPublicationWorker worker(boolean enabled) {
-    return new RPublicationWorker(registry, runtimes, service, enabled, 16, -1, 10, -1);
+    return new RPublicationWorker(registry, runtimes, mock(RepositoryCatalogCache.class), service, enabled, 16, -1, 10, -1);
   }
 
   private static RRegistryDao.SuiteState suite(long repositoryId, String namespace) {

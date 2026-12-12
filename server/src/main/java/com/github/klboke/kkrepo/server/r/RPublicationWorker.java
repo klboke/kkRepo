@@ -4,6 +4,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.repositories.PublicationPoll;
+import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +21,7 @@ final class RPublicationWorker {
   private final RRegistryDao registry;
   private final RepositoryRuntimeRegistry runtimes;
   private final RService service;
+  private final PublicationPoll poll;
   private final boolean enabled;
   private final int batchSize;
   private final long debounceMillis;
@@ -28,6 +31,7 @@ final class RPublicationWorker {
   RPublicationWorker(
       RRegistryDao registry,
       RepositoryRuntimeRegistry runtimes,
+      RepositoryCatalogCache catalog,
       RService service,
       @Value("${kkrepo.r.publication.enabled:true}") boolean enabled,
       @Value("${kkrepo.r.publication.batch-size:16}") int batchSize,
@@ -36,6 +40,7 @@ final class RPublicationWorker {
       @Value("${kkrepo.r.publication.retry-ms:30000}") long retryMillis) {
     this.registry = registry;
     this.runtimes = runtimes;
+    this.poll = new PublicationPoll(catalog, RepositoryFormat.R);
     this.service = service;
     this.enabled = enabled;
     this.batchSize = Math.max(1, Math.min(batchSize, 256));
@@ -48,7 +53,7 @@ final class RPublicationWorker {
       fixedDelayString = "${kkrepo.r.publication.poll-interval-ms:500}",
       initialDelayString = "${kkrepo.r.publication.initial-delay-ms:1000}")
   void publishPending() {
-    if (!enabled) return;
+    if (!enabled || !poll.due()) return;
     Instant now = Instant.now();
     for (RRegistryDao.SuiteState suite : registry.listPendingSuites(
         now.minusMillis(debounceMillis),
