@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -53,11 +53,11 @@ class AlpineIndexArchiveTest {
     AlpineIndexArchive.Parsed passthrough = AlpineIndexArchive.read(
         new ByteArrayInputStream(archive), List.of(), false);
     assertFalse(passthrough.signatureVerified());
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(archive), List.of(), true));
 
     archive[archive.length - 9] ^= 1;
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(archive),
         List.of("filename=fixture.rsa.pub\n" + publicPem(key)), false));
   }
@@ -68,9 +68,9 @@ class AlpineIndexArchiveTest {
     AlpineIndexArchive.Parsed parsed = AlpineIndexArchive.read(
         new ByteArrayInputStream(unsigned), List.of(), false);
     assertFalse(parsed.signatureVerified());
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(unsigned), List.of(), true));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream("Packages.adb".getBytes(StandardCharsets.UTF_8)),
         List.of(), false));
   }
@@ -78,35 +78,35 @@ class AlpineIndexArchiveTest {
   @Test
   void rejectsMissingBodiesMalformedSignaturesAndInvalidTrustConfiguration() throws Exception {
     byte[] unsigned = indexMember(indexRecord("demo", "1.0-r0"));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> AlpineIndexArchive.read(null, List.of(), false));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(new byte[0]), List.of(), false));
 
     byte[] emptySignature = tarMember(List.of());
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(AlpineTestPackage.concatenate(emptySignature, unsigned)),
         List.of(), false));
     byte[] multipleSignatures = tarMember(List.of(
         new Entry(".SIGN.RSA.first.rsa.pub", new byte[] {1}),
         new Entry(".SIGN.RSA.second.rsa.pub", new byte[] {2})));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(AlpineTestPackage.concatenate(multipleSignatures, unsigned)),
         List.of(), false));
     byte[] invalidName = signatureMember("bad-signature", new byte[] {1});
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(AlpineTestPackage.concatenate(invalidName, unsigned)),
         List.of(), false));
     byte[] zeroLength = signatureMember(".SIGN.RSA.fixture.rsa.pub", new byte[0]);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(AlpineTestPackage.concatenate(zeroLength, unsigned)),
         List.of(), false));
 
     byte[] syntacticallySigned = AlpineTestPackage.concatenate(
         signatureMember(".SIGN.RSA.fixture.rsa.pub", new byte[] {1}), unsigned);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(syntacticallySigned), List.of("bad-key-entry"), false));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(syntacticallySigned),
         List.of("filename=../bad.rsa.pub\nnot-pem"), false));
   }
@@ -114,29 +114,29 @@ class AlpineIndexArchiveTest {
   @Test
   void rejectsUnexpectedMissingAndDuplicateIndexEntries() throws Exception {
     byte[] unexpected = tarMember(List.of(new Entry("PACKAGES", new byte[] {1})));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(unexpected), List.of(), false));
 
     byte[] missing = tarMember(List.of(new Entry("DESCRIPTION", new byte[] {1})));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(missing), List.of(), false));
 
     byte[] duplicateDescription = tarMember(List.of(
         new Entry("DESCRIPTION", new byte[] {1}), new Entry("DESCRIPTION", new byte[] {2})));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(duplicateDescription), List.of(), false));
 
     byte[] duplicateIndex = tarMember(List.of(
         new Entry("APKINDEX", indexRecord("one", "1-r0").getBytes(StandardCharsets.UTF_8)),
         new Entry("APKINDEX", indexRecord("two", "1-r0").getBytes(StandardCharsets.UTF_8))));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(duplicateIndex), List.of(), false));
 
     byte[] tooMany = tarMember(List.of(
         new Entry("DESCRIPTION", new byte[] {1}),
         new Entry("APKINDEX", indexRecord("one", "1-r0").getBytes(StandardCharsets.UTF_8)),
         new Entry("EXTRA", new byte[] {1})));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> AlpineIndexArchive.read(
         new ByteArrayInputStream(tooMany), List.of(), false));
   }
 
@@ -149,7 +149,7 @@ class AlpineIndexArchiveTest {
         throw new IOException("fixture close failure");
       }
     };
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> AlpineIndexArchive.read(body, List.of(), false));
   }
 

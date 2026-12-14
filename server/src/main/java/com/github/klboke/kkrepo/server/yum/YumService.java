@@ -14,10 +14,10 @@ import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
@@ -69,7 +69,7 @@ public class YumService {
     this.indexRebuildDao = indexRebuildDao;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     String path = normalize(rawPath);
     if (path.isEmpty()) {
       return repositoryInfo(headOnly);
@@ -81,7 +81,7 @@ public class YumService {
     return dispatchRawGet(runtime, path, headOnly);
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -90,10 +90,10 @@ public class YumService {
       String createdByIp) {
     ensureHosted(runtime);
     String path = normalize(rawPath);
-    MavenResponse response;
+    RepositoryResponse response;
     if (path.endsWith(".rpm")) {
       if (YumMetadataDepth.root(path, runtime.yumRepodataDepth()) == null) {
-        throw new MavenExceptions.BadRequestException("RPM path is above the configured Yum repodata depth");
+        throw new RepositoryExceptions.BadRequestException("RPM path is above the configured Yum repodata depth");
       }
       response = putRpm(runtime, path, body, contentType, createdBy, createdByIp);
     } else {
@@ -106,11 +106,11 @@ public class YumService {
     return normalizeHostedPutResponse(response);
   }
 
-  private static MavenResponse normalizeHostedPutResponse(MavenResponse response) {
+  private static RepositoryResponse normalizeHostedPutResponse(RepositoryResponse response) {
     return response.status() == 201 ? response.withStatus(200) : response;
   }
 
-  private MavenResponse putRpm(
+  private RepositoryResponse putRpm(
       RepositoryRuntime runtime,
       String path,
       InputStream body,
@@ -128,7 +128,7 @@ public class YumService {
             blankToDefault(contentType, contentType(path)), attrs, createdBy, createdByIp);
       }
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.LayoutPolicyViolation("Invalid RPM package: " + path);
+      throw new RepositoryExceptions.LayoutPolicyViolation("Invalid RPM package: " + path);
     } catch (IOException e) {
       throw new IllegalStateException("Failed to store Yum RPM " + path, e);
     } finally {
@@ -142,17 +142,17 @@ public class YumService {
     }
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     ensureHosted(runtime);
     String path = normalize(rawPath);
-    MavenResponse response = hosted.delete(runtime, path);
+    RepositoryResponse response = hosted.delete(runtime, path);
     if (response.status() == 204 && (path.endsWith(".rpm") || YumMetadataDepth.metadataRoot(path) != null)) {
       enqueueMetadataRebuild(runtime, path);
     }
     return response;
   }
 
-  private MavenResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     // .rpm bodies remain on RawAssetReader, which enforces ArtifactDownloadPolicy before blob IO.
     return switch (runtime.type()) {
       case HOSTED -> hosted.get(runtime, rawPath, headOnly);
@@ -228,7 +228,7 @@ public class YumService {
         XML_CONTENT_TYPE, createdBy, createdByIp);
   }
 
-  private MavenResponse groupMetadata(RepositoryRuntime runtime, String path, boolean headOnly) {
+  private RepositoryResponse groupMetadata(RepositoryRuntime runtime, String path, boolean headOnly) {
     String root = YumMetadataDepth.metadataRoot(path);
     List<RpmAsset> rpms = groupRpmAssets(runtime, root);
     path = path.substring(root.length());
@@ -248,7 +248,7 @@ public class YumService {
         return bytes(entry.file().bytes(), GZIP_CONTENT_TYPE, headOnly);
       }
     }
-    throw new MavenExceptions.MavenNotFoundException(path);
+    throw new RepositoryExceptions.NotFoundException(path);
   }
 
   private List<RpmAsset> groupRpmAssets(RepositoryRuntime runtime, String root) {
@@ -451,7 +451,7 @@ public class YumService {
         gz, sha256(gz), sha256(open), open.length);
   }
 
-  private MavenResponse repositoryInfo(boolean headOnly) {
+  private RepositoryResponse repositoryInfo(boolean headOnly) {
     String body = """
         <!DOCTYPE html>
         <html><body>
@@ -460,16 +460,16 @@ public class YumService {
         """;
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, "text/html", null, null);
+      return RepositoryResponse.noBody(200, bytes.length, "text/html", null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, null);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, null);
   }
 
-  private static MavenResponse bytes(byte[] bytes, String contentType, boolean headOnly) {
+  private static RepositoryResponse bytes(byte[] bytes, String contentType, boolean headOnly) {
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, contentType, null, null);
+      return RepositoryResponse.noBody(200, bytes.length, contentType, null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, null, null);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, null, null);
   }
 
   private static String kindName(String xml) {
@@ -591,7 +591,7 @@ public class YumService {
 
   private static void ensureHosted(RepositoryRuntime runtime) {
     if (runtime.type() != RepositoryType.HOSTED) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted Yum repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted Yum repositories");
     }
   }
 

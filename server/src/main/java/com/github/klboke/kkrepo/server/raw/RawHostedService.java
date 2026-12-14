@@ -5,13 +5,13 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
+import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
@@ -39,14 +39,14 @@ public class RawHostedService {
     this.assetMetadataCache = assetMetadataCache;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     ensureHosted(runtime);
     if (isDirectoryRequest(rawPath)) {
       return getIndex(runtime, rawPath, headOnly);
     }
     String path = normalizeAssetPath(rawPath);
     CachedAssetMetadata snapshot = lookupCached(runtime, path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     return reader.serveSnapshot(snapshot, headOnly, path, runtime.rawContentDispositionOrDefault());
   }
 
@@ -55,10 +55,10 @@ public class RawHostedService {
    * implementations use this for revisioned derived metadata stored in the repository blob store;
    * callers remain responsible for format/type validation.
    */
-  public MavenResponse getInternal(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse getInternal(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     String path = normalizeAssetPath(rawPath);
     CachedAssetMetadata snapshot = lookupCached(runtime, path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     return reader.serveSnapshot(snapshot, headOnly, path, runtime.rawContentDispositionOrDefault());
   }
 
@@ -74,17 +74,17 @@ public class RawHostedService {
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  public MavenResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
+  public RepositoryResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, String createdBy, String createdByIp) {
     return put(runtime, rawPath, body, contentType, Map.of(), createdBy, createdByIp, true);
   }
 
-  public MavenResponse putWithAttributes(RepositoryRuntime runtime, String rawPath, InputStream body,
+  public RepositoryResponse putWithAttributes(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, Map<String, ?> blobAttributes, String createdBy, String createdByIp) {
     return put(runtime, rawPath, body, contentType, blobAttributes, createdBy, createdByIp, true);
   }
 
-  public MavenResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
+  public RepositoryResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, String createdBy, String createdByIp) {
     return put(runtime, rawPath, body, contentType, Map.of(), createdBy, createdByIp, false);
   }
@@ -94,15 +94,15 @@ public class RawHostedService {
    * validation; this exists so protocol implementations can reuse the distributed blob/metadata
    * transaction without pretending their content is a Raw repository.
    */
-  public MavenResponse putInternal(RepositoryRuntime runtime, String rawPath, InputStream body,
+  public RepositoryResponse putInternal(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, Map<String, ?> blobAttributes, String createdBy, String createdByIp) {
     String path = normalizeAssetPath(rawPath);
     writer.write(runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse putInternalUnindexed(
+  public RepositoryResponse putInternalUnindexed(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -114,11 +114,11 @@ public class RawHostedService {
     writer.writeUnindexed(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, false);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
   /** Stores protocol staging/cache state without making it visible in Browse or Search. */
-  public MavenResponse putInternalHidden(
+  public RepositoryResponse putInternalHidden(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -130,10 +130,10 @@ public class RawHostedService {
     writer.writeHidden(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, false);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse putInternalWithComponent(
+  public RepositoryResponse putInternalWithComponent(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -146,10 +146,10 @@ public class RawHostedService {
     writer.writeWithComponent(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, component, false);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse putInternalUnindexedFile(
+  public RepositoryResponse putInternalUnindexedFile(
       RepositoryRuntime runtime,
       String rawPath,
       Path file,
@@ -161,10 +161,10 @@ public class RawHostedService {
     writer.writeFile(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, file, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, null);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse putInternalWithComponentFile(
+  public RepositoryResponse putInternalWithComponentFile(
       RepositoryRuntime runtime,
       String rawPath,
       Path file,
@@ -177,14 +177,14 @@ public class RawHostedService {
     writer.writeFile(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, file, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp, component);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
   /**
    * Stores protocol content at its wire path while exposing a separate logical browse path.
    * The asset has exactly one browse leaf, matching the browse schema's unique asset binding.
    */
-  public MavenResponse putInternalWithComponentFileAtBrowsePath(
+  public RepositoryResponse putInternalWithComponentFileAtBrowsePath(
       RepositoryRuntime runtime,
       String rawPath,
       Path file,
@@ -200,7 +200,7 @@ public class RawHostedService {
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, file, contentType,
         blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp,
         component, browsePath);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
   /**
@@ -256,7 +256,7 @@ public class RawHostedService {
   }
 
   /** Rebinds a protocol path to an already uploaded blob inside the caller's transaction. */
-  public MavenResponse linkInternalBlobWithComponentAtBrowsePath(
+  public RepositoryResponse linkInternalBlobWithComponentAtBrowsePath(
       RepositoryRuntime runtime,
       String rawPath,
       com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord blob,
@@ -270,17 +270,17 @@ public class RawHostedService {
     writer.linkExistingBlobAtBrowsePath(
         runtime, blobStorage(runtime), requireBlobStore(runtime), path, blob, contentType,
         createdBy, createdByIp, component, browsePath);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
   /** Deletes protocol-generated content without applying Raw repository type checks. */
-  public MavenResponse deleteInternal(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse deleteInternal(RepositoryRuntime runtime, String rawPath) {
     String path = normalizeAssetPath(rawPath);
     int deleted = writer.deleteAsset(runtime, blobStorage(runtime), path);
-    return deleted == 0 ? MavenResponse.noBody(404) : MavenResponse.noBody(204);
+    return deleted == 0 ? RepositoryResponse.noBody(404) : RepositoryResponse.noBody(204);
   }
 
-  private MavenResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
+  private RepositoryResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, Map<String, ?> blobAttributes,
       String createdBy, String createdByIp, boolean enforcePolicy) {
     ensureHosted(runtime);
@@ -293,34 +293,34 @@ public class RawHostedService {
       // Provenance belongs to the asset binding: blob deduplication can cross users/repositories.
       writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
           blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp,
-          Map.of(YumMetadataCleanup.GENERATED_ATTRIBUTE, !enforcePolicy));
+          Map.of(YumRepositoryProtocol.GENERATED_METADATA_ATTRIBUTE, !enforcePolicy));
     } else {
       writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
           blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);
     }
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     ensureHosted(runtime);
     String path = normalizeAssetPath(rawPath);
     BlobStorage storage = blobStorage(runtime);
     int deleted = writer.deleteAsset(runtime, storage, path);
-    return deleted == 0 ? MavenResponse.noBody(404) : MavenResponse.noBody(204);
+    return deleted == 0 ? RepositoryResponse.noBody(404) : RepositoryResponse.noBody(204);
   }
 
   /** Deletes the exact Raw asset selected by the Nexus management API opaque asset ID. */
-  public MavenResponse deleteById(RepositoryRuntime runtime, long assetId) {
+  public RepositoryResponse deleteById(RepositoryRuntime runtime, long assetId) {
     ensureHosted(runtime);
     if (runtime.format() != RepositoryFormat.RAW) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Asset management deletion is currently supported only for Raw repositories");
     }
     int deleted = writer.deleteAssetById(runtime, assetId);
-    return deleted == 0 ? MavenResponse.noBody(404) : MavenResponse.noBody(204);
+    return deleted == 0 ? RepositoryResponse.noBody(404) : RepositoryResponse.noBody(204);
   }
 
-  private MavenResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     String base = normalizeDirectoryPath(rawPath);
     for (String candidate : indexCandidates(base)) {
       Optional<CachedAssetMetadata> snapshot = lookupCached(runtime, candidate);
@@ -328,22 +328,22 @@ public class RawHostedService {
         return reader.serveSnapshot(snapshot.get(), headOnly, candidate, runtime.rawContentDispositionOrDefault());
       }
     }
-    throw new MavenExceptions.MavenNotFoundException("You can't browse this way");
+    throw new RepositoryExceptions.NotFoundException("You can't browse this way");
   }
 
   private void enforceWritePolicy(RepositoryRuntime runtime, String path) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
     }
     if (policy == WritePolicy.ALLOW_ONCE && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
     }
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted raw repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted raw repositories");
     }
   }
 
@@ -372,7 +372,7 @@ public class RawHostedService {
   static String normalizeAssetPath(String rawPath) {
     String path = normalizeDirectoryPath(rawPath);
     if (path.isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException("Missing raw path");
+      throw new RepositoryExceptions.NotFoundException("Missing raw path");
     }
     return path;
   }

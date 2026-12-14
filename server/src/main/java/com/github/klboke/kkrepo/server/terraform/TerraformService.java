@@ -9,13 +9,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformVersions;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -89,12 +89,12 @@ public class TerraformService {
     this.metadataCache = metadataCache;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime, TerraformPath path, String repositoryBaseUrl, boolean headOnly) {
     return get(runtime, path, repositoryBaseUrl, null, headOnly);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       TerraformPath path,
       String repositoryBaseUrl,
@@ -103,7 +103,7 @@ public class TerraformService {
     return get(runtime, path, new RequestUrls(repositoryBaseUrl, urlTokenSegment), headOnly);
   }
 
-  private MavenResponse get(
+  private RepositoryResponse get(
       RepositoryRuntime runtime, TerraformPath path, RequestUrls urls, boolean headOnly) {
     if (path.kind() == TerraformPath.Kind.UNKNOWN) throw notFound(path.rawPath());
     return switch (runtime.type()) {
@@ -113,7 +113,7 @@ public class TerraformService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       TerraformPath path,
       InputStream body,
@@ -124,7 +124,7 @@ public class TerraformService {
     return put(runtime, path, body, contentType, contentDisposition, null, actor, ip);
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       TerraformPath path,
       InputStream body,
@@ -142,7 +142,7 @@ public class TerraformService {
    * uniqueness. A Nexus repository may be frozen with DENY, so migration alone treats DENY as
    * ALLOW_ONCE instead of requiring an operator to mutate the imported repository configuration.
    */
-  MavenResponse putForMigration(
+  RepositoryResponse putForMigration(
       RepositoryRuntime runtime,
       TerraformPath path,
       InputStream body,
@@ -160,7 +160,7 @@ public class TerraformService {
    * reuses this fresh local asset and the provider path verifies its SHA-256 against the current
    * upstream download metadata.
    */
-  MavenResponse restoreProxyCacheForMigration(
+  RepositoryResponse restoreProxyCacheForMigration(
       RepositoryRuntime runtime,
       TerraformPath path,
       InputStream body,
@@ -168,13 +168,13 @@ public class TerraformService {
       String actor,
       String ip) {
     if (!runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Terraform proxy cache restore requires a proxy repository");
     }
     boolean module = path.kind() == TerraformPath.Kind.MODULE_ARCHIVE;
     boolean provider = path.kind() == TerraformPath.Kind.PROVIDER_ARCHIVE;
     if (!module && !provider) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Unsupported Terraform proxy cache path: " + path.rawPath());
     }
 
@@ -184,7 +184,7 @@ public class TerraformService {
     try (TerraformPublishLeaseManager.Lease lease = leases.acquire(
         leaseKey, java.time.Duration.ofMinutes(5), java.time.Duration.ofSeconds(30))) {
       if (assets.find(runtime, path.rawPath()).isPresent()) {
-        return MavenResponse.created();
+        return RepositoryResponse.created();
       }
       lease.assertHeld();
       Map<String, Object> attributes = new LinkedHashMap<>();
@@ -212,7 +212,7 @@ public class TerraformService {
               : components.providerComponent(runtime, path, Instant.now()));
       lease.assertHeld();
       metadataCache.invalidateMemberAfterCommit(runtime.id());
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     } finally {
       try {
         Files.deleteIfExists(buffered);
@@ -221,7 +221,7 @@ public class TerraformService {
     }
   }
 
-  private MavenResponse publish(
+  private RepositoryResponse publish(
       RepositoryRuntime runtime,
       TerraformPath path,
       InputStream body,
@@ -231,18 +231,18 @@ public class TerraformService {
       String actor,
       String ip,
       boolean migration) {
-    if (!runtime.isHosted()) throw new MavenExceptions.MethodNotAllowed("Terraform group/proxy repositories are read-only");
+    if (!runtime.isHosted()) throw new RepositoryExceptions.MethodNotAllowed("Terraform group/proxy repositories are read-only");
     return switch (path.kind()) {
       case MODULE_ARCHIVE -> putModule(runtime, path, body, contentType, actor, ip, migration);
       case PROVIDER_DOWNLOAD ->
           putProvider(
               runtime, path, body, contentType, contentDisposition, providerProtocols, actor, ip,
               migration);
-      default -> throw new MavenExceptions.MethodNotAllowed("Unsupported Terraform PUT path: " + path.rawPath());
+      default -> throw new RepositoryExceptions.MethodNotAllowed("Unsupported Terraform PUT path: " + path.rawPath());
     };
   }
 
-  private MavenResponse hostedGet(
+  private RepositoryResponse hostedGet(
       RepositoryRuntime runtime, TerraformPath path, RequestUrls urls, boolean headOnly) {
     return switch (path.kind()) {
       case MODULE_VERSIONS -> json(moduleVersions(runtime, path), headOnly);
@@ -272,14 +272,14 @@ public class TerraformService {
         "versions", rows)));
   }
 
-  private MavenResponse moduleDownload(RepositoryRuntime runtime, TerraformPath request, RequestUrls urls) {
+  private RepositoryResponse moduleDownload(RepositoryRuntime runtime, TerraformPath request, RequestUrls urls) {
     String prefix = "v1/modules/" + request.namespace() + "/" + request.name() + "/"
         + request.system() + "/" + request.version() + "/";
     AssetRecord archive = assets.list(runtime, prefix).stream()
         .filter(asset -> paths.parse(asset.path()).kind() == TerraformPath.Kind.MODULE_ARCHIVE)
         .min(Comparator.comparing(AssetRecord::path))
         .orElseThrow(() -> notFound(prefix));
-    return MavenResponse.noBody(204).withHeader("X-Terraform-Get", publicUrl(urls, archive.path()));
+    return RepositoryResponse.noBody(204).withHeader("X-Terraform-Get", publicUrl(urls, archive.path()));
   }
 
   private Map<String, Object> providerVersions(RepositoryRuntime runtime, TerraformPath request) {
@@ -330,7 +330,7 @@ public class TerraformService {
         .toList();
   }
 
-  private MavenResponse providerDownload(
+  private RepositoryResponse providerDownload(
       RepositoryRuntime runtime, TerraformPath request, RequestUrls urls, boolean headOnly) {
     TerraformRegistryDao.ProviderState state = registry.findProviderState(
             runtime.id(), request.namespace(), request.name(), request.version())
@@ -373,7 +373,7 @@ public class TerraformService {
         + request.version() + "/download/" + request.os() + "/" + request.arch();
   }
 
-  private MavenResponse servePublishedProviderArchive(
+  private RepositoryResponse servePublishedProviderArchive(
       RepositoryRuntime runtime, TerraformPath path, boolean headOnly) {
     TerraformRegistryDao.ProviderPlatform published = publishedProviderPlatforms(
             runtime, path.namespace(), path.name(), path.version()).stream()
@@ -387,7 +387,7 @@ public class TerraformService {
     return assets.serve(runtime, published.assetPath(), headOnly);
   }
 
-  private MavenResponse servePublishedProviderMetadata(
+  private RepositoryResponse servePublishedProviderMetadata(
       RepositoryRuntime runtime, TerraformPath path, boolean headOnly) {
     TerraformRegistryDao.ProviderState state = registry.findProviderState(
             runtime.id(), path.namespace(), path.name(), path.version())
@@ -416,7 +416,7 @@ public class TerraformService {
         && ("SHA256SUMS".equals(path.filename()) || "SHA256SUMS.sig".equals(path.filename()));
   }
 
-  private MavenResponse putModule(
+  private RepositoryResponse putModule(
       RepositoryRuntime runtime, TerraformPath path, InputStream body, String contentType,
       String actor, String ip, boolean migration) {
     // Fail fast before buffering, then repeat this authoritative check while holding the shared
@@ -438,13 +438,13 @@ public class TerraformService {
           components.moduleComponent(runtime, path, Instant.now()));
       lease.assertHeld();
       metadataCache.invalidateMemberAfterCommit(runtime.id());
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     } finally {
       try { Files.deleteIfExists(buffered); } catch (IOException ignored) {}
     }
   }
 
-  private MavenResponse putProvider(
+  private RepositoryResponse putProvider(
       RepositoryRuntime runtime, TerraformPath path, InputStream body, String contentType,
       String contentDisposition, String requestedProtocols, String actor, String ip,
       boolean migration) {
@@ -455,12 +455,12 @@ public class TerraformService {
       filename = filename(contentDisposition);
       TerraformPathParser.requireFilename(filename);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadRequestException("Invalid Terraform provider filename");
+      throw new RepositoryExceptions.BadRequestException("Invalid Terraform provider filename");
     }
     String expectedPrefix = "terraform-provider-" + path.name() + "_" + path.version()
         + "_" + path.os() + "_" + path.arch();
     if (!filename.startsWith(expectedPrefix) || !filename.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Provider filename must match " + expectedPrefix + "*.zip");
     }
     // Buffer and inspect before acquiring the renewable lease so slow client uploads do not hold a
@@ -476,7 +476,7 @@ public class TerraformService {
           .filter(row -> row.os().equals(path.os()) && row.arch().equals(path.arch()))
           .findFirst();
       if (existing.isPresent() && !"ALLOW".equals(effectiveWritePolicy(runtime, migration))) {
-        throw new MavenExceptions.WritePolicyDenied("Terraform provider platform already exists");
+        throw new RepositoryExceptions.WritePolicyDenied("Terraform provider platform already exists");
       }
       boolean inconsistentVersionProtocols = current.stream()
           .filter(row -> !(row.os().equals(path.os()) && row.arch().equals(path.arch())))
@@ -484,7 +484,7 @@ public class TerraformService {
           .map(TerraformService::normalizeProviderProtocols)
           .anyMatch(publishedProtocols -> !publishedProtocols.equals(protocols));
       if (inconsistentVersionProtocols) {
-        throw new MavenExceptions.BadRequestException(
+        throw new RepositoryExceptions.BadRequestException(
             "Provider protocols must match every platform in the same version");
       }
       long revision = registry.findProviderState(runtime.id(), path.namespace(), path.name(), path.version())
@@ -535,13 +535,13 @@ public class TerraformService {
       lease.assertHeld();
       components.publishProvider(runtime, published, state, activePaths);
       metadataCache.invalidateMemberAfterCommit(runtime.id());
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     } finally {
       try { Files.deleteIfExists(buffered); } catch (IOException ignored) {}
     }
   }
 
-  private MavenResponse proxyGet(
+  private RepositoryResponse proxyGet(
       RepositoryRuntime runtime, TerraformPath path, RequestUrls urls, boolean headOnly) {
     return switch (path.kind()) {
       case MODULE_VERSIONS, PROVIDER_VERSIONS -> proxyMetadata(runtime, path, headOnly);
@@ -553,15 +553,15 @@ public class TerraformService {
     };
   }
 
-  private MavenResponse proxyMetadata(RepositoryRuntime runtime, TerraformPath path, boolean headOnly) {
+  private RepositoryResponse proxyMetadata(RepositoryRuntime runtime, TerraformPath path, boolean headOnly) {
     String remote = remoteUrl(runtime, path);
     String cachePath = ".terraform/upstream/" + sha256(remote) + ".json";
-    MavenResponse cached = proxy.getMetadataFromUrlUnindexed(runtime, cachePath, remote, false);
+    RepositoryResponse cached = proxy.getMetadataFromUrlUnindexed(runtime, cachePath, remote, false);
     byte[] bytes = responseBytes(cached);
     return bytes(bytes, JSON, headOnly);
   }
 
-  private MavenResponse proxyModuleDownload(RepositoryRuntime runtime, TerraformPath path, RequestUrls urls) {
+  private RepositoryResponse proxyModuleDownload(RepositoryRuntime runtime, TerraformPath path, RequestUrls urls) {
     Optional<CachedModuleDownload> cachedRoute = cachedModuleDownload(runtime, path);
     if (cachedRoute.filter(route -> route.isFresh(
         runtime.metadataMaxAgeMinutesOrDefault(), Instant.now())).isPresent()) {
@@ -578,16 +578,16 @@ public class TerraformService {
       return fetcher.fetchWithBodyRetry(request, path.rawPath(), result -> {
         if (result.status() == 404) throw notFound(path.rawPath());
         if (result.status() < 200 || result.status() >= 300) {
-          throw new MavenExceptions.BadUpstreamException("Terraform upstream returned " + result.status());
+          throw new RepositoryExceptions.BadUpstreamException("Terraform upstream returned " + result.status());
         }
         String upstream = result.header("X-Terraform-Get");
         if (upstream == null || upstream.isBlank()) {
-          throw new MavenExceptions.BadUpstreamException("Terraform upstream omitted X-Terraform-Get");
+          throw new RepositoryExceptions.BadUpstreamException("Terraform upstream omitted X-Terraform-Get");
         }
         String resolved = resolveModuleSource(remote, upstream);
         String absolute = directHttpModuleArchive(resolved);
         if (absolute == null) {
-          return MavenResponse.noBody(204).withHeader("X-Terraform-Get", resolved);
+          return RepositoryResponse.noBody(204).withHeader("X-Terraform-Get", resolved);
         }
         String filename = safeRemoteFilename(absolute,
             path.name() + "_" + path.version() + ".zip");
@@ -597,24 +597,24 @@ public class TerraformService {
         storeModuleDownload(runtime, path, local);
         return moduleDownloadResponse(local, urls);
       });
-    } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException e) {
+    } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException e) {
       if (cachedRoute.isPresent()) {
         return moduleDownloadResponse(cachedRoute.orElseThrow().localPath(), urls);
       }
       throw e;
     } catch (Blocked blocked) {
-      var route = cachedRoute.orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.rawPath()));
+      var route = cachedRoute.orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.rawPath()));
       return moduleDownloadResponse(route.localPath(), urls);
     } catch (IOException e) {
       if (cachedRoute.isPresent()) {
         return moduleDownloadResponse(cachedRoute.orElseThrow().localPath(), urls);
       }
-      throw new MavenExceptions.BadUpstreamException("Failed reading Terraform module upstream", e);
+      throw new RepositoryExceptions.BadUpstreamException("Failed reading Terraform module upstream", e);
     }
   }
 
   @SuppressWarnings("unchecked")
-  private MavenResponse proxyProviderDownload(
+  private RepositoryResponse proxyProviderDownload(
       RepositoryRuntime runtime, TerraformPath path, RequestUrls urls, boolean headOnly) {
     String remote = remoteUrl(runtime, path);
     String cacheIdentity = path.rawPath() + "\0" + remote;
@@ -639,7 +639,7 @@ public class TerraformService {
     try {
       TerraformPathParser.requireFilename(filename);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid Terraform upstream provider filename", e);
     }
     String download = absolute(remote, string(body.get("download_url")));
@@ -688,11 +688,11 @@ public class TerraformService {
   private static List<String> upstreamPublicKeys(Map<String, Object> body) {
     Object signing = body.get("signing_keys");
     if (!(signing instanceof Map<?, ?> keys)) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream omitted signing keys");
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream omitted signing keys");
     }
     Object gpg = keys.get("gpg_public_keys");
     if (!(gpg instanceof List<?> values)) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream omitted GPG signing keys");
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream omitted GPG signing keys");
     }
     List<String> armors = values.stream()
         .filter(Map.class::isInstance)
@@ -700,23 +700,23 @@ public class TerraformService {
         .map(value -> string(value.get("ascii_armor")))
         .filter(value -> value != null && !value.isBlank())
         .toList();
-    if (armors.isEmpty()) throw new MavenExceptions.BadUpstreamException("Terraform upstream omitted GPG signing keys");
+    if (armors.isEmpty()) throw new RepositoryExceptions.BadUpstreamException("Terraform upstream omitted GPG signing keys");
     return armors;
   }
 
   private static void verifyChecksumEntry(byte[] shasums, String expected, String filename) {
     if (expected == null || expected.isBlank()) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream omitted provider checksum");
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream omitted provider checksum");
     }
     String expectedLine = expected.toLowerCase(Locale.ROOT) + "  " + filename;
     boolean present = StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(shasums)).toString().lines()
         .map(String::trim).anyMatch(line -> line.equalsIgnoreCase(expectedLine));
     if (!present) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream checksum manifest does not contain " + filename);
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream checksum manifest does not contain " + filename);
     }
   }
 
-  private MavenResponse proxyRoute(RepositoryRuntime runtime, String localPath, boolean headOnly) {
+  private RepositoryResponse proxyRoute(RepositoryRuntime runtime, String localPath, boolean headOnly) {
     TerraformPath path = paths.parse(localPath);
     if (assets.find(runtime, routePath(localPath)).isEmpty()) {
       if (path.kind() == TerraformPath.Kind.MODULE_ARCHIVE
@@ -732,7 +732,7 @@ public class TerraformService {
             runtime, path, Instant.now())
         .orElseThrow(() -> new IllegalStateException(
             "Terraform proxy route has no logical component: " + localPath));
-    MavenResponse response = expected == null || expected.isBlank()
+    RepositoryResponse response = expected == null || expected.isBlank()
         ? proxy.getAssetFromUrlWithComponent(runtime, localPath, remote, component, headOnly)
         : proxy.getPinnedAssetFromUrlWithComponent(
             runtime, localPath, remote, component, headOnly);
@@ -748,13 +748,13 @@ public class TerraformService {
           }
         }
         assets.delete(runtime, localPath);
-        throw new MavenExceptions.BadUpstreamException("Terraform provider checksum mismatch for " + localPath);
+        throw new RepositoryExceptions.BadUpstreamException("Terraform provider checksum mismatch for " + localPath);
       }
     }
     return response;
   }
 
-  private MavenResponse groupGet(
+  private RepositoryResponse groupGet(
       RepositoryRuntime group, TerraformPath path, RequestUrls urls, boolean headOnly) {
     if (headOnly && (path.kind() == TerraformPath.Kind.MODULE_ARCHIVE
         || path.kind() == TerraformPath.Kind.PROVIDER_ARCHIVE
@@ -775,14 +775,14 @@ public class TerraformService {
       RepositoryRuntime member = runtimes.resolveById(existing.get().memberRepositoryId()).orElse(null);
       if (member != null) {
         try { return get(member, path, urls, headOnly); }
-        catch (MavenExceptions.MavenNotFoundException ignored) {}
+        catch (RepositoryExceptions.NotFoundException ignored) {}
       }
     }
     for (RepositoryRuntime member : group.members()) {
       try {
-        MavenResponse response = get(member, path, urls, headOnly);
+        RepositoryResponse response = get(member, path, urls, headOnly);
         return bindGroupResponse(group, member, path, response);
-      } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException ignored) {
+      } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException ignored) {
         // Nexus groups probe the next member on a missing or unavailable member.
       }
     }
@@ -790,7 +790,7 @@ public class TerraformService {
   }
 
   @SuppressWarnings("unchecked")
-  private MavenResponse mergeGroupVersions(
+  private RepositoryResponse mergeGroupVersions(
       RepositoryRuntime group, TerraformPath path, RequestUrls urls, boolean headOnly) {
     List<RepositoryRuntime> members = group.members() == null ? List.of() : group.members();
     int metadataMaxAge = group.effectiveMetadataMaxAgeMinutesOrDefault();
@@ -801,7 +801,7 @@ public class TerraformService {
     }
 
     Map<String, Map<String, Object>> versions = new LinkedHashMap<>();
-    MavenExceptions.BadUpstreamException lastUpstreamFailure = null;
+    RepositoryExceptions.BadUpstreamException lastUpstreamFailure = null;
     for (RepositoryRuntime member : members) {
       try {
         Map<String, Object> body = readJson(responseBytes(get(member, path, urls, false)));
@@ -823,9 +823,9 @@ public class TerraformService {
             }
           }
         }
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // A group member may legitimately have no metadata for the requested package.
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         lastUpstreamFailure = e;
       }
     }
@@ -868,8 +868,8 @@ public class TerraformService {
   }
 
   @SuppressWarnings("unchecked")
-  private MavenResponse bindGroupResponse(
-      RepositoryRuntime group, RepositoryRuntime member, TerraformPath request, MavenResponse response) {
+  private RepositoryResponse bindGroupResponse(
+      RepositoryRuntime group, RepositoryRuntime member, TerraformPath request, RepositoryResponse response) {
     Set<String> pathsToBind = new LinkedHashSet<>();
     if (request.kind() == TerraformPath.Kind.MODULE_DOWNLOAD) {
       String value = response.headers().get("X-Terraform-Get");
@@ -920,7 +920,7 @@ public class TerraformService {
         proxy.getMetadataFromUrlUnindexed(runtime, local, remote, false)));
     String value = string(document.get(key));
     if (value == null || value.isBlank()) {
-      throw new MavenExceptions.BadUpstreamException("Terraform discovery omitted " + key);
+      throw new RepositoryExceptions.BadUpstreamException("Terraform discovery omitted " + key);
     }
     return URI.create(remote).resolve(value).toString();
   }
@@ -955,7 +955,7 @@ public class TerraformService {
     String localPath = string(readJson(assets.bytes(runtime, cachePath)).get("localPath"));
     TerraformPath archive = paths.parse(localPath);
     if (!sameModuleArchive(download, archive)) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid cached Terraform module download route for " + download.rawPath());
     }
     return Optional.of(new CachedModuleDownload(localPath, asset.orElseThrow().lastUpdatedAt()));
@@ -986,8 +986,8 @@ public class TerraformService {
         && download.version().equals(archive.version());
   }
 
-  private static MavenResponse moduleDownloadResponse(String localPath, RequestUrls urls) {
-    return MavenResponse.noBody(204).withHeader("X-Terraform-Get", publicUrl(urls, localPath));
+  private static RepositoryResponse moduleDownloadResponse(String localPath, RequestUrls urls) {
+    return RepositoryResponse.noBody(204).withHeader("X-Terraform-Get", publicUrl(urls, localPath));
   }
 
   private static String moduleDownloadPath(String rawPath) {
@@ -996,9 +996,9 @@ public class TerraformService {
 
   private void enforceWrite(RepositoryRuntime runtime, String path, boolean migration) {
     String policy = effectiveWritePolicy(runtime, migration);
-    if ("DENY".equals(policy)) throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+    if ("DENY".equals(policy)) throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     if ("ALLOW_ONCE".equals(policy) && assets.find(runtime, path).isPresent()) {
-      throw new MavenExceptions.WritePolicyDenied("Terraform coordinate already exists");
+      throw new RepositoryExceptions.WritePolicyDenied("Terraform coordinate already exists");
     }
   }
 
@@ -1006,7 +1006,7 @@ public class TerraformService {
       RepositoryRuntime runtime, TerraformPath path, boolean migration) {
     String policy = effectiveWritePolicy(runtime, migration);
     if ("DENY".equals(policy)) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     }
     String prefix = "v1/modules/" + path.namespace() + "/" + path.name() + "/"
         + path.system() + "/" + path.version() + "/";
@@ -1019,7 +1019,7 @@ public class TerraformService {
         && existing.getFirst().path().equals(path.rawPath())) {
       return;
     }
-    throw new MavenExceptions.WritePolicyDenied("Terraform module version already exists");
+    throw new RepositoryExceptions.WritePolicyDenied("Terraform module version already exists");
   }
 
   private static String effectiveWritePolicy(RepositoryRuntime runtime, boolean migration) {
@@ -1034,7 +1034,7 @@ public class TerraformService {
 
   static String contentDispositionFilename(String contentDisposition) {
     if (contentDisposition == null) {
-      throw new MavenExceptions.BadRequestException("Content-Disposition filename is required");
+      throw new RepositoryExceptions.BadRequestException("Content-Disposition filename is required");
     }
     String value = null;
     boolean filenameSeen = false;
@@ -1057,7 +1057,7 @@ public class TerraformService {
           continue;
         }
         if (filenameSeen) {
-          throw new MavenExceptions.BadRequestException(
+          throw new RepositoryExceptions.BadRequestException(
               "Content-Disposition has duplicate filename values");
         }
         filenameSeen = true;
@@ -1065,10 +1065,10 @@ public class TerraformService {
       }
     }
     if (quoted || escaped) {
-      throw new MavenExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
+      throw new RepositoryExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
     }
     if (!filenameSeen) {
-      throw new MavenExceptions.BadRequestException("Content-Disposition filename is required");
+      throw new RepositoryExceptions.BadRequestException("Content-Disposition filename is required");
     }
     TerraformPathParser.requireFilename(value);
     return value;
@@ -1077,7 +1077,7 @@ public class TerraformService {
   private static String dispositionParameterValue(String raw) {
     if (!raw.startsWith("\"")) return raw;
     if (raw.length() < 2 || raw.charAt(raw.length() - 1) != '"') {
-      throw new MavenExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
+      throw new RepositoryExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
     }
     StringBuilder decoded = new StringBuilder(raw.length() - 2);
     boolean escaped = false;
@@ -1089,26 +1089,26 @@ public class TerraformService {
       } else if (current == '\\') {
         escaped = true;
       } else if (current == '"') {
-        throw new MavenExceptions.BadRequestException(
+        throw new RepositoryExceptions.BadRequestException(
             "Content-Disposition has an invalid quoted value");
       } else {
         decoded.append(current);
       }
     }
     if (escaped) {
-      throw new MavenExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
+      throw new RepositoryExceptions.BadRequestException("Content-Disposition has an invalid quoted value");
     }
     return decoded.toString();
   }
 
-  private MavenResponse json(Map<String, ?> value, boolean headOnly) {
+  private RepositoryResponse json(Map<String, ?> value, boolean headOnly) {
     return bytes(jsonBytes(value), JSON, headOnly);
   }
 
-  private static MavenResponse bytes(byte[] body, String contentType, boolean headOnly) {
+  private static RepositoryResponse bytes(byte[] body, String contentType, boolean headOnly) {
     return headOnly
-        ? MavenResponse.noBody(200, body.length, contentType, null, null)
-        : MavenResponse.ok(new ByteArrayInputStream(body), body.length, contentType, null, null);
+        ? RepositoryResponse.noBody(200, body.length, contentType, null, null)
+        : RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, contentType, null, null);
   }
 
   private byte[] jsonBytes(Object value) {
@@ -1118,14 +1118,14 @@ public class TerraformService {
 
   private Map<String, Object> readJson(byte[] bytes) {
     try { return mapper.readValue(bytes, new TypeReference<>() {}); }
-    catch (IOException e) { throw new MavenExceptions.BadUpstreamException("Invalid Terraform upstream JSON", e); }
+    catch (IOException e) { throw new RepositoryExceptions.BadUpstreamException("Invalid Terraform upstream JSON", e); }
   }
 
-  private static byte[] responseBytes(MavenResponse response) {
+  private static byte[] responseBytes(RepositoryResponse response) {
     InputStream body = response.body();
     if (body == null) return new byte[0];
     try (body) { return body.readAllBytes(); }
-    catch (IOException e) { throw new MavenExceptions.BadUpstreamException("Failed reading Terraform response", e); }
+    catch (IOException e) { throw new RepositoryExceptions.BadUpstreamException("Failed reading Terraform response", e); }
   }
 
   private static List<String> protocolList(String value) {
@@ -1150,19 +1150,19 @@ public class TerraformService {
   static String normalizeProviderProtocols(String value) {
     String input = value == null || value.isBlank() ? DEFAULT_PROVIDER_PROTOCOLS : value.trim();
     if (input.length() > 128) {
-      throw new MavenExceptions.BadRequestException("Invalid Terraform provider protocols");
+      throw new RepositoryExceptions.BadRequestException("Invalid Terraform provider protocols");
     }
     TreeMap<Integer, Integer> versions = new TreeMap<>();
     for (String raw : input.split(",", -1)) {
       String protocol = raw.trim();
       if (!protocol.matches("(?:0|[1-9][0-9]{0,2})\\.(?:0|[1-9][0-9]{0,2})")) {
-        throw new MavenExceptions.BadRequestException("Invalid Terraform provider protocols");
+        throw new RepositoryExceptions.BadRequestException("Invalid Terraform provider protocols");
       }
       String[] parts = protocol.split("\\.");
       int major = Integer.parseInt(parts[0]);
       int minor = Integer.parseInt(parts[1]);
       if (major < 5 || versions.putIfAbsent(major, minor) != null) {
-        throw new MavenExceptions.BadRequestException("Invalid Terraform provider protocols");
+        throw new RepositoryExceptions.BadRequestException("Invalid Terraform provider protocols");
       }
     }
     return versions.entrySet().stream()
@@ -1184,7 +1184,7 @@ public class TerraformService {
   }
 
   private static String absolute(String base, String value) {
-    if (value == null || value.isBlank()) throw new MavenExceptions.BadUpstreamException("Terraform upstream URL is missing");
+    if (value == null || value.isBlank()) throw new RepositoryExceptions.BadUpstreamException("Terraform upstream URL is missing");
     return URI.create(base).resolve(value).toString();
   }
 
@@ -1193,7 +1193,7 @@ public class TerraformService {
       URI source = URI.create(value);
       return source.isAbsolute() ? value : URI.create(base).resolve(source).toString();
     } catch (RuntimeException e) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream module URL is invalid");
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream module URL is invalid");
     }
   }
 
@@ -1215,7 +1215,7 @@ public class TerraformService {
       // subdirectory semantics belong to Terraform and must survive unchanged.
       return null;
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException("Terraform upstream module URL is invalid");
+      throw new RepositoryExceptions.BadUpstreamException("Terraform upstream module URL is invalid");
     }
   }
 
@@ -1252,7 +1252,7 @@ public class TerraformService {
   }
 
   private static String ensureSlash(String value) {
-    if (value == null || value.isBlank()) throw new MavenExceptions.BadUpstreamException("Terraform remote URL is missing");
+    if (value == null || value.isBlank()) throw new RepositoryExceptions.BadUpstreamException("Terraform remote URL is missing");
     return value.endsWith("/") ? value : value + "/";
   }
 
@@ -1281,8 +1281,8 @@ public class TerraformService {
     return kind + ":" + repositoryId + ":" + sha256(String.join("\0", coordinates));
   }
 
-  private static MavenExceptions.MavenNotFoundException notFound(String path) {
-    return new MavenExceptions.MavenNotFoundException(path);
+  private static RepositoryExceptions.NotFoundException notFound(String path) {
+    return new RepositoryExceptions.NotFoundException(path);
   }
 
   private record CachedModuleDownload(String localPath, Instant cachedAt) {

@@ -12,10 +12,10 @@ import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.r.RVersions;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,7 +68,7 @@ public class RService {
     this.runtimes = runtimes;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     requireR(runtime);
     RPath path = requirePath(rawPath);
     return switch (runtime.type()) {
@@ -78,7 +78,7 @@ public class RService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -88,14 +88,14 @@ public class RService {
     requireHosted(runtime);
     RPath path = requirePath(rawPath);
     if (!path.hostedPackage()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "R hosted PUT requires a canonical source or binary package path");
     }
     try (RSourcePackageInspector.InspectedPackage inspected =
         inspector.inspect(body, path.filename())) {
       PublishedPackage published = publishInspected(runtime, path, inspected, actor, ip);
       publishPending(runtime, path.namespace(), true);
-      return MavenResponse.noBody(200).withHeader("Location", published.path());
+      return RepositoryResponse.noBody(200).withHeader("Location", published.path());
     }
   }
 
@@ -114,7 +114,7 @@ public class RService {
     requireHosted(runtime);
     RPath path = requirePath(requireNamespace(namespace) + "/" + filename);
     if (!path.hostedPackage() || !path.namespace().equals(namespace)) {
-      throw new MavenExceptions.BadRequestException("Invalid R package filename for namespace");
+      throw new RepositoryExceptions.BadRequestException("Invalid R package filename for namespace");
     }
     try (RSourcePackageInspector.InspectedPackage inspected = inspector.inspect(body, filename)) {
       PublishedPackage published = publishInspected(runtime, path, inspected, actor, ip);
@@ -158,18 +158,18 @@ public class RService {
       if (existing.isPresent()) {
         RRegistryDao.PackageRecord row = existing.orElseThrow();
         if (!row.sha256().equalsIgnoreCase(inspected.sha256())) {
-          throw new MavenExceptions.WritePolicyDenied(
+          throw new RepositoryExceptions.WritePolicyDenied(
               "R package coordinates are immutable; publish a new version");
         }
         if (!row.path().equals(path.normalized())) {
-          throw new MavenExceptions.WritePolicyDenied(
+          throw new RepositoryExceptions.WritePolicyDenied(
               "R package coordinate is already bound to another path");
         }
         return published(row);
       }
       enforceWritePolicy(runtime, false);
       registry.findPackageByPath(runtime.id(), path.normalized()).ifPresent(row -> {
-        throw new MavenExceptions.WritePolicyDenied(
+        throw new RepositoryExceptions.WritePolicyDenied(
             "R package path is already bound to another coordinate");
       });
       Instant now = Instant.now();
@@ -220,30 +220,30 @@ public class RService {
     }
   }
 
-  public MavenResponse delete(
+  public RepositoryResponse delete(
       RepositoryRuntime runtime, String rawPath, String reason, boolean enforcePolicy) {
     requireHosted(runtime);
     RPath path = requirePath(rawPath);
     if (!path.hostedPackage()) {
-      throw new MavenExceptions.MethodNotAllowed("Only R package archives can be deleted");
+      throw new RepositoryExceptions.MethodNotAllowed("Only R package archives can be deleted");
     }
     if (enforcePolicy && !WritePolicy.parse(runtime.writePolicy()).checkDeleteAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy forbids deletion");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy forbids deletion");
     }
     RRegistryDao.PackageRecord existing = registry.findPackageByPath(
         runtime.id(), path.normalized()).orElseThrow(
-            () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+            () -> new RepositoryExceptions.NotFoundException(path.normalized()));
     try (FencedLeaseManager.Lease lease = leases.acquire(
         coordinateLease(runtime, existing.distribution(), existing.packageName(), existing.version()))) {
       lease.assertHeld();
       RRegistryDao.PackageRecord removed = registry.deletePackage(
           runtime.id(), existing.distribution(), existing.component(), existing.packageName(), existing.version(),
           existing.architecture(), reason, Instant.now()).orElseThrow(
-              () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+              () -> new RepositoryExceptions.NotFoundException(path.normalized()));
       lease.assertHeld();
       publishPending(runtime, existing.distribution(), true);
       assets.retirePackageProjection(removed.assetId());
-      return MavenResponse.noBody(204);
+      return RepositoryResponse.noBody(204);
     }
   }
 
@@ -307,31 +307,31 @@ public class RService {
     return publishPending(runtime, requireNamespace(namespace), false);
   }
 
-  private MavenResponse getHosted(
+  private RepositoryResponse getHosted(
       RepositoryRuntime runtime, RPath path, boolean headOnly) {
     if (path.hostedPackage()) {
       return assets.serve(runtime, path.normalized(), headOnly)
           .withHeader("Cache-Control", "public, max-age=31536000, immutable");
     }
     if (path.kind() != RPath.Kind.PACKAGES_GZIP) {
-      throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
     RRegistryDao.Snapshot snapshot = ensureSnapshot(runtime, path.namespace());
     String hidden = snapshot.manifest().get(path.normalized());
-    if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
+    if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
     return assets.serve(runtime, hidden, headOnly)
         .withHeader("Cache-Control", "public, max-age=0, must-revalidate");
   }
 
-  private MavenResponse getGroup(
+  private RepositoryResponse getGroup(
       RepositoryRuntime runtime, RPath path, boolean headOnly) {
     if (!path.hostedPackage() && path.kind() != RPath.Kind.PACKAGES_GZIP) {
-      throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
     if (path.kind() == RPath.Kind.PACKAGES_GZIP) {
       RRegistryDao.Snapshot snapshot = ensureGroupSnapshot(runtime, path.namespace());
       String hidden = snapshot.manifest().get(path.normalized());
-      if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
       return assets.serve(runtime, hidden, headOnly)
           .withHeader("Cache-Control", "public, max-age=0, must-revalidate");
     }
@@ -350,11 +350,11 @@ public class RService {
     }
     if (binding == null || (RepositoryRoutingPolicy.filtersGroup(runtime.id())
         && !runtime.containsMember(binding.memberRepositoryId()))) {
-      throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
     RepositoryRuntime source = runtimes.resolveById(binding.memberRepositoryId()).orElseThrow(
-        () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
-    MavenResponse response = source.isHosted()
+        () -> new RepositoryExceptions.NotFoundException(path.normalized()));
+    RepositoryResponse response = source.isHosted()
         ? assets.serve(source, binding.memberPath(), headOnly)
         : proxyProjection.getBoundGroupPackage(source, binding, headOnly);
     return response.withHeader("Cache-Control", "public, max-age=31536000, immutable")
@@ -379,7 +379,7 @@ public class RService {
     }
     publishPending(runtime, namespace, true);
     return publishedSnapshots.find(runtime.id(), namespace).orElseThrow(
-        () -> new MavenExceptions.MavenNotFoundException(namespace + "/PACKAGES.gz"));
+        () -> new RepositoryExceptions.NotFoundException(namespace + "/PACKAGES.gz"));
   }
 
   private RRegistryDao.Snapshot ensureGroupSnapshot(
@@ -463,7 +463,7 @@ public class RService {
       }
     }
     if (waitForLease) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "R namespace changed repeatedly during publication; retry the request");
     }
     return false;
@@ -497,7 +497,7 @@ public class RService {
         try {
           minimumRevision = member.isProxy()
               ? proxyProjection.prepareGroupMember(member, namespace, Instant.now()) : 0;
-        } catch (MavenExceptions.MavenNotFoundException missing) {
+        } catch (RepositoryExceptions.NotFoundException missing) {
           revisions.put(member.id(), 0L);
           continue;
         }
@@ -544,7 +544,7 @@ public class RService {
       if (selected != null) {
         if (RRegistryDao.SOURCE_PROXY.equals(selected.record().sourceKind())
             && !RProxyProjectionService.validMd5(selected.record().identity())) {
-          throw new MavenExceptions.BadUpstreamException(
+          throw new RepositoryExceptions.BadUpstreamException(
               "R group requires an upstream MD5sum for " + selected.record().path());
         }
         visitor.accept(selected.record());
@@ -619,14 +619,14 @@ public class RService {
   private RPath requirePath(String rawPath) {
     RPath path = paths.parse(rawPath);
     if (path.kind() == RPath.Kind.UNKNOWN || path.kind() == RPath.Kind.ROOT) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath == null ? "" : rawPath);
+      throw new RepositoryExceptions.NotFoundException(rawPath == null ? "" : rawPath);
     }
     return path;
   }
 
   private static String requireNamespace(String namespace) {
     if (RPathParser.packageExtension(namespace) == null) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "R namespace must be a canonical source or platform-specific binary directory");
     }
     return namespace;
@@ -635,10 +635,10 @@ public class RService {
   private static void enforceWritePolicy(RepositoryRuntime runtime, boolean exists) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     }
     if (policy == WritePolicy.ALLOW_ONCE && exists) {
-      throw new MavenExceptions.WritePolicyDenied("R package coordinate already exists");
+      throw new RepositoryExceptions.WritePolicyDenied("R package coordinate already exists");
     }
   }
 
@@ -661,14 +661,14 @@ public class RService {
 
   private static void requireR(RepositoryRuntime runtime) {
     if (runtime == null || runtime.format() != RepositoryFormat.R) {
-      throw new MavenExceptions.MethodNotAllowed("Repository is not an R repository");
+      throw new RepositoryExceptions.MethodNotAllowed("Repository is not an R repository");
     }
   }
 
   private static void requireHosted(RepositoryRuntime runtime) {
     requireR(runtime);
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "R upload is only valid on hosted repositories");
     }
   }

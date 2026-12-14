@@ -11,10 +11,10 @@ import com.github.klboke.kkrepo.protocol.conda.CondaPath;
 import com.github.klboke.kkrepo.protocol.conda.CondaPathParser;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.luben.zstd.Zstd;
 import java.io.BufferedInputStream;
@@ -125,7 +125,7 @@ public class CondaService {
     this.transactions = transactions;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     requireRuntime(runtime);
     CondaPath path = paths.parse(rawPath);
@@ -142,7 +142,7 @@ public class CondaService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -153,7 +153,7 @@ public class CondaService {
         runtime, rawPath, body, contentType, actor, ip));
   }
 
-  private MavenResponse putWithinCapacity(
+  private RepositoryResponse putWithinCapacity(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -163,14 +163,14 @@ public class CondaService {
     requireHosted(runtime);
     CondaPath path = paths.parse(rawPath);
     if (!path.packageFile()) {
-      throw new MavenExceptions.MethodNotAllowed("Conda PUT accepts package archive paths only");
+      throw new RepositoryExceptions.MethodNotAllowed("Conda PUT accepts package archive paths only");
     }
     CondaArchiveInspector.InspectedPackage inspected =
         inspector.inspect(body, path.filename(), path.subdir());
     try {
       publishHosted(
           runtime, path, inspected, contentType, actor, ip, Instant.now(), false);
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     } finally {
       CondaArchiveInspector.delete(inspected.file());
     }
@@ -306,7 +306,7 @@ public class CondaService {
     }
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     return deletePackage(runtime, rawPath, "client-delete", true);
   }
 
@@ -316,20 +316,20 @@ public class CondaService {
    * revalidation and deletion stay atomic. Coordinate lease operations use independent durable
    * transactions and the lease remains held through outer transaction completion.
    */
-  public MavenResponse deleteAdministrative(
+  public RepositoryResponse deleteAdministrative(
       RepositoryRuntime runtime, String rawPath, String reason) {
     return deletePackage(runtime, rawPath, reason, false);
   }
 
-  private MavenResponse deletePackage(
+  private RepositoryResponse deletePackage(
       RepositoryRuntime runtime, String rawPath, String reason, boolean enforceWritePolicy) {
     requireHosted(runtime);
     CondaPath path = paths.parse(rawPath);
     if (!path.packageFile()) {
-      throw new MavenExceptions.MethodNotAllowed("Conda DELETE accepts package archive paths only");
+      throw new RepositoryExceptions.MethodNotAllowed("Conda DELETE accepts package archive paths only");
     }
     if (enforceWritePolicy && !WritePolicy.parse(runtime.writePolicy()).checkDeleteAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy forbids deletion");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy forbids deletion");
     }
     try (CondaLeaseManager.Lease lease = leases.acquire(
         leaseKey(runtime, "package", path.canonicalPath()))) {
@@ -339,15 +339,15 @@ public class CondaService {
             runtime.id(), path.channel(), path.subdir(), path.filename(),
             reason == null || reason.isBlank() ? "administrative-delete" : reason, 0,
             Instant.now());
-        if (removed.isEmpty()) return MavenResponse.noBody(404);
+        if (removed.isEmpty()) return RepositoryResponse.noBody(404);
         assets.delete(runtime, path.canonicalPath());
         lease.assertHeld();
-        return MavenResponse.noBody(204);
+        return RepositoryResponse.noBody(204);
       });
     }
   }
 
-  private MavenResponse repodata(
+  private RepositoryResponse repodata(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     if (runtime.isProxy()) {
       return proxyRepodata(runtime, path, headOnly);
@@ -371,13 +371,13 @@ public class CondaService {
       if (cached.isPresent()) {
         return assets.serveInternal(runtime, generatedPath, headOnly);
       }
-      MavenResponse built = metadataBuilds.execute(generatedPath, () -> buildRepodata(
+      RepositoryResponse built = metadataBuilds.execute(generatedPath, () -> buildRepodata(
           runtime, path, members, identity, generatedPath, headOnly));
       if (built != null) {
         return built;
       }
     }
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda repository changed repeatedly while generating " + path.rawPath());
   }
 
@@ -385,7 +385,7 @@ public class CondaService {
    * Serves JSON repodata from a compact shared backing object when the upstream publishes one.
    * The decoded representation is streamed and never persisted as a second, much larger S3 blob.
    */
-  private MavenResponse proxyRepodata(
+  private RepositoryResponse proxyRepodata(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     if (path.encoding() == CondaPath.Encoding.JSON
         && (path.kind() == CondaPath.Kind.REPODATA
@@ -395,7 +395,7 @@ public class CondaService {
     return proxyRepodataVerbatim(runtime, path, headOnly);
   }
 
-  private MavenResponse decodedProxyRepodata(
+  private RepositoryResponse decodedProxyRepodata(
       RepositoryRuntime runtime, CondaPath requested, boolean headOnly) {
     for (String suffix : List.of(".zst", ".bz2")) {
       CondaPath compact = paths.parse(metadataPath(
@@ -403,17 +403,17 @@ public class CondaService {
       try {
         // Request a response body for HEAD as well so zstd's frame header can provide the decoded
         // Content-Length without materializing the JSON representation.
-        MavenResponse source = proxyRepodataVerbatim(runtime, compact, false);
+        RepositoryResponse source = proxyRepodataVerbatim(runtime, compact, false);
         return decodedRepodataResponse(source, compact.encoding(), headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Older channels may publish only bzip2 or the uncompressed JSON representation.
       }
     }
     return proxyRepodataVerbatim(runtime, requested, headOnly);
   }
 
-  private MavenResponse decodedRepodataResponse(
-      MavenResponse source, CondaPath.Encoding sourceEncoding, boolean headOnly) {
+  private RepositoryResponse decodedRepodataResponse(
+      RepositoryResponse source, CondaPath.Encoding sourceEncoding, boolean headOnly) {
     InputStream sourceBody = boundedBody(source, MAX_UPSTREAM_METADATA_BYTES);
     try {
       BufferedInputStream replayable = new BufferedInputStream(sourceBody);
@@ -433,14 +433,14 @@ public class CondaService {
       String etag = decodedRepodataEtag(source, sourceEncoding);
       if (headOnly) {
         checked.close();
-        return MavenResponse.noBody(
+        return RepositoryResponse.noBody(
             200, decodedLength, CondaMediaTypes.JSON, etag, source.lastModified());
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           checked, decodedLength, CondaMediaTypes.JSON, etag, source.lastModified());
     } catch (IOException error) {
       closeQuietly(sourceBody);
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Failed decoding compact Conda repodata", error);
     }
   }
@@ -450,13 +450,13 @@ public class CondaService {
     if (sourceEncoding != CondaPath.Encoding.ZSTD) return -1;
     long size = Zstd.getFrameContentSize(frameHeader);
     if (size > MAX_UPSTREAM_METADATA_BYTES) {
-      throw new MavenExceptions.BadUpstreamException("Conda upstream metadata is too large");
+      throw new RepositoryExceptions.BadUpstreamException("Conda upstream metadata is too large");
     }
     return size > 0 ? size : -1;
   }
 
   private static String decodedRepodataEtag(
-      MavenResponse source, CondaPath.Encoding sourceEncoding) {
+      RepositoryResponse source, CondaPath.Encoding sourceEncoding) {
     String identity = source.etag();
     if (identity == null || identity.isBlank()) {
       identity = source.contentLength() + ":" + source.lastModified();
@@ -466,7 +466,7 @@ public class CondaService {
   }
 
   /** Nexus-compatible proxy path: cache and serve the requested upstream representation verbatim. */
-  private MavenResponse proxyRepodataVerbatim(
+  private RepositoryResponse proxyRepodataVerbatim(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     String localPath = proxyMetadataLocalPath(
         path.channel(), path.subdir(), path.filename());
@@ -498,7 +498,7 @@ public class CondaService {
    * background. The generated group asset and its distributed lease remain the shared truth
    * across replicas.
    */
-  private MavenResponse mergedGroupRepodata(
+  private RepositoryResponse mergedGroupRepodata(
       RepositoryRuntime group,
       CondaPath path,
       List<RepositoryRuntime> members,
@@ -511,21 +511,21 @@ public class CondaService {
       if (assets.findInternal(group, generatedPath).isPresent()) {
         return assets.serveInternal(group, generatedPath, headOnly);
       }
-      MavenResponse built = metadataBuilds.execute(generatedPath, () ->
+      RepositoryResponse built = metadataBuilds.execute(generatedPath, () ->
           buildMergedGroupRepodata(
               group, path, prepared, identity, generatedPath, headOnly));
       if (built != null) {
         return built;
       }
     }
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda group members changed repeatedly while generating " + path.rawPath());
   }
 
   private List<GroupRepodataMember> prepareGroupRepodataMembers(
       List<RepositoryRuntime> members, String channel, String subdir) {
     ArrayList<GroupRepodataMember> prepared = new ArrayList<>();
-    MavenExceptions.BadUpstreamException upstreamFailure = null;
+    RepositoryExceptions.BadUpstreamException upstreamFailure = null;
     boolean hasNonProxyMember = false;
     for (RepositoryRuntime member : members) {
       if (!member.isProxy()) {
@@ -542,9 +542,9 @@ public class CondaService {
         prepared.add(new GroupRepodataMember(
             member, "blob:" + cachedBlobIdentity(source.cached()), source.localPath(),
             source.rawSize(), source.encoding(), true));
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // A member does not have to expose every channel/subdir present in another member.
-      } catch (MavenExceptions.BadUpstreamException failure) {
+      } catch (RepositoryExceptions.BadUpstreamException failure) {
         upstreamFailure = failure;
       }
     }
@@ -571,14 +571,14 @@ public class CondaService {
       String localPath = proxyMetadataLocalPath(channel, subdir, filename);
       CondaPath sourcePath = paths.parse(metadataPath(channel, subdir, filename));
       try {
-        MavenResponse refreshed = proxyRepodataVerbatim(member, sourcePath, true);
+        RepositoryResponse refreshed = proxyRepodataVerbatim(member, sourcePath, true);
         closeQuietly(refreshed.body());
         return groupProxyRepodata(member, localPath, filename);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Conda channels may omit newer compressed representations; try the next one.
       }
     }
-    throw new MavenExceptions.MavenNotFoundException(
+    throw new RepositoryExceptions.NotFoundException(
         metadataPath(channel, subdir, "repodata.json"));
   }
 
@@ -586,14 +586,14 @@ public class CondaService {
       RepositoryRuntime member, String localPath, String filename) {
     CachedAssetMetadata cached = assets.findInternal(member, localPath)
         .filter(value -> value.blob() != null)
-        .orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+        .orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
             "Conda proxy metadata cache is unavailable"));
     CondaPath.Encoding encoding = paths.parse("noarch/" + filename).encoding();
     long rawSize = encoding == CondaPath.Encoding.JSON ? cached.blob().size() : -1;
     return new GroupProxyRepodata(localPath, rawSize, encoding, cached);
   }
 
-  private MavenResponse buildMergedGroupRepodata(
+  private RepositoryResponse buildMergedGroupRepodata(
       RepositoryRuntime group,
       CondaPath path,
       List<GroupRepodataMember> members,
@@ -738,13 +738,13 @@ public class CondaService {
 
   private static String cachedBlobIdentity(CachedAssetMetadata cached) {
     if (cached == null || cached.blob() == null) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Conda proxy metadata cache has no blob");
     }
     String identity = cached.blob().sha256();
     if (identity == null || identity.isBlank()) identity = cached.blob().sha1();
     if (identity == null || identity.isBlank()) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Conda proxy metadata cache has no content identity");
     }
     return identity.toLowerCase(Locale.ROOT);
@@ -759,7 +759,7 @@ public class CondaService {
     }
   }
 
-  private MavenResponse buildRepodata(
+  private RepositoryResponse buildRepodata(
       RepositoryRuntime runtime,
       CondaPath path,
       List<RepositoryRuntime> members,
@@ -855,31 +855,31 @@ public class CondaService {
     return new RepodataProjection(records, visibleTombstones, available);
   }
 
-  private MavenResponse channeldata(
+  private RepositoryResponse channeldata(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     if (runtime.isProxy()) {
       try {
         return proxyJsonMetadata(runtime, path.channel(), "channeldata.json", headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // A valid Conda channel need not publish channeldata; synthesize it from known repodata.
       }
     }
     return materializedChanneldata(runtime, path.channel(), headOnly);
   }
 
-  private MavenResponse notices(
+  private RepositoryResponse notices(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     if (runtime.isProxy()) {
       try {
         return proxyJsonMetadata(runtime, path.channel(), "notices.json", headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Notices are optional.
       }
     }
     return rendered(metadata.emptyNotices(), headOnly, Instant.EPOCH);
   }
 
-  private MavenResponse materializedChanneldata(
+  private RepositoryResponse materializedChanneldata(
       RepositoryRuntime runtime, String channel, boolean headOnly) {
     List<RepositoryRuntime> members = concreteMembers(runtime, new LinkedHashSet<>());
     for (int attempt = 0; attempt < 3; attempt++) {
@@ -888,15 +888,15 @@ public class CondaService {
       if (assets.findInternal(runtime, generatedPath).isPresent()) {
         return assets.serveInternal(runtime, generatedPath, headOnly);
       }
-      MavenResponse built = metadataBuilds.execute(generatedPath, () -> buildChanneldata(
+      RepositoryResponse built = metadataBuilds.execute(generatedPath, () -> buildChanneldata(
           runtime, channel, members, revision, generatedPath, headOnly));
       if (built != null) return built;
     }
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda repository changed repeatedly while generating channeldata.json");
   }
 
-  private MavenResponse buildChanneldata(
+  private RepositoryResponse buildChanneldata(
       RepositoryRuntime runtime,
       String channel,
       List<RepositoryRuntime> members,
@@ -956,22 +956,22 @@ public class CondaService {
     };
   }
 
-  private MavenResponse proxyJsonMetadata(
+  private RepositoryResponse proxyJsonMetadata(
       RepositoryRuntime runtime, String channel, String filename, boolean headOnly) {
     String remotePath = metadataPath(channel, null, filename);
     String localPath = proxyMetadataLocalPath(channel, null, filename);
-    MavenResponse refreshed = proxy.getMetadataFromUrlUnindexed(
+    RepositoryResponse refreshed = proxy.getMetadataFromUrlUnindexed(
         runtime, localPath, remoteUrl(runtime, remotePath), true);
     closeQuietly(refreshed.body());
     CachedAssetMetadata raw = assets.findInternal(runtime, localPath)
         .filter(value -> value.blob() != null)
-        .orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+        .orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
             "Conda upstream metadata was not cached: " + remotePath));
     String identity = raw.blob().sha256() == null
         ? raw.blob().sha1()
         : raw.blob().sha256();
     if (identity == null || identity.isBlank()) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Conda upstream metadata has no content identity: " + remotePath);
     }
     String generatedPath = generatedUpstreamJsonPath(channel, filename, identity);
@@ -982,7 +982,7 @@ public class CondaService {
         runtime, localPath, generatedPath, channel, filename, identity, headOnly));
   }
 
-  private MavenResponse buildProxyJsonMetadata(
+  private RepositoryResponse buildProxyJsonMetadata(
       RepositoryRuntime runtime,
       String localPath,
       String generatedPath,
@@ -998,7 +998,7 @@ public class CondaService {
       if (assets.findInternal(runtime, generatedPath).isPresent()) {
         return assets.serveInternal(runtime, generatedPath, headOnly);
       }
-      MavenResponse raw = assets.serveInternal(runtime, localPath, false);
+      RepositoryResponse raw = assets.serveInternal(runtime, localPath, false);
       try (InputStream input = new LimitedInputStream(raw.body(), MAX_UPSTREAM_METADATA_BYTES);
            CondaMetadataCodec.RenderedFile rendered = metadata.sanitizeJsonFile(input)) {
         lease.assertHeld();
@@ -1014,14 +1014,14 @@ public class CondaService {
                 "condaSourceSha256", identity));
         lease.assertHeld();
       } catch (IOException e) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Failed reading Conda upstream metadata: " + filename, e);
       }
       return assets.serveInternal(runtime, generatedPath, headOnly);
     }
   }
 
-  private MavenResponse packageResponse(
+  private RepositoryResponse packageResponse(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     return switch (runtime.type()) {
       case HOSTED -> hostedPackage(runtime, path, headOnly);
@@ -1030,14 +1030,14 @@ public class CondaService {
     };
   }
 
-  private MavenResponse hostedPackage(
+  private RepositoryResponse hostedPackage(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     registry.findPackage(runtime.id(), path.channel(), path.subdir(), path.filename())
         .orElseThrow(() -> notFound(path.rawPath()));
     return assets.serve(runtime, path.canonicalPath(), headOnly);
   }
 
-  private MavenResponse proxyPackage(
+  private RepositoryResponse proxyPackage(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     Optional<CondaRegistryDao.PackageRecord> known = registry.findPackage(
         runtime.id(), path.channel(), path.subdir(), path.filename());
@@ -1058,7 +1058,7 @@ public class CondaService {
       }
       try {
         return proxyPackage(runtime, path, record, headOnly);
-      } catch (MavenExceptions.BadUpstreamException staleChecksum) {
+      } catch (RepositoryExceptions.BadUpstreamException staleChecksum) {
         if (inventoryCurrent) throw staleChecksum;
         // Package names are normally immutable. If an upstream republishes one while the
         // deferred inventory projection is pending, refresh once and retry with the new digest.
@@ -1085,7 +1085,7 @@ public class CondaService {
 
     try {
       return proxyCanonicalPackage(runtime, path, headOnly);
-    } catch (MavenExceptions.MavenNotFoundException canonicalMissing) {
+    } catch (RepositoryExceptions.NotFoundException canonicalMissing) {
       // Non-standard channels can relocate packages with info.base_url. Resolve that uncommon
       // case through the full inventory before reporting the upstream 404.
       ensureProxyInventory(runtime, path.channel(), path.subdir());
@@ -1096,7 +1096,7 @@ public class CondaService {
     }
   }
 
-  private MavenResponse proxyPackage(
+  private RepositoryResponse proxyPackage(
       RepositoryRuntime runtime,
       CondaPath path,
       CondaRegistryDao.PackageRecord record,
@@ -1105,7 +1105,7 @@ public class CondaService {
         runtime, record.channel(), record.subdir(), record.name(), record.version(), record.build(),
         record.buildNumber(), record.filename(), record.updatedAt());
     String remoteUrl = remotePackageUrl(runtime, path);
-    MavenResponse response = proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
+    RepositoryResponse response = proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         runtime,
         path.canonicalPath(),
         remoteUrl,
@@ -1125,7 +1125,7 @@ public class CondaService {
     }
   }
 
-  private MavenResponse groupPackage(
+  private RepositoryResponse groupPackage(
       RepositoryRuntime group, CondaPath path, boolean headOnly) {
     RepositoryRuntime transparentProxy = singleProxyMember(group);
     if (transparentProxy != null) {
@@ -1135,11 +1135,11 @@ public class CondaService {
       Optional<CondaRegistryDao.GroupSourceBinding> candidate = registry.findGroupSourceBinding(
           group.id(), path.channel(), path.subdir(), path.filename());
       if (candidate.isPresent()) {
-        MavenResponse bound = boundGroupPackage(
+        RepositoryResponse bound = boundGroupPackage(
             group, path, candidate.orElseThrow(), headOnly);
         if (bound != null) return bound;
       } else {
-        MavenResponse direct = directGroupPackage(group, path, headOnly);
+        RepositoryResponse direct = directGroupPackage(group, path, headOnly);
         if (direct != null) return direct;
       }
       List<RepositoryRuntime> members = preparedConcreteMembers(
@@ -1149,10 +1149,10 @@ public class CondaService {
               memberIds, path.channel(), path.subdir(), path.filename())
           .orElseThrow(() -> notFound(path.rawPath()));
       CondaRegistryDao.GroupSourceBinding binding = bindGroupPackage(group, selected);
-      MavenResponse resolved = boundGroupPackage(group, path, binding, headOnly);
+      RepositoryResponse resolved = boundGroupPackage(group, path, binding, headOnly);
       if (resolved != null) return resolved;
     }
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda group source changed while resolving " + path.canonicalPath());
   }
 
@@ -1162,7 +1162,7 @@ public class CondaService {
    * request; unusual channels that relocate packages through info.base_url still use the slower
    * compatibility fallback below when every canonical member lookup misses.
    */
-  private MavenResponse directGroupPackage(
+  private RepositoryResponse directGroupPackage(
       RepositoryRuntime group, CondaPath path, boolean headOnly) {
     for (RepositoryRuntime member : concreteMembers(group, new LinkedHashSet<>())) {
       if (member.isHosted()) {
@@ -1177,14 +1177,14 @@ public class CondaService {
           member.id(), path.channel(), path.subdir(), path.filename());
       try {
         if (known.isPresent()) {
-          MavenResponse response = proxyPackage(member, path, headOnly);
+          RepositoryResponse response = proxyPackage(member, path, headOnly);
           bindGroupPackage(group, registry.findPackage(
                   member.id(), path.channel(), path.subdir(), path.filename())
               .orElse(known.orElseThrow()));
           return response;
         }
         return proxyCanonicalPackage(member, path, headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Continue in member order. If every canonical path misses, the existing inventory-based
         // path below can still resolve a non-standard info.base_url relocation.
       }
@@ -1206,7 +1206,7 @@ public class CondaService {
     return binding;
   }
 
-  private MavenResponse boundGroupPackage(
+  private RepositoryResponse boundGroupPackage(
       RepositoryRuntime group,
       CondaPath path,
       CondaRegistryDao.GroupSourceBinding binding,
@@ -1275,7 +1275,7 @@ public class CondaService {
       GroupProxyRepodata source;
       try {
         source = prepareGroupProxyRepodata(runtime, channel, subdir);
-      } catch (MavenExceptions.MavenNotFoundException e) {
+      } catch (RepositoryExceptions.NotFoundException e) {
         if (!subdir.equals("noarch")) throw e;
         transactionally(() -> {
           lease.assertHeld();
@@ -1295,7 +1295,7 @@ public class CondaService {
         return;
       }
       Instant now = Instant.now();
-      MavenResponse cached = assets.serveInternal(runtime, source.localPath(), false);
+      RepositoryResponse cached = assets.serveInternal(runtime, source.localPath(), false);
       try (InputStream stored = boundedBody(cached, MAX_UPSTREAM_METADATA_BYTES);
            InputStream body = new LimitedInputStream(
                metadata.decodeRepodata(stored, source.encoding()),
@@ -1318,7 +1318,7 @@ public class CondaService {
           });
         }
       } catch (IOException e) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Failed reading Conda upstream metadata", e);
       }
     }
@@ -1396,12 +1396,12 @@ public class CondaService {
    * transaction. Only filenames that cannot be projected use the asynchronous full-repodata
    * compatibility fallback.
    */
-  private MavenResponse proxyCanonicalPackage(
+  private RepositoryResponse proxyCanonicalPackage(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
     Optional<CondaComponentFactory.ProjectedPackage> projected =
         components.projectPackagePath(runtime, path, Instant.now());
     if (projected.isEmpty()) {
-      MavenResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+      RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
           runtime,
           path.canonicalPath(),
           remoteUrl(runtime, path.canonicalPath()),
@@ -1448,7 +1448,7 @@ public class CondaService {
     AssetBlobRecord blob = assets.blob(runtime, path);
     if (validPackageBlob(blob, expected)) return;
     assets.delete(runtime, path);
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda upstream checksum mismatch for " + path);
   }
 
@@ -1489,7 +1489,7 @@ public class CondaService {
         return List.of(runtime);
       }
       LinkedHashMap<Long, RepositoryRuntime> concrete = new LinkedHashMap<>();
-      MavenExceptions.BadUpstreamException upstreamFailure = null;
+      RepositoryExceptions.BadUpstreamException upstreamFailure = null;
       for (RepositoryRuntime member : safeMembers(runtime)) {
         if (member == null || !member.online() || member.format() != RepositoryFormat.CONDA) {
           continue;
@@ -1499,11 +1499,11 @@ public class CondaService {
               preparedConcreteMembers(member, channel, subdir, visiting)) {
             concrete.putIfAbsent(resolved.id(), resolved);
           }
-        } catch (MavenExceptions.MavenNotFoundException ignored) {
+        } catch (RepositoryExceptions.NotFoundException ignored) {
           // A proxy member may not publish every nested channel/subdir exposed by another
           // member. Treat that member as empty so a group can still project the available
           // hosted records. Direct proxy requests continue to return the upstream 404.
-        } catch (MavenExceptions.BadUpstreamException e) {
+        } catch (RepositoryExceptions.BadUpstreamException e) {
           upstreamFailure = e;
         }
       }
@@ -1561,36 +1561,36 @@ public class CondaService {
         repositoryId, channel, "noarch", null, null, revision, now, now));
   }
 
-  private MavenResponse root(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse root(RepositoryRuntime runtime, boolean headOnly) {
     String body = "<!doctype html><html><body><h1>Conda channel "
         + escapeHtml(runtime.name())
         + "</h1><p>Use this URL as a Conda channel.</p></body></html>";
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     return headOnly
-        ? MavenResponse.noBody(200, bytes.length, "text/html;charset=UTF-8", sha256(bytes), null)
-        : MavenResponse.ok(
+        ? RepositoryResponse.noBody(200, bytes.length, "text/html;charset=UTF-8", sha256(bytes), null)
+        : RepositoryResponse.ok(
             new ByteArrayInputStream(bytes), bytes.length, "text/html;charset=UTF-8", sha256(bytes),
             null);
   }
 
-  private static MavenResponse rendered(
+  private static RepositoryResponse rendered(
       CondaMetadataCodec.Rendered rendered, boolean headOnly, Instant modified) {
     return headOnly
-        ? MavenResponse.noBody(
+        ? RepositoryResponse.noBody(
             200, rendered.body().length, rendered.contentType(), rendered.etag(), modified)
-        : MavenResponse.ok(
+        : RepositoryResponse.ok(
             new ByteArrayInputStream(rendered.body()), rendered.body().length,
             rendered.contentType(), rendered.etag(), modified);
   }
 
-  private static InputStream boundedBody(MavenResponse response, long maxBytes) {
+  private static InputStream boundedBody(RepositoryResponse response, long maxBytes) {
     if (response.contentLength() > maxBytes) {
       closeQuietly(response.body());
-      throw new MavenExceptions.BadUpstreamException("Conda upstream metadata is too large");
+      throw new RepositoryExceptions.BadUpstreamException("Conda upstream metadata is too large");
     }
     InputStream body = response.body();
     if (body == null) {
-      throw new MavenExceptions.BadUpstreamException("Conda upstream metadata is empty");
+      throw new RepositoryExceptions.BadUpstreamException("Conda upstream metadata is empty");
     }
     return new LimitedInputStream(body, maxBytes);
   }
@@ -1599,10 +1599,10 @@ public class CondaService {
       RepositoryRuntime runtime, String path, boolean exists) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (!policy.checkCreateAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     }
     if (exists && !policy.checkUpdateAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Write policy ALLOW_ONCE forbids overwriting " + path);
     }
   }
@@ -1626,7 +1626,7 @@ public class CondaService {
 
   private static String remoteUrl(RepositoryRuntime runtime, String path) {
     if (runtime.proxyRemoteUrl() == null || runtime.proxyRemoteUrl().isBlank()) {
-      throw new MavenExceptions.BadUpstreamException("Conda proxy remote URL is missing");
+      throw new RepositoryExceptions.BadUpstreamException("Conda proxy remote URL is missing");
     }
     return RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), path);
   }
@@ -1657,7 +1657,7 @@ public class CondaService {
       }
       return packageUrl.toString();
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Conda upstream package base URL is invalid", e);
     }
   }
@@ -1717,7 +1717,7 @@ public class CondaService {
   private static String contentIdentity(CondaRegistryDao.PackageRecord record) {
     if (record.sha256() != null) return record.sha256().toLowerCase(Locale.ROOT);
     if (record.md5() != null) return "md5:" + record.md5().toLowerCase(Locale.ROOT);
-    throw new MavenExceptions.BadUpstreamException(
+    throw new RepositoryExceptions.BadUpstreamException(
         "Conda package is missing a checksum: " + record.filename());
   }
 
@@ -1763,7 +1763,7 @@ public class CondaService {
 
   private static void requireRuntime(RepositoryRuntime runtime) {
     if (runtime == null || runtime.format() != RepositoryFormat.CONDA) {
-      throw new MavenExceptions.MethodNotAllowed("Repository is not Conda format");
+      throw new RepositoryExceptions.MethodNotAllowed("Repository is not Conda format");
     }
     if (!runtime.online()) throw notFound(runtime.name());
   }
@@ -1771,12 +1771,12 @@ public class CondaService {
   private static void requireHosted(RepositoryRuntime runtime) {
     requireRuntime(runtime);
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Conda proxy and group repositories are read-only");
+      throw new RepositoryExceptions.MethodNotAllowed("Conda proxy and group repositories are read-only");
     }
   }
 
-  private static MavenExceptions.MavenNotFoundException notFound(String path) {
-    return new MavenExceptions.MavenNotFoundException(path == null ? "Conda resource not found" : path);
+  private static RepositoryExceptions.NotFoundException notFound(String path) {
+    return new RepositoryExceptions.NotFoundException(path == null ? "Conda resource not found" : path);
   }
 
   private static String sha256(byte[] value) {

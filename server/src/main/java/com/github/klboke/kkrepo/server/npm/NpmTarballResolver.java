@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.npm;
 import com.github.klboke.kkrepo.protocol.npm.NpmMetadata;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.protocol.npm.NpmTarballCompatibility;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;

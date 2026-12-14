@@ -1,22 +1,15 @@
 package com.github.klboke.kkrepo.server.architecture;
 
+import static com.github.klboke.kkrepo.server.architecture.ProjectClasses.ALL_PROJECT_CLASSES;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
-import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import org.junit.jupiter.api.Test;
 
 class RepositoryRoutingArchitectureTest {
-  private static final String ROOT = "com.github.klboke.kkrepo";
-  private static final JavaClasses ALL_PROJECT_CLASSES = new ClassFileImporter()
-      .withImportOption(new ImportOption.DoNotIncludeTests())
-      .importPackages(ROOT);
-
   @Test
   void repositoryProtocolControllerDependsOnlyOnTheRoutingBoundary() {
     ArchRule rule = classes()

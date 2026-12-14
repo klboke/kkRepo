@@ -9,9 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -85,13 +85,13 @@ class NugetUpstreamResourcesTest {
   void root404FallsBackButTransportAndAuthenticationFailuresDoNot() {
     RecordingProxy proxy = new RecordingProxy(index("SearchQueryService", "https://search.example/query"));
     proxy.rootUrl = "https://feed.example/root";
-    proxy.rootFailure = new MavenExceptions.MavenNotFoundException("missing");
+    proxy.rootFailure = new RepositoryExceptions.NotFoundException("missing");
     get(proxy, proxy.rootUrl, "query", true);
     assertEquals(List.of(proxy.rootUrl, proxy.rootUrl + "/index.json", "https://search.example/query"), proxy.urls);
     proxy.urls.clear();
     proxy.validated.clear(); // An unproven extensionless URL must still be tried verbatim.
-    proxy.rootFailure = new MavenExceptions.BadUpstreamException("Upstream returned 401");
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> get(proxy, proxy.rootUrl, "query", true));
+    proxy.rootFailure = new RepositoryExceptions.BadUpstreamException("Upstream returned 401");
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> get(proxy, proxy.rootUrl, "query", true));
     assertEquals(List.of(proxy.rootUrl), proxy.urls);
   }
 
@@ -105,12 +105,12 @@ class NugetUpstreamResourcesTest {
     RecordingProxy replica = new RecordingProxy(first.index);
     replica.validated.addAll(first.validated);
     replica.rootUrl = configured;
-    replica.rootFailure = new MavenExceptions.BadUpstreamException(failure);
+    replica.rootFailure = new RepositoryExceptions.BadUpstreamException(failure);
     get(replica, configured, "query", true);
     assertEquals(List.of("https://feed.example/root/index.json?token=private", "https://search.example/query"), replica.urls);
     replica.urls.clear();
     replica.rootUrl = "https://feed.example/different?token=private";
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> get(replica, replica.rootUrl, "query", true));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> get(replica, replica.rootUrl, "query", true));
     assertEquals(List.of(replica.rootUrl), replica.urls);
   }
 
@@ -133,7 +133,7 @@ class NugetUpstreamResourcesTest {
       "{\"resources\":[{\"@type\":\"SearchQueryService/99.0.0\",\"@id\":\"https://search.example/query\"}]}"})
   void invalidOrUnsupportedDiscoveryFailsWithoutGuessingEndpoint(String index) {
     RecordingProxy proxy = new RecordingProxy(index);
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "https://feed.example/index.json", "query", false));
     assertEquals(1, proxy.urls.size());
     assertTrue(proxy.indexClosed);
@@ -144,7 +144,7 @@ class NugetUpstreamResourcesTest {
       "https://search.example/query#fragment", "https://", "not a URL", ""})
   void rejectsInvalidResourceUrls(String endpoint) {
     RecordingProxy proxy = new RecordingProxy(index("SearchQueryService", endpoint));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "https://feed.example/index.json", "query", false));
     assertEquals(1, proxy.urls.size());
   }
@@ -152,12 +152,12 @@ class NugetUpstreamResourcesTest {
   @Test
   void rejectsOversizedIndexAndClosesBody() {
     RecordingProxy proxy = new RecordingProxy(" ".repeat(1024 * 1024 + 1));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "https://feed.example/index.json", "query", false));
     assertTrue(proxy.indexClosed);
   }
 
-  private static MavenResponse get(RecordingProxy proxy, String upstream, String path, boolean head) {
+  private static RepositoryResponse get(RecordingProxy proxy, String upstream, String path, boolean head) {
     RepositoryRuntime runtime = new RepositoryRuntime(1L, "nuget", RepositoryFormat.NUGET,
         RepositoryType.PROXY, "nuget-proxy", true, 1L, null, null, null, true,
         upstream, 1440, 5, true, null, List.of());
@@ -189,25 +189,25 @@ class NugetUpstreamResourcesTest {
     }
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(
+    public RepositoryResponse getMetadataFromUrlHidden(
         RepositoryRuntime runtime, String path, String url, boolean head,
         String validationId, java.util.function.UnaryOperator<java.io.InputStream> validator) {
-      MavenResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
+      RepositoryResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
       var checked = validator.apply(response.body());
       validated.add(runtime.proxyRemoteUrl() + "\n" + url);
-      return MavenResponse.ok(checked, response.contentLength(), "application/json", null, null);
+      return RepositoryResponse.ok(checked, response.contentLength(), "application/json", null, null);
     }
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(RepositoryRuntime runtime, String path, String url, boolean headOnly) {
+    public RepositoryResponse getMetadataFromUrlHidden(RepositoryRuntime runtime, String path, String url, boolean headOnly) {
       urls.add(url);
       paths.add(path);
       head.add(headOnly);
       boolean discovery = path.startsWith("_nuget/index/");
       if (url.equals(rootUrl) && rootFailure != null) throw rootFailure;
       byte[] bytes = (url.equals(rootUrl) ? "<html>Repository browser</html>" : discovery ? index : "{\"totalHits\":0,\"data\":[]}").getBytes(StandardCharsets.UTF_8);
-      if (headOnly) return MavenResponse.noBody(200, bytes.length, "application/json", null, null);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes) {
+      if (headOnly) return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes) {
         @Override
         public void close() throws IOException {
           if (discovery) indexClosed = true;

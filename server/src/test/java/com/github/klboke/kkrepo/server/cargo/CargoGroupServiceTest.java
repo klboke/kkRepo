@@ -7,8 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -24,7 +24,7 @@ class CargoGroupServiceTest {
     ObjectMapper mapper = new ObjectMapper();
     CargoGroupService service = new CargoGroupService(null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(),
         new CargoPath(CargoPath.Kind.CONFIG, "config.json", null, null),
         "http://localhost/repository/cargo-group",
@@ -51,13 +51,13 @@ class CargoGroupServiceTest {
     CargoGroupService service = new CargoGroupService(hosted, proxy, mapper);
     RepositoryRuntime group = runtime(hostedRuntime(), proxyRuntime());
 
-    MavenResponse index = service.index(group, "demo", false);
+    RepositoryResponse index = service.index(group, "demo", false);
     String body = new String(index.body().readAllBytes(), StandardCharsets.UTF_8);
     assertEquals(true, body.contains("\"cksum\":\"hosted-checksum\""));
     assertEquals(false, body.contains("\"cksum\":\"proxy-checksum\""));
     assertEquals(true, body.contains("\"cksum\":\"proxy-newer\""));
 
-    MavenResponse download = service.download(group, "demo", "1.0.0", false);
+    RepositoryResponse download = service.download(group, "demo", "1.0.0", false);
     assertEquals("hosted-crate", new String(download.body().readAllBytes(), StandardCharsets.UTF_8));
   }
 
@@ -73,7 +73,7 @@ class CargoGroupServiceTest {
         """);
     CargoGroupService service = new CargoGroupService(hosted, proxy, mapper);
 
-    MavenResponse response = service.search(runtime(hostedRuntime(), proxyRuntime()), new CargoSearchQuery("demo", 10, 1), false);
+    RepositoryResponse response = service.search(runtime(hostedRuntime(), proxyRuntime()), new CargoSearchQuery("demo", 10, 1), false);
 
     Map<String, Object> body = mapper.readValue(
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8),
@@ -94,7 +94,7 @@ class CargoGroupServiceTest {
         """, "hosted-crate");
     CargoGroupService service = new CargoGroupService(hosted, new FailingCargoProxyService(), mapper);
 
-    MavenResponse index = service.index(runtime(new RepositoryRuntime[] {proxyRuntime(), hostedRuntime()}), "demo", false);
+    RepositoryResponse index = service.index(runtime(new RepositoryRuntime[] {proxyRuntime(), hostedRuntime()}), "demo", false);
 
     String body = new String(index.body().readAllBytes(), StandardCharsets.UTF_8);
     assertEquals(true, body.contains("\"cksum\":\"hosted-checksum\""));
@@ -178,21 +178,21 @@ class CargoGroupServiceTest {
     }
 
     @Override
-    MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+    RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
       byte[] bytes = indexBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", null, null);
     }
 
     @Override
-    MavenResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
+    RepositoryResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
       byte[] bytes = downloadBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/x-tar", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/x-tar", null, null);
     }
 
     @Override
-    MavenResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+    RepositoryResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
       byte[] bytes = searchBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
     }
   }
 
@@ -213,21 +213,21 @@ class CargoGroupServiceTest {
     }
 
     @Override
-    MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+    RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
       byte[] bytes = indexBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", null, null);
     }
 
     @Override
-    MavenResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
+    RepositoryResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
       byte[] bytes = downloadBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/x-tar", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/x-tar", null, null);
     }
 
     @Override
-    MavenResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+    RepositoryResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
       byte[] bytes = searchBody.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
     }
   }
 
@@ -237,7 +237,7 @@ class CargoGroupServiceTest {
     }
 
     @Override
-    MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+    RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
       throw new CargoExceptions.BadUpstreamException("proxy unavailable");
     }
   }

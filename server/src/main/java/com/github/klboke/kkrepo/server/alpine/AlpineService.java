@@ -13,11 +13,11 @@ import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineVersions;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -89,13 +89,13 @@ public class AlpineService {
     this.runtimes = runtimes;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     requireAlpine(runtime);
     AlpinePath path = requirePath(rawPath, false);
     AlpineRepositorySettings.Settings settings = repositorySettings.get(runtime);
     enforceNamespace(settings, path);
     if (path.kind() == AlpinePath.Kind.V3_INDEX) {
-      throw new MavenExceptions.MavenNotFoundException(
+      throw new RepositoryExceptions.NotFoundException(
           "APK v3 Packages.adb is not supported by this repository generation");
     }
     return switch (runtime.type()) {
@@ -107,7 +107,7 @@ public class AlpineService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -117,7 +117,7 @@ public class AlpineService {
     requireHosted(runtime);
     AlpinePath path = requirePath(rawPath, true);
     if (path.kind() != AlpinePath.Kind.PACKAGE) {
-      throw new MavenExceptions.MethodNotAllowed("Alpine PUT only accepts APK v2 package paths");
+      throw new RepositoryExceptions.MethodNotAllowed("Alpine PUT only accepts APK v2 package paths");
     }
     AlpineRepositorySettings.Settings settings = repositorySettings.get(runtime);
     enforceNamespace(settings, path);
@@ -125,7 +125,7 @@ public class AlpineService {
         inspector.inspect(body, path.filename())) {
       PublishedPackage published = publishInspected(runtime, path, inspected, actor, ip);
       publishPending(runtime, path.namespace(), true);
-      return MavenResponse.noBody(200).withHeader("Location", published.path());
+      return RepositoryResponse.noBody(200).withHeader("Location", published.path());
     }
   }
 
@@ -176,7 +176,7 @@ public class AlpineService {
     AlpinePackageInfo info = inspected.info();
     if (!"noarch".equals(info.architecture())
         && !path.repositoryArchitecture().equals(info.architecture())) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "APK package architecture does not match repository path: " + info.architecture());
     }
     String leaseKey = coordinateLease(runtime, path, info);
@@ -188,18 +188,18 @@ public class AlpineService {
       if (existing.isPresent()) {
         AlpineRegistryDao.PackageRecord row = existing.orElseThrow();
         if (!row.sha256().equalsIgnoreCase(inspected.sha256())) {
-          throw new MavenExceptions.WritePolicyDenied(
+          throw new RepositoryExceptions.WritePolicyDenied(
               "Alpine package coordinates are immutable; publish a new version");
         }
         if (!row.path().equals(path.normalized())) {
-          throw new MavenExceptions.WritePolicyDenied(
+          throw new RepositoryExceptions.WritePolicyDenied(
               "Alpine package coordinate is already bound to another path");
         }
         return published(row);
       }
       enforceWritePolicy(runtime, false);
       registry.findPackageByPath(runtime.id(), path.normalized()).ifPresent(row -> {
-        throw new MavenExceptions.WritePolicyDenied(
+        throw new RepositoryExceptions.WritePolicyDenied(
             "Alpine package path is already bound to another coordinate");
       });
       Instant now = Instant.now();
@@ -259,32 +259,32 @@ public class AlpineService {
     }
   }
 
-  public MavenResponse delete(
+  public RepositoryResponse delete(
       RepositoryRuntime runtime, String rawPath, String reason, boolean enforcePolicy) {
     requireHosted(runtime);
     AlpinePath path = requirePath(rawPath, true);
     if (path.kind() != AlpinePath.Kind.PACKAGE) {
-      throw new MavenExceptions.MethodNotAllowed("Only Alpine package assets can be deleted");
+      throw new RepositoryExceptions.MethodNotAllowed("Only Alpine package assets can be deleted");
     }
     if (enforcePolicy && !WritePolicy.parse(runtime.writePolicy()).checkDeleteAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy forbids deletion");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy forbids deletion");
     }
     AlpineRegistryDao.PackageRecord existing = registry.findPackageByPath(
         runtime.id(), path.normalized()).orElseThrow(
-            () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+            () -> new RepositoryExceptions.NotFoundException(path.normalized()));
     try (FencedLeaseManager.Lease lease = leases.acquire(
         coordinateLease(runtime, path, packageInfo(existing)))) {
       lease.assertHeld();
       AlpineRegistryDao.PackageRecord removed = registry.deletePackage(
           runtime.id(), existing.distribution(), existing.component(), existing.packageName(),
           existing.version(), existing.architecture(), reason, Instant.now()).orElseThrow(
-              () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+              () -> new RepositoryExceptions.NotFoundException(path.normalized()));
       lease.assertHeld();
       publishPending(runtime, path.namespace(), true);
       // Bytes stay tombstone-pinned until every retained signed snapshot can no longer reference
       // them, but Browse/Search stop discovering the deleted package immediately.
       assets.retirePackageProjection(removed.assetId());
-      return MavenResponse.noBody(204);
+      return RepositoryResponse.noBody(204);
     }
   }
 
@@ -320,14 +320,14 @@ public class AlpineService {
     return List.copyOf(counts);
   }
 
-  public MavenResponse publicKey(RepositoryRuntime runtime, boolean headOnly) {
+  public RepositoryResponse publicKey(RepositoryRuntime runtime, boolean headOnly) {
     requireAlpine(runtime);
     AlpineSigningService.SigningMaterial key = signing.active(runtime);
     byte[] bytes = key.publicPem().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     String etag = '"' + sha256(bytes) + '"';
-    if (headOnly) return MavenResponse.noBody(
+    if (headOnly) return RepositoryResponse.noBody(
         200, bytes.length, AlpineMediaTypes.PUBLIC_KEY, etag, null);
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, AlpineMediaTypes.PUBLIC_KEY, etag, null)
         .withHeader("Content-Disposition", "attachment; filename=\"" + key.keyFilename() + "\"");
   }
@@ -390,7 +390,7 @@ public class AlpineService {
     return publishPending(runtime, normalizeNamespace(namespace), false);
   }
 
-  private MavenResponse getSnapshotRepository(
+  private RepositoryResponse getSnapshotRepository(
       RepositoryRuntime runtime,
       AlpineRepositorySettings.Settings settings,
       AlpinePath path,
@@ -402,7 +402,7 @@ public class AlpineService {
       if (runtime.isProxy()) {
         AlpineRegistryDao.PackageRecord verified = registry.findPackageByPath(
             runtime.id(), path.normalized()).filter(row -> row.assetId() != null).orElseThrow(
-                () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+                () -> new RepositoryExceptions.NotFoundException(path.normalized()));
         return assets.serve(runtime, verified.path(), headOnly)
             .withHeader("Cache-Control", "public, max-age=31536000, immutable");
       }
@@ -411,16 +411,16 @@ public class AlpineService {
     }
     AlpineRegistryDao.Snapshot snapshot = ensureSnapshot(runtime, settings, path.namespace());
     String hidden = snapshot.manifest().get(path.normalized());
-    if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
+    if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
     return assets.serve(runtime, hidden, headOnly)
         .withHeader("Cache-Control", "public, max-age=0, must-revalidate");
   }
 
-  private MavenResponse getProxyPassthrough(
+  private RepositoryResponse getProxyPassthrough(
       RepositoryRuntime runtime, AlpinePath path, boolean headOnly) {
     String remote = RemoteUrlBuilder.repositoryPathString(
         runtime.proxyRemoteUrl(), path.normalized());
-    MavenResponse response = path.kind() == AlpinePath.Kind.INDEX
+    RepositoryResponse response = path.kind() == AlpinePath.Kind.INDEX
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, headOnly)
         : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, headOnly);
     proxyProjection.observePassthrough(
@@ -447,7 +447,7 @@ public class AlpineService {
     }
   }
 
-  private MavenResponse getGroup(
+  private RepositoryResponse getGroup(
       RepositoryRuntime runtime,
       AlpineRepositorySettings.Settings settings,
       AlpinePath path,
@@ -466,23 +466,23 @@ public class AlpineService {
     AlpineRegistryDao.Snapshot snapshot = ensureGroupSnapshot(runtime, settings, path.namespace());
     if (path.kind() == AlpinePath.Kind.INDEX) {
       String hidden = snapshot.manifest().get(path.normalized());
-      if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
       return assets.serve(runtime, hidden, headOnly)
           .withHeader("Cache-Control", "public, max-age=0, must-revalidate");
     }
     AlpineRegistryDao.GroupBinding binding = registry.findGroupBinding(
         runtime.id(), path.namespace(), snapshot.revision(), path.normalized()).orElseThrow(
-            () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+            () -> new RepositoryExceptions.NotFoundException(path.normalized()));
     return serveGroupPackage(binding, path, headOnly);
   }
 
-  private MavenResponse serveGroupPackage(
+  private RepositoryResponse serveGroupPackage(
       AlpineRegistryDao.GroupBinding binding,
       AlpinePath path,
       boolean headOnly) {
     RepositoryRuntime source = runtimes.resolveById(binding.memberRepositoryId()).orElseThrow(
-        () -> new MavenExceptions.MavenNotFoundException(path.normalized()));
-    MavenResponse response;
+        () -> new RepositoryExceptions.NotFoundException(path.normalized()));
+    RepositoryResponse response;
     if (source.isHosted()) {
       response = assets.serve(source, binding.memberPath(), headOnly);
     } else {
@@ -518,7 +518,7 @@ public class AlpineService {
     }
     publishPending(runtime, namespace, true);
     return publishedSnapshots.find(runtime.id(), namespace).orElseThrow(
-        () -> new MavenExceptions.MavenNotFoundException(namespace + "/APKINDEX.tar.gz"));
+        () -> new RepositoryExceptions.NotFoundException(namespace + "/APKINDEX.tar.gz"));
   }
 
   private AlpineRegistryDao.Snapshot ensureGroupSnapshot(
@@ -609,7 +609,7 @@ public class AlpineService {
       }
     }
     if (waitForLease) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Alpine namespace changed repeatedly during publication; retry the request");
     }
     return false;
@@ -859,10 +859,10 @@ public class AlpineService {
   private AlpinePath requirePath(String rawPath, boolean write) {
     AlpinePath path = paths.parse(rawPath);
     if (path.kind() == AlpinePath.Kind.UNKNOWN || path.kind() == AlpinePath.Kind.ROOT) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath == null ? "" : rawPath);
+      throw new RepositoryExceptions.NotFoundException(rawPath == null ? "" : rawPath);
     }
     if (write && path.kind() == AlpinePath.Kind.V3_INDEX) {
-      throw new MavenExceptions.BadRequestException("APK v3 uploads are not supported");
+      throw new RepositoryExceptions.BadRequestException("APK v3 uploads are not supported");
     }
     return path;
   }
@@ -871,14 +871,14 @@ public class AlpineService {
       AlpineRepositorySettings.Settings settings, AlpinePath path) {
     if (!settings.allows(
         path.distribution(), path.channel(), path.repositoryArchitecture())) {
-      throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
   }
 
   private static String normalizeNamespace(String namespace) {
     String value = namespace == null ? "" : namespace.trim();
     String[] parts = value.split("/", -1);
-    if (parts.length != 3) throw new MavenExceptions.BadRequestException(
+    if (parts.length != 3) throw new RepositoryExceptions.BadRequestException(
         "Alpine namespace must be distribution/channel/architecture");
     return AlpineRegistryDao.namespace(parts[0], parts[1], parts[2]);
   }
@@ -886,10 +886,10 @@ public class AlpineService {
   private static void enforceWritePolicy(RepositoryRuntime runtime, boolean exists) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     }
     if (policy == WritePolicy.ALLOW_ONCE && exists) {
-      throw new MavenExceptions.WritePolicyDenied("Alpine package coordinate already exists");
+      throw new RepositoryExceptions.WritePolicyDenied("Alpine package coordinate already exists");
     }
   }
 
@@ -919,14 +919,14 @@ public class AlpineService {
 
   private static void requireAlpine(RepositoryRuntime runtime) {
     if (runtime == null || runtime.format() != RepositoryFormat.ALPINE) {
-      throw new MavenExceptions.MethodNotAllowed("Repository is not an Alpine repository");
+      throw new RepositoryExceptions.MethodNotAllowed("Repository is not an Alpine repository");
     }
   }
 
   private static void requireHosted(RepositoryRuntime runtime) {
     requireAlpine(runtime);
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Alpine upload is only valid on hosted repositories");
     }
   }

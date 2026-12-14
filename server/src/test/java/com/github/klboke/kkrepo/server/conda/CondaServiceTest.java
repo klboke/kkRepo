@@ -31,9 +31,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.conda.CondaPathParser;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.luben.zstd.Zstd;
 import java.io.ByteArrayInputStream;
@@ -132,13 +132,13 @@ class CondaServiceTest {
           String path = invocation.getArgument(1);
           boolean headOnly = invocation.getArgument(2);
           InternalAsset asset = internalAssets.get(internalKey(runtime, path));
-          if (asset == null) throw new MavenExceptions.MavenNotFoundException(path);
+          if (asset == null) throw new RepositoryExceptions.NotFoundException(path);
           if (headOnly) {
-            return MavenResponse.noBody(
+            return RepositoryResponse.noBody(
                 200, asset.body().length, asset.contentType(), digest(asset.body()),
                 asset.updatedAt());
           }
-          return MavenResponse.ok(
+          return RepositoryResponse.ok(
               new ByteArrayInputStream(asset.body()), asset.body().length, asset.contentType(),
               digest(asset.body()), asset.updatedAt());
         });
@@ -194,7 +194,7 @@ class CondaServiceTest {
       return stored;
     });
 
-    MavenResponse created = service.put(
+    RepositoryResponse created = service.put(
         hosted,
         path,
         new ByteArrayInputStream(archive),
@@ -250,7 +250,7 @@ class CondaServiceTest {
 
     RepositoryRuntime proxyRuntime = runtime(
         2, "conda-proxy", RepositoryType.PROXY, "https://repo.example/channels/", List.of());
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         proxyRuntime, path, new ByteArrayInputStream(archive), null, null, null));
   }
 
@@ -299,12 +299,12 @@ class CondaServiceTest {
         eq(proxyRuntime), eq(path),
         eq("https://packages.example/pool/" + filename), any(),
         eq("main/linux-64/demo/2.0/" + filename), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(artifact), artifact.length,
             "application/octet-stream", sha256, Instant.EPOCH));
     when(assets.blob(proxyRuntime, path)).thenReturn(blob(artifact, sha256));
 
-    MavenResponse response = service.get(proxyRuntime, path, false);
+    RepositoryResponse response = service.get(proxyRuntime, path, false);
 
     assertEquals(200, response.status());
     assertEquals("proxy-package", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -317,7 +317,7 @@ class CondaServiceTest {
         eq("main/linux-64/demo/2.0/" + filename), eq(false));
 
     when(assets.blob(proxyRuntime, path)).thenReturn(blob(artifact, SHA_A));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime, path, false));
     verify(assets).delete(proxyRuntime, path);
     verify(proxy, never()).getMetadataFromUrlUnindexed(
@@ -341,7 +341,7 @@ class CondaServiceTest {
         () -> when(assets.blob(runtime, path)).thenReturn(blob(bytes, digest)))) {
       when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
           eq(runtime), eq(path), anyString(), any(), anyString(), eq(false))).thenReturn(transfer.response());
-      MavenResponse response = service.get(runtime, path, false);
+      RepositoryResponse response = service.get(runtime, path, false);
       verify(assets, never()).blob(runtime, path);
       assertEquals("valid", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
       verify(assets).blob(runtime, path);
@@ -360,11 +360,11 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(),
         eq("https://repo.example/channels/main/linux-64/repodata.json.bz2"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(upstream), upstream.length, "application/x-bzip2", null,
             Instant.EPOCH));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         proxyRuntime, "main/linux-64/repodata.json.bz2", false);
 
     assertEquals("raw-bzip2-repodata",
@@ -390,11 +390,11 @@ class CondaServiceTest {
         eq(upstreamRepodataPath("main", "linux-64", "repodata.json.zst")),
         eq("https://repo.example/channels/main/linux-64/repodata.json.zst"),
         eq(false)))
-        .thenAnswer(ignored -> MavenResponse.ok(
+        .thenAnswer(ignored -> RepositoryResponse.ok(
             new ByteArrayInputStream(compact), compact.length, "application/zstd", "zstd-etag",
             Instant.EPOCH));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         proxyRuntime, "main/linux-64/repodata.json", false);
 
     assertEquals("application/json", response.contentType());
@@ -403,7 +403,7 @@ class CondaServiceTest {
         new String(upstream, StandardCharsets.UTF_8),
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     assertFalse("zstd-etag".equals(response.etag()));
-    MavenResponse head = service.get(
+    RepositoryResponse head = service.get(
         proxyRuntime, "main/linux-64/repodata.json", true);
     assertFalse(head.hasBody());
     assertEquals(upstream.length, head.contentLength());
@@ -427,16 +427,16 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(),
         eq("https://repo.example/channels/main/noarch/repodata.json.zst"), eq(false)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("zstd missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("zstd missing"));
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime),
         eq(upstreamRepodataPath("main", "noarch", "repodata.json.bz2")),
         eq("https://repo.example/channels/main/noarch/repodata.json.bz2"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(compact), compact.length, "application/x-bzip2", "bz2-etag",
             Instant.EPOCH));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         proxyRuntime, "main/noarch/repodata.json", false);
 
     assertEquals(-1, response.contentLength());
@@ -457,20 +457,20 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(),
         eq("https://repo.example/channels/main/linux-64/repodata.json.zst"), eq(false)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("zstd missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("zstd missing"));
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(),
         eq("https://repo.example/channels/main/linux-64/repodata.json.bz2"), eq(false)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("bzip2 missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("bzip2 missing"));
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime),
         eq(upstreamRepodataPath("main", "linux-64")),
         eq("https://repo.example/channels/main/linux-64/repodata.json"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(upstream), upstream.length, "application/json", "json-etag",
             Instant.EPOCH));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         proxyRuntime, "main/linux-64/repodata.json", false);
 
     assertEquals(upstream.length, response.contentLength());
@@ -498,11 +498,11 @@ class CondaServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(proxyRuntime), eq(path), eq("https://repo.example/channels/" + path), any(),
         eq("main/noarch/demo/1.0/demo-1.0-0.conda"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(upstream), upstream.length,
             "application/vnd.conda.package.v2", null, Instant.EPOCH));
 
-    MavenResponse response = service.get(proxyRuntime, path, false);
+    RepositoryResponse response = service.get(proxyRuntime, path, false);
 
     assertEquals("package", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     ArgumentCaptor<ComponentRecord> component = ArgumentCaptor.forClass(ComponentRecord.class);
@@ -531,20 +531,20 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(member), anyString(),
         eq("https://repo.example/channels/main/noarch/repodata.json.bz2"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(repodata), repodata.length, "application/x-bzip2", null,
             Instant.EPOCH));
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(member), eq(packagePath),
         eq("https://repo.example/channels/" + packagePath), any(),
         eq("main/noarch/demo/1.0/demo-1.0-0.conda"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(archive), archive.length,
             "application/vnd.conda.package.v2", null, Instant.EPOCH));
 
-    MavenResponse metadataResponse = service.get(
+    RepositoryResponse metadataResponse = service.get(
         group, "main/noarch/repodata.json.bz2", false);
-    MavenResponse packageResponse = service.get(group, packagePath, false);
+    RepositoryResponse packageResponse = service.get(group, packagePath, false);
 
     assertEquals("raw-repodata",
         new String(metadataResponse.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -661,11 +661,11 @@ class CondaServiceTest {
         eq(proxyMember), eq(packagePath),
         eq("https://repo.example/channels/" + packagePath), any(),
         eq("main/noarch/demo/1.0/demo-1.0-0.conda"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(archive), archive.length,
             "application/vnd.conda.package.v2", null, Instant.EPOCH));
 
-    MavenResponse response = service.get(group, packagePath, false);
+    RepositoryResponse response = service.get(group, packagePath, false);
 
     assertEquals("proxy-package",
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -691,11 +691,11 @@ class CondaServiceTest {
         .thenReturn(Optional.empty());
     when(proxy.getPinnedAssetFromUrlUnindexed(
         proxyRuntime, path, "https://repo.example/channels/" + path, false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(upstream), upstream.length,
             "application/vnd.conda.package.v2", null, Instant.EPOCH));
 
-    MavenResponse response = service.get(proxyRuntime, path, false);
+    RepositoryResponse response = service.get(proxyRuntime, path, false);
 
     assertEquals("package", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     verify(proxy).getPinnedAssetFromUrlUnindexed(
@@ -750,11 +750,11 @@ class CondaServiceTest {
     when(registry.findPackage(first.id(), "main", "linux-64", filename))
         .thenReturn(Optional.of(firstRecord));
     byte[] bytes = "first".getBytes(StandardCharsets.UTF_8);
-    when(assets.serve(first, path, false)).thenReturn(MavenResponse.ok(
+    when(assets.serve(first, path, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", SHA_A,
         Instant.EPOCH));
 
-    MavenResponse artifact = service.get(group, path, false);
+    RepositoryResponse artifact = service.get(group, path, false);
 
     assertEquals("first", new String(artifact.body().readAllBytes(), StandardCharsets.UTF_8));
     assertEquals(first.id(), binding.get().memberRepositoryId());
@@ -789,7 +789,7 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyMember), anyString(),
         anyString(), eq(true)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing proxy subdir"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing proxy subdir"));
 
     JsonNode repodata = json(service.get(
         group, "team/release/linux-64/repodata.json", false));
@@ -832,7 +832,7 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(member), anyString(),
         eq("https://repo.example/channels/main/linux-64/repodata.json"), eq(true)))
-        .thenAnswer(ignored -> MavenResponse.ok(
+        .thenAnswer(ignored -> RepositoryResponse.ok(
             new ByteArrayInputStream(upstream), upstream.length, "application/json", null, null));
     cacheInternal(member, upstreamRepodataPath("main", "linux-64"), upstream);
     when(registry.replaceProxyPackages(
@@ -863,12 +863,12 @@ class CondaServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(member), eq(path), eq("https://packages.example/pool/" + filename), any(),
         eq("main/linux-64/demo/1.0/" + filename), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", newSha,
             Instant.EPOCH));
     when(assets.blob(member, path)).thenReturn(blob(bytes, newSha));
 
-    MavenResponse response = service.get(group, path, false);
+    RepositoryResponse response = service.get(group, path, false);
 
     assertEquals("new-package", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     assertEquals(8, binding.get().memberRevision());
@@ -922,31 +922,31 @@ class CondaServiceTest {
     RepositoryRuntime hosted = runtime(
         40, "conda<&\"hosted", RepositoryType.HOSTED, null, List.of());
 
-    MavenResponse root = service.get(hosted, "", false);
+    RepositoryResponse root = service.get(hosted, "", false);
     String html = new String(root.body().readAllBytes(), StandardCharsets.UTF_8);
     assertTrue(html.contains("conda&lt;&amp;&quot;hosted"));
-    MavenResponse rootHead = service.get(hosted, "/", true);
+    RepositoryResponse rootHead = service.get(hosted, "/", true);
     assertFalse(rootHead.hasBody());
     assertEquals(root.contentLength(), rootHead.contentLength());
 
     JsonNode notices = json(service.get(hosted, "main/notices.json", false));
     assertTrue(notices.path("notices").isArray());
-    MavenResponse noticesHead = service.get(hosted, "main/notices.json", true);
+    RepositoryResponse noticesHead = service.get(hosted, "main/notices.json", true);
     assertFalse(noticesHead.hasBody());
     assertEquals("application/json", noticesHead.contentType());
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "main/linux-64/repodata_shards.msgpack.zst", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "main/linux-64/unknown.bin", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "main/linux-64/missing-1.0-0.conda", false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.get(null, "", false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.get(runtimeWith(
             41, "raw", RepositoryFormat.RAW, RepositoryType.HOSTED, true, "ALLOW"), "", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtimeWith(
             42, "offline", RepositoryFormat.CONDA, RepositoryType.HOSTED, false, "ALLOW"),
             "", false));
@@ -964,21 +964,21 @@ class CondaServiceTest {
               ? "{\"notices\":[],\"download_url\":\"secret\"}"
               : "{\"channeldata_version\":1,\"packages\":{},\"base_url\":\"secret\"}";
           cacheInternal(proxyRuntime, localPath, body.getBytes(StandardCharsets.UTF_8));
-          return MavenResponse.noBody(200);
+          return RepositoryResponse.noBody(200);
         });
 
     JsonNode channeldata = json(service.get(proxyRuntime, "main/channeldata.json", false));
     assertFalse(channeldata.has("base_url"));
     JsonNode notices = json(service.get(proxyRuntime, "main/notices.json", false));
     assertFalse(notices.has("download_url"));
-    MavenResponse cachedHead = service.get(proxyRuntime, "main/channeldata.json", true);
+    RepositoryResponse cachedHead = service.get(proxyRuntime, "main/channeldata.json", true);
     assertFalse(cachedHead.hasBody());
 
     RepositoryRuntime optional = runtime(
         44, "optional", RepositoryType.PROXY, "https://repo.example/channels/", List.of());
     when(proxy.getMetadataFromUrlUnindexed(
         eq(optional), anyString(), anyString(), eq(true)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("optional metadata missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("optional metadata missing"));
     assertTrue(json(service.get(optional, "main/notices.json", false))
         .path("notices").isArray());
     when(registry.currentRepositoryRevision(optional.id())).thenReturn(0L);
@@ -1053,16 +1053,16 @@ class CondaServiceTest {
     RepositoryRuntime denied = runtimeWith(
         46, "denied", RepositoryFormat.CONDA, RepositoryType.HOSTED, true, "DENY");
     when(assets.find(denied, path)).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.put(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.put(
         denied, path, new ByteArrayInputStream(archive), null, "alice", "127.0.0.1"));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.delete(denied, path));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.delete(denied, path));
 
     RepositoryRuntime once = runtimeWith(
         47, "once", RepositoryFormat.CONDA, RepositoryType.HOSTED, true, "ALLOW_ONCE");
     when(assets.find(once, path)).thenReturn(Optional.of(asset(once, path, 1, 1, 2, 3)));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.put(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.put(
         once, path, new ByteArrayInputStream(archive), null, "alice", "127.0.0.1"));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.delete(once, "main/linux-64/repodata.json"));
 
     RepositoryRuntime administrative = runtime(
@@ -1108,18 +1108,18 @@ class CondaServiceTest {
         eq(proxyRuntime), anyString(),
         eq("https://repo.example/channels/main/linux-64/repodata.json.zst"), eq(false)))
         .thenReturn(
-            MavenResponse.noBody(200),
-            MavenResponse.ok(new ByteArrayInputStream(new byte[] {1}),
+            RepositoryResponse.noBody(200),
+            RepositoryResponse.ok(new ByteArrayInputStream(new byte[] {1}),
                 256L * 1024 * 1024 + 1, "application/zstd", null, Instant.EPOCH));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime, "main/linux-64/repodata.json", false));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime, "main/linux-64/repodata.json", false));
 
     RepositoryRuntime missingRemote = runtime(
         51, "missing-remote", RepositoryType.PROXY, null, List.of());
     service = serviceWithScheduler(mock(CondaProxyInventoryScheduler.class));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(missingRemote, "main/noarch/demo-1.0-0.conda", false));
 
     RepositoryRuntime invalidBase = runtime(
@@ -1135,7 +1135,7 @@ class CondaServiceTest {
         .thenReturn(Optional.of(new CondaRegistryDao.ChannelState(
             invalidBase.id(), "main", "linux-64", digest(cachedRepodata), "file:///tmp/", 1,
             Instant.EPOCH, Instant.EPOCH)));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         invalidBase, "main/linux-64/" + known.filename(), false));
   }
 
@@ -1163,10 +1163,10 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(empty), anyString(),
         eq("https://repo.example/channels/main/noarch/repodata.json.zst"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(emptyFrame), emptyFrame.length,
             "application/zstd", null, Instant.EPOCH));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(empty, "main/noarch/repodata.json", false));
 
     RepositoryRuntime noEtag = runtime(
@@ -1176,10 +1176,10 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(noEtag), anyString(),
         eq("https://repo.example/channels/main/noarch/repodata.json.zst"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(compressed), compressed.length,
             "application/zstd", null, Instant.EPOCH));
-    MavenResponse decoded = service.get(noEtag, "main/noarch/repodata.json", false);
+    RepositoryResponse decoded = service.get(noEtag, "main/noarch/repodata.json", false);
     assertEquals(json.length, decoded.contentLength());
     assertEquals(new String(json, StandardCharsets.UTF_8),
         new String(decoded.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -1229,18 +1229,18 @@ class CondaServiceTest {
         .thenAnswer(ignored -> Optional.of(new CondaRegistryDao.ChannelState(
             hosted.id(), "main", "linux-64", null, null,
             stateRevision.incrementAndGet(), Instant.EPOCH, Instant.EPOCH)));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(hosted, "main/linux-64/repodata.json", false));
 
     AtomicLong repositoryRevision = new AtomicLong();
     when(registry.currentRepositoryRevision(hosted.id()))
         .thenAnswer(ignored -> repositoryRevision.incrementAndGet());
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(hosted, "main/channeldata.json", false));
 
     RepositoryRuntime empty = runtime(
         60, "empty-hosted", RepositoryType.HOSTED, null, List.of());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(empty, "main/linux-64/repodata.json", false));
     assertEquals(200, service.get(empty, "main/noarch/repodata.json", false).status());
   }
@@ -1276,11 +1276,11 @@ class CondaServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(member), eq(path), eq("https://repo.example/channels/" + path), any(),
         eq("main/linux-64/demo/1.0/" + filename), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(bytes), bytes.length, "application/x-tar", MD5,
             Instant.EPOCH));
 
-    MavenResponse response = service.get(group, path, false);
+    RepositoryResponse response = service.get(group, path, false);
 
     assertEquals("md5-package",
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -1299,7 +1299,7 @@ class CondaServiceTest {
         any(), eq("main"), eq("linux-64"), eq(unknown.filename())))
         .thenReturn(Optional.of(unknown));
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         group, "main/linux-64/" + unknown.filename(), false));
     verify(registry, times(3)).upsertGroupSourceBinding(any());
   }
@@ -1338,7 +1338,7 @@ class CondaServiceTest {
   void servesHostedPackagesAndCompressedIndexesAndRejectsMetadataUploads() throws Exception {
     RepositoryRuntime hosted = runtime(
         68, "compressed-hosted", RepositoryType.HOSTED, null, List.of());
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         hosted, "main/noarch/repodata.json", new ByteArrayInputStream(new byte[0]),
         "application/json", "alice", "127.0.0.1"));
 
@@ -1357,7 +1357,7 @@ class CondaServiceTest {
     String path = "main/noarch/" + filename;
     when(registry.findPackage(hosted.id(), "main", "noarch", filename))
         .thenReturn(Optional.of(proxyRecord(hosted.id(), filename, SHA_A, 5, 1)));
-    when(assets.serve(hosted, path, true)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(hosted, path, true)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.get(hosted, path, true).status());
 
     RepositoryRuntime currentProxy = runtime(
@@ -1368,7 +1368,7 @@ class CondaServiceTest {
     when(proxy.getMetadataFromUrlUnindexed(
         eq(currentProxy), anyString(),
         eq("https://repo.example/channels/main/noarch/current_repodata.json.zst"),
-        eq(false))).thenReturn(MavenResponse.ok(
+        eq(false))).thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(zstd), zstd.length, "application/zstd", SHA_A,
             Instant.EPOCH));
     assertEquals(json.length, service.get(
@@ -1387,8 +1387,8 @@ class CondaServiceTest {
         72, "unavailable-group", RepositoryType.GROUP, null, List.of(first, second));
     when(proxy.getMetadataFromUrlUnindexed(
         any(RepositoryRuntime.class), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new MavenExceptions.BadUpstreamException("upstream failed"));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("upstream failed"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         unavailable, "main/linux-64/repodata.json", false));
 
     clearInvocations(proxy);
@@ -1412,7 +1412,7 @@ class CondaServiceTest {
               "application/zstd", "proxy", null, Instant.now(), Instant.now(), Map.of()));
       when(assets.findInternal(member, localPath)).thenReturn(Optional.of(invalid));
     }
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         identitylessGroup, "main/linux-64/repodata.json", false));
   }
 
@@ -1428,7 +1428,7 @@ class CondaServiceTest {
         hosted.id(), filename, SHA_A, "direct");
     when(registry.findPackage(hosted.id(), "main", "linux-64", filename))
         .thenReturn(Optional.of(hostedRecord));
-    when(assets.serve(hosted, path, false)).thenReturn(MavenResponse.ok(
+    when(assets.serve(hosted, path, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1}), 1, "application/x-tar", SHA_A,
         Instant.EPOCH));
     assertEquals(200, service.get(group, path, false).status());
@@ -1456,10 +1456,10 @@ class CondaServiceTest {
     when(assets.blob(proxyRuntime, proxyPath)).thenReturn(blob(new byte[] {1}, SHA_B));
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(proxyRuntime), eq(proxyPath), anyString(), any(), anyString(), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1}), 1, "application/x-conda", SHA_B,
             Instant.EPOCH));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime, proxyPath, false));
     verify(assets, times(2)).delete(proxyRuntime, proxyPath);
   }
@@ -1471,9 +1471,9 @@ class CondaServiceTest {
         "https://repo.example/channels/", List.of());
     when(proxy.getMetadataFromUrlUnindexed(
         eq(missing), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("metadata missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("metadata missing"));
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(
         missing, "main/noarch/demo-1.0-0.conda", false));
 
     verify(registry).replaceProxyPackages(
@@ -1497,7 +1497,7 @@ class CondaServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(canonical), eq(path), anyString(), any(),
         eq("main/linux-64/demo/1.0/" + filename), eq(true)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertEquals(200, service.get(canonical, path, true).status());
     verify(assets).bindCachedPackage(
@@ -1520,8 +1520,8 @@ class CondaServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         eq(relocated), eq(path), anyString(), any(),
         eq("main/linux-64/demo/1.0/" + filename), eq(false)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("canonical package missing"))
-        .thenReturn(MavenResponse.ok(
+        .thenThrow(new RepositoryExceptions.NotFoundException("canonical package missing"))
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[5]), 5, "application/x-conda", SHA_A,
             Instant.EPOCH));
     when(assets.blob(relocated, path)).thenReturn(blob(new byte[5], SHA_A));
@@ -1546,7 +1546,7 @@ class CondaServiceTest {
     when(registry.findPackage(hosted.id(), "main", "linux-64", filename))
         .thenReturn(Optional.of(checksumless));
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         group, "main/linux-64/" + filename, false));
   }
 
@@ -1567,9 +1567,9 @@ class CondaServiceTest {
         List.of(offline, wrongFormat, first, second));
     when(proxy.getMetadataFromUrlUnindexed(
         any(RepositoryRuntime.class), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new MavenExceptions.BadUpstreamException("proxy metadata failed"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("proxy metadata failed"));
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
         group, "main/linux-64/demo-1.0-0.conda", false));
   }
 
@@ -1588,7 +1588,7 @@ class CondaServiceTest {
         (org.springframework.transaction.support.TransactionTemplate) null);
   }
 
-  private JsonNode json(MavenResponse response) throws Exception {
+  private JsonNode json(RepositoryResponse response) throws Exception {
     assertEquals(200, response.status());
     return mapper.readTree(response.body());
   }

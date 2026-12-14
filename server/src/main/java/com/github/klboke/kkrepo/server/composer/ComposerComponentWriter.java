@@ -9,8 +9,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPackageName;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,7 +67,7 @@ class ComposerComponentWriter {
     try {
       componentId = componentDao.insert(record);
     } catch (DuplicateKeyException e) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Composer package version already exists: " + packageName + " " + version);
     }
     Map<String, Object> assetAttributes = new LinkedHashMap<>();
@@ -94,7 +94,7 @@ class ComposerComponentWriter {
         assetAttributes);
     OptionalLong inserted = assetDao.tryInsertAsset(finalAsset);
     if (inserted.isEmpty()) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Composer package version already exists: " + packageName + " " + version);
     }
     browseNodeDao.upsertPathAncestors(runtime.id(), distPath, inserted.getAsLong(), componentId);

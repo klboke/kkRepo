@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.conda;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -47,10 +47,10 @@ final class CondaMetadataBuildLimiter {
         return (T) existing.get(waitMillis, TimeUnit.MILLISECONDS);
       } catch (InterruptedException error) {
         Thread.currentThread().interrupt();
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Interrupted while waiting for Conda metadata build capacity");
       } catch (TimeoutException error) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Conda metadata build capacity is busy; retry the request");
       } catch (ExecutionException error) {
         throw propagate(error.getCause());
@@ -77,13 +77,13 @@ final class CondaMetadataBuildLimiter {
     try {
       acquired = permits.tryAcquire(waitMillis, TimeUnit.MILLISECONDS);
       if (!acquired) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Conda metadata build capacity is busy; retry the request");
       }
       return action.get();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Interrupted while waiting for Conda metadata build capacity");
     } finally {
       if (acquired) {

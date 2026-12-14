@@ -4,9 +4,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -33,7 +33,7 @@ class PubAssetReader {
     this.downloadPolicy = downloadPolicy;
   }
 
-  MavenResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
+  RepositoryResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
     return serveBlob(
         snapshot.assetId(),
         snapshot.repositoryId(),
@@ -59,7 +59,7 @@ class PubAssetReader {
     }
   }
 
-  private MavenResponse serveBlob(
+  private RepositoryResponse serveBlob(
       long assetId,
       long sourceRepositoryId,
       AssetBlobRecord blob,
@@ -79,9 +79,9 @@ class PubAssetReader {
     }
     String etag = blob.sha1();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), contentType, etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> storage.get(reference).orElseThrow(() -> new PubExceptions.PubNotFoundException(path)),
         blob.size(), contentType, etag, lastModified);
   }

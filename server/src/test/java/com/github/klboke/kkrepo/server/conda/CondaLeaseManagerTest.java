@@ -11,7 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
@@ -36,7 +36,7 @@ class CondaLeaseManagerTest {
     lease.close();
 
     verify(registry).releaseLease(anyString(), anyString(), anyLong());
-    assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
   }
 
   @Test
@@ -73,7 +73,7 @@ class CondaLeaseManagerTest {
     when(unavailable.tryAcquireLease(anyString(), anyString(), any())).thenReturn(Optional.empty());
     Thread.currentThread().interrupt();
     try {
-      assertThrows(MavenExceptions.WritePolicyDenied.class,
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
           () -> new CondaLeaseManager(unavailable).acquire("busy"));
       assertTrue(Thread.currentThread().isInterrupted());
     } finally {
@@ -83,7 +83,7 @@ class CondaLeaseManagerTest {
     CondaRegistryDao lost = registry();
     when(lost.renewLease(anyString(), anyString(), anyLong(), any())).thenReturn(false);
     CondaLeaseManager.Lease lease = new CondaLeaseManager(lost).acquire("lost");
-    assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
     lease.close();
     lease.close();
     verify(lost).releaseLease(anyString(), anyString(), anyLong());
@@ -92,7 +92,7 @@ class CondaLeaseManagerTest {
     when(failed.renewLease(anyString(), anyString(), anyLong(), any()))
         .thenThrow(new IllegalStateException("database unavailable"));
     try (CondaLeaseManager.Lease failing = new CondaLeaseManager(failed).acquire("failed")) {
-      assertThrows(MavenExceptions.WritePolicyDenied.class, failing::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, failing::assertHeld);
     }
   }
 

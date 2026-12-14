@@ -1,22 +1,42 @@
 package com.github.klboke.kkrepo.server;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
-import com.github.klboke.kkrepo.server.conda.CondaService;
+import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
+import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
-import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.conda.CondaService;
+import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
+import com.github.klboke.kkrepo.server.helm.HelmHostedService;
+import com.github.klboke.kkrepo.server.maven.MavenHostedService;
+import com.github.klboke.kkrepo.server.npm.NpmGroupService;
+import com.github.klboke.kkrepo.server.npm.NpmHostedService;
+import com.github.klboke.kkrepo.server.npm.NpmProxyService;
+import com.github.klboke.kkrepo.server.npm.NpmSearchService;
+import com.github.klboke.kkrepo.server.npm.NpmTokenService;
+import com.github.klboke.kkrepo.server.pub.PubGroupService;
+import com.github.klboke.kkrepo.server.pub.PubHostedService;
+import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
+import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
 import com.github.klboke.kkrepo.server.r.RService;
+import com.github.klboke.kkrepo.server.raw.RawGroupService;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.util.Arrays;
+import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.yum.YumService;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Keeps focused legacy routing tests readable while production controllers stay protocol-free. */
 public final class RepositoryProtocolControllerTestSupport extends RepositoryProtocolController {
@@ -29,38 +49,54 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
   }
 
   public static RepositoryProtocolControllerTestSupport controller(
-      RepositoryRuntimeRegistry runtimes, Object... dependencies) {
-    BuiltinRepositoryProtocolHandler handler = instantiate(dependencies);
+      RepositoryRuntimeRegistry runtimes, ForwardedHeaderPolicy headers) {
+    return controller(runtimes, headers, services -> {});
+  }
+
+  public static RepositoryProtocolControllerTestSupport controller(
+      RepositoryRuntimeRegistry runtimes, ForwardedHeaderPolicy headers, Consumer<Services> configure) {
+    Services services = new Services();
+    configure.accept(services);
+    BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
+        services.hosted, null, null,
+        services.goProxy, services.goGroup,
+        services.helmHosted, null, null,
+        null,
+        services.npmHosted, services.npmProxy, services.npmGroup, services.npmSearch,
+        services.npmToken,
+        services.pypiHosted, services.pypiProxy, null,
+        services.cargoHosted, null, null,
+        services.pubHosted, null, services.pubGroup,
+        services.composerHosted, null, null,
+        services.yum,
+        services.rawHosted, services.rawProxy, services.rawGroup,
+        new ObjectMapper(), new RepositoryRouteSupport(headers, null), services.terraform);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes, List.of(handler)), handler);
   }
 
-  private static BuiltinRepositoryProtocolHandler instantiate(Object[] arguments) {
-    Constructor<?> constructor = Arrays.stream(BuiltinRepositoryProtocolHandler.class
-            .getConstructors())
-        .filter(candidate -> candidate.getParameterCount() == arguments.length)
-        .filter(candidate -> compatible(candidate.getParameterTypes(), arguments))
-        .findFirst()
-        .orElseThrow(() -> new IllegalArgumentException(
-            "No built-in protocol handler constructor accepts " + arguments.length
-                + " test arguments"));
-    try {
-      return (BuiltinRepositoryProtocolHandler) constructor.newInstance(arguments);
-    } catch (InstantiationException | IllegalAccessException error) {
-      throw new IllegalStateException("Cannot create built-in protocol test handler", error);
-    } catch (InvocationTargetException error) {
-      throw new IllegalStateException(
-          "Built-in protocol test handler construction failed", error.getCause());
-    }
-  }
-
-  private static boolean compatible(Class<?>[] parameterTypes, Object[] arguments) {
-    for (int index = 0; index < parameterTypes.length; index++) {
-      if (arguments[index] != null && !parameterTypes[index].isInstance(arguments[index])) {
-        return false;
-      }
-    }
-    return true;
+  /** Only the services used by focused built-in routing tests need to be provided. */
+  public static final class Services {
+    public MavenHostedService hosted;
+    public GoProxyService goProxy;
+    public GoGroupService goGroup;
+    public HelmHostedService helmHosted;
+    public NpmHostedService npmHosted;
+    public NpmGroupService npmGroup;
+    public NpmProxyService npmProxy;
+    public NpmSearchService npmSearch;
+    public NpmTokenService npmToken;
+    public PypiHostedService pypiHosted;
+    public PypiProxyService pypiProxy;
+    public CargoHostedService cargoHosted;
+    public PubHostedService pubHosted;
+    public PubGroupService pubGroup;
+    public ComposerHostedService composerHosted;
+    public YumService yum;
+    public RawHostedService rawHosted;
+    public RawProxyService rawProxy;
+    public RawGroupService rawGroup;
+    public TerraformService terraform;
   }
 
   void setSwiftService(SwiftService service) {
@@ -89,10 +125,6 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
 
   void setAlpineService(AlpineService service) {
     handler.setAlpineService(service);
-  }
-
-  void setHuggingFaceService(HuggingFaceService service) {
-    handler.setHuggingFaceService(service);
   }
 
   void setRService(RService service) {

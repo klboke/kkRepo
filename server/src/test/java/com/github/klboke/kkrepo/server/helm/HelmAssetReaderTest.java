@@ -18,9 +18,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -35,7 +35,7 @@ class HelmAssetReaderTest {
     BlobStorageRegistry registry = mock(BlobStorageRegistry.class);
     when(assetDao.findBlobById(2L)).thenReturn(Optional.of(blob()));
 
-    MavenResponse response = new HelmAssetReader(
+    RepositoryResponse response = new HelmAssetReader(
         assetDao, registry, mock(AssetMetadataCache.class))
         .serve(asset(), true, "demo-1.0.0.tgz");
 
@@ -58,14 +58,14 @@ class HelmAssetReaderTest {
     HelmAssetReader reader = new HelmAssetReader(
         mock(AssetDao.class), registry, mock(AssetMetadataCache.class));
 
-    MavenResponse response = reader.serveSnapshot(
+    RepositoryResponse response = reader.serveSnapshot(
         CachedAssetMetadata.of(asset(), blob()), false, "demo-1.0.0.tgz");
 
     assertTrue(response.hasBody());
     assertEquals("sha256", response.internalAttribute(HelmAssetReader.SHA256_ATTRIBUTE));
     assertEquals("body", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
 
-    MavenResponse head = reader.serveSnapshot(
+    RepositoryResponse head = reader.serveSnapshot(
         CachedAssetMetadata.of(asset(), blob()), true, "demo-1.0.0.tgz");
     assertFalse(head.hasBody());
     assertEquals("sha256", head.internalAttribute(HelmAssetReader.SHA256_ATTRIBUTE));
@@ -81,9 +81,9 @@ class HelmAssetReaderTest {
         1L, 10L, null, null, RepositoryFormat.HELM, "missing.tgz", null,
         "missing.tgz", "PACKAGE", "application/gzip", 4L, null, Instant.EPOCH, Map.of());
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> reader.serve(missingBinding, false, "missing.tgz"));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> reader.serveSnapshot(
             CachedAssetMetadata.of(missingBinding, null), false, "missing.tgz"));
 
@@ -91,8 +91,8 @@ class HelmAssetReaderTest {
     BlobStorage storage = mock(BlobStorage.class);
     when(registry.forBlobStoreId(7L)).thenReturn(storage);
     when(storage.get(any(BlobReference.class))).thenReturn(Optional.empty());
-    MavenResponse response = reader.serve(asset(), false, "demo-1.0.0.tgz");
-    assertThrows(MavenExceptions.MavenNotFoundException.class, response::body);
+    RepositoryResponse response = reader.serve(asset(), false, "demo-1.0.0.tgz");
+    assertThrows(RepositoryExceptions.NotFoundException.class, response::body);
   }
 
   private static AssetRecord asset() {

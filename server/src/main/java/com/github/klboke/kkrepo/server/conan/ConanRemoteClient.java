@@ -3,11 +3,11 @@ package com.github.klboke.kkrepo.server.conan;
 import com.github.klboke.kkrepo.cache.LocalCache;
 import com.github.klboke.kkrepo.cache.LocalCacheFactory;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,10 +40,10 @@ final class ConanRemoteClient {
         runtime.proxyRemoteUrl(), rawPath, rawQuery);
     String cachePath = ".conan/discovery/" + HexFormat.of().formatHex(
         PersistenceHashes.sha256(rawPath, rawQuery)) + ".json";
-    MavenResponse response;
+    RepositoryResponse response;
     try {
       response = proxy.getMetadataFromUrlHidden(authenticated, cachePath, url, false);
-    } catch (com.github.klboke.kkrepo.server.maven.MavenExceptions.UpstreamUnauthorizedException first) {
+    } catch (com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.UpstreamUnauthorizedException first) {
       if (!hasBasicCredential(runtime)) throw first;
       invalidateToken(runtime);
       try {

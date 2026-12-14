@@ -29,9 +29,9 @@ import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.InMemoryVersionWatermark;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -67,8 +67,8 @@ class NpmGroupServiceCacheTest {
     NpmPath path = new NpmPath(NpmPath.Kind.PACKAGE_ROOT, packageId.id(), packageId,
         null, null, null, null);
 
-    MavenResponse first = groupService.get(group, path, "http://nexus/group", false);
-    MavenResponse second = groupService.get(group, path, "http://nexus/group", false);
+    RepositoryResponse first = groupService.get(group, path, "http://nexus/group", false);
+    RepositoryResponse second = groupService.get(group, path, "http://nexus/group", false);
 
     assertEquals(1, fixture.hosted.calls.get(), "second read must skip member fan-out");
     assertEquals(1, fixture.storage.puts.get(), "merged packument should be written once to blob storage");
@@ -246,9 +246,9 @@ class NpmGroupServiceCacheTest {
     NpmPath tagsPath = new NpmPath(
         NpmPath.Kind.DIST_TAGS, packageId.id(), packageId, null, null, null, null);
 
-    MavenResponse packageHead = groupService.get(group, packagePath, "base", true);
-    MavenResponse tagsHead = groupService.get(group, tagsPath, "base", true);
-    MavenResponse tagsBody = groupService.get(group, tagsPath, "base", false);
+    RepositoryResponse packageHead = groupService.get(group, packagePath, "base", true);
+    RepositoryResponse tagsHead = groupService.get(group, tagsPath, "base", true);
+    RepositoryResponse tagsBody = groupService.get(group, tagsPath, "base", false);
 
     assertEquals(null, packageHead.body());
     assertEquals(null, tagsHead.body());
@@ -296,9 +296,9 @@ class NpmGroupServiceCacheTest {
     NpmPath base = parser.parse("demo/-/signed");
     NpmPath nested = parser.parse("demo/-/signed/-rev/demo-1.0.0.tgz");
     when(proxy.get(first, nested, "base", false)).thenThrow(new NpmExceptions.NpmNotFoundException("missing"));
-    when(proxy.get(second, nested, "base", false)).thenReturn(MavenResponse.noBody(202));
-    when(proxy.get(first, base, "base", false)).thenReturn(MavenResponse.noBody(201));
-    when(proxy.get(second, base, "base", false)).thenReturn(MavenResponse.noBody(203));
+    when(proxy.get(second, nested, "base", false)).thenReturn(RepositoryResponse.noBody(202));
+    when(proxy.get(first, base, "base", false)).thenReturn(RepositoryResponse.noBody(201));
+    when(proxy.get(second, base, "base", false)).thenReturn(RepositoryResponse.noBody(203));
     assertEquals(202, service.get(group, nested, "base", false).status());
     assertEquals(Optional.of(second.id()), memberCache.get(group, nested.assetPath(), NexusCacheType.CONTENT));
     assertEquals(201, service.get(group, base, "base", false).status());
@@ -347,7 +347,7 @@ class NpmGroupServiceCacheTest {
         999L, "npm-group", RepositoryType.GROUP,
         List.of(first, second, later, noDeadline));
 
-    MavenResponse response = groupService.get(group, path, "base", false);
+    RepositoryResponse response = groupService.get(group, path, "base", false);
 
     assertEquals(
         proxy.base.plusSeconds(300),
@@ -376,7 +376,7 @@ class NpmGroupServiceCacheTest {
     return new Fixture(mapper, repositories, assets, storage, packumentCache, writer, hosted, registry);
   }
 
-  private static String body(MavenResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     try (InputStream in = response.body()) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
@@ -431,13 +431,13 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
       return get(runtime, path, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         NpmPath path,
         String repositoryBaseUrl,
@@ -475,7 +475,7 @@ class NpmGroupServiceCacheTest {
       } catch (IOException error) {
         throw new IllegalStateException(error);
       }
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
           NpmResponseSupport.JSON, null, Instant.now());
     }
   }
@@ -486,7 +486,7 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
       throw new NpmExceptions.BadUpstreamException("Upstream returned 502");
     }
@@ -501,7 +501,7 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         NpmPath path,
         String repositoryBaseUrl,
@@ -513,14 +513,14 @@ class NpmGroupServiceCacheTest {
               "dist":{"tarball":"https://upstream.example/demo-1.0.0.tgz"}}
           }}
           """.getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(body), body.length,
+      return RepositoryResponse.ok(new ByteArrayInputStream(body), body.length,
           NpmResponseSupport.JSON, null, Instant.now())
           .withInternalAttribute(
               NpmProxyService.POLICY_VALID_UNTIL_CONTEXT, nextTransition);
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         NpmPath path,
         String repositoryBaseUrl,
@@ -538,7 +538,7 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
       byte[] bytes = "{\"name\":\"@example/demo\",\"versions\":{}}"
           .getBytes(StandardCharsets.UTF_8);
@@ -548,7 +548,7 @@ class NpmGroupServiceCacheTest {
         case 103 -> base.plusSeconds(900);
         default -> "not-an-instant";
       };
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
               NpmResponseSupport.JSON, null, base)
           .withInternalAttribute(NpmProxyService.POLICY_VALID_UNTIL_CONTEXT, transition);
     }
@@ -560,7 +560,7 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         NpmPath path,
         String repositoryBaseUrl,

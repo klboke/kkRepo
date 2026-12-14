@@ -19,11 +19,11 @@ import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmAccess;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
@@ -330,14 +330,14 @@ public class ComponentUploadService {
       AuthenticatedSubject subject,
       String createdByIp) throws IOException {
     RepositoryRuntime runtime = registry.resolve(repository)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException("Repository not found: " + repository));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException("Repository not found: " + repository));
     uploadAccess.require(subject, runtime);
     String createdBy = subject.userId();
     if (!runtime.online()) {
       throw new UploadValidationException("Repository is offline: " + repository);
     }
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Upload is only valid on hosted repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Upload is only valid on hosted repositories");
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM
         && rawFiles.values().stream()

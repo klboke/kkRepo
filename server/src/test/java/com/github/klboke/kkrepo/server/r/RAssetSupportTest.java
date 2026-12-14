@@ -18,9 +18,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.r.RMediaTypes;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -64,7 +64,7 @@ class RAssetSupportTest {
         runtime, ".r/archive", file, RMediaTypes.PACKAGES_GZIP, Map.of(),
         "r-metadata", null);
 
-    MavenResponse response = MavenResponse.noBody(204);
+    RepositoryResponse response = RepositoryResponse.noBody(204);
     when(hosted.getInternal(runtime, "path", true)).thenReturn(response);
     assertSame(response, support.serve(runtime, "path", true));
     support.delete(runtime, "path");
@@ -74,10 +74,10 @@ class RAssetSupportTest {
 
   @Test
   void failsClosedWhenStoredPackageIsMissingAndListsComponentAssets() {
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> support.storePackage(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> support.storePackage(
         runtime, "missing", "browse", Path.of("missing"), Map.of(), null, null,
         component(null)));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.requireAsset(runtime, "missing"));
 
     AssetRecord asset = asset(10L, 44L, Map.of());

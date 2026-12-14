@@ -24,17 +24,17 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.docker.DockerConnectorRuntime;
 import com.github.klboke.kkrepo.server.docker.DockerMigrationMetadataCleanup;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmGroupPackumentCache;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupSimpleIndexCache;
 import com.github.klboke.kkrepo.protocol.pypi.PypiRemoteIndexPath;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig.Mode;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxySettings;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.OutboundProxyCommand;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CargoSettings;
@@ -54,13 +54,13 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSett
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.RawSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.UpdateCommand;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
-import com.github.klboke.kkrepo.server.security.RedirectHosts;
+import com.github.klboke.kkrepo.server.runtime.security.RedirectHosts;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -1454,8 +1454,8 @@ public class RepositoryService {
     if (raw == null || raw.isBlank()) {
       return settings;
     }
-    com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig.Type type =
-        com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig.parseType(raw);
+    com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Type type =
+        com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.parseType(raw);
     if (type == null || type.name().equals(raw)) {
       return settings;
     }

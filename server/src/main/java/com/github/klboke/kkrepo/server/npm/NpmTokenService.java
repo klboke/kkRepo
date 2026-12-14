@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.npm;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.http.UriPathDecoder;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
@@ -39,7 +39,7 @@ public class NpmTokenService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse login(InputStream body) {
+  public RepositoryResponse login(InputStream body) {
     if (body == null) {
       return npmError(400, "Missing body");
     }
@@ -84,7 +84,7 @@ public class NpmTokenService {
     return npmJson(response, 201);
   }
 
-  public MavenResponse logout(HttpServletRequest request) {
+  public RepositoryResponse logout(HttpServletRequest request) {
     Optional<AuthenticatedSubject> authenticated = authenticationService.authenticate(request);
     if (authenticated.isEmpty()) {
       return npmError(401, "Authentication required")
@@ -114,21 +114,21 @@ public class NpmTokenService {
     return isLoginPath(rawPath) || isWebLoginPath(rawPath) || isLogoutPath(rawPath);
   }
 
-  private MavenResponse npmError(int status, String message) {
+  private RepositoryResponse npmError(int status, String message) {
     Map<String, Object> response = new LinkedHashMap<>();
     response.put("error", message);
     response.put("reason", message);
     return npmJson(response, status);
   }
 
-  private MavenResponse npmJson(Object value, int status) {
+  private RepositoryResponse npmJson(Object value, int status) {
     byte[] bytes;
     try {
       bytes = objectMapper.writeValueAsBytes(value);
     } catch (IOException e) {
       throw new IllegalStateException("Failed to serialize npm JSON", e);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
             new ByteArrayInputStream(bytes),
             bytes.length,
             "application/json",

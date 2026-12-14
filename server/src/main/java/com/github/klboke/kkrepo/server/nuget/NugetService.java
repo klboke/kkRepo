@@ -9,9 +9,9 @@ import com.github.klboke.kkrepo.protocol.nuget.NugetPath;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
 import com.github.klboke.kkrepo.protocol.nuget.NugetVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -62,7 +62,7 @@ public class NugetService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String repositoryBaseUrl,
@@ -74,13 +74,13 @@ public class NugetService {
       if (packageRequest.sourceToken() != null) {
         long memberId = NugetResourceLinkToken.verify(runtime.id(), packageRequest.path(), packageRequest.sourceToken());
         RepositoryRuntime member = findProxyMember(runtime, memberId);
-        if (member == null) throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+        if (member == null) throw new RepositoryExceptions.NotFoundException(path.rawPath());
         // A signed link belongs to this member. Never retry it against another upstream.
         return NugetUpstreamResources.getPackage(proxy, objectMapper, member, packageRequest.path(),
             repositoryBaseUrl, runtime.id(), headOnly, packageRequest.sourceToken());
       }
       if (packageRequest.path().contains("?")) {
-        throw new MavenExceptions.MavenNotFoundException("NuGet group resource query has no source");
+        throw new RepositoryExceptions.NotFoundException("NuGet group resource query has no source");
       }
     }
     return switch (path.kind()) {
@@ -91,12 +91,12 @@ public class NugetService {
       case REGISTRATION_INDEX -> registrationIndex(runtime, path.packageId(), path.rawPath(), repositoryBaseUrl, request, headOnly);
       case FLAT_CONTAINER_PACKAGE, FLAT_CONTAINER_NUSPEC, RAW ->
           dispatchRawGet(runtime, path.rawPath(), repositoryBaseUrl, request, headOnly);
-      case PACKAGE_PUBLISH, PACKAGE_DELETE -> throw new MavenExceptions.MethodNotAllowed(
+      case PACKAGE_PUBLISH, PACKAGE_DELETE -> throw new RepositoryExceptions.MethodNotAllowed(
           "NuGet package publish requires PUT/DELETE");
     };
   }
 
-  public MavenResponse putPackage(
+  public RepositoryResponse putPackage(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -106,7 +106,7 @@ public class NugetService {
     ensureHosted(runtime);
     NugetPath path = parser.parse(rawPath);
     if (path.kind() != NugetPath.Kind.PACKAGE_PUBLISH) {
-      throw new MavenExceptions.MethodNotAllowed("Unsupported NuGet PUT path: " + rawPath);
+      throw new RepositoryExceptions.MethodNotAllowed("Unsupported NuGet PUT path: " + rawPath);
     }
     Path temp = null;
     try {
@@ -116,7 +116,7 @@ public class NugetService {
       }
       NugetPackageMetadata metadata = readPackageMetadata(temp);
       String packagePath = NugetPaths.flatContainerPackage(metadata.id(), metadata.version());
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream storedBody = Files.newInputStream(temp)) {
         response = hosted.put(runtime, packagePath, storedBody,
             NUPKG_CONTENT_TYPE, createdBy, createdByIp);
@@ -137,24 +137,24 @@ public class NugetService {
     }
   }
 
-  public MavenResponse deletePackage(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse deletePackage(RepositoryRuntime runtime, String rawPath) {
     ensureHosted(runtime);
     NugetPath path = parser.parse(rawPath);
     if (path.kind() == NugetPath.Kind.PACKAGE_DELETE) {
       int deleted = 0;
       deleted += statusDeleted(hosted.delete(runtime, NugetPaths.flatContainerPackage(path.packageId(), path.version())));
       deleted += statusDeleted(hosted.delete(runtime, NugetPaths.flatContainerNuspec(path.packageId(), path.version())));
-      return MavenResponse.noBody(deleted == 0 ? 404 : 204);
+      return RepositoryResponse.noBody(deleted == 0 ? 404 : 204);
     }
     if (path.kind() == NugetPath.Kind.FLAT_CONTAINER_PACKAGE
         || path.kind() == NugetPath.Kind.FLAT_CONTAINER_NUSPEC
         || path.kind() == NugetPath.Kind.RAW) {
       return hosted.delete(runtime, path.rawPath());
     }
-    throw new MavenExceptions.MethodNotAllowed("Unsupported NuGet DELETE path: " + rawPath);
+    throw new RepositoryExceptions.MethodNotAllowed("Unsupported NuGet DELETE path: " + rawPath);
   }
 
-  private MavenResponse dispatchRawGet(
+  private RepositoryResponse dispatchRawGet(
       RepositoryRuntime runtime, String rawPath, String repositoryBaseUrl, HttpServletRequest request, boolean headOnly) {
     // Package bodies remain on RawAssetReader: it resolves the concrete asset, applies
     // ArtifactDownloadPolicy with the request's entry-repository context, then opens the blob.
@@ -165,16 +165,16 @@ public class NugetService {
     };
   }
 
-  private MavenResponse proxyGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse proxyGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     return proxyGet(runtime, rawPath, null, headOnly);
   }
 
-  private MavenResponse proxyGet(
+  private RepositoryResponse proxyGet(
       RepositoryRuntime runtime, String rawPath, String repositoryBaseUrl, boolean headOnly) {
     return proxyGet(runtime, rawPath, repositoryBaseUrl, null, headOnly);
   }
 
-  private MavenResponse proxyGet(
+  private RepositoryResponse proxyGet(
       RepositoryRuntime runtime, String rawPath, String repositoryBaseUrl, Long groupId, boolean headOnly) {
     if (NugetUpstreamResources.isPackagePath(rawPath)) {
       return NugetUpstreamResources.getPackage(
@@ -187,10 +187,10 @@ public class NugetService {
     return proxy.getAssetFromUrl(runtime, rawPath, remoteUrlForPath(runtime, rawPath), headOnly);
   }
 
-  private MavenResponse firstWin(
+  private RepositoryResponse firstWin(
       RepositoryRuntime group, String rawPath, String repositoryBaseUrl, long entryGroupId, boolean headOnly) {
     if (group.members().isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath);
+      throw new RepositoryExceptions.NotFoundException(rawPath);
     }
     for (RepositoryRuntime member : group.members()) {
       try {
@@ -200,18 +200,18 @@ public class NugetService {
           case PROXY -> proxyGet(member, rawPath, repositoryBaseUrl, entryGroupId, headOnly);
           case GROUP -> firstWin(member, rawPath, repositoryBaseUrl, entryGroupId, headOnly);
         };
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // try next member
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         // Nexus group repositories only return successful member responses; keep probing.
-      } catch (MavenExceptions.MethodNotAllowed ignored) {
+      } catch (RepositoryExceptions.MethodNotAllowed ignored) {
         // skip incompatible member
       }
     }
-    throw new MavenExceptions.MavenNotFoundException(rawPath);
+    throw new RepositoryExceptions.NotFoundException(rawPath);
   }
 
-  private MavenResponse serviceIndex(String repositoryBaseUrl, boolean headOnly) {
+  private RepositoryResponse serviceIndex(String repositoryBaseUrl, boolean headOnly) {
     String base = repositoryBaseUrl.endsWith("/") ? repositoryBaseUrl : repositoryBaseUrl + "/";
     List<Map<String, Object>> resources = List.of(
         resource(base + "v3-flatcontainer/", "PackageBaseAddress/3.0.0"),
@@ -231,7 +231,7 @@ public class NugetService {
     return json(body, headOnly);
   }
 
-  private MavenResponse query(
+  private RepositoryResponse query(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       String repositoryBaseUrl,
@@ -254,7 +254,7 @@ public class NugetService {
     return json(body, headOnly);
   }
 
-  private MavenResponse autocomplete(
+  private RepositoryResponse autocomplete(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
@@ -273,7 +273,7 @@ public class NugetService {
     return json(Map.of("totalHits", ids.size(), "data", ids.subList(from, to)), headOnly);
   }
 
-  private MavenResponse versionIndex(
+  private RepositoryResponse versionIndex(
       RepositoryRuntime runtime, String packageId, HttpServletRequest request, boolean headOnly) {
     if (runtime.type() == RepositoryType.PROXY) {
       return proxyGet(runtime, packageRequestPath(NugetPaths.flatContainerVersionIndex(packageId), request), headOnly);
@@ -282,7 +282,7 @@ public class NugetService {
     return json(Map.of("versions", versions), headOnly);
   }
 
-  private MavenResponse registrationIndex(
+  private RepositoryResponse registrationIndex(
       RepositoryRuntime runtime,
       String packageId,
       String rawPath,
@@ -318,15 +318,15 @@ public class NugetService {
       RepositoryRuntime runtime, String packageId, String indexPath, String base, long entryGroupId,
       Map<String, JsonNode> byVersion, NugetUpstreamResources.RegistrationBudget budget) {
     if (runtime.type() == RepositoryType.GROUP) {
-      MavenExceptions.BadUpstreamException lastUpstream = null;
+      RepositoryExceptions.BadUpstreamException lastUpstream = null;
       for (RepositoryRuntime member : runtime.members()) {
         try {
           collectRegistrationItems(member, packageId, indexPath, base, entryGroupId, byVersion, budget);
         } catch (NugetUpstreamResources.RegistrationLimitException limit) {
           throw limit;
-        } catch (MavenExceptions.MavenNotFoundException ignored) {
+        } catch (RepositoryExceptions.NotFoundException ignored) {
           // Packages need not exist in every member.
-        } catch (MavenExceptions.BadUpstreamException failure) {
+        } catch (RepositoryExceptions.BadUpstreamException failure) {
           lastUpstream = failure;
         }
       }
@@ -371,7 +371,7 @@ public class NugetService {
       for (RepositoryRuntime member : runtime.members()) {
         try {
           ids.addAll(packageIds(member, query));
-        } catch (MavenExceptions.MavenNotFoundException ignored) {
+        } catch (RepositoryExceptions.NotFoundException ignored) {
           // skip empty member
         }
       }
@@ -399,7 +399,7 @@ public class NugetService {
 
   private List<String> groupVersions(RepositoryRuntime group, String packageId) {
     TreeSet<String> versions = new TreeSet<>(NugetService::compareVersions);
-    MavenExceptions.BadUpstreamException lastUpstream = null;
+    RepositoryExceptions.BadUpstreamException lastUpstream = null;
     for (RepositoryRuntime member : group.members()) {
       try {
         if (member.type() == RepositoryType.PROXY) {
@@ -408,9 +408,9 @@ public class NugetService {
         } else {
           versions.addAll(versions(member, packageId));
         }
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // absent packages are normal in a group
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         lastUpstream = e;
       }
     }
@@ -420,7 +420,7 @@ public class NugetService {
 
   private List<String> groupPackageIds(RepositoryRuntime group, HttpServletRequest request, String query) {
     TreeSet<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-    MavenExceptions.BadUpstreamException lastUpstream = null;
+    RepositoryExceptions.BadUpstreamException lastUpstream = null;
     for (RepositoryRuntime member : group.members()) {
       try {
         if (member.type() == RepositoryType.PROXY) {
@@ -431,9 +431,9 @@ public class NugetService {
         } else {
           ids.addAll(packageIds(member, query));
         }
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // absent search data is normal in a group
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         lastUpstream = e;
       }
     }
@@ -448,7 +448,7 @@ public class NugetService {
       String query,
       String repositoryBaseUrl) {
     Map<String, PackageSummary> byId = new LinkedHashMap<>();
-    MavenExceptions.BadUpstreamException lastUpstream = null;
+    RepositoryExceptions.BadUpstreamException lastUpstream = null;
     for (RepositoryRuntime member : group.members()) {
       try {
         List<PackageSummary> summaries = switch (member.type()) {
@@ -460,9 +460,9 @@ public class NugetService {
         for (PackageSummary summary : summaries) {
           byId.putIfAbsent(summary.id().toLowerCase(Locale.ROOT), summary);
         }
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // absent search data is normal in a group
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         lastUpstream = e;
       }
     }
@@ -473,7 +473,7 @@ public class NugetService {
         .toList();
   }
 
-  private List<String> readVersionsFromResponse(MavenResponse response) {
+  private List<String> readVersionsFromResponse(RepositoryResponse response) {
     if (!response.hasBody()) {
       return List.of();
     }
@@ -489,11 +489,11 @@ public class NugetService {
       });
       return versions;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet version index", e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet version index", e);
     }
   }
 
-  private List<String> readAutocompleteIds(MavenResponse response) {
+  private List<String> readAutocompleteIds(RepositoryResponse response) {
     if (!response.hasBody()) {
       return List.of();
     }
@@ -507,11 +507,11 @@ public class NugetService {
       });
       return ids;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet autocomplete response", e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet autocomplete response", e);
     }
   }
 
-  private List<PackageSummary> readSearchSummaries(MavenResponse response, String repositoryBaseUrl) {
+  private List<PackageSummary> readSearchSummaries(RepositoryResponse response, String repositoryBaseUrl) {
     if (!response.hasBody()) {
       return List.of();
     }
@@ -545,7 +545,7 @@ public class NugetService {
       });
       return summaries;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet search response", e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet search response", e);
     }
   }
 
@@ -581,7 +581,7 @@ public class NugetService {
     return result;
   }
 
-  private MavenResponse json(Object value, boolean headOnly) {
+  private RepositoryResponse json(Object value, boolean headOnly) {
     byte[] bytes;
     try {
       bytes = objectMapper.writeValueAsBytes(value);
@@ -589,9 +589,9 @@ public class NugetService {
       throw new IllegalStateException("Failed to serialize NuGet response", e);
     }
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, MediaType.APPLICATION_JSON_VALUE, null, null);
+      return RepositoryResponse.noBody(200, bytes.length, MediaType.APPLICATION_JSON_VALUE, null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         MediaType.APPLICATION_JSON_VALUE, null, null);
   }
 
@@ -668,7 +668,7 @@ public class NugetService {
     return out.toString();
   }
 
-  private static int statusDeleted(MavenResponse response) {
+  private static int statusDeleted(RepositoryResponse response) {
     return response.status() == 204 ? 1 : 0;
   }
 
@@ -733,7 +733,7 @@ public class NugetService {
       return new PackageRequest(path + (forwarded.isEmpty() ? "" : "?" + String.join("&", forwarded)),
           URLDecoder.decode(source[1], StandardCharsets.UTF_8));
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException("Invalid NuGet resource source");
+      throw new RepositoryExceptions.NotFoundException("Invalid NuGet resource source");
     }
   }
 
@@ -774,7 +774,7 @@ public class NugetService {
         }
       }
     }
-    throw new MavenExceptions.MethodNotAllowed("NuGet package is missing a .nuspec manifest");
+    throw new RepositoryExceptions.MethodNotAllowed("NuGet package is missing a .nuspec manifest");
   }
 
   private static byte[] readAll(InputStream input) throws IOException {
@@ -794,18 +794,18 @@ public class NugetService {
           .getElementsByTagName("metadata")
           .item(0);
       if (metadata == null) {
-        throw new MavenExceptions.MethodNotAllowed("NuGet .nuspec is missing metadata");
+        throw new RepositoryExceptions.MethodNotAllowed("NuGet .nuspec is missing metadata");
       }
       String id = text(metadata, "id");
       String version = text(metadata, "version");
       if (id == null || version == null) {
-        throw new MavenExceptions.MethodNotAllowed("NuGet .nuspec is missing id or version");
+        throw new RepositoryExceptions.MethodNotAllowed("NuGet .nuspec is missing id or version");
       }
       return new NugetPackageCoordinate(id, version);
-    } catch (MavenExceptions.MethodNotAllowed e) {
+    } catch (RepositoryExceptions.MethodNotAllowed e) {
       throw e;
     } catch (Exception e) {
-      throw new MavenExceptions.MethodNotAllowed("Invalid NuGet .nuspec manifest");
+      throw new RepositoryExceptions.MethodNotAllowed("Invalid NuGet .nuspec manifest");
     }
   }
 
@@ -818,7 +818,7 @@ public class NugetService {
 
   private static void ensureHosted(RepositoryRuntime runtime) {
     if (runtime.type() != RepositoryType.HOSTED) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted NuGet repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted NuGet repositories");
     }
   }
 

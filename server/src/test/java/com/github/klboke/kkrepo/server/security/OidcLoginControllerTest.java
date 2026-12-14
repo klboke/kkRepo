@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.runtime.security.LoopbackPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.DispatcherType;
@@ -17,7 +20,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.lang.reflect.Proxy;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -186,11 +188,7 @@ class OidcLoginControllerTest {
           "clientId", "kkrepo",
           "issuerUri", discovery.issuer(),
           "redirectUri", "http://nexus.example.com/internal/security/oidc/callback")));
-      OutboundRequestPolicy pinnedPolicy = new OutboundRequestPolicy(
-          true,
-          "",
-          host -> new InetAddress[] {InetAddress.getByAddress(
-              host, new byte[] {127, 0, 0, 1})});
+      OutboundRequestPolicy pinnedPolicy = LoopbackPolicy.pinned();
       OidcLoginController controller = controller(authentication, pinnedPolicy, "");
 
       controller.login(request(session), response.proxy(), "/browse/");
@@ -460,11 +458,7 @@ class OidcLoginControllerTest {
           "oidc",
           null,
           new PermissionSubject("OIDC", "alice", Set.of("nx-admin"), null)));
-      OutboundRequestPolicy pinnedPolicy = new OutboundRequestPolicy(
-          true,
-          "",
-          host -> new InetAddress[] {InetAddress.getByAddress(
-              host, new byte[] {127, 0, 0, 1})});
+      OutboundRequestPolicy pinnedPolicy = LoopbackPolicy.pinned();
       OidcLoginController controller = controller(authentication, pinnedPolicy, "");
       controller.login(request(session), loginResponse.proxy(), "/browse/");
       String state = query(URI.create(loginResponse.redirect)).get("state");

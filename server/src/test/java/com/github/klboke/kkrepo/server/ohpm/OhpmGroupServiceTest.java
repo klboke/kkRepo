@@ -10,9 +10,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmIntegrity;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageId;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.util.Base64;
@@ -61,7 +61,7 @@ class OhpmGroupServiceTest {
   void malformedMemberMetadataStopsResolutionAndClosesTheResponse() throws Exception {
     var body = spy(new ByteArrayInputStream(new byte[] {'{'}));
     when(hosted.metadata(eq(first), eq(PACKAGE), anyString(), eq(false)))
-        .thenReturn(MavenResponse.ok(body, 1, "application/json", null, null));
+        .thenReturn(RepositoryResponse.ok(body, 1, "application/json", null, null));
     assertEquals(502, assertThrows(OhpmException.class,
         () -> service.metadata(group, PACKAGE, BASE, false)).status());
     verify(body).close();
@@ -154,7 +154,7 @@ class OhpmGroupServiceTest {
   void contentChangedAfterSelectionIsRejectedBeforeOpeningTheBlob() throws Exception {
     String fingerprint = fingerprint();
     var opened = new AtomicBoolean();
-    MavenResponse changed = OhpmContentIntegrity.attach(MavenResponse.ok(() -> {
+    RepositoryResponse changed = OhpmContentIntegrity.attach(RepositoryResponse.ok(() -> {
       opened.set(true);
       return new ByteArrayInputStream(new byte[] {8});
     }, 1, "application/octet-stream", "new", Instant.now()), hex(8));
@@ -219,17 +219,17 @@ class OhpmGroupServiceTest {
     return url.substring(url.indexOf("kkrepo_source=") + "kkrepo_source=".length());
   }
 
-  private static MavenResponse metadata(ObjectNode body) throws Exception {
+  private static RepositoryResponse metadata(ObjectNode body) throws Exception {
     byte[] bytes = JSON.writeValueAsBytes(body);
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, Instant.EPOCH);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, Instant.EPOCH);
   }
 
-  private static MavenResponse content(int value) throws Exception {
-    return OhpmContentIntegrity.attach(MavenResponse.ok(new ByteArrayInputStream(new byte[] {(byte) value}),
+  private static RepositoryResponse content(int value) throws Exception {
+    return OhpmContentIntegrity.attach(RepositoryResponse.ok(new ByteArrayInputStream(new byte[] {(byte) value}),
         1, "application/octet-stream", "etag", Instant.EPOCH), hex(value));
   }
 
-  private static byte[] read(MavenResponse response) throws Exception {
+  private static byte[] read(RepositoryResponse response) throws Exception {
     try (var body = response.body()) { return body.readAllBytes(); }
   }
 

@@ -7,9 +7,9 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmGroupMetadata;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageId;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageMetadata;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,17 +34,17 @@ public class OhpmGroupService {
     this.versions = versions;
   }
 
-  public MavenResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId, String base, boolean head)
+  public RepositoryResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId, String base, boolean head)
       throws IOException {
     Snapshot snapshot = snapshot(runtime, packageId, base);
     byte[] bytes = json.writeValueAsBytes(snapshot.metadata().rewritten(base));
     String etag = HexFormat.of().formatHex(PersistenceHashes.sha256(new String(bytes, StandardCharsets.UTF_8)));
-    return (head ? MavenResponse.noBody(200, bytes.length, "application/json", etag, null)
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, null))
+    return (head ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, null)
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, null))
         .withHeader("Cache-Control", "private, no-cache");
   }
 
-  public MavenResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path,
+  public RepositoryResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path,
       String fingerprint, String base, boolean head) throws IOException {
     if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}")) {
       throw new OhpmException(400, "Use the OHPM group download URL from current metadata");
@@ -57,7 +57,7 @@ public class OhpmGroupService {
     }
     RepositoryRuntime member = snapshot.runtime().members().stream()
         .filter(value -> value.id() == selected.repositoryId()).findFirst().orElseThrow();
-    MavenResponse response = member.isHosted() ? hosted.download(member, path, head)
+    RepositoryResponse response = member.isHosted() ? hosted.download(member, path, head)
         : proxy.download(member, packageId, path, head);
     if (!OhpmContentIntegrity.matches(response, selected.download().integrity())) {
       response.closeBodyIfOpen();
@@ -93,7 +93,7 @@ public class OhpmGroupService {
           if (selected != null) sources.add(new OhpmGroupMetadata.Source(member.id(), selected));
           continue;
         }
-        MavenResponse response = member.isHosted() ? hosted.metadata(member, packageId, base, false)
+        RepositoryResponse response = member.isHosted() ? hosted.metadata(member, packageId, base, false)
             : proxy.metadata(member, packageId, base, false);
         try (var body = response.body()) {
           sources.add(new OhpmGroupMetadata.Source(member.id(), OhpmPackageMetadata.read(packageId, body)));

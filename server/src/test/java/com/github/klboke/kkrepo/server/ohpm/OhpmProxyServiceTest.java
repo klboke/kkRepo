@@ -22,11 +22,11 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmIntegrity;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageId;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
@@ -167,7 +167,7 @@ class OhpmProxyServiceTest {
     });
     var coordination = mock(OhpmFetchCoordinator.class);
     when(coordination.acquire(anyString())).thenReturn(lease);
-    var repositories = mock(com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry.class);
+    var repositories = mock(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class);
     when(repositories.resolveFreshById(1L)).thenReturn(Optional.of(runtime));
     service = new OhpmProxyService(assets, writer, storages, policy, fetcher, state, cache,
         shared, transactions, JSON, 1024, true, 5, mock(OhpmVersionReader.class), coordination, repositories);
@@ -403,7 +403,7 @@ class OhpmProxyServiceTest {
     return JSON.readTree(read(service.metadata(runtime, PACKAGE, "https://repo.example/repository/proxy", false)));
   }
 
-  private static byte[] read(MavenResponse response) throws IOException {
+  private static byte[] read(RepositoryResponse response) throws IOException {
     try (InputStream body = response.materializeBody().body()) { return body.readAllBytes(); }
   }
 

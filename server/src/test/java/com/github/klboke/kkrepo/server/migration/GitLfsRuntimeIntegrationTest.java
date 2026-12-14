@@ -147,7 +147,7 @@ class GitLfsRuntimeIntegrationTest {
         "UPDATE gitlfs_upload SET expires_at = ? WHERE upload_id = ?",
         java.sql.Timestamp.from(Instant.parse("2000-01-01T00:00:00Z")), garbage.id());
     second.getBean(GitLfsUploadCleanupWorker.class).cleanup();
-    var storage = first.getBean(com.github.klboke.kkrepo.server.maven.BlobStorageRegistry.class)
+    var storage = first.getBean(com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry.class)
         .forBlobStoreId(garbage.blobStoreId());
     assertFalse(storage.exists(com.github.klboke.kkrepo.server.blob.BlobReferenceCodec.reference(
         garbage.blobRef(), garbage.objectKey(), garbage.oid(), garbage.size())));

@@ -4,10 +4,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
@@ -78,39 +78,39 @@ final class ComposerAssetSupport {
   }
 
   AssetBlobRecord blob(AssetRecord asset, String path) {
-    if (asset.assetBlobId() == null) throw new MavenExceptions.MavenNotFoundException(path);
+    if (asset.assetBlobId() == null) throw new RepositoryExceptions.NotFoundException(path);
     return assetDao.findBlobById(asset.assetBlobId())
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
   }
 
   byte[] readBytes(RepositoryRuntime runtime, String path) {
     AssetRecord asset = find(runtime, path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     AssetBlobRecord blob = blob(asset, path);
     try (InputStream in = blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
         BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path))) {
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path))) {
       return in.readAllBytes();
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Failed reading Composer asset " + path, e);
+      throw new RepositoryExceptions.BadUpstreamException("Failed reading Composer asset " + path, e);
     }
   }
 
-  MavenResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
+  RepositoryResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
     AssetRecord asset = find(runtime, path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     AssetBlobRecord blob = blob(asset, path);
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(asset.id(), blob.id(), asset.repositoryId());
     }
     var reference = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
     var storage = blobStorageRegistry.forBlobStoreId(blob.blobStoreId());
-    if (storage.stat(reference).isEmpty()) throw new MavenExceptions.MavenNotFoundException(path);
+    if (storage.stat(reference).isEmpty()) throw new RepositoryExceptions.NotFoundException(path);
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
+      return RepositoryResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
     }
-    return MavenResponse.ok(
-        () -> storage.get(reference).orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+    return RepositoryResponse.ok(
+        () -> storage.get(reference).orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
         blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
   }
 

@@ -7,8 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleErrorAdvice;
 import java.util.List;
@@ -31,7 +31,7 @@ class PypiRoutingRuleTest {
         new RoutingRuleDao.Rule(1, "private", "", "BLOCK", List.of("/simple/private/.*", "/simple/private-name/.*")))));
     var proxy = mock(PypiProxyService.class);
     when(proxy.getIndex(eq(runtime), anyString(), anyBoolean())).thenReturn(PypiResponse.noBody(200));
-    var controller = new PypiRepositoryController(registry, null, proxy, null, null);
+    var controller = new PypiRepositoryController(registry, null, proxy, null);
     controller.setRoutingPolicy(initializedPolicy(rules));
     var mvc = MockMvcBuilders.standaloneSetup(controller)
         .addPlaceholderValue("kkrepo.compatibility.repository-url-prefix", "/repository")

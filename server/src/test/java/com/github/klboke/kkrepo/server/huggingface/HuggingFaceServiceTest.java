@@ -30,11 +30,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao.Revi
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.huggingface.HuggingFaceHeaders;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProtocolCache;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -66,18 +66,18 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(entry), Optional.empty());
     when(fixture.cache.find(any(), anyString())).thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(fixture.cache.serve(any(), anyString(), eq(true), eq("inline")))
-        .thenReturn(MavenResponse.noBody(200, 2L, "application/json", "stored", null));
+        .thenReturn(RepositoryResponse.noBody(200, 2L, "application/json", "stored", null));
     when(fixture.fetcher.fetch(any())).thenThrow(new Blocked());
 
     assertEquals(200, fixture.service.get(fixture.runtime, path, "", base, true).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(fixture.runtime, path, "", base, true));
 
     var cold = fixture();
     var discovered = file("model.bin", null, null, null, HuggingFaceRegistryDao.FILE_DISCOVERED, 0L);
     stubOwnedCold(cold, "model.bin", discovered);
     when(cold.fetcher.fetch(any())).thenThrow(new Blocked());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> cold.service.get(cold.runtime, canonical("model.bin"), "", base, false));
     verify(cold.registry, never()).markFileFailed(anyLong(), anyLong(), anyString(), any(), any());
   }
@@ -124,11 +124,11 @@ class HuggingFaceServiceTest {
     });
     stubRevisionProjection(fixture);
     when(fixture.cache.serve(eq(fixture.runtime), anyString(), eq(false), eq("inline")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2,
             "application/json", null, null));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime, "api/models/org/model", "expand=true",
         "https://repo.example/repository/hf", false);
 
@@ -207,7 +207,7 @@ class HuggingFaceServiceTest {
         .thenReturn(true);
     when(fixture.cache.serveStored(
         eq(fixture.runtime), any(RawProtocolCache.StoredAsset.class), eq(false), eq("attachment")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(content), content.length,
             "application/octet-stream", linkedSha, null));
     when(fixture.cache.find(
@@ -216,11 +216,11 @@ class HuggingFaceServiceTest {
     when(fixture.cache.serve(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/model.safetensors",
         false, "attachment"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(content), content.length,
             "application/octet-stream", linkedSha, null));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/model.safetensors", "",
         "https://repo.example/repository/hf", false);
 
@@ -237,7 +237,7 @@ class HuggingFaceServiceTest {
     assertTrue(requests.getValue().url().contains("/resolve/" + COMMIT + "/"));
     verify(fixture.registry, never()).upsertRouteProjection(any());
 
-    MavenResponse hot = fixture.service.get(
+    RepositoryResponse hot = fixture.service.get(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/model.safetensors", "",
         "https://repo.example/repository/hf", false);
     assertEquals(200, hot.status());
@@ -261,9 +261,9 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(fixture.cache.serve(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/config.json", true, "attachment"))
-        .thenReturn(MavenResponse.noBody(200, 12L, "application/json", "etag", null));
+        .thenReturn(RepositoryResponse.noBody(200, 12L, "application/json", "etag", null));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/config.json", "",
         "https://repo.example/repository/hf", true);
 
@@ -295,18 +295,18 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(fixture.cache.serve(
         fixture.runtime, canonical("config.json"), false, "attachment"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2L,
             "text/plain; charset=utf-8", "etag", null));
     when(fixture.cache.serve(
         fixture.runtime, canonical("config.json"), true, "attachment"))
-        .thenReturn(MavenResponse.noBody(
+        .thenReturn(RepositoryResponse.noBody(
             200, 2L, "text/plain; charset=utf-8", "etag", null));
 
-    MavenResponse get = fixture.service.get(
+    RepositoryResponse get = fixture.service.get(
         fixture.runtime, canonical("config.json"), "",
         "https://repo.example/repository/hf", false);
-    MavenResponse head = fixture.service.get(
+    RepositoryResponse head = fixture.service.get(
         fixture.runtime, canonical("config.json"), "",
         "https://repo.example/repository/hf", true);
 
@@ -339,9 +339,9 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(fixture.cache.serve(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/config.json", true, "attachment"))
-        .thenReturn(MavenResponse.noBody(200, 12L, "application/json", "etag", null));
+        .thenReturn(RepositoryResponse.noBody(200, 12L, "application/json", "etag", null));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime, "org/model/resolve/" + COMMIT + "/config.json", "",
         "https://repo.example/repository/hf", true);
 
@@ -357,9 +357,9 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(current));
     when(fresh.cache.find(any(), anyString())).thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(fresh.cache.serve(any(), anyString(), eq(true), eq("inline")))
-        .thenReturn(MavenResponse.noBody(200, 2L, "application/json", "stored", null));
+        .thenReturn(RepositoryResponse.noBody(200, 2L, "application/json", "stored", null));
 
-    MavenResponse cached = fresh.service.get(
+    RepositoryResponse cached = fresh.service.get(
         fresh.runtime, "api/models/org/model", "expand=true",
         "https://repo.example/repository/hf", true);
 
@@ -376,11 +376,11 @@ class HuggingFaceServiceTest {
         304, Map.of("X-Request-Id", "revalidated"), InputStream.nullInputStream()));
     when(stale.registry.upsertApiCache(any())).thenAnswer(invocation -> invocation.getArgument(0));
     when(stale.cache.serve(any(), anyString(), eq(false), eq("inline")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2,
             "application/json", null, null));
 
-    MavenResponse revalidated = stale.service.get(
+    RepositoryResponse revalidated = stale.service.get(
         stale.runtime, "api/models/org/model/revision/" + COMMIT, "",
         "https://repo.example/repository/hf", false);
 
@@ -404,7 +404,7 @@ class HuggingFaceServiceTest {
         fixture, tree.getBytes(StandardCharsets.UTF_8),
         Map.of(HuggingFaceHeaders.REPO_COMMIT, COMMIT, "Content-Type", "application/json"));
 
-    MavenResponse response = fixture.service.post(
+    RepositoryResponse response = fixture.service.post(
         fixture.runtime, "api/models/org/model/paths-info/main", "recursive=true",
         "https://repo.example/repository/hf",
         "{\"paths\":[\"config.json\",\"weights/model.safetensors\"]}"
@@ -418,7 +418,7 @@ class HuggingFaceServiceTest {
     assertTrue(request.getValue().url().contains("recursive=true"));
     assertTrue(request.getValue().requestBody() != null);
     assertEquals("POST", request.getValue().method());
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.ALLOWLIST,
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.ALLOWLIST,
         request.getValue().redirectPolicy());
     assertFalse(request.getValue().allowedUnsignedRedirectHosts().contains("*"));
     if (publicContent) assertTrue(request.getValue().allowedUnsignedRedirectHosts().contains("cdn.example"));
@@ -468,13 +468,13 @@ class HuggingFaceServiceTest {
     Fixture fixture = fixture();
     assertEquals(404, fixture.service.get(
         fixture.runtime, "", "", "https://repo.example/repository/hf", false).status());
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.get(
         fixture.runtime, "api/models/org/model/paths-info/main", "",
         "https://repo.example/repository/hf", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(
         fixture.runtime, "org/model/resolve/main/a/%2e%2e/b", "",
         "https://repo.example/repository/hf", false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.get(
         hostedRuntime(), "api/models/org/model", "",
         "https://repo.example/repository/hf", false));
 
@@ -483,7 +483,7 @@ class HuggingFaceServiceTest {
         java.util.stream.IntStream.range(0, 17)
             .mapToObj(index -> "expand=" + index).collect(java.util.stream.Collectors.joining("&")),
         "x".repeat(8_193))) {
-      assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(
           fixture.runtime, "api/models/org/model", query,
           "https://repo.example/repository/hf", false));
     }
@@ -494,7 +494,7 @@ class HuggingFaceServiceTest {
         "{\"paths\":[42]}".getBytes(StandardCharsets.UTF_8),
         "{\"paths\":[\"../escape\"]}".getBytes(StandardCharsets.UTF_8),
         "not-json".getBytes(StandardCharsets.UTF_8), new byte[1024 * 1024 + 1])) {
-      assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.post(
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.post(
           fixture.runtime, "api/models/org/model/paths-info/main", "",
           "https://repo.example/repository/hf", body, false));
     }
@@ -511,7 +511,7 @@ class HuggingFaceServiceTest {
             HuggingFaceHeaders.XET_HASH, "hidden"),
         new ByteArrayInputStream("{\"error\":\"rate\"}".getBytes(StandardCharsets.UTF_8))));
 
-    MavenResponse response = error.service.get(
+    RepositoryResponse response = error.service.get(
         error.runtime, "api/models/org/model", "",
         "https://repo.example/repository/hf", false);
     assertEquals(429, response.status());
@@ -523,8 +523,8 @@ class HuggingFaceServiceTest {
     when(io.registry.findApiCache(anyLong(), anyString(), anyString(), anyString()))
         .thenReturn(Optional.empty());
     when(io.fetcher.fetch(any())).thenThrow(new IOException("x".repeat(300)));
-    MavenExceptions.BadUpstreamException failure = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException failure = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> io.service.get(io.runtime, "api/models/org/model", "",
             "https://repo.example/repository/hf", false));
     assertTrue(failure.getMessage().length() < 320);
@@ -544,9 +544,9 @@ class HuggingFaceServiceTest {
     when(cached.cache.find(cached.runtime, canonical("config.json")))
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(cached.cache.serve(cached.runtime, canonical("config.json"), true, "attachment"))
-        .thenReturn(MavenResponse.noBody(200, 12L, "application/json", "etag", null));
+        .thenReturn(RepositoryResponse.noBody(200, 12L, "application/json", "etag", null));
 
-    MavenResponse response = cached.service.get(
+    RepositoryResponse response = cached.service.get(
         cached.runtime, "org/model/resolve/main/config.json", "",
         "https://repo.example/repository/hf", true);
     assertEquals(200, response.status());
@@ -566,7 +566,7 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(refreshed.cache.serve(
         refreshed.runtime, canonical("config.json"), false, "attachment"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2,
             "application/json", "etag", null));
 
@@ -583,7 +583,7 @@ class HuggingFaceServiceTest {
         fixture, "{\"siblings\":[]}".getBytes(StandardCharsets.UTF_8), Map.of());
     when(fixture.registry.findRef(42L, "org/model", "missing")).thenReturn(Optional.empty());
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(
         fixture.runtime, "org/model/resolve/missing/config.json", "",
         "https://repo.example/repository/hf", false));
   }
@@ -600,7 +600,7 @@ class HuggingFaceServiceTest {
         .thenReturn(Optional.of(revision(55L)));
     when(backedOff.registry.findFile(42L, "org/model", COMMIT, "config.json"))
         .thenReturn(Optional.of(failed));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> backedOff.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> backedOff.service.get(
         backedOff.runtime, canonical("config.json"), "",
         "https://repo.example/repository/hf", false));
 
@@ -622,7 +622,7 @@ class HuggingFaceServiceTest {
           return Optional.empty();
         });
     when(winner.cache.serve(winner.runtime, canonical("config.json"), false, "attachment"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("ready".getBytes(StandardCharsets.UTF_8)), 5,
             "application/json", "etag", null));
 
@@ -648,7 +648,7 @@ class HuggingFaceServiceTest {
         new ByteArrayInputStream("missing".getBytes(StandardCharsets.UTF_8))));
 
     for (boolean headOnly : new boolean[] {true, false, false, true}) {
-      MavenResponse response = (headOnly ? fixture.service : otherNode).get(
+      RepositoryResponse response = (headOnly ? fixture.service : otherNode).get(
           fixture.runtime, canonical("processor_config.json"), "",
           "https://repo.example/repository/hf", headOnly);
       assertEquals(status, response.status());
@@ -691,13 +691,13 @@ class HuggingFaceServiceTest {
     AtomicReference<ModelFile> state = stubPersistedFailures(fixture);
     when(fixture.fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(
         status, Map.of("Retry-After", "30"), new ByteArrayInputStream(new byte[0])));
-    MavenResponse first = fixture.service.get(
+    RepositoryResponse first = fixture.service.get(
         fixture.runtime, canonical("processor_config.json"), "",
         "https://repo.example/repository/hf", false);
     assertEquals(status, first.status());
     assertEquals("30", first.headers().get("Retry-After"));
     assertTrue(state.get().nextAttemptAt().isAfter(Instant.now()));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(
         fixture.runtime, canonical("processor_config.json"), "",
         "https://repo.example/repository/hf", true));
     verify(fixture.fetcher).fetch(any());
@@ -709,7 +709,7 @@ class HuggingFaceServiceTest {
     AtomicReference<ModelFile> state = stubPersistedFailures(fixture);
     when(fixture.fetcher.fetch(any())).thenThrow(new java.net.SocketTimeoutException("timed out"));
     for (boolean headOnly : new boolean[] {false, true}) {
-      assertThrows(MavenExceptions.BadUpstreamException.class, () -> fixture.service.get(
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(
           fixture.runtime, canonical("processor_config.json"), "",
           "https://repo.example/repository/hf", headOnly));
     }
@@ -731,7 +731,7 @@ class HuggingFaceServiceTest {
     when(won.cache.find(won.runtime, canonical("config.json")))
         .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
     when(won.cache.serve(won.runtime, canonical("config.json"), true, "attachment"))
-        .thenReturn(MavenResponse.noBody(200, 12L, "application/json", "etag", null));
+        .thenReturn(RepositoryResponse.noBody(200, 12L, "application/json", "etag", null));
 
     assertEquals(200, won.service.get(
         won.runtime, canonical("config.json"), "",
@@ -743,7 +743,7 @@ class HuggingFaceServiceTest {
     when(changed.registry.markFileFetching(eq(70L), eq(9L), any())).thenReturn(false);
     when(changed.registry.findFile(42L, "org/model", COMMIT, "config.json"))
         .thenReturn(Optional.of(discovered));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> changed.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> changed.service.get(
         changed.runtime, canonical("config.json"), "",
         "https://repo.example/repository/hf", false));
   }
@@ -758,7 +758,7 @@ class HuggingFaceServiceTest {
     when(missing.fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(
         404, Map.of("Retry-After", "2"),
         new ByteArrayInputStream("missing".getBytes(StandardCharsets.UTF_8))));
-    MavenResponse notFound = missing.service.get(
+    RepositoryResponse notFound = missing.service.get(
         missing.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false);
     assertEquals(404, notFound.status());
@@ -770,7 +770,7 @@ class HuggingFaceServiceTest {
     when(wrongCommit.fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(
         200, Map.of(HuggingFaceHeaders.REPO_COMMIT, "f".repeat(40)),
         new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8))));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> wrongCommit.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> wrongCommit.service.get(
         wrongCommit.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false));
     verify(wrongCommit.registry).markFileFailed(
@@ -781,7 +781,7 @@ class HuggingFaceServiceTest {
     when(tooLarge.fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(
         200, Map.of(HuggingFaceHeaders.LINKED_SIZE, "4"),
         new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8))));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> tooLarge.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> tooLarge.service.get(
         tooLarge.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false));
   }
@@ -799,7 +799,7 @@ class HuggingFaceServiceTest {
         .thenReturn(false);
     when(metadata.fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(
         200, Map.of("Content-Length", "4"), new ByteArrayInputStream(body)));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> metadata.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> metadata.service.get(
         metadata.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false));
 
@@ -814,7 +814,7 @@ class HuggingFaceServiceTest {
     when(publication.registry.markFileReady(
         anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), any()))
         .thenReturn(false);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> publication.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> publication.service.get(
         publication.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false));
   }
@@ -854,7 +854,7 @@ class HuggingFaceServiceTest {
           ((InputStream) invocation.getArgument(2)).readAllBytes();
           throw new AssertionError("size limit should have failed first");
         });
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> limited.service.get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> limited.service.get(
         limited.runtime, canonical("model.bin"), "",
         "https://repo.example/repository/hf", false));
     verify(limited.registry).markFileFailed(
@@ -864,13 +864,13 @@ class HuggingFaceServiceTest {
   @Test
   void rejectsUnsupportedWritesQueriesAndClientSideXetRoutes() {
     Fixture fixture = fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.post(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.post(
         fixture.runtime, "api/models/org/model", "", "https://repo.example/repository/hf",
         "{}".getBytes(StandardCharsets.UTF_8), false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(
         fixture.runtime, "api/models/org/model", "token=secret",
         "https://repo.example/repository/hf", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(
         fixture.runtime, "api/models/org/model/xet-read-token/main", "",
         "https://repo.example/repository/hf", false));
   }
@@ -908,7 +908,7 @@ class HuggingFaceServiceTest {
     });
     stubRevisionProjection(fixture);
     when(fixture.cache.serve(eq(fixture.runtime), anyString(), anyBoolean(), eq("inline")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2,
             "application/json", null, null));
   }

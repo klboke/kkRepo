@@ -6,8 +6,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.protocol.cargo.CargoVersions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -29,7 +29,7 @@ public class CargoGroupService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       CargoPath path,
       String baseUrl,
@@ -46,7 +46,7 @@ public class CargoGroupService {
     };
   }
 
-  MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+  RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
     Map<String, String> byVersion = new LinkedHashMap<>();
     Instant lastModified = null;
     CargoExceptions.BadUpstreamException lastUpstream = null;
@@ -55,7 +55,7 @@ public class CargoGroupService {
         continue;
       }
       try {
-        MavenResponse response = switch (member.type()) {
+        RepositoryResponse response = switch (member.type()) {
           case HOSTED -> hosted.index(member, crateName, false);
           case PROXY -> proxy.index(member, crateName, false);
           case GROUP -> throw new CargoExceptions.MethodNotAllowed(
@@ -89,7 +89,7 @@ public class CargoGroupService {
     return CargoResponses.text(String.join("\n", byVersion.values()) + "\n", null, lastModified, headOnly);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
     CargoExceptions.BadUpstreamException lastUpstream = null;
     for (RepositoryRuntime member : runtime.members()) {
       if (!eligible(member)) {
@@ -114,7 +114,7 @@ public class CargoGroupService {
     throw new CargoExceptions.CargoNotFoundException(crateName + " " + version);
   }
 
-  MavenResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+  RepositoryResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
     List<Map<String, Object>> crates = new ArrayList<>();
     CargoExceptions.BadUpstreamException lastUpstream = null;
     CargoSearchQuery memberQuery = new CargoSearchQuery(
@@ -126,7 +126,7 @@ public class CargoGroupService {
         continue;
       }
       try {
-        MavenResponse response = switch (member.type()) {
+        RepositoryResponse response = switch (member.type()) {
           case HOSTED -> hosted.search(member, memberQuery, false);
           case PROXY -> proxy.search(member, memberQuery, false);
           case GROUP -> throw new CargoExceptions.MethodNotAllowed(
@@ -143,7 +143,7 @@ public class CargoGroupService {
     return CargoSearchResults.fromCrates(objectMapper, crates, query, headOnly);
   }
 
-  private MavenResponse config(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
+  private RepositoryResponse config(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
     Map<String, Object> config = new LinkedHashMap<>();
     config.put("dl", baseUrl + "/crates");
     config.put("api", baseUrl + "/");

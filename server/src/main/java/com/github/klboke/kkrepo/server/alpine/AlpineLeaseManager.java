@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.alpine;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager.Lease;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -40,7 +40,7 @@ final class AlpineLeaseManager {
       public void releaseLease(String key, String owner, long token) {
         registry.releaseLease(key, owner, token);
       }
-    }, ttl, wait, "alpine-publish-lease-renewal", key -> new MavenExceptions.WritePolicyDenied(
+    }, ttl, wait, "alpine-publish-lease-renewal", key -> new RepositoryExceptions.WritePolicyDenied(
         "Another replica owns this Alpine namespace; retry the request: " + key));
   }
 

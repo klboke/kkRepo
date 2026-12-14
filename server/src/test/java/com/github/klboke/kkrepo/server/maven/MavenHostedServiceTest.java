@@ -10,8 +10,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -31,13 +37,40 @@ class MavenHostedServiceTest {
   private static final MavenPathParser PARSER = new MavenPathParser();
 
   @Test
+  void cachedMetadataWithoutABlobIsAMissForHeadAndGet() {
+    var fixture = fixture(false);
+    var runtime = runtime(RepositoryType.HOSTED, "ALLOW", 7L);
+    var path = path("com/acme/demo/1.0/demo-1.0.jar");
+    when(fixture.cache.find(eq(runtime.id()), eq(path.path()), any()))
+        .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, path, true));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, path, false));
+    verifyNoInteractions(fixture.storage);
+  }
+
+  @Test
+  void invalidLayoutVersionAndDeletePolicyRemainDistinct() {
+    Fixture fixture = fixture(false);
+    var runtime = new RepositoryRuntime(10L, "releases", RepositoryFormat.MAVEN2,
+        RepositoryType.HOSTED, "maven2-hosted", true, 7L, "ALLOW", "RELEASE", "STRICT", true,
+        null, null, null, null, null, List.of());
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () ->
+        fixture.service.put(runtime, path("arbitrary.txt"), body("data"), "text/plain", "alice", null));
+    assertThrows(RepositoryExceptions.VersionPolicyViolation.class, () ->
+        fixture.service.put(runtime, path("com/acme/demo/1.0-SNAPSHOT/demo-1.0-SNAPSHOT.jar"),
+            body("data"), "application/java-archive", "alice", null));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () ->
+        fixture.service.delete(runtime(RepositoryType.HOSTED, "DENY", 7L), path("com/acme/demo/1.0/demo-1.0.jar")));
+  }
+
+  @Test
   void snapshotPutQueuesGaAndGavRebuildMarkers() {
     Fixture fixture = fixture(false);
     MavenPath path = path(
         "com/acme/demo/1.0-SNAPSHOT/demo-1.0-20260713.123456-1.jar");
     when(fixture.assetDao.findAssetByPath(10L, path.path())).thenReturn(Optional.empty());
 
-    MavenResponse response = fixture.service.put(
+    RepositoryResponse response = fixture.service.put(
         runtime(RepositoryType.HOSTED, "ALLOW", 7L),
         path,
         body("jar"),
@@ -114,7 +147,7 @@ class MavenHostedServiceTest {
     when(fixture.assetDao.findAssetByPath(10L, path.path()))
         .thenReturn(Optional.of(mock(AssetRecord.class)));
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () ->
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () ->
         fixture.service.put(
             runtime(RepositoryType.HOSTED, "ALLOW_ONCE", 7L),
             path,
@@ -122,7 +155,7 @@ class MavenHostedServiceTest {
             "application/java-archive",
             "alice",
             null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () ->
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () ->
         fixture.service.put(
             runtime(RepositoryType.PROXY, "ALLOW", 7L),
             path,
@@ -159,15 +192,16 @@ class MavenHostedServiceTest {
     MavenMetadataService metadata = mock(MavenMetadataService.class);
     MetadataRebuildDao rebuildDao = mock(MetadataRebuildDao.class);
     when(storages.forBlobStoreId(7L)).thenReturn(storage);
+    var cache = mock(AssetMetadataCache.class);
     MavenHostedService service = new MavenHostedService(
         assetDao,
         storages,
         writer,
         metadata,
         rebuildDao,
-        mock(AssetMetadataCache.class),
+        cache,
         synchronousMetadata);
-    return new Fixture(assetDao, storage, writer, metadata, rebuildDao, service);
+    return new Fixture(assetDao, storage, writer, metadata, rebuildDao, cache, service);
   }
 
   private static ByteArrayInputStream body(String value) {
@@ -208,6 +242,7 @@ class MavenHostedServiceTest {
       MavenAssetWriter writer,
       MavenMetadataService metadata,
       MetadataRebuildDao rebuildDao,
+      AssetMetadataCache cache,
       MavenHostedService service) {
   }
 }

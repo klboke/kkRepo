@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.swift;
 
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

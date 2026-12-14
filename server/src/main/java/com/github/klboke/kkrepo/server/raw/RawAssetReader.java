@@ -7,10 +7,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.time.Instant;
 import java.util.Locale;
@@ -36,7 +36,7 @@ class RawAssetReader {
     this.downloadPolicy = downloadPolicy;
   }
 
-  MavenResponse serve(AssetRecord asset, boolean headOnly, String path, String contentDisposition) {
+  RepositoryResponse serve(AssetRecord asset, boolean headOnly, String path, String contentDisposition) {
     AssetBlobRecord blob = asset.assetBlobId() == null
         ? null
         : assetDao.findBlobById(asset.assetBlobId()).orElse(null);
@@ -51,7 +51,7 @@ class RawAssetReader {
         contentDisposition);
   }
 
-  MavenResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path, String contentDisposition) {
+  RepositoryResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path, String contentDisposition) {
     return serveBlob(
         snapshot.assetId(),
         snapshot.repositoryId(),
@@ -63,7 +63,7 @@ class RawAssetReader {
         contentDisposition);
   }
 
-  private MavenResponse serveBlob(
+  private RepositoryResponse serveBlob(
       long assetId,
       long sourceRepositoryId,
       AssetBlobRecord blob,
@@ -73,17 +73,17 @@ class RawAssetReader {
       String path,
       String contentDisposition) {
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     beforeRead(assetId, blob.id(), sourceRepositoryId);
     String etag = blob.sha1();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), contentType, etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, etag, lastModified);
     }
-    MavenResponse response = MavenResponse.ok(
+    RepositoryResponse response = RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
         blob.size(), contentType, etag, lastModified);
     return response.withHeader("Content-Disposition", dispositionHeader(contentDisposition));
   }

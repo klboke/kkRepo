@@ -27,10 +27,10 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,6 +45,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class HelmGroupServiceTest {
+  @Test
+  void unavailableDurableRuntimeDoesNotFallBackToTheStaleMemberList() {
+    Fixture fixture = fixture();
+    var group = runtime(9L, "all", RepositoryType.GROUP, true, List.of());
+    when(fixture.indexCache.resolveFreshRuntime(group)).thenReturn(Optional.empty())
+        .thenThrow(new IllegalStateException("catalog unavailable"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(group, "index.yaml", false));
+    var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(group, "index.yaml", true));
+    assertEquals("catalog unavailable", failure.getCause().getMessage());
+  }
+
   @Test
   void mergesMemberIndexesInOrderAndSkipsOfflineMembers() throws Exception {
     Fixture fixture = fixture();
@@ -74,7 +86,7 @@ class HelmGroupServiceTest {
               urls: [charts/current.tgz]
         """));
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
     byte[] body = response.body().readAllBytes();
 
     assertEquals(200, response.status());
@@ -92,8 +104,8 @@ class HelmGroupServiceTest {
     RepositoryRuntime proxy = runtime(3L, "upstream", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime nested = runtime(4L, "nested", RepositoryType.GROUP, true, List.of(proxy));
     RepositoryRuntime group = runtime(10L, "all", RepositoryType.GROUP, true, List.of(hosted, nested));
-    MavenResponse chart = asset("digest-b");
-    MavenResponse provenance = MavenResponse.noBody(200);
+    RepositoryResponse chart = asset("digest-b");
+    RepositoryResponse provenance = RepositoryResponse.noBody(200);
     when(fixture.memberCache.getIfCurrent(any(), any(), any(), any()))
         .thenReturn(Optional.empty());
     when(fixture.hosted.get(hosted, "index.yaml", false))
@@ -107,14 +119,14 @@ class HelmGroupServiceTest {
               urls: [demo-1.0.0.tgz]
         """));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing"));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz.prov", false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing"));
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz", false)).thenReturn(chart);
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz.prov", false)).thenReturn(provenance);
 
-    MavenResponse chartHead = fixture.service.get(group, "demo-1.0.0.tgz", true);
-    MavenResponse provenanceHead = fixture.service.get(group, "demo-1.0.0.tgz.prov", true);
+    RepositoryResponse chartHead = fixture.service.get(group, "demo-1.0.0.tgz", true);
+    RepositoryResponse provenanceHead = fixture.service.get(group, "demo-1.0.0.tgz.prov", true);
 
     assertEquals(200, chartHead.status());
     assertFalse(chartHead.hasBody());
@@ -140,7 +152,7 @@ class HelmGroupServiceTest {
     when(fixture.reader.serveSnapshot(cached, false, "index.yaml"))
         .thenAnswer(ignored -> index("entries: {}\n"));
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", true);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", true);
 
     assertEquals(200, response.status());
     assertEquals("text/x-yaml", response.contentType());
@@ -155,9 +167,9 @@ class HelmGroupServiceTest {
     CachedAssetMetadata cached = mock(CachedAssetMetadata.class);
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cached));
     when(fixture.reader.serveSnapshot(cached, false, "index.yaml"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
-              throw new MavenExceptions.MavenNotFoundException("missing cached blob");
+              throw new RepositoryExceptions.NotFoundException("missing cached blob");
             },
             1L,
             HelmIndex.CONTENT_TYPE,
@@ -171,7 +183,7 @@ class HelmGroupServiceTest {
               urls: [private.tgz]
         """));
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "1.0.0", List.of("private-1.0.0.tgz"))),
@@ -207,7 +219,7 @@ class HelmGroupServiceTest {
         isNull(), eq(attributes), anyMap(), eq("group"), isNull()))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(200, response.status());
     assertEquals(
@@ -259,7 +271,7 @@ class HelmGroupServiceTest {
         isNull(), eq(attributes), anyMap(), eq("group"), isNull()))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "2.0.0", List.of("private-2.0.0.tgz"))),
@@ -309,7 +321,7 @@ class HelmGroupServiceTest {
         isNull(), eq(attributes), anyMap(), eq("group"), isNull()))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "2.0.0", List.of("private-2.0.0.tgz"))),
@@ -338,7 +350,7 @@ class HelmGroupServiceTest {
               urls: [private.tgz]
         """));
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "1.0.0", List.of("private-1.0.0.tgz"))),
@@ -365,7 +377,7 @@ class HelmGroupServiceTest {
               urls: [private.tgz]
         """));
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "1.0.0", List.of("private-1.0.0.tgz"))),
@@ -406,7 +418,7 @@ class HelmGroupServiceTest {
               urls: [demo.tgz]
         """));
 
-    MavenResponse response = fixture.service.get(stale, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(stale, "index.yaml", false);
     String body = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
 
     assertTrue(body.contains("appVersion: durable"));
@@ -436,7 +448,7 @@ class HelmGroupServiceTest {
         """));
 
     assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+        RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(group, "index.yaml", false));
     verify(fixture.indexCache, times(3)).runtimeMatchesDurableConfiguration(group);
     verify(fixture.writer, never()).writeBytes(
@@ -473,7 +485,7 @@ class HelmGroupServiceTest {
     doThrow(new IllegalStateException("watermark unavailable"))
         .when(fixture.indexCache).invalidateGroupAfterCommit(group.id());
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("private", "1.0.0", List.of("private-1.0.0.tgz"))),
@@ -514,7 +526,7 @@ class HelmGroupServiceTest {
         isNull(), eq(attributes), anyMap(), eq("group"), isNull()))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(200, response.status());
     verify(fixture.indexCache).freshAttributes(
@@ -560,7 +572,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime hosted = runtime(2L, "private", RepositoryType.HOSTED, true, List.of());
     RepositoryRuntime proxy = runtime(3L, "upstream", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime group = runtime(10L, "all", RepositoryType.GROUP, true, List.of(hosted, proxy));
-    MavenResponse expected = asset("same");
+    RepositoryResponse expected = asset("same");
     when(fixture.memberCache.getIfCurrent(
         group, "demo-1.0.0.tgz", NexusCacheType.CONTENT, winnerGeneration(group)))
         .thenReturn(Optional.of(hosted.id()));
@@ -596,7 +608,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime hosted = runtime(2L, "private", RepositoryType.HOSTED, true, List.of());
     RepositoryRuntime proxy = runtime(3L, "upstream", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime group = runtime(10L, "all", RepositoryType.GROUP, true, List.of(hosted, proxy));
-    MavenResponse expected = asset("proxy");
+    RepositoryResponse expected = asset("proxy");
     when(fixture.memberCache.getIfCurrent(
         group, "demo-1.0.0.tgz", NexusCacheType.CONTENT, winnerGeneration(group)))
         .thenReturn(Optional.of(proxy.id()));
@@ -612,7 +624,7 @@ class HelmGroupServiceTest {
         """));
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz", false)).thenReturn(expected);
 
-    MavenResponse response = fixture.service.get(group, "demo-1.0.0.tgz", true);
+    RepositoryResponse response = fixture.service.get(group, "demo-1.0.0.tgz", true);
 
     assertEquals(200, response.status());
     assertFalse(response.hasBody());
@@ -628,7 +640,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime proxy = runtime(3L, "upstream", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(hosted, proxy));
-    MavenResponse expected = asset("same");
+    RepositoryResponse expected = asset("same");
     GroupMemberAssetCache.Generation captured = new GroupMemberAssetCache.Generation(
         group.id(), NexusCacheType.CONTENT, "winner-generation", "before");
     when(fixture.indexCache.winnerAssetGeneration(group, "demo-1.0.0.tgz"))
@@ -658,7 +670,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime hosted = runtime(2L, "private", RepositoryType.HOSTED, true, List.of());
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(hosted));
-    MavenResponse expected = asset("same");
+    RepositoryResponse expected = asset("same");
     when(fixture.indexCache.winnerAssetGeneration(group, "demo-1.0.0.tgz"))
         .thenReturn("stable", "stable", "changed");
     when(fixture.hosted.get(hosted, "index.yaml", false))
@@ -680,8 +692,8 @@ class HelmGroupServiceTest {
     RepositoryRuntime proxy = runtime(3L, "index-winner", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime group = runtime(10L, "all", RepositoryType.GROUP, true, List.of(hosted, proxy));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
-    MavenResponse chart = asset("digest-b");
-    MavenResponse provenance = MavenResponse.noBody(200);
+    RepositoryResponse chart = asset("digest-b");
+    RepositoryResponse provenance = RepositoryResponse.noBody(200);
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml")).thenAnswer(ignored -> index("""
         entries:
@@ -708,9 +720,9 @@ class HelmGroupServiceTest {
               urls: [demo-1.0.0.tgz]
         """));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz.prov", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz", false)).thenReturn(chart);
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz.prov", false)).thenReturn(provenance);
 
@@ -736,7 +748,7 @@ class HelmGroupServiceTest {
         10L, "all", RepositoryType.GROUP, true, List.of(unavailable, fallback));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
     AtomicBoolean missingBodyOpened = new AtomicBoolean();
-    MavenResponse expected = asset("digest-b");
+    RepositoryResponse expected = asset("digest-b");
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml"))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
@@ -745,10 +757,10 @@ class HelmGroupServiceTest {
     when(fixture.proxy.get(fallback, "index.yaml", false))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
     when(fixture.hosted.get(unavailable, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
               missingBodyOpened.set(true);
-              throw new MavenExceptions.MavenNotFoundException("missing member blob");
+              throw new RepositoryExceptions.NotFoundException("missing member blob");
             },
             42L,
             "application/gzip",
@@ -772,9 +784,9 @@ class HelmGroupServiceTest {
         3L, "fallback", RepositoryType.PROXY, true, List.of());
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(unavailable, fallback));
-    MavenResponse expected = asset(null);
+    RepositoryResponse expected = asset(null);
     when(fixture.hosted.get(unavailable, "index.yaml", false))
-        .thenThrow(new MavenExceptions.BadUpstreamException("temporarily unavailable"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("temporarily unavailable"));
     when(fixture.proxy.get(fallback, "index.yaml", false)).thenAnswer(ignored -> freshProxyIndex("""
         entries:
           demo:
@@ -799,7 +811,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(hosted, proxy));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
-    MavenResponse expected = asset("digest-b");
+    RepositoryResponse expected = asset("digest-b");
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml"))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
@@ -811,7 +823,7 @@ class HelmGroupServiceTest {
     when(fixture.proxy.get(proxy, "index.yaml", false))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
               throw new IllegalStateException("object store unavailable");
             },
@@ -849,7 +861,7 @@ class HelmGroupServiceTest {
     when(fixture.proxy.get(proxy, "index.yaml", false))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
               throw new IllegalStateException("object store unavailable");
             },
@@ -859,7 +871,7 @@ class HelmGroupServiceTest {
             Instant.EPOCH)
             .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, "digest-b"));
     when(fixture.proxy.get(proxy, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
               fallbackBodyOpened.set(true);
               return new ByteArrayInputStream(new byte[] {1}) {
@@ -877,7 +889,7 @@ class HelmGroupServiceTest {
             .withHeader("X-Helm-Test", "fallback")
             .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, "digest-b"));
 
-    MavenResponse response = fixture.service.get(group, "demo-1.0.0.tgz", true);
+    RepositoryResponse response = fixture.service.get(group, "demo-1.0.0.tgz", true);
 
     assertEquals(200, response.status());
     assertFalse(response.hasBody());
@@ -906,7 +918,7 @@ class HelmGroupServiceTest {
         10L, "all", RepositoryType.GROUP, true, List.of(overwritten, fallback));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
     AtomicBoolean mismatchedBodyClosed = new AtomicBoolean();
-    MavenResponse mismatched = MavenResponse.ok(
+    RepositoryResponse mismatched = RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1}) {
           @Override
           public void close() throws IOException {
@@ -919,7 +931,7 @@ class HelmGroupServiceTest {
         null,
         Instant.EPOCH)
         .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, "new-digest");
-    MavenResponse expected = asset("sha256:OLD-DIGEST");
+    RepositoryResponse expected = asset("sha256:OLD-DIGEST");
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml"))
         .thenAnswer(ignored -> selectedIndex("old-digest"));
@@ -945,7 +957,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(proxy));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
-    MavenResponse expected = asset("actual-upstream-digest");
+    RepositoryResponse expected = asset("actual-upstream-digest");
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml"))
         .thenAnswer(ignored -> selectedIndex("advertised-upstream-digest"));
@@ -970,8 +982,8 @@ class HelmGroupServiceTest {
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(nested, fallback));
     AtomicInteger nestedIndexReads = new AtomicInteger();
-    MavenResponse changedNestedBytes = asset("digest-two");
-    MavenResponse expected = asset("digest-one");
+    RepositoryResponse changedNestedBytes = asset("digest-two");
+    RepositoryResponse expected = asset("digest-one");
     when(fixture.memberCache.getIfCurrent(any(), any(), any(), any()))
         .thenReturn(Optional.empty());
     when(fixture.hosted.get(nestedHosted, "index.yaml", false)).thenAnswer(ignored ->
@@ -1013,9 +1025,9 @@ class HelmGroupServiceTest {
     when(fixture.hosted.get(hosted, "index.yaml", false))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> withoutMemberCache.get(group, "demo-1.0.0.tgz", false));
   }
 
@@ -1062,7 +1074,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(unreadable, invalid, good));
     CachedAssetMetadata cachedIndex = mock(CachedAssetMetadata.class);
-    MavenResponse expected = asset("digest-b");
+    RepositoryResponse expected = asset("digest-b");
     when(fixture.indexCache.findFresh(eq(group), any())).thenReturn(Optional.of(cachedIndex));
     when(fixture.reader.serveSnapshot(cachedIndex, false, "index.yaml"))
         .thenAnswer(ignored -> selectedIndex("digest-b"));
@@ -1110,7 +1122,7 @@ class HelmGroupServiceTest {
             closeFailure,
             good));
     when(fixture.hosted.get(missing, "index.yaml", false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing"));
     when(fixture.hosted.get(unreadable, "index.yaml", false))
         .thenReturn(response(new InputStream() {
           @Override
@@ -1129,9 +1141,9 @@ class HelmGroupServiceTest {
               urls: [demo-latest.tgz]
         """));
     when(fixture.hosted.get(lazyMissing, "index.yaml", false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             () -> {
-              throw new MavenExceptions.MavenNotFoundException("missing blob");
+              throw new RepositoryExceptions.NotFoundException("missing blob");
             },
             1L,
             HelmIndex.CONTENT_TYPE,
@@ -1154,7 +1166,7 @@ class HelmGroupServiceTest {
         """));
     when(fixture.indexCache.enabled()).thenReturn(true);
 
-    MavenResponse merged = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse merged = fixture.service.get(group, "index.yaml", false);
     assertEquals(
         List.of(new HelmIndex.Entry("good", "1.0.0", List.of("good-1.0.0.tgz"))),
         HelmIndex.entries(merged.body().readAllBytes()));
@@ -1192,9 +1204,9 @@ class HelmGroupServiceTest {
               urls: [nested.tgz]
         """));
     when(fixture.proxy.get(unavailable, "index.yaml", false))
-        .thenThrow(new MavenExceptions.BadUpstreamException("temporarily unavailable"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("temporarily unavailable"));
 
-    MavenResponse merged = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse merged = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(List.of(
         new HelmIndex.Entry("outer", "1.0.0", List.of("outer-1.0.0.tgz")),
@@ -1223,9 +1235,9 @@ class HelmGroupServiceTest {
               urls: [healthy.tgz]
         """));
     when(fixture.proxy.get(missing, "index.yaml", false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("negative cached"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("negative cached"));
 
-    MavenResponse merged = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse merged = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("healthy", "1.0.0", List.of("healthy-1.0.0.tgz"))),
@@ -1255,7 +1267,7 @@ class HelmGroupServiceTest {
               urls: [healthy.tgz]
         """));
 
-    MavenResponse merged = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse merged = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(
         List.of(new HelmIndex.Entry("healthy", "1.0.0", List.of("healthy-1.0.0.tgz"))),
@@ -1290,7 +1302,7 @@ class HelmGroupServiceTest {
               urls: [stale.tgz]
         """).withInternalAttribute(HelmProxyService.INDEX_AUTHORITATIVE_ATTRIBUTE, false));
 
-    MavenResponse merged = fixture.service.get(group, "index.yaml", false);
+    RepositoryResponse merged = fixture.service.get(group, "index.yaml", false);
 
     assertEquals(List.of(
         new HelmIndex.Entry("healthy", "1.0.0", List.of("healthy-1.0.0.tgz")),
@@ -1309,9 +1321,9 @@ class HelmGroupServiceTest {
     RepositoryRuntime second = runtime(20L, "second", RepositoryType.GROUP, true, List.of(first));
     firstMembers.add(second);
 
-    MavenResponse index = fixture.service.get(first, "index.yaml", false);
+    RepositoryResponse index = fixture.service.get(first, "index.yaml", false);
     assertEquals(List.of(), HelmIndex.entries(index.body().readAllBytes()));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(first, "demo-1.0.0.tgz", false));
   }
 
@@ -1338,7 +1350,7 @@ class HelmGroupServiceTest {
         fixture.hosted, fixture.proxy, fixture.indexCache, null,
         fixture.registry, fixture.writer, fixture.reader);
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> withoutMemberCache.get(group, "missing-1.0.0.tgz", false));
   }
 
@@ -1351,7 +1363,7 @@ class HelmGroupServiceTest {
     HelmGroupService withoutMemberCache = new HelmGroupService(
         fixture.hosted, fixture.proxy, fixture.indexCache, null,
         fixture.registry, fixture.writer, fixture.reader);
-    MavenResponse expected = asset("digest-a");
+    RepositoryResponse expected = asset("digest-a");
     when(fixture.hosted.get(hosted, "index.yaml", false))
         .thenAnswer(ignored -> selectedIndex("digest-a"));
     when(fixture.hosted.get(hosted, "demo-1.0.0.tgz", false)).thenReturn(expected);
@@ -1365,7 +1377,7 @@ class HelmGroupServiceTest {
     RepositoryRuntime hosted = runtime(2L, "hosted", RepositoryType.HOSTED, true, List.of());
     RepositoryRuntime group = runtime(
         10L, "all", RepositoryType.GROUP, true, List.of(hosted));
-    MavenResponse expected = asset("digest-a");
+    RepositoryResponse expected = asset("digest-a");
     when(fixture.indexCache.winnerAssetGeneration(group, "demo-1.0.0.tgz"))
         .thenThrow(new IllegalStateException("asset binding unavailable"));
     when(fixture.hosted.get(hosted, "index.yaml", false))
@@ -1381,14 +1393,14 @@ class HelmGroupServiceTest {
 
   @Test
   void rejectsInputAndSerializedIndexesBeyondTheAggregationLimit() {
-    MavenResponse response = MavenResponse.noBody(200);
-    MavenExceptions.BadUpstreamException error = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryResponse response = RepositoryResponse.noBody(200);
+    RepositoryExceptions.BadUpstreamException error = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> HelmGroupService.readBounded(response, -1));
     assertEquals("Helm group index exceeds the 64 MiB aggregation limit", error.getMessage());
 
     HelmGroupService.ensureIndexWithinLimit(HelmGroupService.MAX_AGGREGATED_INDEX_BYTES);
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> HelmGroupService.ensureIndexWithinLimit(
             (long) HelmGroupService.MAX_AGGREGATED_INDEX_BYTES + 1));
   }
@@ -1396,9 +1408,9 @@ class HelmGroupServiceTest {
   @Test
   void rejectsNonGroupAndUnknownPaths() {
     Fixture fixture = fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.get(
         runtime(1L, "hosted", RepositoryType.HOSTED, true, List.of()), "index.yaml", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(
         runtime(2L, "group", RepositoryType.GROUP, true, List.of()), "README.md", false));
   }
 
@@ -1462,18 +1474,18 @@ class HelmGroupServiceTest {
     return new NexusLikeCacheInfo(Instant.EPOCH, token, NexusCacheType.METADATA);
   }
 
-  private static MavenResponse index(String body) {
+  private static RepositoryResponse index(String body) {
     String document = body.stripLeading().startsWith("apiVersion:")
         ? body
         : "apiVersion: v1\n" + body;
     document = document.replaceAll(
         "(?m)^(\\s*)- name:", "$1- apiVersion: v2\n$1  name:");
     byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, HelmIndex.CONTENT_TYPE, null, Instant.EPOCH);
   }
 
-  private static MavenResponse selectedIndex(String digest) {
+  private static RepositoryResponse selectedIndex(String digest) {
     return index("""
         entries:
           demo:
@@ -1484,19 +1496,19 @@ class HelmGroupServiceTest {
         """.formatted(digest));
   }
 
-  private static MavenResponse freshProxyIndex(String body) {
+  private static RepositoryResponse freshProxyIndex(String body) {
     return index(body).withInternalAttribute(
         HelmProxyService.INDEX_FRESH_UNTIL_ATTRIBUTE,
         Instant.parse("2099-01-01T00:00:00Z"));
   }
 
-  private static MavenResponse asset(String sha256) {
-    return MavenResponse.noBody(200)
+  private static RepositoryResponse asset(String sha256) {
+    return RepositoryResponse.noBody(200)
         .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, sha256);
   }
 
-  private static MavenResponse response(InputStream body) {
-    return MavenResponse.ok(body, 0L, HelmIndex.CONTENT_TYPE, null, Instant.EPOCH);
+  private static RepositoryResponse response(InputStream body) {
+    return RepositoryResponse.ok(body, 0L, HelmIndex.CONTENT_TYPE, null, Instant.EPOCH);
   }
 
   private static RepositoryRuntime runtime(

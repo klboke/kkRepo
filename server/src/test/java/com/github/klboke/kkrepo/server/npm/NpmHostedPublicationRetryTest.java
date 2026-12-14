@@ -11,8 +11,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -128,7 +128,7 @@ class NpmHostedPublicationRetryTest {
     assertEquals(1, f.transactions.rolledBack);
   }
 
-  private static com.github.klboke.kkrepo.server.maven.MavenResponse publish(Fixture f) {
+  private static com.github.klboke.kkrepo.server.runtime.RepositoryResponse publish(Fixture f) {
     String json = """
         {"name":"demo","versions":{
           "1.0.0":{"name":"demo","version":"1.0.0","dist":{"tarball":"demo-1.0.0.tgz"}},

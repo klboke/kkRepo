@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.terraform;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -174,12 +174,12 @@ final class TerraformArchiveInspector {
     throw bad("Terraform module archive must be .zip, .tar.gz, .tgz, .txz, .xz, .tar.xz, .tar.bz2, or .tbz2");
   }
 
-  private static MavenExceptions.BadRequestException bad(String message) {
-    return new MavenExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static MavenExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   private static final class State {

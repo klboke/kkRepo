@@ -6,7 +6,7 @@ import com.github.klboke.kkrepo.protocol.r.RDcf;
 import com.github.klboke.kkrepo.protocol.r.RPackageIndex;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.r.RVersions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.IOException;

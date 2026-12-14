@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -21,10 +22,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.util.List;
@@ -33,6 +34,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class RawHostedServiceTest {
+  @Test
+  void rawAssetIdDeletionCannotDeleteAssetsOfAnotherHostedFormat() {
+    var fixture = fixture();
+    var yum = new RepositoryRuntime(1L, "rpm", RepositoryFormat.YUM, RepositoryType.HOSTED,
+        "yum-hosted", true, 1L, "ALLOW", null, null, true, null, null, null, null, null, List.of());
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.deleteById(yum, 12L));
+    verifyNoInteractions(fixture.writer);
+  }
+
   @Test
   void normalizesAssetAndDirectoryPaths() {
     assertTrue(RawHostedService.isDirectoryRequest(null));
@@ -47,7 +57,7 @@ class RawHostedServiceTest {
     assertArrayEquals(
         new String[] {"docs/index.html", "docs/index.htm"},
         RawHostedService.indexCandidates("docs"));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> RawHostedService.normalizeAssetPath("///"));
   }
 
@@ -56,7 +66,7 @@ class RawHostedServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 1L, "ALLOW");
     CachedAssetMetadata snapshot = snapshot("docs/index.htm");
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), any(String.class), any()))
         .thenAnswer(invocation -> invocation.getArgument(1).equals("docs/index.htm")
             ? Optional.of(snapshot)
@@ -72,9 +82,9 @@ class RawHostedServiceTest {
     Fixture fixture = fixture();
     ByteArrayInputStream body = new ByteArrayInputStream(new byte[] {1});
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(runtime(RepositoryType.PROXY, 1L, "ALLOW"), "file", false));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.put(
             runtime(RepositoryType.HOSTED, 1L, "DENY"), "file", body,
             null, "user", "127.0.0.1"));
@@ -82,7 +92,7 @@ class RawHostedServiceTest {
     RepositoryRuntime allowOnce = runtime(RepositoryType.HOSTED, 1L, "ALLOW_ONCE");
     when(fixture.assetDao.findAssetByPath(allowOnce.id(), "file"))
         .thenReturn(Optional.of(snapshot("file").toAssetRecord()));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.put(
             allowOnce, "file", new ByteArrayInputStream(new byte[] {1}),
             null, "user", "127.0.0.1"));
@@ -101,7 +111,7 @@ class RawHostedServiceTest {
     when(fixture.registry.forBlobStoreId(1L)).thenReturn(storage);
     when(fixture.writer.deleteAsset(runtime, storage, "file")).thenReturn(0, 1);
 
-    MavenResponse created = fixture.service.putInternal(
+    RepositoryResponse created = fixture.service.putInternal(
         runtime, "/file", new ByteArrayInputStream(new byte[] {1}),
         "text/plain", null, "user", "127.0.0.1");
     assertEquals(201, created.status());
@@ -111,6 +121,33 @@ class RawHostedServiceTest {
 
     assertEquals(404, fixture.service.delete(runtime, "file").status());
     assertEquals(204, fixture.service.delete(runtime, "file").status());
+  }
+
+  @Test
+  void internalStorageVariantsKeepCreationAndDeletionStatuses() {
+    Fixture fixture = fixture();
+    var runtime = runtime(RepositoryType.HOSTED, 1L, "ALLOW");
+    BlobStorage storage = mock(BlobStorage.class);
+    when(fixture.registry.forBlobStoreId(1L)).thenReturn(storage);
+    var service = fixture.service;
+    var component = mock(ComponentRecord.class);
+    var file = java.nio.file.Path.of("demo");
+    var stream = new ByteArrayInputStream(new byte[] {1});
+    assertEquals(201, service.putInternalUnindexed(runtime, "a", stream, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalHidden(runtime, "b", stream, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalWithComponent(
+        runtime, "c", stream, "text/plain", null, "alice", null, component).status());
+    assertEquals(201, service.putInternalUnindexedFile(
+        runtime, "d", file, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalWithComponentFile(
+        runtime, "e", file, "text/plain", null, "alice", null, component).status());
+    assertEquals(201, service.putInternalWithComponentFileAtBrowsePath(
+        runtime, "f", file, "text/plain", null, "alice", null, component, "dir/f").status());
+    when(fixture.writer.deleteAsset(runtime, storage, "a")).thenReturn(1, 0);
+    assertEquals(204, service.deleteInternal(runtime, "/a").status());
+    assertEquals(404, service.deleteInternal(runtime, "/a").status());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(runtime, "absent/", false));
   }
 
   @Test
@@ -152,7 +189,7 @@ class RawHostedServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 1L, "ALLOW");
     CachedAssetMetadata cached = snapshot(".conda/generated/repodata.json");
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), eq(".conda/generated/repodata.json"), any()))
         .thenReturn(Optional.of(cached));
     when(fixture.reader.serveSnapshot(
@@ -163,7 +200,7 @@ class RawHostedServiceTest {
         runtime, "//.conda//generated/repodata.json"));
     assertSame(expected, fixture.service.getInternal(
         runtime, "//.conda//generated/repodata.json", true));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.getInternal(runtime, "missing", false));
   }
 
@@ -175,7 +212,7 @@ class RawHostedServiceTest {
 
     assertEquals(404, fixture.service.deleteById(runtime, 12L).status());
     assertEquals(204, fixture.service.deleteById(runtime, 12L).status());
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.deleteById(
             runtime(RepositoryType.PROXY, 1L, "ALLOW"), 12L));
   }

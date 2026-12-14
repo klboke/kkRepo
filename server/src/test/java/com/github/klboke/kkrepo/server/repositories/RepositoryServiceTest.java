@@ -35,11 +35,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig.Mode;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxySettings;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CargoSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AlpineSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AptSettings;
@@ -149,13 +149,13 @@ class RepositoryServiceTest {
     assertEquals(List.of("*", "cdn.example.org", "*.example.net"), created.proxy().allowedRedirectHosts());
     assertFalse(mapper.writeValueAsString(created.proxy()).contains("redirectPolicy"));
     var runtime = new RepositoryRuntimeRegistry(repositories, 0).resolve("public-https").orElseThrow();
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS, runtime.contentRedirectPolicy());
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS, runtime.contentRedirectPolicy());
     var runtimeMapper = new com.fasterxml.jackson.databind.ObjectMapper()
         .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     String snapshot = runtimeMapper.writeValueAsString(runtime);
     assertFalse(snapshot.contains("redirectPolicy"));
     assertEquals(runtime.contentRedirectPolicy(), runtimeMapper.readValue(snapshot,
-        com.github.klboke.kkrepo.server.maven.RepositoryRuntime.class).contentRedirectPolicy());
+        com.github.klboke.kkrepo.server.runtime.RepositoryRuntime.class).contentRedirectPolicy());
     var anotherReplica = new RepositoryRuntimeRegistry(repositories, 0);
     assertEquals(runtime.contentRedirectPolicy(), anotherReplica.resolve("public-https").orElseThrow().contentRedirectPolicy());
     var preserved = service.update("public-https", new UpdateCommand(true, null, null, null,
@@ -164,7 +164,7 @@ class RepositoryServiceTest {
     var disabled = service.update("public-https", new UpdateCommand(true, null, null, null,
         mapper.readValue("{\"allowedRedirectHosts\":[\"cdn.example.org\"]}", ProxySettings.class), null, null, null, null));
     assertEquals(List.of("cdn.example.org"), disabled.proxy().allowedRedirectHosts());
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.ALLOWLIST,
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.ALLOWLIST,
         anotherReplica.resolve("public-https").orElseThrow().contentRedirectPolicy());
   }
 
@@ -202,16 +202,16 @@ class RepositoryServiceTest {
     assertEquals(true, created.proxy().remotePasswordConfigured());
     var runtime = new RepositoryRuntimeRegistry(repositories, 0).resolve("ntlm-feed").orElseThrow();
     assertEquals("Password", runtime.ntlmCredentials().password());
-    var request = com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher.Request
+    var request = com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Request
         .get("https://api.nuget.org/v3-flatcontainer/test/index.json").withRepository(runtime);
     assertEquals(runtime.ntlmCredentials(), request.ntlmCredentials());
     assertNull(request.authorizationHeader(), "NTLM must not preemptively transmit a Basic password");
     assertEquals(runtime.ntlmCredentials(), request.withAccept("application/json")
         .withConditional("etag", null).withTimeoutProfile(
-            com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher.TimeoutProfile.METADATA).ntlmCredentials());
-    assertNull(com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher.Request
+            com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.TimeoutProfile.METADATA).ntlmCredentials());
+    assertNull(com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Request
         .get("https://other.example/index.json").withRepository(runtime).ntlmCredentials());
-    assertNull(com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher.Request
+    assertNull(com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Request
         .get(runtime.proxyRemoteUrl()).withRepository(runtime, false).ntlmCredentials());
     RepositoryView updated = service.update("ntlm-feed", new UpdateCommand(true, null, null,
         null, new ProxySettings(null, null, null, null), null, null, null, null));

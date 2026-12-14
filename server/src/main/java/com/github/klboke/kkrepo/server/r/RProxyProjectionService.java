@@ -9,10 +9,10 @@ import com.github.klboke.kkrepo.protocol.r.RPackageMetadata;
 import com.github.klboke.kkrepo.protocol.r.RPath;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.r.RVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -61,10 +61,10 @@ final class RProxyProjectionService {
     this.components = components;
   }
 
-  MavenResponse get(RepositoryRuntime runtime, RPath path, boolean headOnly) {
+  RepositoryResponse get(RepositoryRuntime runtime, RPath path, boolean headOnly) {
     String remote = RemoteUrlBuilder.repositoryPathString(
         runtime.proxyRemoteUrl(), path.normalized());
-    MavenResponse fetched = metadata(path)
+    RepositoryResponse fetched = metadata(path)
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, false)
         : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, false);
     fetched.closeBodyIfOpen();
@@ -93,7 +93,7 @@ final class RProxyProjectionService {
     RPath index = new RPathParser().parse(namespace + "/PACKAGES.gz");
     String remote = RemoteUrlBuilder.repositoryPathString(
         runtime.proxyRemoteUrl(), index.normalized());
-    MavenResponse fetched = proxy.getMetadataFromUrlUnindexed(
+    RepositoryResponse fetched = proxy.getMetadataFromUrlUnindexed(
         runtime, index.normalized(), remote, false);
     fetched.closeBodyIfOpen();
     // A group snapshot must never continue with a stale projection after a malformed index.
@@ -106,20 +106,20 @@ final class RProxyProjectionService {
     return state.desiredRevision();
   }
 
-  MavenResponse getBoundGroupPackage(
+  RepositoryResponse getBoundGroupPackage(
       RepositoryRuntime runtime,
       RRegistryDao.GroupBinding binding,
       boolean headOnly) {
     RRegistryDao.PackageRecord expected = registry.findPackageByPath(
         runtime.id(), binding.memberPath()).orElseThrow(
-            () -> new MavenExceptions.MavenNotFoundException(binding.memberPath()));
+            () -> new RepositoryExceptions.NotFoundException(binding.memberPath()));
     if (!expected.identity().equalsIgnoreCase(binding.identity())) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "R proxy package index no longer matches its group snapshot binding: "
               + binding.memberPath());
     }
     if (expected.assetId() == null) {
-      MavenResponse response = get(
+      RepositoryResponse response = get(
           runtime, new RPathParser().parse(binding.memberPath()), true);
       response.closeBodyIfOpen();
       expected = registry.findPackageByPath(runtime.id(), binding.memberPath()).orElseThrow();
@@ -129,7 +129,7 @@ final class RProxyProjectionService {
         || (deferredMd5Binding
             ? UNKNOWN_SHA256.equals(expected.sha256()) || expected.size() <= 0
             : !expected.sha256().equals(binding.sha256()) || expected.size() != binding.size())) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "R proxy package no longer matches its group snapshot binding: "
               + binding.memberPath());
     }
@@ -139,7 +139,7 @@ final class RProxyProjectionService {
   private void projectIndex(RepositoryRuntime runtime, RPath path) {
     String namespace = path.namespace();
     String packageType = RPathParser.packageType(namespace);
-    MavenResponse cached = assets.serve(runtime, path.normalized(), false);
+    RepositoryResponse cached = assets.serve(runtime, path.normalized(), false);
     MessageDigest digest = digest("SHA-256");
     byte[] expanded;
     try (InputStream body = bounded(cached.body(), MAX_COMPRESSED_INDEX_BYTES);
@@ -150,7 +150,7 @@ final class RProxyProjectionService {
         // Consume any gzip trailer bytes so the release identity covers the complete blob.
       }
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid upstream R PACKAGES.gz", error);
     }
     String releaseIdentity = HexFormat.of().formatHex(digest.digest());
@@ -165,7 +165,7 @@ final class RProxyProjectionService {
     try {
       packages = RPackageIndex.parse(expanded);
     } catch (IllegalArgumentException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid upstream R PACKAGES.gz DCF", error);
     }
     LinkedHashSet<String> current = new LinkedHashSet<>();
@@ -227,7 +227,7 @@ final class RProxyProjectionService {
       RepositoryRuntime runtime, RPath path) {
     String namespace = path.namespace();
     String packageType = RPathParser.packageType(namespace);
-    MavenResponse cached = assets.serve(runtime, path.normalized(), false);
+    RepositoryResponse cached = assets.serve(runtime, path.normalized(), false);
     try (InputStream body = cached.body();
         RSourcePackageInspector.InspectedPackage inspected =
             inspector.inspect(body, path.filename())) {
@@ -238,7 +238,7 @@ final class RProxyProjectionService {
               || !expected.version().equals(inspected.metadata().version())
               || (validMd5(expected.identity())
                   && !expected.identity().equalsIgnoreCase(inspected.md5())))) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Upstream R package does not match PACKAGES.gz: " + path.normalized());
       }
       ComponentRecord component = components.component(
@@ -286,17 +286,17 @@ final class RProxyProjectionService {
           candidate, expected.identity(), expected.revision()).orElse(null);
       if (stored == null) {
         assets.retirePackageProjection(asset.id());
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "R proxy index changed while the package was being fetched: " + path.normalized());
       }
       registry.replacePackageRelations(
           stored.repositoryId(), stored.id(), relations(stored.id(), inspected.metadata()));
       return stored;
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Unable to inspect upstream R package: " + path.normalized(), error);
-    } catch (MavenExceptions.BadRequestException invalid) {
-      throw new MavenExceptions.BadUpstreamException(
+    } catch (RepositoryExceptions.BadRequestException invalid) {
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid upstream R package: " + path.normalized(), invalid);
     }
   }

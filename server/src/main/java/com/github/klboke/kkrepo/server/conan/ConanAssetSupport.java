@@ -8,8 +8,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.conan.ConanBrowsePathProjector;
 import com.github.klboke.kkrepo.protocol.conan.ConanPaths;
 import com.github.klboke.kkrepo.protocol.conan.ConanReference;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -109,7 +109,7 @@ final class ConanAssetSupport {
         .orElseThrow(() -> new IllegalStateException("Conan final asset was not persisted"));
   }
 
-  MavenResponse serve(
+  RepositoryResponse serve(
       RepositoryRuntime runtime, ConanReference reference, String path, boolean headOnly) {
     return hosted.getInternal(runtime, ConanPaths.storagePath(reference, path), headOnly);
   }
@@ -125,7 +125,7 @@ final class ConanAssetSupport {
 
   private byte[] readStaged(RepositoryRuntime runtime, String stagingPath, int limit,
       java.util.function.LongFunction<String> limitMessage) {
-    MavenResponse response = hosted.getInternal(runtime, stagingPath, false);
+    RepositoryResponse response = hosted.getInternal(runtime, stagingPath, false);
     if (response.contentLength() > limit) {
       response.closeBodyIfOpen();
       throw new ConanExceptions.ContentTooLarge(limitMessage.apply(response.contentLength()));
@@ -141,7 +141,7 @@ final class ConanAssetSupport {
     }
   }
 
-  MavenResponse openStaged(RepositoryRuntime runtime, String stagingPath) {
+  RepositoryResponse openStaged(RepositoryRuntime runtime, String stagingPath) {
     return hosted.getInternal(runtime, stagingPath, false);
   }
 

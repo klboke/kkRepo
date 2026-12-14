@@ -6,9 +6,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.file.Path;
@@ -109,11 +109,11 @@ class CondaAssetSupport {
     }
   }
 
-  MavenResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
+  RepositoryResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
     return hosted.get(runtime, path, headOnly);
   }
 
-  MavenResponse serveInternal(RepositoryRuntime runtime, String path, boolean headOnly) {
+  RepositoryResponse serveInternal(RepositoryRuntime runtime, String path, boolean headOnly) {
     return hosted.getInternal(runtime, path, headOnly);
   }
 
@@ -137,12 +137,12 @@ class CondaAssetSupport {
 
   AssetBlobRecord blob(RepositoryRuntime runtime, String path) {
     AssetRecord asset = find(runtime, path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     if (asset.assetBlobId() == null) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     return assets.findBlobById(asset.assetBlobId())
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
   }
 
   /** Attaches a deferred proxy download to its exact Conda component and Nexus-style Browse path. */

@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.cargo;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -16,16 +16,16 @@ public final class CargoResponses {
   private CargoResponses() {
   }
 
-  static MavenResponse json(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
+  static RepositoryResponse json(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
     return json(objectMapper, value, status, null, null, headOnly);
   }
 
-  static MavenResponse jsonWithBodyEtag(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
+  static RepositoryResponse jsonWithBodyEtag(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
     byte[] bytes = writeJson(objectMapper, value);
     return json(bytes, status, sha256(bytes), null, headOnly);
   }
 
-  static MavenResponse json(
+  static RepositoryResponse json(
       ObjectMapper objectMapper,
       Object value,
       int status,
@@ -36,25 +36,25 @@ public final class CargoResponses {
     return json(bytes, status, etag, lastModified, headOnly);
   }
 
-  static MavenResponse json(
+  static RepositoryResponse json(
       byte[] bytes, int status, String etag, Instant lastModified, boolean headOnly) {
     if (headOnly) {
-      return MavenResponse.noBody(status, bytes.length, "application/json", etag, lastModified);
+      return RepositoryResponse.noBody(status, bytes.length, "application/json", etag, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, lastModified)
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, lastModified)
         .withStatus(status);
   }
 
-  static MavenResponse text(String body, String etag, Instant lastModified, boolean headOnly) {
+  static RepositoryResponse text(String body, String etag, Instant lastModified, boolean headOnly) {
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     String effectiveEtag = etag == null ? sha256(bytes) : etag;
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, "text/plain", effectiveEtag, lastModified);
+      return RepositoryResponse.noBody(200, bytes.length, "text/plain", effectiveEtag, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", effectiveEtag, lastModified);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/plain", effectiveEtag, lastModified);
   }
 
-  static MavenResponse unsupportedSearch(ObjectMapper objectMapper, boolean headOnly) {
+  static RepositoryResponse unsupportedSearch(ObjectMapper objectMapper, boolean headOnly) {
     return jsonWithBodyEtag(objectMapper, errorBody("Cargo search is not supported by this registry"), 501, headOnly);
   }
 

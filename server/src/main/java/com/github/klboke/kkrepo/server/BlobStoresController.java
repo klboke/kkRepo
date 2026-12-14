@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService.UsageSnapshot;
 import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;

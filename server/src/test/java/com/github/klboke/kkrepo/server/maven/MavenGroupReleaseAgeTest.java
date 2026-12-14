@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -25,12 +29,12 @@ class MavenGroupReleaseAgeTest {
     MavenProxyService proxy = mock(MavenProxyService.class);
     RepositoryRuntime quarantining = member(2L, "central", RepositoryType.PROXY, 2880);
     RepositoryRuntime internal = member(3L, "internal", RepositoryType.HOSTED, 0);
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(proxy.get(quarantining, JAR, true))
         .thenThrow(new ReleaseAgeDeniedException("quarantined", null));
     when(hosted.get(internal, JAR, true)).thenReturn(expected);
 
-    MavenResponse response = service(hosted, proxy).get(
+    RepositoryResponse response = service(hosted, proxy).get(
         group(List.of(quarantining, internal)), JAR, true);
 
     assertSame(expected, response);
@@ -45,7 +49,7 @@ class MavenGroupReleaseAgeTest {
     ReleaseAgeDeniedException denied = new ReleaseAgeDeniedException("quarantined", null);
     when(proxy.get(quarantining, JAR, false)).thenThrow(denied);
     when(hosted.get(internal, JAR, false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException(JAR.path()));
+        .thenThrow(new RepositoryExceptions.NotFoundException(JAR.path()));
 
     ReleaseAgeDeniedException thrown = assertThrows(
         ReleaseAgeDeniedException.class,

@@ -7,15 +7,15 @@ import com.github.klboke.kkrepo.protocol.helm.HelmAssetKind;
 import com.github.klboke.kkrepo.protocol.helm.HelmIndex;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -68,7 +68,7 @@ public class HelmProxyService {
     this.assetMetadataCache = assetMetadataCache;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     ensureProxy(runtime);
     String path = HelmHostedService.normalizePath(rawPath);
     HelmAssetKind kind = readableKind(path);
@@ -76,7 +76,7 @@ public class HelmProxyService {
       return getIndex(runtime, headOnly);
     }
     if (kind != HelmAssetKind.PACKAGE && kind != HelmAssetKind.PROVENANCE) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     return getPackage(runtime, path, kind, headOnly);
   }
@@ -90,16 +90,16 @@ public class HelmProxyService {
    * eviction failed. The group generation fence then brackets bytes loaded from the same durable
    * asset binding it fingerprints.
    */
-  MavenResponse getIndexForGroup(RepositoryRuntime runtime, boolean headOnly) {
+  RepositoryResponse getIndexForGroup(RepositoryRuntime runtime, boolean headOnly) {
     ensureProxy(runtime);
     return getIndex(runtime, headOnly, true);
   }
 
-  private MavenResponse getIndex(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse getIndex(RepositoryRuntime runtime, boolean headOnly) {
     return getIndex(runtime, headOnly, false);
   }
 
-  private MavenResponse getIndex(
+  private RepositoryResponse getIndex(
       RepositoryRuntime runtime, boolean headOnly, boolean loadDurableBinding) {
     Optional<CachedAssetMetadata> cached = lookupCached(
         runtime, HelmHostedService.INDEX_PATH, loadDurableBinding);
@@ -111,19 +111,19 @@ public class HelmProxyService {
           cached.get().lastUpdatedAt());
     }
     if (negativeCache.isNotFoundCached(runtime, HelmHostedService.INDEX_PATH)) {
-      throw new MavenExceptions.MavenNotFoundException(HelmHostedService.INDEX_PATH);
+      throw new RepositoryExceptions.NotFoundException(HelmHostedService.INDEX_PATH);
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) {
         return staleIndexResponse(
             reader.serveSnapshot(cached.get(), headOnly, HelmHostedService.INDEX_PATH));
       }
-      throw new MavenExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
+      throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
     return fetchAndCacheIndex(runtime, cached, headOnly, now);
   }
 
-  private MavenResponse getPackage(
+  private RepositoryResponse getPackage(
       RepositoryRuntime runtime, String path, HelmAssetKind kind, boolean headOnly) {
     if (kind == HelmAssetKind.PACKAGE) com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path);
     Optional<CachedAssetMetadata> cached = lookupCached(runtime, path);
@@ -132,11 +132,11 @@ public class HelmProxyService {
       return reader.serveSnapshot(cached.get(), headOnly, path);
     }
     if (negativeCache.isNotFoundCached(runtime, path)) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return reader.serveSnapshot(cached.get(), headOnly, path);
-      throw new MavenExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
+      throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
     String remoteUrl = resolvePackageRemoteUrl(runtime, path, now);
     return fetchAndCachePackage(runtime, path, kind, remoteUrl, cached, headOnly, now);
@@ -205,7 +205,7 @@ public class HelmProxyService {
         : remoteUrl != null && !remoteUrl.isBlank();
   }
 
-  private MavenResponse fetchAndCacheIndex(
+  private RepositoryResponse fetchAndCacheIndex(
       RepositoryRuntime runtime, Optional<CachedAssetMetadata> cached, boolean headOnly, Instant now) {
     String etag = null;
     Instant lastModified = null;
@@ -239,7 +239,7 @@ public class HelmProxyService {
           negativeCache.invalidate(runtime, HelmHostedService.INDEX_PATH);
           long blobStoreId = requireBlobStore(runtime);
           BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
-          MavenResponse response;
+          RepositoryResponse response;
           try {
             HelmAssetWriter.Stored stored = cacheIndex(
                 runtime, storage, blobStoreId, result, !headOnly);
@@ -265,7 +265,7 @@ public class HelmProxyService {
                 reader.serveSnapshot(cached.get(), headOnly, HelmHostedService.INDEX_PATH));
           }
           if (status == 404) negativeCache.rememberNotFound(runtime, HelmHostedService.INDEX_PATH);
-          throw new MavenExceptions.MavenNotFoundException(HelmHostedService.INDEX_PATH);
+          throw new RepositoryExceptions.NotFoundException(HelmHostedService.INDEX_PATH);
         }
         return handleIndexUpstreamFailure(runtime, cached, headOnly,
             "Upstream returned " + status, now);
@@ -276,7 +276,7 @@ public class HelmProxyService {
     } catch (Blocked blocked) {
       String path = HelmHostedService.INDEX_PATH;
       return staleIndexResponse(reader.serveSnapshot(
-          cached.orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)), headOnly, path));
+          cached.orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)), headOnly, path));
     } catch (IOException e) {
       return handleIndexUpstreamFailure(runtime, cached, headOnly,
           "Upstream IO error: " + e.getMessage(), now);
@@ -311,7 +311,7 @@ public class HelmProxyService {
         keepResponseFile);
   }
 
-  private MavenResponse fetchAndCachePackage(
+  private RepositoryResponse fetchAndCachePackage(
       RepositoryRuntime runtime,
       String path,
       HelmAssetKind kind,
@@ -331,7 +331,7 @@ public class HelmProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && kind == HelmAssetKind.PACKAGE,
           null, writer::validateProgressiveChart, result -> {
@@ -350,7 +350,7 @@ public class HelmProxyService {
           attrs.put(PROXY_CONFIGURATION_ATTRIBUTE, configurationFingerprint(runtime));
           long blobStoreId = requireBlobStore(runtime);
           BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
-          MavenResponse response;
+          RepositoryResponse response;
           try {
             HelmAssetWriter.Stored stored = writer.write(
                 runtime,
@@ -385,7 +385,7 @@ public class HelmProxyService {
             return reader.serveSnapshot(cached.get(), headOnly, path);
           }
           if (status == 404) negativeCache.rememberNotFound(runtime, path);
-          throw new MavenExceptions.MavenNotFoundException(path);
+          throw new RepositoryExceptions.NotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
@@ -394,7 +394,7 @@ public class HelmProxyService {
       return handleUpstreamFailure(runtime, path, cached, headOnly,
           "Invalid upstream Helm chart: " + e.getMessage(), now);
     } catch (Blocked blocked) {
-      return reader.serveSnapshot(cached.orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+      return reader.serveSnapshot(cached.orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
           headOnly, path);
     } catch (IOException e) {
       return handleUpstreamFailure(runtime, path, cached, headOnly,
@@ -411,17 +411,17 @@ public class HelmProxyService {
     return buildRemoteUrl(runtime.proxyRemoteUrl(), path);
   }
 
-  private MavenResponse responseFromStored(HelmAssetWriter.Stored stored, boolean headOnly) {
+  private RepositoryResponse responseFromStored(HelmAssetWriter.Stored stored, boolean headOnly) {
     try {
       reader.beforeRead(
           stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
       if (headOnly) {
         stored.discardBody();
-        return MavenResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
+        return RepositoryResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
             stored.blob().sha1(), stored.asset().lastUpdatedAt())
             .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, stored.blob().sha256());
       }
-      return MavenResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+      return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
           stored.blob().sha1(), stored.asset().lastUpdatedAt())
           .withInternalAttribute(HelmAssetReader.SHA256_ATTRIBUTE, stored.blob().sha256());
     } catch (RuntimeException e) {
@@ -436,19 +436,19 @@ public class HelmProxyService {
       return cached.get();
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
-      return cached.orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+      return cached.orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
           "Upstream temporarily blocked: " + runtime.proxyRemoteUrl()));
     }
     fetchAndCacheIndex(runtime, cached, true, now);
     return lookupCached(runtime, HelmHostedService.INDEX_PATH)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(HelmHostedService.INDEX_PATH));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(HelmHostedService.INDEX_PATH));
   }
 
   private static HelmAssetKind readableKind(String path) {
     try {
       return HelmAssetKind.fromPath(path);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
   }
 
@@ -474,7 +474,7 @@ public class HelmProxyService {
     return byFile == null ? null : byFile.toString();
   }
 
-  private MavenResponse handleUpstreamFailure(RepositoryRuntime runtime, String path,
+  private RepositoryResponse handleUpstreamFailure(RepositoryRuntime runtime, String path,
       Optional<CachedAssetMetadata> cached, boolean headOnly, String error, Instant now) {
     int failCount = proxyStateDao.loadState(runtime.id())
         .map(ProxyStateDao.ProxyRemoteState::failCount).orElse(0);
@@ -483,10 +483,10 @@ public class HelmProxyService {
         : 0;
     proxyStateDao.recordFailure(runtime.id(), block, error, now);
     if (cached.isPresent()) return reader.serveSnapshot(cached.get(), headOnly, path);
-    throw new MavenExceptions.BadUpstreamException(error);
+    throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
-  private MavenResponse handleIndexUpstreamFailure(
+  private RepositoryResponse handleIndexUpstreamFailure(
       RepositoryRuntime runtime,
       Optional<CachedAssetMetadata> cached,
       boolean headOnly,
@@ -496,7 +496,7 @@ public class HelmProxyService {
         runtime, HelmHostedService.INDEX_PATH, cached, headOnly, error, now));
   }
 
-  private MavenResponse handleLocalCacheFailure(
+  private RepositoryResponse handleLocalCacheFailure(
       String path,
       Optional<CachedAssetMetadata> cached,
       boolean headOnly,
@@ -504,23 +504,23 @@ public class HelmProxyService {
     if (cached.isPresent()) {
       return reader.serveSnapshot(cached.get(), headOnly, path);
     }
-    throw new MavenExceptions.BadUpstreamException(error);
+    throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
-  private MavenResponse handleIndexLocalCacheFailure(
+  private RepositoryResponse handleIndexLocalCacheFailure(
       Optional<CachedAssetMetadata> cached, boolean headOnly, String error) {
     return staleIndexResponse(handleLocalCacheFailure(
         HelmHostedService.INDEX_PATH, cached, headOnly, error));
   }
 
-  private static MavenResponse staleIndexResponse(MavenResponse response) {
+  private static RepositoryResponse staleIndexResponse(RepositoryResponse response) {
     return response
         .withInternalAttribute(INDEX_AUTHORITATIVE_ATTRIBUTE, false)
         .withInternalAttribute(INDEX_FRESH_UNTIL_ATTRIBUTE, null);
   }
 
-  private static MavenResponse authoritativeIndexResponse(
-      MavenResponse response, int ttlMinutes, Instant verifiedAt) {
+  private static RepositoryResponse authoritativeIndexResponse(
+      RepositoryResponse response, int ttlMinutes, Instant verifiedAt) {
     if (ttlMinutes < 0 || verifiedAt == null) return response;
     return response.withInternalAttribute(
         INDEX_FRESH_UNTIL_ATTRIBUTE,
@@ -542,7 +542,7 @@ public class HelmProxyService {
 
   private void ensureProxy(RepositoryRuntime runtime) {
     if (!runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on proxy Helm repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on proxy Helm repositories");
     }
   }
 

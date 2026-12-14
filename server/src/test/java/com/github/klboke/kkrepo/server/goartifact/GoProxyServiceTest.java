@@ -24,13 +24,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -57,7 +57,7 @@ class GoProxyServiceTest {
         .thenReturn(Optional.of(stale), Optional.empty());
 
     assertEquals(200, fixture.service.get(runtime, PATH, true).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(runtime, PATH, true));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, PATH, true));
     verify(fixture.proxyStateDao, never()).recordFailure(eq(runtime.id()), anyLong(), anyString(), any());
     verify(fixture.negativeCache, never()).rememberNotFound(runtime, PATH);
   }
@@ -71,13 +71,13 @@ class GoProxyServiceTest {
     when(fixture.storage.get(any())).thenReturn(Optional.of(
         new ByteArrayInputStream("module demo".getBytes(StandardCharsets.UTF_8))));
 
-    MavenResponse response = fixture.service.get(runtime(60, 7L), PATH, false);
+    RepositoryResponse response = fixture.service.get(runtime(60, 7L), PATH, false);
     assertEquals("module demo",
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     verify(fixture.fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());
 
     when(fixture.storage.get(any())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime(60, 7L), PATH, false).body());
   }
 
@@ -93,7 +93,7 @@ class GoProxyServiceTest {
     when(fixture.cache.find(eq(10L), eq(infoPath), any())).thenReturn(Optional.of(cached));
     when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
 
-    MavenResponse response = fixture.service.get(runtime(60, 7L), infoPath, true);
+    RepositoryResponse response = fixture.service.get(runtime(60, 7L), infoPath, true);
 
     assertEquals("text/plain", response.contentType());
     assertEquals("info-etag", response.etag());
@@ -106,7 +106,7 @@ class GoProxyServiceTest {
     RepositoryRuntime runtime = runtime(1, 7L);
     when(fixture.cache.find(eq(10L), eq(PATH), any())).thenReturn(Optional.empty());
     when(fixture.negativeCache.isNotFoundCached(runtime, PATH)).thenReturn(true);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, PATH, false));
 
     CachedAssetMetadata stale = snapshot(PATH, Instant.EPOCH, Map.of());
@@ -114,11 +114,11 @@ class GoProxyServiceTest {
     when(fixture.negativeCache.isNotFoundCached(runtime, PATH)).thenReturn(false);
     when(fixture.proxyStateDao.isBlocked(eq(10L), any())).thenReturn(true);
     when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
-    MavenResponse response = fixture.service.get(runtime, PATH, true);
+    RepositoryResponse response = fixture.service.get(runtime, PATH, true);
     assertEquals(200, response.status());
 
     when(fixture.cache.find(eq(10L), eq(PATH), any())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, PATH, false));
   }
 
@@ -132,7 +132,7 @@ class GoProxyServiceTest {
     doAnswer(invocation -> {
       request.set(invocation.getArgument(0));
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200,
           Map.of(
@@ -148,7 +148,7 @@ class GoProxyServiceTest {
         eq(runtime), eq(fixture.storage), eq(7L), any(GoPath.class), any(), any(), eq(false)))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(runtime, PATH, true);
+    RepositoryResponse response = fixture.service.get(runtime, PATH, true);
 
     assertEquals(200, response.status());
     assertEquals("https://proxy.golang.org/" + PATH, request.get().url());
@@ -175,7 +175,7 @@ class GoProxyServiceTest {
     when(missing.cache.find(eq(10L), eq(PATH), any())).thenReturn(Optional.empty());
     respond(missing.fetcher, new HttpRemoteFetcher.Result(
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> missing.service.get(runtime, PATH, false));
     verify(missing.negativeCache).rememberNotFound(runtime, PATH);
   }
@@ -192,13 +192,13 @@ class GoProxyServiceTest {
     assertEquals(200, fixture.service.get(runtime, PATH, true).status());
     verify(fixture.proxyStateDao).recordFailure(eq(10L), eq(30L), anyString(), any());
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(
             new RepositoryRuntime(
                 10L, "go", RepositoryFormat.GO, RepositoryType.HOSTED, "go", true, 7L,
                 null, null, null, true, null, 1, 1, true, null, List.of()),
             PATH, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "invalid", false));
 
     Fixture noStore = fixture();
@@ -213,7 +213,7 @@ class GoProxyServiceTest {
       throws IOException {
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(result);
     }).when(fetcher).fetchWithBodyRetry(any(), anyString(), any());
   }

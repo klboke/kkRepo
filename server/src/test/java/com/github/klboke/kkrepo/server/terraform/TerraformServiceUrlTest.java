@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.terraform;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import org.junit.jupiter.api.Test;
 
 class TerraformServiceUrlTest {
@@ -49,12 +49,12 @@ class TerraformServiceUrlTest {
 
   @Test
   void rejectsMissingDuplicateAndMalformedContentDispositionFilename() {
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.contentDispositionFilename("attachment; name=archive"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.contentDispositionFilename(
             "attachment; filename=one.zip; FILENAME=two.zip"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.contentDispositionFilename(
             "attachment; filename=\"unterminated.zip"));
     for (String filename : new String[] {

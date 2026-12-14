@@ -7,9 +7,8 @@ import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
-import com.github.klboke.kkrepo.server.maven.MavenHtmlListingService;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.InputStream;
 import org.springframework.http.HttpHeaders;
@@ -44,20 +43,17 @@ public class PypiRepositoryController {
   private final PypiHostedService hosted;
   private final PypiProxyService proxy;
   private final PypiGroupService group;
-  private final MavenHtmlListingService htmlListing;
   private final PypiPartialFetchSupport partialFetch = new PypiPartialFetchSupport();
 
   public PypiRepositoryController(
       RepositoryRuntimeRegistry registry,
       PypiHostedService hosted,
       PypiProxyService proxy,
-      PypiGroupService group,
-      MavenHtmlListingService htmlListing) {
+      PypiGroupService group) {
     this.registry = registry;
     this.hosted = hosted;
     this.proxy = proxy;
     this.group = group;
-    this.htmlListing = htmlListing;
   }
 
   @GetMapping({"/simple", "/simple/"})

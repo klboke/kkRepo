@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
@@ -30,7 +30,7 @@ class NpmTokenServiceTest {
     StubSecurityManagementService security = new StubSecurityManagementService();
     NpmTokenService service = new NpmTokenService(authentication, security, new ObjectMapper());
 
-    MavenResponse response = service.login(body("""
+    RepositoryResponse response = service.login(body("""
         {"name":"alice","password":"secret"}
         """));
     Map<?, ?> payload = new ObjectMapper().readValue(response.body().readAllBytes(), Map.class);
@@ -49,7 +49,7 @@ class NpmTokenServiceTest {
     StubSecurityManagementService security = new StubSecurityManagementService();
     NpmTokenService service = new NpmTokenService(authentication, security, new ObjectMapper());
 
-    MavenResponse response = service.login(body("""
+    RepositoryResponse response = service.login(body("""
         {"name":"alice","password":"wrong"}
         """));
     Map<?, ?> payload = new ObjectMapper().readValue(response.body().readAllBytes(), Map.class);
@@ -66,7 +66,7 @@ class NpmTokenServiceTest {
     security.deleteResult = true;
     NpmTokenService service = new NpmTokenService(authentication, security, new ObjectMapper());
 
-    MavenResponse response = service.logout(null);
+    RepositoryResponse response = service.logout(null);
     Map<?, ?> payload = new ObjectMapper().readValue(response.body().readAllBytes(), Map.class);
 
     assertEquals(200, response.status());

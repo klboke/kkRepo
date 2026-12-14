@@ -8,10 +8,10 @@ import com.github.klboke.kkrepo.protocol.docker.DockerManifestAccept;
 import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import java.io.IOException;
 import java.io.InputStream;
@@ -175,7 +175,7 @@ public class DockerProxyService {
       throw new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value());
     }
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchDocker(
+      return DockerProgressiveFetch.fetch(
           streaming, request -> {
             HttpRemoteFetcher.Result fetched = request.byteRange() == null
                 ? remoteClient.get(runtime, remotePath, "application/octet-stream")

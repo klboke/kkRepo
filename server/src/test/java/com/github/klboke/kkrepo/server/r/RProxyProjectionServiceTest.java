@@ -21,9 +21,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.r.RPackageIndex;
 import com.github.klboke.kkrepo.protocol.r.RPackageMetadata;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -49,15 +49,37 @@ class RProxyProjectionServiceTest {
       mock(RComponentFactory.class));
 
   @Test
+  void malformedExpandedPackageIndexIsAnUpstreamFailure() throws Exception {
+    var runtime = runtime();
+    when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false))
+        .thenReturn(response(gzip("Package: demo\nVersion: bad!version\n")));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> realService().prepareGroupMember(runtime, Instant.EPOCH));
+  }
+
+  @Test
+  void malformedDirectPackageDoesNotBindAnAsset() {
+    var runtime = runtime();
+    var path = new RPathParser().parse("src/contrib/direct_1.2.0.tar.gz");
+    when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(assets.serve(runtime, path.normalized(), false)).thenReturn(response(new byte[] {1, 2, 3}));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> realService().get(runtime, path, false));
+    verify(assets, never()).bindProxyPackage(any(), anyString(), any(), anyString(), any());
+  }
+
+  @Test
   void groupPreparationProjectsOnceAndSkipsVerifiedUnchangedIndex() throws Exception {
     RepositoryRuntime runtime = runtime();
     byte[] compressed = gzip("Package: demo\nVersion: 1.0.0\nMD5sum: " + "a".repeat(32) + "\n\n");
     String releaseIdentity = HexFormat.of().formatHex(
         MessageDigest.getInstance("SHA-256").digest(compressed));
     when(proxy.getMetadataFromUrlUnindexed(
-        any(), anyString(), anyString(), anyBoolean())).thenReturn(MavenResponse.noBody(200));
+        any(), anyString(), anyString(), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false)).thenReturn(
-        MavenResponse.ok(
+        RepositoryResponse.ok(
             new ByteArrayInputStream(compressed), compressed.length, "application/x-gzip",
             null, Instant.EPOCH));
     when(registry.findProxyDistribution(runtime.id(), "src/contrib")).thenReturn(Optional.of(
@@ -86,7 +108,7 @@ class RProxyProjectionServiceTest {
     String namespace = "bin/windows/contrib/4.5";
     byte[] compressed = gzip("Package: demo\nVersion: 1.0.0\nMD5sum: " + "a".repeat(32) + "\n\n");
     when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(runtime, namespace + "/PACKAGES.gz", false)).thenReturn(response(compressed));
     when(registry.savePackage(any())).thenAnswer(invocation -> withId(invocation.getArgument(0), 10L));
     when(registry.findSuite(runtime.id(), namespace)).thenReturn(Optional.of(
@@ -121,9 +143,9 @@ class RProxyProjectionServiceTest {
 
         """.formatted(md5));
     when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false)).thenReturn(
-        response(compressed), MavenResponse.noBody(200));
+        response(compressed), RepositoryResponse.noBody(200));
     when(registry.findProxyDistribution(runtime.id(), "src/contrib"))
         .thenReturn(Optional.empty());
     when(registry.findPackage(anyLong(), anyString(), anyString(), anyString(), anyString(),
@@ -146,7 +168,7 @@ class RProxyProjectionServiceTest {
         runtime.id(), "src/contrib", "", 0L, RRegistryDao.PACKAGE_PAGE_SIZE))
         .thenReturn(List.of(stale, hosted));
 
-    MavenResponse response = realService().get(
+    RepositoryResponse response = realService().get(
         runtime, new RPathParser().parse("src/contrib/PACKAGES.gz"), false);
 
     assertEquals(200, response.status());
@@ -198,7 +220,7 @@ class RProxyProjectionServiceTest {
     RRegistryDao.PackageRecord changed = projection(
         runtime, metadata.getLast(), "0".repeat(32), 11L, 77L);
     when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false)).thenReturn(response(compressed));
     when(registry.findPackage(anyLong(), anyString(), anyString(), anyString(), anyString(),
         anyString())).thenAnswer(invocation -> switch ((String) invocation.getArgument(3)) {
@@ -233,7 +255,7 @@ class RProxyProjectionServiceTest {
         md5, RProxyProjectionService.UNKNOWN_SHA256, 0L, null);
     AssetRecord asset = asset(30L, 40L);
     when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(
         org.mockito.ArgumentMatchers.eq(runtime),
         org.mockito.ArgumentMatchers.eq(expected.path()), anyBoolean()))
@@ -246,7 +268,7 @@ class RProxyProjectionServiceTest {
         org.mockito.ArgumentMatchers.eq(1L)))
         .thenAnswer(invocation -> Optional.of(invocation.getArgument(0)));
 
-    MavenResponse result = realService().get(
+    RepositoryResponse result = realService().get(
         runtime, new RPathParser().parse(expected.path()), true);
 
     assertEquals(200, result.status());
@@ -267,7 +289,7 @@ class RProxyProjectionServiceTest {
     byte[] archive = RTestPackage.source("direct", "1.2.0");
     String path = "src/contrib/direct_1.2.0.tar.gz";
     when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(
         org.mockito.ArgumentMatchers.eq(runtime),
         org.mockito.ArgumentMatchers.eq(path), anyBoolean()))
@@ -299,14 +321,14 @@ class RProxyProjectionServiceTest {
         10L, "other", "1.0.0", path, "a".repeat(32),
         RProxyProjectionService.UNKNOWN_SHA256, 0L, null);
     when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(
         org.mockito.ArgumentMatchers.eq(runtime),
         org.mockito.ArgumentMatchers.eq(path), anyBoolean()))
         .thenAnswer(invocation -> response(archive));
     when(registry.findPackageByPath(runtime.id(), path)).thenReturn(Optional.of(wrong));
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> realService().get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> realService().get(
         runtime, new RPathParser().parse(path), false));
 
     String md5 = digest(archive, "MD5");
@@ -319,7 +341,7 @@ class RProxyProjectionServiceTest {
     when(registry.materializeProxyPackage(any(), anyString(), anyLong()))
         .thenReturn(Optional.empty());
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> realService().get(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> realService().get(
         runtime, new RPathParser().parse(path), false));
     verify(assets).retirePackageProjection(31L);
   }
@@ -341,7 +363,7 @@ class RProxyProjectionServiceTest {
     when(registry.findPackageByPath(runtime.id(), path))
         .thenReturn(Optional.of(expected), Optional.of(expected), Optional.of(materialized));
     when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(
         org.mockito.ArgumentMatchers.eq(runtime),
         org.mockito.ArgumentMatchers.eq(path), anyBoolean()))
@@ -354,13 +376,13 @@ class RProxyProjectionServiceTest {
     assertEquals(200, realService().getBoundGroupPackage(runtime, deferred, false).status());
 
     when(registry.findPackageByPath(runtime.id(), path)).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> realService().getBoundGroupPackage(runtime, deferred, false));
     when(registry.findPackageByPath(runtime.id(), path)).thenReturn(Optional.of(materialized));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> realService().getBoundGroupPackage(
             runtime, binding(path, "f".repeat(32), sha256, archive.length), false));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> realService().getBoundGroupPackage(
             runtime, binding(path, md5, "f".repeat(64), archive.length), false));
   }
@@ -370,11 +392,11 @@ class RProxyProjectionServiceTest {
     RepositoryRuntime runtime = runtime();
     byte[] invalid = "not-gzip".getBytes(java.nio.charset.StandardCharsets.UTF_8);
     when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false))
-        .thenReturn(response(invalid), response(invalid), MavenResponse.noBody(200));
+        .thenReturn(response(invalid), response(invalid), RepositoryResponse.noBody(200));
 
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> realService().prepareGroupMember(runtime, Instant.EPOCH));
     assertEquals(200, realService().get(
         runtime, new RPathParser().parse("src/contrib/PACKAGES.gz"), false).status());
@@ -413,8 +435,8 @@ class RProxyProjectionServiceTest {
         null, List.of());
   }
 
-  private static MavenResponse response(byte[] bytes) {
-    return MavenResponse.ok(
+  private static RepositoryResponse response(byte[] bytes) {
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, "application/x-gzip", null, Instant.EPOCH);
   }
 

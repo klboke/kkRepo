@@ -1,5 +1,10 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -107,17 +112,17 @@ public class MavenGroupService {
         null);
   }
 
-  public MavenResponse get(RepositoryRuntime group, MavenPath path, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime group, MavenPath path, boolean headOnly) {
     return get(group, path, headOnly, new DispatchedRepositories(group.id()));
   }
 
-  private MavenResponse get(
+  private RepositoryResponse get(
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     if (!group.isGroup()) {
       throw new IllegalStateException("MavenGroupService.get called on non-group " + group.name());
     }
     if (group.members().isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (parser.isRepositoryMetadata(path)) {
       return serveMergedMetadata(group, path, headOnly, dispatched);
@@ -125,7 +130,7 @@ public class MavenGroupService {
     return firstWin(group, path, headOnly, dispatched);
   }
 
-  private MavenResponse firstWin(
+  private RepositoryResponse firstWin(
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     Optional<CachedAssetMetadata> groupCached = cachedGroupContent(group, path, Instant.now());
     if (groupCached.isPresent()) {
@@ -139,10 +144,10 @@ public class MavenGroupService {
       }
       dispatched.add(member);
       try {
-        MavenResponse response = dispatch(member, path, headOnly, dispatched);
+        RepositoryResponse response = dispatch(member, path, headOnly, dispatched);
         cacheGroupContentFromMember(group, member, path);
         return response;
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // try next member
       } catch (ReleaseAgeDeniedException denied) {
         // A later member (for example a hosted repository) may legitimately hold this artifact, so
@@ -150,16 +155,16 @@ public class MavenGroupService {
         if (quarantined == null) {
           quarantined = denied;
         }
-      } catch (MavenExceptions.BadUpstreamException | HttpRemoteFetcher.RemoteRequestRejectedException e) {
+      } catch (RepositoryExceptions.BadUpstreamException | HttpRemoteFetcher.RemoteRequestRejectedException e) {
         // Nexus group repositories only return successful member responses; keep probing.
-      } catch (MavenExceptions.MethodNotAllowed ignored) {
+      } catch (RepositoryExceptions.MethodNotAllowed ignored) {
         // member doesn't serve this kind of read; skip
       }
     }
     if (quarantined != null) {
       throw quarantined;
     }
-    throw new MavenExceptions.MavenNotFoundException(path.path());
+    throw new RepositoryExceptions.NotFoundException(path.path());
   }
 
   private Optional<CachedAssetMetadata> cachedGroupContent(RepositoryRuntime group, MavenPath path, Instant now) {
@@ -224,7 +229,7 @@ public class MavenGroupService {
     }
   }
 
-  private MavenResponse dispatch(
+  private RepositoryResponse dispatch(
       RepositoryRuntime member, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     return switch (member.type()) {
       case HOSTED -> hosted.get(member, path, headOnly);
@@ -233,7 +238,7 @@ public class MavenGroupService {
     };
   }
 
-  private MavenResponse serveMergedMetadata(
+  private RepositoryResponse serveMergedMetadata(
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     Instant now = Instant.now();
     int ttl = group.effectiveMetadataMaxAgeMinutesOrDefault();
@@ -259,7 +264,7 @@ public class MavenGroupService {
         BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
         writer.deleteAsset(group, storage, path);
       }
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     byte[] merged = metadataMerger.merge(members, now);
     long blobStoreId = requireBlobStore(group);
@@ -272,12 +277,12 @@ public class MavenGroupService {
       downloadPolicy.beforeReadFromRepository(asset.id(), blob.id(), asset.repositoryId());
     }
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
+      return RepositoryResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
   }
 
@@ -324,14 +329,14 @@ public class MavenGroupService {
       dispatched.add(member);
       InputStream body = null;
       try {
-        MavenResponse response = dispatch(member, path, false, dispatched);
+        RepositoryResponse response = dispatch(member, path, false, dispatched);
         if (!response.hasBody()) {
           continue;
         }
         body = response.body();
         if (body != null) result.add(body.readAllBytes());
-      } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException
-          | MavenExceptions.MethodNotAllowed | HttpRemoteFetcher.RemoteRequestRejectedException ignored) {
+      } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException
+          | RepositoryExceptions.MethodNotAllowed | HttpRemoteFetcher.RemoteRequestRejectedException ignored) {
         // member doesn't have it / is down; skip
       } catch (IOException e) {
         throw new IllegalStateException("Failed reading metadata from member " + member.name(), e);
@@ -344,9 +349,9 @@ public class MavenGroupService {
     return result;
   }
 
-  private MavenResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, MavenPath path) {
+  private RepositoryResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, MavenPath path) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
-    if (blob == null) throw new MavenExceptions.MavenNotFoundException(path.path());
+    if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(
           snapshot.assetId(), blob.id(), snapshot.repositoryId());
@@ -354,13 +359,13 @@ public class MavenGroupService {
     return cachedResponse(snapshot, blob, headOnly, path);
   }
 
-  private MavenResponse serveGroupCached(
+  private RepositoryResponse serveGroupCached(
       long entryRepositoryId,
       CachedAssetMetadata snapshot,
       boolean headOnly,
       MavenPath path) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
-    if (blob == null) throw new MavenExceptions.MavenNotFoundException(path.path());
+    if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
     if (downloadPolicy != null) {
       GroupCacheSource source = groupCacheSource(snapshot);
       downloadPolicy.beforeGroupCacheRead(
@@ -377,7 +382,7 @@ public class MavenGroupService {
     return cachedResponse(snapshot, blob, headOnly, path);
   }
 
-  private MavenResponse cachedResponse(
+  private RepositoryResponse cachedResponse(
       CachedAssetMetadata snapshot,
       AssetBlobRecord blob,
       boolean headOnly,
@@ -385,12 +390,12 @@ public class MavenGroupService {
     String etag = blob.sha1();
     Instant lastModified = snapshot.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), snapshot.contentType(), etag, lastModified);
   }
 

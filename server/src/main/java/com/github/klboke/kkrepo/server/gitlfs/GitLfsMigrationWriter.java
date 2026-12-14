@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.gitlfs;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import org.springframework.stereotype.Component;

@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -71,12 +71,12 @@ class CondaMetadataBuildLimiterTest {
       assertTrue(entered.await(2, TimeUnit.SECONDS));
 
       assertThrows(
-          MavenExceptions.BadUpstreamException.class,
+          RepositoryExceptions.BadUpstreamException.class,
           () -> limiter.execute("repo/main/noarch", () -> "duplicate"));
 
       Thread.currentThread().interrupt();
       try {
-        assertThrows(MavenExceptions.BadUpstreamException.class,
+        assertThrows(RepositoryExceptions.BadUpstreamException.class,
             () -> limiter.execute("repo/main/noarch", () -> "interrupted-duplicate"));
         assertTrue(Thread.currentThread().isInterrupted());
       } finally {
@@ -105,7 +105,7 @@ class CondaMetadataBuildLimiterTest {
         return "holder";
       }));
       assertTrue(entered.await(2, TimeUnit.SECONDS));
-      assertThrows(MavenExceptions.BadUpstreamException.class,
+      assertThrows(RepositoryExceptions.BadUpstreamException.class,
           () -> limiter.execute(() -> "blocked"));
       release.countDown();
       assertEquals("holder", holder.get(2, TimeUnit.SECONDS));
@@ -120,7 +120,7 @@ class CondaMetadataBuildLimiterTest {
     CondaMetadataBuildLimiter interrupted = new CondaMetadataBuildLimiter(1, 25);
     Thread.currentThread().interrupt();
     try {
-      assertThrows(MavenExceptions.BadUpstreamException.class,
+      assertThrows(RepositoryExceptions.BadUpstreamException.class,
           () -> interrupted.execute(() -> "never"));
       assertTrue(Thread.currentThread().isInterrupted());
     } finally {

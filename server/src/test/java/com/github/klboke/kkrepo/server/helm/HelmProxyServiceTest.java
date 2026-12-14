@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,13 +26,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.helm.HelmAssetKind;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,6 +47,41 @@ import org.junit.jupiter.api.Test;
 
 class HelmProxyServiceTest {
   @Test
+  void onlyChart404sCreateNegativeEntriesAndGoneResponsesStayUncached() throws Exception {
+    for (int status : List.of(404, 410)) {
+      var fixture = fixture();
+      var runtime = runtime(RepositoryType.PROXY, 1);
+      var index = snapshot("index.yaml", Instant.now(),
+          Map.of("remoteUrls", Map.of("demo.tgz", "https://cdn.example.test/demo.tgz")));
+      when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any())).thenReturn(Optional.of(index));
+      respond(fixture.fetcher, new HttpRemoteFetcher.Result(status, Map.of(), new ByteArrayInputStream(new byte[0])));
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, "demo.tgz", false));
+      verify(fixture.negativeCache, status == 404 ? times(1) : never()).rememberNotFound(runtime, "demo.tgz");
+    }
+  }
+
+  @Test
+  void upstreamBlockedBetweenChartLookupAndIndexRefreshIsNotANegativeHit() {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, 1);
+    when(fixture.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(false, true);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, "demo.tgz", false));
+    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "demo.tgz");
+  }
+
+  @Test
+  void aNegativeIndexHitIsDistinctFromAnUnsupportedAssetPath() {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, 5);
+    when(fixture.negativeCache.isNotFoundCached(runtime, "index.yaml")).thenReturn(true);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "index.yaml", true));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "unrelated.dat", false));
+  }
+
+  @Test
   void manualBlockServesStaleIndexAndCachedChartWithoutRecordingFailure() throws Exception {
     var fixture = fixture();
     var runtime = runtime(RepositoryType.PROXY, 1);
@@ -58,9 +94,9 @@ class HelmProxyServiceTest {
       var stale = snapshot(path, Instant.EPOCH, Map.of());
       when(fixture.cache.find(eq(runtime.id()), eq(path), any()))
           .thenReturn(Optional.of(stale), Optional.empty());
-      when(fixture.reader.serveSnapshot(stale, true, path)).thenReturn(MavenResponse.noBody(200));
+      when(fixture.reader.serveSnapshot(stale, true, path)).thenReturn(RepositoryResponse.noBody(200));
       assertEquals(200, fixture.service.get(runtime, path, true).status());
-      assertThrows(MavenExceptions.MavenNotFoundException.class, () -> fixture.service.get(runtime, path, true));
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, path, true));
       verify(fixture.negativeCache, never()).rememberNotFound(runtime, path);
     }
     verify(fixture.proxyStateDao, never()).recordFailure(eq(runtime.id()), anyLong(), anyString(), any());
@@ -72,8 +108,8 @@ class HelmProxyServiceTest {
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 60);
     CachedAssetMetadata index = snapshot("index.yaml", Instant.now().plusSeconds(60), Map.of());
     CachedAssetMetadata chart = snapshot("demo-1.0.0.tgz", Instant.now().plusSeconds(60), Map.of());
-    MavenResponse indexResponse = MavenResponse.noBody(200);
-    MavenResponse chartResponse = MavenResponse.noBody(200);
+    RepositoryResponse indexResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse chartResponse = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), anyString(), any()))
         .thenAnswer(invocation -> Optional.of(
             invocation.getArgument(1).equals("index.yaml") ? index : chart));
@@ -103,7 +139,7 @@ class HelmProxyServiceTest {
         "sha1-current", "sha256-current", "md5-current", 8L, "text/x-yaml",
         "proxy", "upstream", Instant.EPOCH, Instant.EPOCH, Map.of());
     CachedAssetMetadata current = CachedAssetMetadata.of(asset, blob);
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.assetDao.findAssetByPath(runtime.id(), "index.yaml"))
         .thenReturn(Optional.of(asset));
     when(fixture.assetDao.findBlobById(blob.id())).thenReturn(Optional.of(blob));
@@ -123,11 +159,11 @@ class HelmProxyServiceTest {
     when(fixture.cache.find(eq(runtime.id()), eq("missing.tgz"), any()))
         .thenReturn(Optional.empty());
     when(fixture.negativeCache.isNotFoundCached(runtime, "missing.tgz")).thenReturn(true);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "missing.tgz", false));
 
     CachedAssetMetadata stale = snapshot("demo.tgz", Instant.EPOCH, Map.of());
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), eq("demo.tgz"), any()))
         .thenReturn(Optional.of(stale));
     when(fixture.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(true);
@@ -136,7 +172,7 @@ class HelmProxyServiceTest {
 
     when(fixture.cache.find(eq(runtime.id()), eq("other.tgz"), any()))
         .thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, "other.tgz", false));
   }
 
@@ -166,7 +202,7 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(false)))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(runtime, "index.yaml", true);
+    RepositoryResponse response = fixture.service.get(runtime, "index.yaml", true);
 
     assertEquals(200, response.status());
     assertEquals(stored.blob().size(), response.contentLength());
@@ -194,7 +230,7 @@ class HelmProxyServiceTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       requestedUrl.set(request.url());
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200, Map.of("Content-Type", "application/gzip"),
           new ByteArrayInputStream(new byte[] {1, 2, 3})));
@@ -209,7 +245,7 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(true)))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(runtime, "demo-1.0.0.tgz", false);
+    RepositoryResponse response = fixture.service.get(runtime, "demo-1.0.0.tgz", false);
     assertEquals(200, response.status());
     assertEquals("sha256", response.internalAttribute(HelmAssetReader.SHA256_ATTRIBUTE));
     try (var body = response.body()) {
@@ -236,7 +272,7 @@ class HelmProxyServiceTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       requestedUrl.set(request.url());
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200, Map.of("Content-Type", "application/octet-stream"),
           new ByteArrayInputStream(new byte[] {1, 2, 3})));
@@ -278,8 +314,8 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(true)))
         .thenThrow(new IllegalStateException("object storage unavailable"));
 
-    MavenExceptions.BadUpstreamException failure = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException failure = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, "demo-1.0.0.tgz", false));
 
     assertTrue(failure.getMessage().contains("Failed caching upstream Helm content"));
@@ -299,7 +335,7 @@ class HelmProxyServiceTest {
         Map.of("remoteUrls", Map.of(
             "demo-1.0.0.tgz", "https://cdn.example.test/demo-1.0.0.tgz")));
     CachedAssetMetadata stale = snapshot("demo-1.0.0.tgz", Instant.EPOCH, Map.of());
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), anyString(), any()))
         .thenAnswer(invocation -> Optional.of(
             invocation.getArgument(1).equals("index.yaml") ? index : stale));
@@ -346,8 +382,8 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(true)))
         .thenThrow(new IllegalArgumentException("invalid chart archive"));
 
-    MavenExceptions.BadUpstreamException failure = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException failure = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, "demo-1.0.0.tgz", false));
 
     assertTrue(failure.getMessage().contains("Invalid upstream Helm chart"));
@@ -384,7 +420,7 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(false)))
         .thenReturn(stored);
 
-    MavenResponse response = fixture.service.get(runtime, "index.yaml", true);
+    RepositoryResponse response = fixture.service.get(runtime, "index.yaml", true);
 
     assertEquals(200, response.status());
     verify(fixture.reader, never()).serveSnapshot(oldIndex, true, "index.yaml");
@@ -417,8 +453,8 @@ class HelmProxyServiceTest {
             "remoteUrl", legacyPackageAttributes.get("remoteUrl"),
             HelmProxyService.PROXY_CONFIGURATION_ATTRIBUTE, fingerprint),
         false);
-    MavenResponse indexResponse = MavenResponse.noBody(200);
-    MavenResponse chartResponse = MavenResponse.noBody(200);
+    RepositoryResponse indexResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse chartResponse = RepositoryResponse.noBody(200);
     Map<String, Integer> cacheLoads = new java.util.HashMap<>();
     when(fixture.cache.find(eq(runtime.id()), anyString(), any()))
         .thenAnswer(invocation -> {
@@ -473,7 +509,7 @@ class HelmProxyServiceTest {
     when(fixture.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(true);
 
     assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+        RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, "index.yaml", false));
 
     verify(fixture.reader, never()).serveSnapshot(legacy, false, "index.yaml");
@@ -489,14 +525,14 @@ class HelmProxyServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 1);
     CachedAssetMetadata stale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(stale));
     when(fixture.reader.serveSnapshot(stale, false, "index.yaml")).thenReturn(expected);
     respond(fixture.fetcher, new HttpRemoteFetcher.Result(
         304, Map.of(), new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse response = fixture.service.get(runtime, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(runtime, "index.yaml", false);
     assertSame(expected, response);
     org.mockito.ArgumentCaptor<Instant> verifiedAt =
         org.mockito.ArgumentCaptor.forClass(Instant.class);
@@ -511,7 +547,7 @@ class HelmProxyServiceTest {
         .thenReturn(Optional.empty());
     respond(missing.fetcher, new HttpRemoteFetcher.Result(
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> missing.service.get(runtime, "index.yaml", false));
     verify(missing.negativeCache).rememberNotFound(runtime, "index.yaml");
   }
@@ -521,14 +557,14 @@ class HelmProxyServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 1);
     CachedAssetMetadata stale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(stale));
     when(fixture.reader.serveSnapshot(stale, false, "index.yaml")).thenReturn(expected);
     respond(fixture.fetcher, new HttpRemoteFetcher.Result(
         503, Map.of(), new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse response = fixture.service.get(runtime, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(runtime, "index.yaml", false);
 
     assertSame(expected, response);
     assertEquals(Boolean.FALSE,
@@ -542,7 +578,7 @@ class HelmProxyServiceTest {
 
     Fixture blocked = fixture();
     CachedAssetMetadata blockedStale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse blockedResponse = MavenResponse.noBody(200);
+    RepositoryResponse blockedResponse = RepositoryResponse.noBody(200);
     when(blocked.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(blockedStale));
     when(blocked.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(true);
@@ -555,7 +591,7 @@ class HelmProxyServiceTest {
 
     Fixture missing = fixture();
     CachedAssetMetadata missingStale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse missingResponse = MavenResponse.noBody(200);
+    RepositoryResponse missingResponse = RepositoryResponse.noBody(200);
     when(missing.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(missingStale));
     when(missing.reader.serveSnapshot(missingStale, false, "index.yaml"))
@@ -575,7 +611,7 @@ class HelmProxyServiceTest {
 
     Fixture invalid = fixture();
     CachedAssetMetadata invalidStale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse invalidResponse = MavenResponse.noBody(200);
+    RepositoryResponse invalidResponse = RepositoryResponse.noBody(200);
     when(invalid.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(invalidStale));
     when(invalid.reader.serveSnapshot(invalidStale, false, "index.yaml"))
@@ -589,7 +625,7 @@ class HelmProxyServiceTest {
 
     Fixture schemaInvalid = fixture();
     CachedAssetMetadata schemaInvalidStale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse schemaInvalidResponse = MavenResponse.noBody(200);
+    RepositoryResponse schemaInvalidResponse = RepositoryResponse.noBody(200);
     when(schemaInvalid.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(schemaInvalidStale));
     when(schemaInvalid.reader.serveSnapshot(schemaInvalidStale, false, "index.yaml"))
@@ -615,7 +651,7 @@ class HelmProxyServiceTest {
 
     Fixture unreadable = fixture();
     CachedAssetMetadata unreadableStale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse unreadableResponse = MavenResponse.noBody(200);
+    RepositoryResponse unreadableResponse = RepositoryResponse.noBody(200);
     when(unreadable.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(unreadableStale));
     when(unreadable.reader.serveSnapshot(unreadableStale, false, "index.yaml"))
@@ -635,7 +671,7 @@ class HelmProxyServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 1);
     CachedAssetMetadata stale = snapshot("index.yaml", Instant.EPOCH, Map.of());
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
         .thenReturn(Optional.of(stale));
     when(fixture.reader.serveSnapshot(stale, false, "index.yaml")).thenReturn(expected);
@@ -651,7 +687,7 @@ class HelmProxyServiceTest {
         eq("proxy"), isNull(), eq(true)))
         .thenThrow(new IllegalStateException("object storage unavailable"));
 
-    MavenResponse response = fixture.service.get(runtime, "index.yaml", false);
+    RepositoryResponse response = fixture.service.get(runtime, "index.yaml", false);
 
     assertSame(expected, response);
     assertEquals(
@@ -665,9 +701,9 @@ class HelmProxyServiceTest {
   @Test
   void rejectsUnsupportedRepositoryAndAssetKinds() throws Exception {
     Fixture fixture = fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(runtime(RepositoryType.HOSTED, 1), "index.yaml", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime(RepositoryType.PROXY, 1), "README.md", false));
     respond(fixture.fetcher, new HttpRemoteFetcher.Result(
         200, Map.of("Content-Type", "text/x-yaml"),
@@ -685,7 +721,7 @@ class HelmProxyServiceTest {
       throws IOException {
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(result);
     }).when(fetcher).fetchWithBodyRetry(any(), anyString(), any());
   }

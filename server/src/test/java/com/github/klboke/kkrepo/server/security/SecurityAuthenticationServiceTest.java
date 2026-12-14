@@ -8,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.security.LoopbackPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -19,7 +21,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityUserRecord;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
 import com.sun.net.httpserver.HttpServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
@@ -814,11 +816,7 @@ class SecurityAuthenticationServiceTest {
               "userIdClaim", "preferred_username",
               "groupsClaim", "groups",
               "rolesClaim", "roles")));
-      OutboundRequestPolicy pinnedPolicy = new OutboundRequestPolicy(
-          true,
-          "",
-          host -> new InetAddress[] {InetAddress.getByAddress(
-              host, new byte[] {127, 0, 0, 1})});
+      OutboundRequestPolicy pinnedPolicy = LoopbackPolicy.pinned();
       SecurityAuthenticationService service = service(dao, "nx-anonymous", pinnedPolicy);
       String token = signedJwt(
           keyPair,
@@ -905,11 +903,7 @@ class SecurityAuthenticationServiceTest {
               "jwksUri", "http://jwks.rebind.invalid:" + jwks.getAddress().getPort() + "/jwks",
               "userIdClaim", "preferred_username",
               "groupsClaim", "groups")));
-      OutboundRequestPolicy pinnedPolicy = new OutboundRequestPolicy(
-          true,
-          "",
-          host -> new InetAddress[] {InetAddress.getByAddress(
-              host, new byte[] {127, 0, 0, 1})});
+      OutboundRequestPolicy pinnedPolicy = LoopbackPolicy.pinned();
       SecurityAuthenticationService service = service(dao, "nx-anonymous", pinnedPolicy);
       String token = signedJwt(
           ecKeyPair,

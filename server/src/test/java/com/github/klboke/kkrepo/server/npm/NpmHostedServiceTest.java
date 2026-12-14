@@ -28,8 +28,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -57,6 +57,29 @@ class NpmHostedServiceTest {
   private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
   };
   private static final NpmPackageId PACKAGE = NpmPackageId.parse("demo");
+
+  @Test
+  void headReportsLengthsWithoutOpeningAttachmentBodies() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime("ALLOW", 7L);
+    String json = "{\"name\":\"demo\",\"dist-tags\":{\"latest\":\"1.0.0\"},\"versions\":{}}";
+    stubPackageRoot(fixture, json);
+    var snapshot = packageSnapshot(json);
+    when(fixture.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(snapshot));
+    var packageHead = fixture.service.getPackage(runtime, PACKAGE, "https://repo.test", true);
+    assertFalse(packageHead.hasBody());
+    var tags = fixture.service.getDistTags(runtime, PACKAGE, false);
+    var tagsHead = fixture.service.getDistTags(runtime, PACKAGE, true);
+    assertEquals(tags.body().readAllBytes().length, tagsHead.contentLength());
+    assertFalse(tagsHead.hasBody());
+
+    var asset = packageAsset(3L, (long) json.length());
+    var head = fixture.service.serveAsset(asset, true);
+    assertFalse(head.hasBody());
+    assertEquals(head.contentLength(), fixture.service.serveAsset(asset, false).body().readAllBytes().length);
+    when(fixture.cache.find(eq(10L), eq("demo/-/demo-1.0.0.tgz"), any())).thenReturn(Optional.of(snapshot));
+    assertFalse(fixture.service.getTarball(runtime, PACKAGE, "demo-1.0.0.tgz", true).hasBody());
+  }
 
   @Test
   void publishesPackageRootAndAttachmentWithGeneratedRevision() throws Exception {

@@ -31,9 +31,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetNotFoundException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.UnsupportedAssetDeleteException;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.time.Instant;
@@ -308,7 +308,7 @@ class NexusAssetManagementServiceTest {
     when(repositoryDao.findByName(raw.name())).thenReturn(Optional.of(raw));
     when(assetDao.findAssetById(12L)).thenReturn(Optional.of(stored.asset()));
     when(runtimeRegistry.resolve(raw.name())).thenReturn(Optional.of(runtime));
-    when(rawHostedService.deleteById(runtime, 12L)).thenReturn(MavenResponse.noBody(204));
+    when(rawHostedService.deleteById(runtime, 12L)).thenReturn(RepositoryResponse.noBody(204));
 
     assertEquals(204, service.delete(codec.encodeAssetId(raw.name(), 12L), request));
     verify(rawHostedService).deleteById(runtime, 12L);

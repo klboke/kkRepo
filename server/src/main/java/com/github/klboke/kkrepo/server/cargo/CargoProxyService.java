@@ -15,14 +15,14 @@ import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.protocol.cargo.CargoVersions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.net.URI;
@@ -78,7 +78,7 @@ public class CargoProxyService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       CargoPath path,
       String baseUrl,
@@ -95,7 +95,7 @@ public class CargoProxyService {
     };
   }
 
-  MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+  RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
     String path = CargoIndexPath.forCrate(crateName);
     Optional<CachedAssetMetadata> cached = usableCached(runtime, path, lookupCached(runtime, path));
     Instant now = Instant.now();
@@ -114,7 +114,7 @@ public class CargoProxyService {
     return fetchAndCacheIndex(runtime, path, crateName, cached, headOnly, now);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
     ensureProxy(runtime);
     String path = CargoAssetWriter.cratePath(crateName, version);
     com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path);
@@ -167,7 +167,7 @@ public class CargoProxyService {
       return parseIndex(reader.readText(cached.get(), indexPath));
     }
     try {
-      MavenResponse response = index(runtime, crateName, false);
+      RepositoryResponse response = index(runtime, crateName, false);
       try (var body = response.body()) {
         return parseIndex(new String(body.readAllBytes(), StandardCharsets.UTF_8));
       }
@@ -178,7 +178,7 @@ public class CargoProxyService {
     }
   }
 
-  MavenResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+  RepositoryResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
     ensureProxy(runtime);
     Instant now = Instant.now();
     if (proxyStateDao != null && proxyStateDao.isBlocked(runtime.id(), now)) {
@@ -221,7 +221,7 @@ public class CargoProxyService {
     }
   }
 
-  private MavenResponse fetchAndCacheIndex(
+  private RepositoryResponse fetchAndCacheIndex(
       RepositoryRuntime runtime,
       String path,
       String crateName,
@@ -289,7 +289,7 @@ public class CargoProxyService {
     }
   }
 
-  private MavenResponse localSearch(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+  private RepositoryResponse localSearch(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
     List<ComponentRecord> components = componentDao == null
         ? List.of()
         : componentDao.searchComponentsByRepositoryIds(
@@ -300,7 +300,7 @@ public class CargoProxyService {
     return CargoSearchResults.fromComponents(objectMapper, components, query, headOnly);
   }
 
-  private MavenResponse searchFallback(
+  private RepositoryResponse searchFallback(
       RepositoryRuntime runtime,
       CargoSearchQuery query,
       boolean headOnly,
@@ -328,7 +328,7 @@ public class CargoProxyService {
     return value.toString();
   }
 
-  private MavenResponse fetchAndCacheCrate(
+  private RepositoryResponse fetchAndCacheCrate(
       RepositoryRuntime runtime,
       String path,
       String url,
@@ -342,7 +342,7 @@ public class CargoProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime, upstreamAuthRequired);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
           expectedChecksum(indexEntry, path), null, result -> {
         int status = result.status();
@@ -497,7 +497,7 @@ public class CargoProxyService {
     return entries;
   }
 
-  private MavenResponse localConfig(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
+  private RepositoryResponse localConfig(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
     Map<String, Object> config = new LinkedHashMap<>();
     config.put("dl", baseUrl + "/crates");
     config.put("api", baseUrl + "/");
@@ -507,7 +507,7 @@ public class CargoProxyService {
     return CargoResponses.jsonWithBodyEtag(objectMapper, config, 200, headOnly);
   }
 
-  private MavenResponse responseFromStored(CargoAssetWriter.Stored stored, boolean headOnly) {
+  private RepositoryResponse responseFromStored(CargoAssetWriter.Stored stored, boolean headOnly) {
     try {
       if (headOnly) {
         stored.discardBody();
@@ -515,7 +515,7 @@ public class CargoProxyService {
       }
       reader.beforeRead(
           stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
-      return MavenResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+      return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
           stored.blob().sha1(), stored.asset().lastUpdatedAt());
     } catch (RuntimeException e) {
       stored.discardBody();
@@ -523,7 +523,7 @@ public class CargoProxyService {
     }
   }
 
-  private MavenResponse handleUpstreamFailure(
+  private RepositoryResponse handleUpstreamFailure(
       RepositoryRuntime runtime,
       String path,
       Optional<CachedAssetMetadata> cached,

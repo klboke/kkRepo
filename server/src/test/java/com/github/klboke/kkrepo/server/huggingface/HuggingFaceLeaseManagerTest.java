@@ -12,7 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao.FetchLease;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.Optional;
@@ -66,7 +66,7 @@ class HuggingFaceLeaseManagerTest {
     Thread.currentThread().interrupt();
     try {
       assertThrows(
-          MavenExceptions.BadUpstreamException.class,
+          RepositoryExceptions.BadUpstreamException.class,
           () -> new HuggingFaceLeaseManager(registry)
               .acquireUnlessCompleted(7L, "file", () -> false));
     } finally {
@@ -117,7 +117,7 @@ class HuggingFaceLeaseManagerTest {
     try {
       LockSupport.unpark(renewalThread(lease));
       verify(registry, timeout(1000)).renewLease(eq(7L), eq("file"), any(), eq(11L), any());
-      assertThrows(MavenExceptions.BadUpstreamException.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, lease::assertHeld);
     } finally {
       lease.close();
     }
@@ -143,12 +143,12 @@ class HuggingFaceLeaseManagerTest {
     while (System.nanoTime() < deadline) {
       try {
         lease.assertHeld();
-      } catch (MavenExceptions.BadUpstreamException expected) {
+      } catch (RepositoryExceptions.BadUpstreamException expected) {
         return;
       }
       LockSupport.parkNanos(java.time.Duration.ofMillis(1).toNanos());
     }
-    assertThrows(MavenExceptions.BadUpstreamException.class, lease::assertHeld);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, lease::assertHeld);
   }
 
   private static Thread renewalThread(HuggingFaceLeaseManager.Lease lease) throws Exception {

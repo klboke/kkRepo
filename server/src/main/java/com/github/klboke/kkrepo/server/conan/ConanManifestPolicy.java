@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.conan;
 
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.protocol.conan.ConanManifestLimits;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSettings;
 import java.util.LinkedHashMap;
@@ -34,11 +35,8 @@ public final class ConanManifestPolicy {
   }
 
   public static ConanSettings read(Map<String, Object> attributes) {
-    if (attributes == null || !(attributes.get("conan") instanceof Map<?, ?> values)) {
-      return new ConanSettings(null, null);
-    }
-    return new ConanSettings(integer(values.get("manifestMaxEntries")),
-        integer(values.get("manifestMaxBytes")));
+    var overrides = RepositoryAttributes.conanOverrides(attributes);
+    return new ConanSettings(overrides.manifestMaxEntries(), overrides.manifestMaxBytes());
   }
 
   public static Map<String, Object> attributes(ConanSettings settings) {
@@ -55,9 +53,5 @@ public final class ConanManifestPolicy {
       values.put("manifestMaxBytes", settings.manifestMaxBytes());
     }
     return values;
-  }
-
-  private static Integer integer(Object value) {
-    return value == null ? null : Integer.valueOf(value.toString());
   }
 }

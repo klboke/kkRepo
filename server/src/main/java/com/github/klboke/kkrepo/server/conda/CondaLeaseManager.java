@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.conda;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -69,8 +69,8 @@ final class CondaLeaseManager {
     throw busy(key);
   }
 
-  private static MavenExceptions.WritePolicyDenied busy(String key) {
-    return new MavenExceptions.WritePolicyDenied(
+  private static RepositoryExceptions.WritePolicyDenied busy(String key) {
+    return new RepositoryExceptions.WritePolicyDenied(
         "Another replica is updating this Conda coordinate; retry the request: " + key);
   }
 
@@ -110,7 +110,7 @@ final class CondaLeaseManager {
           throw busy(key);
         }
         expiresAt.set(next);
-      } catch (MavenExceptions.WritePolicyDenied e) {
+      } catch (RepositoryExceptions.WritePolicyDenied e) {
         throw e;
       } catch (RuntimeException e) {
         throw busy(key);

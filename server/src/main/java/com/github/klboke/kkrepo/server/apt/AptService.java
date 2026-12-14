@@ -11,10 +11,10 @@ import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -71,19 +71,19 @@ public class AptService {
     this.proxyProjection = proxyProjection;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     requireApt(runtime);
     AptRepositorySettings.Settings settings = repositorySettings.get(runtime);
     AptPath path = paths.parse(rawPath, settings.flat());
     if (path.kind() == AptPath.Kind.UNKNOWN || path.kind() == AptPath.Kind.ROOT) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath == null ? "" : rawPath);
+      throw new RepositoryExceptions.NotFoundException(rawPath == null ? "" : rawPath);
     }
     return runtime.isHosted()
         ? getHosted(runtime, settings, path, headOnly)
         : getProxy(runtime, settings, path, headOnly);
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -93,11 +93,11 @@ public class AptService {
     requireHosted(runtime);
     AptPath requested = paths.parse(rawPath);
     if (requested.kind() != AptPath.Kind.PACKAGE) {
-      throw new MavenExceptions.MethodNotAllowed("APT PUT only accepts Debian package paths");
+      throw new RepositoryExceptions.MethodNotAllowed("APT PUT only accepts Debian package paths");
     }
     PublishedPackage published = publishInternal(
         runtime, requested.filename(), body, null, null, actor, ip, requested.normalized());
-    return MavenResponse.created().withHeader("Location", published.path());
+    return RepositoryResponse.created().withHeader("Location", published.path());
   }
 
   public PublishedPackage publish(
@@ -160,12 +160,12 @@ public class AptService {
     AptPackageControl control = inspected.control();
     if (!"all".equals(control.architecture())
         && !settings.architectures().contains(control.architecture())) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "APT package architecture is not enabled: " + control.architecture());
     }
     String poolPath = poolPath(control, inspected.filename());
     if (expectedPath != null && !poolPath.equals(expectedPath)) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "APT package must be uploaded at its canonical path: " + poolPath);
     }
     String coordinateLease = coordinateLease(runtime, suite, section, control);
@@ -178,12 +178,12 @@ public class AptService {
       existing.filter(row -> row.path().equals(poolPath))
           .filter(row -> !row.sha256().equalsIgnoreCase(inspected.sha256()))
           .ifPresent(row -> {
-            throw new MavenExceptions.WritePolicyDenied(
+            throw new RepositoryExceptions.WritePolicyDenied(
                 "APT package paths are immutable; upload a new filename or version");
           });
       registry.findPackageByPath(runtime.id(), poolPath).ifPresent(row -> {
         if (!sameCoordinate(row, suite, section, control)) {
-          throw new MavenExceptions.WritePolicyDenied(
+          throw new RepositoryExceptions.WritePolicyDenied(
               "APT package path is already bound to another coordinate: " + poolPath);
         }
       });
@@ -246,24 +246,24 @@ public class AptService {
     }
   }
 
-  public MavenResponse delete(
+  public RepositoryResponse delete(
       RepositoryRuntime runtime, String rawPath, String reason, boolean enforcePolicy) {
     requireHosted(runtime);
     if (enforcePolicy && !WritePolicy.parse(runtime.writePolicy()).checkDeleteAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy forbids deletion");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy forbids deletion");
     }
     AptPath path = paths.parse(rawPath);
     if (path.kind() != AptPath.Kind.PACKAGE) {
-      throw new MavenExceptions.MethodNotAllowed("Only APT package assets can be deleted");
+      throw new RepositoryExceptions.MethodNotAllowed("Only APT package assets can be deleted");
     }
     AptRegistryDao.PackageRecord existing = registry.findPackageByPath(runtime.id(), path.normalized())
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.normalized()));
     AptRegistryDao.PackageRecord removed = deletePackageRecord(runtime, existing, reason)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.normalized()));
     // Deletion remains synchronous: the current signed index must stop advertising a package
     // before the administrative operation succeeds.
     publishPending(runtime, repositorySettings.get(runtime), removed.distribution());
-    return MavenResponse.noBody(204);
+    return RepositoryResponse.noBody(204);
   }
 
   /** Deletes every architecture bound to each cleanup component and publishes each suite once. */
@@ -305,7 +305,7 @@ public class AptService {
     return List.copyOf(counts);
   }
 
-  public MavenResponse publicKey(RepositoryRuntime runtime, boolean headOnly) {
+  public RepositoryResponse publicKey(RepositoryRuntime runtime, boolean headOnly) {
     AptSigningService.SigningMaterial key = signing.active(runtime);
     List<AptRegistryDao.SigningKey> retained = registry.listSigningKeys(runtime.id(), 2);
     StringBuilder armor = new StringBuilder();
@@ -319,9 +319,9 @@ public class AptService {
     byte[] bytes = armor.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     String etag = '"' + sha256(bytes) + '"';
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, AptMediaTypes.PGP_KEYS, etag, null);
+      return RepositoryResponse.noBody(200, bytes.length, AptMediaTypes.PGP_KEYS, etag, null);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, AptMediaTypes.PGP_KEYS, etag, null);
   }
 
@@ -379,7 +379,7 @@ public class AptService {
     return new Status(suites, key, proxies);
   }
 
-  private MavenResponse getHosted(
+  private RepositoryResponse getHosted(
       RepositoryRuntime runtime,
       AptRepositorySettings.Settings settings,
       AptPath path,
@@ -407,7 +407,7 @@ public class AptService {
       published = publishedSnapshots.find(runtime.id(), distribution);
     }
     AptRegistryDao.Snapshot snapshot = published
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.normalized()));
     String hidden = snapshot.manifest().get(path.normalized());
     if (hidden == null && path.kind() == AptPath.Kind.BY_HASH) {
       hidden = registry.listSnapshots(runtime.id(), distribution, 100).stream()
@@ -417,8 +417,8 @@ public class AptService {
           .findFirst()
           .orElse(null);
     }
-    if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
-    MavenResponse response = assets.serve(runtime, hidden, headOnly);
+    if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
+    RepositoryResponse response = assets.serve(runtime, hidden, headOnly);
     return response.withHeader(
         "Cache-Control",
         path.kind() == AptPath.Kind.BY_HASH
@@ -426,7 +426,7 @@ public class AptService {
             : "public, max-age=0, must-revalidate");
   }
 
-  private MavenResponse getProxy(
+  private RepositoryResponse getProxy(
       RepositoryRuntime runtime,
       AptRepositorySettings.Settings settings,
       AptPath path,
@@ -437,7 +437,7 @@ public class AptService {
     }
     String remote = RemoteUrlBuilder.repositoryPathString(
         runtime.proxyRemoteUrl(), path.normalized());
-    MavenResponse response = path.metadata()
+    RepositoryResponse response = path.metadata()
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, headOnly)
         : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, headOnly);
     if (path.kind() == AptPath.Kind.BY_HASH || path.kind() == AptPath.Kind.PACKAGE) {
@@ -451,7 +451,7 @@ public class AptService {
     return response;
   }
 
-  private MavenResponse getResignedProxy(
+  private RepositoryResponse getResignedProxy(
       RepositoryRuntime runtime,
       AptRepositorySettings.Settings settings,
       AptPath path,
@@ -460,13 +460,13 @@ public class AptService {
     if (path.kind() == AptPath.Kind.PACKAGE) {
       AptRegistryDao.PackageRecord projected = registry.findPackageByPath(
               runtime.id(), path.normalized())
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.normalized()));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.normalized()));
       Object upstreamField = projected.controlFields().get("Filename");
       String upstreamPath = upstreamField == null
           ? path.normalized() : upstreamField.toString();
       String remote = RemoteUrlBuilder.repositoryPathString(
           runtime.proxyRemoteUrl(), upstreamPath);
-      MavenResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+      RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
           runtime, path.normalized(), remote, headOnly);
       if (!com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.onCached(response,
           file -> proxyProjection.validateDownloadedPackage(runtime, path.normalized(), file),
@@ -492,11 +492,11 @@ public class AptService {
           proxyProjection.refreshForResign(runtime, settings, distribution);
           publishPending(runtime, settings, distribution);
           return publishedSnapshots.find(runtime.id(), distribution)
-              .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(
+              .orElseThrow(() -> new RepositoryExceptions.NotFoundException(
                   "APT re-signing has no verified cached snapshot yet: " + distribution));
         });
     String hidden = snapshot.manifest().get(path.normalized());
-    if (hidden == null) throw new MavenExceptions.MavenNotFoundException(path.normalized());
+    if (hidden == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
     return assets.serve(runtime, hidden, headOnly);
   }
 
@@ -555,7 +555,7 @@ public class AptService {
       }
     }
     if (waitForLease) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "APT suite changed repeatedly during publication; retry the request");
     }
     return false;
@@ -617,10 +617,10 @@ public class AptService {
   private static void enforceWritePolicy(RepositoryRuntime runtime, boolean exists) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
-      throw new MavenExceptions.WritePolicyDenied("Repository write policy is DENY");
+      throw new RepositoryExceptions.WritePolicyDenied("Repository write policy is DENY");
     }
     if (policy == WritePolicy.ALLOW_ONCE && exists) {
-      throw new MavenExceptions.WritePolicyDenied("APT package coordinate already exists");
+      throw new RepositoryExceptions.WritePolicyDenied("APT package coordinate already exists");
     }
   }
 
@@ -628,7 +628,7 @@ public class AptService {
       AptRepositorySettings.Settings settings, AptPath path) {
     if (settings.enforceDistribution() && path.distribution() != null
         && !path.distribution().equals(settings.distribution())) {
-      throw new MavenExceptions.MavenNotFoundException(path.normalized());
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
   }
 
@@ -636,7 +636,7 @@ public class AptService {
     if (requested == null || requested.isBlank()) return configured;
     String value = requested.trim();
     if (!value.equals(configured)) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "APT " + field + " does not match repository configuration: " + configured);
     }
     return value;
@@ -655,14 +655,14 @@ public class AptService {
 
   private static void requireApt(RepositoryRuntime runtime) {
     if (runtime == null || runtime.format() != RepositoryFormat.APT || runtime.isGroup()) {
-      throw new MavenExceptions.MethodNotAllowed("Repository is not an APT hosted/proxy repository");
+      throw new RepositoryExceptions.MethodNotAllowed("Repository is not an APT hosted/proxy repository");
     }
   }
 
   private static void requireHosted(RepositoryRuntime runtime) {
     requireApt(runtime);
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
     }
   }
 

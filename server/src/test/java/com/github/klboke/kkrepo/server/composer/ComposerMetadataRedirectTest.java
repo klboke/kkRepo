@@ -15,11 +15,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +34,7 @@ class ComposerMetadataRedirectTest {
     var fetcher = missingMetadata(captured);
     var service = new ComposerProxyService(new ObjectMapper(), mock(AssetDao.class), mock(ComposerAssetSupport.class),
         fetcher, mock(ProxyNegativeCache.class), mock(ProxyStateDao.class), mock(RawProxyService.class));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(
         runtime(RepositoryFormat.COMPOSER, "https://repo.packagist.org/"),
         new ComposerPathParser().parse("packages.json"), "http://localhost/repository/composer/", null, false));
     assertEquals("https://repo.packagist.org/packages.json", captured.get().url());

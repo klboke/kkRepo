@@ -20,9 +20,9 @@ import com.github.klboke.kkrepo.protocol.maven.path.Coordinates;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedAssetId;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedContinuation;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import jakarta.servlet.http.HttpServletRequest;
@@ -229,7 +229,7 @@ public class NexusAssetManagementService {
     }
     RepositoryRuntime runtime = runtimeRegistry.resolve(repository.name())
         .orElseThrow(AssetNotFoundException::new);
-    MavenResponse response = rawHostedService.deleteById(runtime, asset.id());
+    RepositoryResponse response = rawHostedService.deleteById(runtime, asset.id());
     return response.status();
   }
 

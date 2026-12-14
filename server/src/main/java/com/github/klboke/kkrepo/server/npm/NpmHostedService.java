@@ -14,9 +14,9 @@ import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
@@ -117,11 +117,11 @@ public class NpmHostedService {
     this.publicationRetry = publicationRetry;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
     return get(runtime, path, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       NpmPath path,
       String repositoryBaseUrl,
@@ -142,7 +142,7 @@ public class NpmHostedService {
     throw new NpmExceptions.NpmNotFoundException(path.rawPath());
   }
 
-  public MavenResponse putPackage(
+  public RepositoryResponse putPackage(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String revision,
@@ -183,7 +183,7 @@ public class NpmHostedService {
     }
   }
 
-  public MavenResponse deletePackage(RepositoryRuntime runtime, NpmPackageId packageId, String revision) {
+  public RepositoryResponse deletePackage(RepositoryRuntime runtime, NpmPackageId packageId, String revision) {
     enforceHosted(runtime);
     enforceDeletePolicy(runtime, "package");
     return mutatePackageRoot(runtime, packageId, existing -> {
@@ -198,7 +198,7 @@ public class NpmHostedService {
     });
   }
 
-  public MavenResponse uploadTarball(
+  public RepositoryResponse uploadTarball(
       RepositoryRuntime runtime,
       MultipartFile asset,
       String createdBy,
@@ -233,7 +233,7 @@ public class NpmHostedService {
     }
   }
 
-  private MavenResponse persistTarball(
+  private RepositoryResponse persistTarball(
       RepositoryRuntime runtime, String tarballName, String contentType, Path archive,
       Map<String, Object> packageJson, String createdBy, String createdByIp) throws IOException {
     String packageName = NpmMetadata.stringValue(packageJson.get(NpmMetadata.NAME), null);
@@ -290,7 +290,7 @@ public class NpmHostedService {
         packageRoot, packageId, NpmMetadata.nextRevision(existingRoot.orElse(null), existingRoot.isEmpty()));
     writer.writePackageRoot(runtime, storage, blobStoreId, packageId,
         NpmResponseSupport.write(mapper, packageRoot), createdBy, createdByIp);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
   private <T> T publicationTransaction(String operation, java.util.function.Supplier<T> publication) {
@@ -302,7 +302,7 @@ public class NpmHostedService {
     @Override public void close() throws IOException { Files.deleteIfExists(file); }
   }
 
-  public MavenResponse deleteTarball(
+  public RepositoryResponse deleteTarball(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tarballName,
@@ -377,7 +377,7 @@ public class NpmHostedService {
     return List.copyOf(deleted);
   }
 
-  public MavenResponse putDistTag(
+  public RepositoryResponse putDistTag(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tag,
@@ -410,7 +410,7 @@ public class NpmHostedService {
     });
   }
 
-  public MavenResponse deleteDistTag(
+  public RepositoryResponse deleteDistTag(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tag,
@@ -454,11 +454,11 @@ public class NpmHostedService {
     }
   }
 
-  MavenResponse getPackage(RepositoryRuntime runtime, NpmPackageId packageId, String repositoryBaseUrl, boolean headOnly) {
+  RepositoryResponse getPackage(RepositoryRuntime runtime, NpmPackageId packageId, String repositoryBaseUrl, boolean headOnly) {
     return getPackage(runtime, packageId, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  MavenResponse getPackage(
+  RepositoryResponse getPackage(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String repositoryBaseUrl,
@@ -488,24 +488,24 @@ public class NpmHostedService {
     }
     Instant lastModified = metadata.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified);
+      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         NpmResponseSupport.JSON, null, lastModified);
   }
 
-  MavenResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
+  RepositoryResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
     Map<String, Object> packageRoot = loadPackageRootMap(runtime, packageId)
         .orElseThrow(() -> new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found"));
     byte[] bytes = NpmResponseSupport.write(mapper, NpmMetadata.distTags(packageRoot));
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, Instant.now());
+      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, Instant.now());
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         NpmResponseSupport.JSON, null, Instant.now());
   }
 
-  MavenResponse getTarball(
+  RepositoryResponse getTarball(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tarballName,
@@ -521,7 +521,7 @@ public class NpmHostedService {
     return serveSnapshot(snapshot, headOnly);
   }
 
-  MavenResponse serveAsset(AssetRecord asset, boolean headOnly) {
+  RepositoryResponse serveAsset(AssetRecord asset, boolean headOnly) {
     AssetBlobRecord blob = asset.assetBlobId() == null
         ? null
         : assetDao.findBlobById(asset.assetBlobId()).orElse(null);
@@ -531,16 +531,16 @@ public class NpmHostedService {
     beforeRead(asset.id(), blob.id(), asset.repositoryId());
     String contentType = responseContentType(asset);
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), contentType, blob.sha1(), asset.lastUpdatedAt());
+      return RepositoryResponse.noBody(200, blob.size(), contentType, blob.sha1(), asset.lastUpdatedAt());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(BlobReferenceCodec.reference(
                 blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
             .orElseThrow(() -> new NpmExceptions.NpmNotFoundException(asset.path())),
         blob.size(), contentType, blob.sha1(), asset.lastUpdatedAt());
   }
 
-  private MavenResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly) {
+  private RepositoryResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
       throw new NpmExceptions.NpmNotFoundException(snapshot.path());
@@ -548,9 +548,9 @@ public class NpmHostedService {
     beforeRead(snapshot.assetId(), blob.id(), snapshot.repositoryId());
     String contentType = responseContentType(snapshot.kind(), snapshot.path(), snapshot.contentType());
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), contentType, blob.sha1(), snapshot.lastUpdatedAt());
+      return RepositoryResponse.noBody(200, blob.size(), contentType, blob.sha1(), snapshot.lastUpdatedAt());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(BlobReferenceCodec.reference(
                 blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
             .orElseThrow(() -> new NpmExceptions.NpmNotFoundException(snapshot.path())),

@@ -23,9 +23,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +58,7 @@ class AptServiceTest {
       return row;
     });
 
-    MavenResponse response = fixture.service.put(
+    RepositoryResponse response = fixture.service.put(
         runtime,
         "pool/d/demo/demo_1.0-1_amd64.deb",
         new ByteArrayInputStream(archive),
@@ -122,20 +122,20 @@ class AptServiceTest {
     RepositoryRuntime hosted = runtime(RepositoryType.HOSTED, "ALLOW", null);
     byte[] archive = archive("demo", "1.0", "amd64");
     Fixture fixture = new Fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.put(
         hosted, "dists/stable/Release", new ByteArrayInputStream(archive), null, "a", "i"));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> fixture.service.put(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> fixture.service.put(
         hosted, "pool/w/wrong/wrong.deb", new ByteArrayInputStream(archive), null, "a", "i"));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> fixture.service.publish(
         hosted, "demo.deb", new ByteArrayInputStream(archive), "testing", null, "a", "i"));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> fixture.service.publish(
         hosted, "demo.deb", new ByteArrayInputStream(archive), null, "contrib", "a", "i"));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> fixture.service.publish(
         hosted, "demo.deb", new ByteArrayInputStream(
             archive("demo", "1.0", "arm64")), null, null, "a", "i"));
 
     Fixture deny = new Fixture();
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> deny.service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> deny.service.publish(
         runtime(RepositoryType.HOSTED, "DENY", null), "demo.deb",
         new ByteArrayInputStream(archive), null, null, "a", "i"));
 
@@ -147,7 +147,7 @@ class AptServiceTest {
     when(once.registry.findPackage(
         allowOnce.id(), "stable", "main", "demo", "1.0", "amd64"))
         .thenReturn(Optional.of(existing));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> once.service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> once.service.publish(
         allowOnce, "demo.deb", new ByteArrayInputStream(archive), null, null, "a", "i"));
 
     Fixture immutable = new Fixture();
@@ -156,7 +156,7 @@ class AptServiceTest {
         .thenReturn(Optional.of(record(
             hosted, "stable", "main", "demo", "1.0", "amd64",
             "pool/d/demo/demo_1.0_amd64.deb", "0".repeat(64), 1L, 2L)));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> immutable.service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> immutable.service.publish(
         hosted, "demo.deb", new ByteArrayInputStream(archive), null, null, "a", "i"));
 
     Fixture collision = new Fixture();
@@ -164,10 +164,10 @@ class AptServiceTest {
         .thenReturn(Optional.of(record(
             hosted, "testing", "main", "other", "1.0", "amd64",
             "pool/d/demo/demo_1.0_amd64.deb", sha256(archive), 1L, 2L)));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> collision.service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> collision.service.publish(
         hosted, "demo.deb", new ByteArrayInputStream(archive), null, null, "a", "i"));
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.publish(
         runtime(RepositoryType.PROXY, "ALLOW", 60), "demo.deb",
         new ByteArrayInputStream(archive), null, null, "a", "i"));
   }
@@ -176,10 +176,10 @@ class AptServiceTest {
   void servesHostedPackagesMetadataByHashAndRetainedPublicKeys() throws Exception {
     Fixture fixture = new Fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, "ALLOW", null);
-    MavenResponse served = MavenResponse.noBody(200);
+    RepositoryResponse served = RepositoryResponse.noBody(200);
     when(fixture.assets.serve(eq(runtime), anyString(), anyBoolean())).thenReturn(served);
 
-    MavenResponse packageResponse = fixture.service.get(
+    RepositoryResponse packageResponse = fixture.service.get(
         runtime, "pool/d/demo/demo_1.0_amd64.deb", true);
     assertEquals("public, max-age=31536000, immutable",
         packageResponse.headers().get("Cache-Control"));
@@ -192,7 +192,7 @@ class AptServiceTest {
     when(fixture.registry.ensureSuite(eq(runtime.id()), eq("stable"), any())).thenReturn(state);
     when(fixture.registry.findPublishedSnapshot(runtime.id(), "stable"))
         .thenReturn(Optional.of(snapshot));
-    MavenResponse metadata = fixture.service.get(runtime, release, false);
+    RepositoryResponse metadata = fixture.service.get(runtime, release, false);
     assertEquals("public, max-age=0, must-revalidate",
         metadata.headers().get("Cache-Control"));
     verify(fixture.assets).serve(runtime, ".apt/release", false);
@@ -204,18 +204,18 @@ class AptServiceTest {
         .thenReturn(Optional.of(snapshot(runtime, "stable", 2, Map.of())));
     when(fixture.registry.listSnapshots(runtime.id(), "stable", 100))
         .thenReturn(List.of(snapshot(runtime, "stable", 1, Map.of(byHash, ".apt/by-hash"))));
-    MavenResponse immutable = fixture.service.get(runtime, byHash, false);
+    RepositoryResponse immutable = fixture.service.get(runtime, byHash, false);
     assertEquals("public, max-age=31536000, immutable",
         immutable.headers().get("Cache-Control"));
 
     AptRegistryDao.SigningKey oldKey = signingKey(runtime, 1, "old-key");
     AptRegistryDao.SigningKey newKey = signingKey(runtime, 2, "new-key\n");
     when(fixture.registry.listSigningKeys(runtime.id(), 2)).thenReturn(List.of(newKey, oldKey));
-    MavenResponse key = fixture.service.get(runtime, "gpg.key", false);
+    RepositoryResponse key = fixture.service.get(runtime, "gpg.key", false);
     String keyBody = new String(key.body().readAllBytes(), StandardCharsets.UTF_8);
     assertEquals("new-key\nold-key", keyBody);
     assertEquals("application/pgp-keys", key.contentType());
-    MavenResponse head = fixture.service.get(runtime, "gpg.key", true);
+    RepositoryResponse head = fixture.service.get(runtime, "gpg.key", true);
     assertEquals(key.contentLength(), head.contentLength());
     assertTrue(!head.hasBody());
 
@@ -228,18 +228,18 @@ class AptServiceTest {
   void rejectsUnknownMissingAndWrongDistributionHostedReads() {
     Fixture fixture = new Fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, "ALLOW", null);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "unknown/path", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "dists/testing/Release", false));
 
     when(fixture.registry.ensureSuite(eq(runtime.id()), eq("stable"), any()))
         .thenReturn(suite(runtime, "stable", 1, 1));
     when(fixture.registry.findPublishedSnapshot(runtime.id(), "stable"))
         .thenReturn(Optional.of(snapshot(runtime, "stable", 1, Map.of())));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime, "dists/stable/Release", false));
   }
 
@@ -247,9 +247,9 @@ class AptServiceTest {
   void deletesHostedPackageAndRepublishesWhileEnforcingDeletePolicy() {
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, "ALLOW", null);
     Fixture fixture = new Fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.delete(runtime, "dists/stable/Release", "manual", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.delete(
             runtime, "pool/d/demo/demo_1.0_amd64.deb", "manual", false));
 
@@ -265,7 +265,7 @@ class AptServiceTest {
     assertEquals(204, fixture.service.delete(runtime, path, "manual", false).status());
     verify(fixture.assets).retirePackageProjection(10L);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> fixture.service.delete(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> fixture.service.delete(
         runtime(RepositoryType.HOSTED, "DENY", null), path, "manual", true));
   }
 
@@ -339,7 +339,7 @@ class AptServiceTest {
       return true;
     });
     when(fixture.assets.serve(runtime, ".apt/release", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertEquals(200, fixture.service.get(runtime, "dists/stable/Release", false).status());
 
@@ -387,7 +387,7 @@ class AptServiceTest {
     when(fixture.registry.publishSnapshot(any(), eq("owner"), eq(9L))).thenReturn(false);
 
     assertFalse(fixture.service.publishPendingIfAvailable(runtime, "stable"));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.rebuild(runtime, "stable"));
 
     verify(fixture.registry, times(8)).publishSnapshot(any(), eq("owner"), eq(9L));
@@ -421,7 +421,7 @@ class AptServiceTest {
       return true;
     });
     when(fixture.assets.serve(runtime, ".apt/proxy/Release", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertEquals(200, fixture.service.get(runtime, "dists/stable/Release", false).status());
 
@@ -446,7 +446,7 @@ class AptServiceTest {
     when(fixture.registry.findPublishedSnapshot(runtime.id(), "stable"))
         .thenReturn(Optional.of(snapshot));
     when(fixture.assets.serve(runtime, ".apt/proxy/Release", false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertEquals(200, fixture.service.get(runtime, "dists/stable/Release", false).status());
 
@@ -497,14 +497,14 @@ class AptServiceTest {
     RepositoryRuntime proxyRuntime = runtime(RepositoryType.PROXY, "ALLOW", 60);
     Fixture passthrough = new Fixture();
     when(passthrough.repositorySettings.get(proxyRuntime)).thenReturn(passthrough.proxySettings);
-    MavenResponse response = MavenResponse.noBody(200);
+    RepositoryResponse response = RepositoryResponse.noBody(200);
     when(passthrough.proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(), anyString(), anyBoolean())).thenReturn(response);
     when(passthrough.proxy.getPinnedAssetFromUrlUnindexed(
         eq(proxyRuntime), anyString(), anyString(), anyBoolean())).thenReturn(response);
     assertEquals(200, passthrough.service.get(
         proxyRuntime, "dists/stable/Release", false).status());
-    MavenResponse packageResponse = passthrough.service.get(
+    RepositoryResponse packageResponse = passthrough.service.get(
         proxyRuntime, "pool/d/demo/demo_1.0_amd64.deb", true);
     assertEquals("public, max-age=31536000, immutable",
         packageResponse.headers().get("Cache-Control"));
@@ -563,7 +563,7 @@ class AptServiceTest {
       }).when(fixture.proxyProjection).validateDownloadedPackage(runtime, path, transfer.file());
       when(fixture.proxy.getPinnedAssetFromUrlUnindexed(eq(runtime), eq(path), anyString(), eq(false)))
           .thenReturn(transfer.response());
-      MavenResponse response = fixture.service.get(runtime, path, false);
+      RepositoryResponse response = fixture.service.get(runtime, path, false);
       verify(fixture.proxyProjection, never()).observePassthrough(any(), any(), any());
       verify(fixture.proxyProjection, never()).verifyAndBindKnownPackage(any(), anyString());
       assertEquals(3, response.body().readAllBytes().length);
@@ -585,9 +585,9 @@ class AptServiceTest {
         when(fixture.repositorySettings.get(runtime)).thenReturn(fixture.proxySettings);
         when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
             runtime, canonical, "https://apt.example/" + canonical, headOnly))
-            .thenReturn(MavenResponse.noBody(200));
+            .thenReturn(RepositoryResponse.noBody(200));
 
-        MavenResponse response = fixture.service.get(
+        RepositoryResponse response = fixture.service.get(
             runtime, canonical.replace("~", tilde), headOnly);
 
         assertEquals(200, response.status());
@@ -609,15 +609,15 @@ class AptServiceTest {
   @Test
   void rejectsNullWrongFormatAndGroupRuntimes() {
     Fixture fixture = new Fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(null, "gpg.key", false));
     RepositoryRuntime raw = new RepositoryRuntime(
         1, "raw", RepositoryFormat.RAW, RepositoryType.HOSTED, "raw-hosted", true, 1L,
         "ALLOW", null, null, true, null, null, null, null, null, List.of());
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(raw, "gpg.key", false));
     RepositoryRuntime group = runtime(RepositoryType.GROUP, "ALLOW", null);
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(group, "gpg.key", false));
   }
 

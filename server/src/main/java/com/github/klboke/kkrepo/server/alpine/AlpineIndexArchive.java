@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.alpine;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineIndex;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineIndexRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -57,7 +57,7 @@ final class AlpineIndexArchive {
         throw bad("Upstream APKINDEX signature is missing, untrusted, or invalid");
       }
       return new Parsed(records, sha256, signature, verified);
-    } catch (MavenExceptions.BadUpstreamException error) {
+    } catch (RepositoryExceptions.BadUpstreamException error) {
       throw error;
     } catch (IOException | RuntimeException error) {
       throw bad("Invalid upstream APKINDEX.tar.gz", error);
@@ -217,12 +217,12 @@ final class AlpineIndexArchive {
     return output.toByteArray();
   }
 
-  private static MavenExceptions.BadUpstreamException bad(String message) {
-    return new MavenExceptions.BadUpstreamException(message);
+  private static RepositoryExceptions.BadUpstreamException bad(String message) {
+    return new RepositoryExceptions.BadUpstreamException(message);
   }
 
-  private static MavenExceptions.BadUpstreamException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadUpstreamException(message, cause);
+  private static RepositoryExceptions.BadUpstreamException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadUpstreamException(message, cause);
   }
 
   record Parsed(

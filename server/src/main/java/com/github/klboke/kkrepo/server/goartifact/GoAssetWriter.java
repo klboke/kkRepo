@@ -15,9 +15,9 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
@@ -348,7 +348,7 @@ public class GoAssetWriter {
     AssetRecord persistedAsset;
     if (existing.isPresent()) {
       if (!replaceExisting) {
-        throw new MavenExceptions.WritePolicyDenied("Go module version already exists: "
+        throw new RepositoryExceptions.WritePolicyDenied("Go module version already exists: "
             + path.module() + " " + path.version());
       }
       AssetRecord prior = existing.get();
@@ -383,7 +383,7 @@ public class GoAssetWriter {
             .orElseThrow(() -> new IllegalStateException(
                 "Concurrent Go asset insert won but row is not visible for " + runtime.name() + "/" + path.path()));
         if (!replaceExisting) {
-          throw new MavenExceptions.WritePolicyDenied("Go module version already exists: "
+          throw new RepositoryExceptions.WritePolicyDenied("Go module version already exists: "
               + path.module() + " " + path.version());
         }
         previousBlobId = prior.assetBlobId();
@@ -409,7 +409,7 @@ public class GoAssetWriter {
   private void rejectExisting(RepositoryRuntime runtime, GoPath... paths) {
     for (GoPath path : paths) {
       if (assetDao.findAssetByPath(runtime.id(), path.path()).isPresent()) {
-        throw new MavenExceptions.WritePolicyDenied("Go module version already exists: "
+        throw new RepositoryExceptions.WritePolicyDenied("Go module version already exists: "
             + path.module() + " " + path.version());
       }
     }

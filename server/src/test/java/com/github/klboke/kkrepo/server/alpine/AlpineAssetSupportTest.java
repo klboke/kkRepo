@@ -17,9 +17,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineMediaTypes;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -63,7 +63,7 @@ class AlpineAssetSupportTest {
     verify(hosted).putInternalUnindexedFile(
         runtime, "archive", file, "type", Map.of(), "alpine-metadata", null);
 
-    MavenResponse response = MavenResponse.noBody(204);
+    RepositoryResponse response = RepositoryResponse.noBody(204);
     when(hosted.getInternal(runtime, "path", true)).thenReturn(response);
     assertSame(response, support.serve(runtime, "path", true));
     support.delete(runtime, "path");
@@ -75,7 +75,7 @@ class AlpineAssetSupportTest {
   void failsClosedWhenPersistedPackageOrBlobIsMissing() {
     assertThrows(IllegalStateException.class, () -> support.storePackage(
         runtime, "missing", "browse", Path.of("missing"), Map.of(), null, null, component(1L)));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.requireAsset(runtime, "missing"));
 
     when(assets.findAssetByPath(runtime.id(), "no-blob"))

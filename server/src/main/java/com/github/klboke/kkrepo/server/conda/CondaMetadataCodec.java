@@ -12,7 +12,7 @@ import com.github.klboke.kkrepo.protocol.conda.CondaPackageIdentifiers;
 import com.github.klboke.kkrepo.protocol.conda.CondaPath;
 import com.github.klboke.kkrepo.protocol.conda.CondaPathParser;
 import com.github.klboke.kkrepo.protocol.conda.CondaVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.luben.zstd.ZstdInputStream;
 import com.github.luben.zstd.ZstdOutputStream;
 import java.io.BufferedOutputStream;
@@ -199,7 +199,7 @@ final class CondaMetadataCodec {
           inventoryPath, repositoryId, channel, subdir, indexedAt, visitor);
       return new ProxyInventoryFile(
           records, metadataSha256, packageBaseUrl, List.copyOf(removed), recordCount[0], spool);
-    } catch (MavenExceptions.BadUpstreamException e) {
+    } catch (RepositoryExceptions.BadUpstreamException e) {
       delete(spool);
       throw e;
     } catch (IOException | RuntimeException e) {
@@ -302,7 +302,7 @@ final class CondaMetadataCodec {
       }
       return new RenderedFile(
           file, mediaType(encoding), HexFormat.of().formatHex(digest.digest()), Files.size(file));
-    } catch (MavenExceptions.MavenNotFoundException e) {
+    } catch (RepositoryExceptions.NotFoundException e) {
       delete(file);
       throw e;
     } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
@@ -329,7 +329,7 @@ final class CondaMetadataCodec {
         return renderMaterializedMergedRepodata(subdir, materialized, tombstones, encoding);
       }
       return renderSpooledMergedRepodata(subdir, materialized, tombstones, encoding);
-    } catch (MavenExceptions.MavenNotFoundException e) {
+    } catch (RepositoryExceptions.NotFoundException e) {
       delete(file);
       throw e;
     } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
@@ -423,7 +423,7 @@ final class CondaMetadataCodec {
       }
       return new RenderedFile(
           file, CondaMediaTypes.JSON, HexFormat.of().formatHex(digest.digest()), Files.size(file));
-    } catch (MavenExceptions.BadUpstreamException e) {
+    } catch (RepositoryExceptions.BadUpstreamException e) {
       delete(file);
       throw e;
     } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
@@ -629,7 +629,7 @@ final class CondaMetadataCodec {
         case JSON, NONE -> json;
         case BZIP2 -> bzip2(json);
         case ZSTD -> zstd(json);
-        case MSGPACK_ZSTD -> throw new MavenExceptions.MavenNotFoundException(
+        case MSGPACK_ZSTD -> throw new RepositoryExceptions.NotFoundException(
             "Conda sharded repodata is not available");
       };
       String type = switch (encoding) {
@@ -1071,7 +1071,7 @@ final class CondaMetadataCodec {
           new BufferedOutputStream(output, METADATA_OUTPUT_BUFFER_BYTES), bzip2BlockSize);
       case ZSTD -> new ZstdOutputStream(
           new BufferedOutputStream(output, METADATA_OUTPUT_BUFFER_BYTES), zstdLevel);
-      case MSGPACK_ZSTD -> throw new MavenExceptions.MavenNotFoundException(
+      case MSGPACK_ZSTD -> throw new RepositoryExceptions.NotFoundException(
           "Conda sharded repodata is not available");
     };
   }
@@ -1400,12 +1400,12 @@ final class CondaMetadataCodec {
     }
   }
 
-  private static MavenExceptions.BadUpstreamException upstream(String message) {
-    return new MavenExceptions.BadUpstreamException(message);
+  private static RepositoryExceptions.BadUpstreamException upstream(String message) {
+    return new RepositoryExceptions.BadUpstreamException(message);
   }
 
-  private static MavenExceptions.BadUpstreamException upstream(String message, Throwable cause) {
-    return new MavenExceptions.BadUpstreamException(message, cause);
+  private static RepositoryExceptions.BadUpstreamException upstream(String message, Throwable cause) {
+    return new RepositoryExceptions.BadUpstreamException(message, cause);
   }
 
   private static <T> List<T> safe(List<T> values) {

@@ -7,7 +7,7 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageId;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageMetadata;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmVersions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 

@@ -45,7 +45,7 @@ import com.github.klboke.kkrepo.security.scan.ScannerContract.ResourceLimits;
 import com.github.klboke.kkrepo.security.scan.ScannerContract.SnapshotExpectation;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.docker.DockerAuthService;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;

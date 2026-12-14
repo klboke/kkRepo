@@ -3,6 +3,8 @@ package com.github.klboke.kkrepo.server.nuget;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,9 +12,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -30,6 +32,51 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class NugetServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  @Test
+  void invalidSearchDocumentsAreNotTreatedAsEmptyGroupResults() {
+    var repo = group(proxy("https://api.nuget.org/v3/index.json"));
+    var service = new NugetService(null, new FakeRawProxyService("{"), new FakeAssetDao(List.of()), MAPPER);
+    for (String path : List.of("autocomplete", "query")) {
+      var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+          () -> service.get(repo, path, "http://repo", new MockHttpServletRequest(), false));
+      assertTrue(failure.getCause() instanceof java.io.IOException);
+    }
+  }
+
+  @Test
+  void groupSkipsMissingAndIncompatibleRawMembersWithoutLeakingTheirErrors() {
+    var request = new MockHttpServletRequest();
+    var raw = mock(RawHostedService.class);
+    var local = hosted();
+    var service = new NugetService(raw, null, new FakeAssetDao(List.of()), MAPPER);
+    doThrow(new RepositoryExceptions.BadUpstreamException("upstream"))
+        .when(raw).get(local, "extra.txt", false);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(local), "extra.txt", "http://repo", request, false));
+    doThrow(new RepositoryExceptions.MethodNotAllowed("unsupported"))
+        .when(raw).get(local, "extra.txt", false);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(local), "extra.txt", "http://repo", request, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(), "extra.txt", "http://repo", request, false));
+    assertEquals(200, service.get(local, "index.json", "http://repo", request, true).status());
+  }
+
+  @Test
+  void groupAutocompleteDistinguishesAnAbsentMemberFromAFailedUpstream() {
+    var repo = group(proxy("https://api.nuget.org/v3/index.json"));
+    var request = new MockHttpServletRequest();
+    var empty = new FakeAssetDao(List.of());
+    var absent = new FakeRawProxyService(new RepositoryExceptions.NotFoundException("not here"));
+    var missing = new NugetService(null, absent, empty, MAPPER);
+    assertEquals(200, missing.get(repo, "autocomplete", "http://repo", request, false).status());
+    assertEquals(200, missing.get(repo, "query", "http://repo", request, false).status());
+    var upstream = new FakeRawProxyService(new RepositoryExceptions.BadUpstreamException("offline"));
+    var failed = new NugetService(null, upstream, empty, MAPPER);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> failed.get(repo, "autocomplete", "http://repo", request, false));
+  }
 
   @Test
   void proxyRemoteUrlUsesNugetV3ServiceRoot() {
@@ -189,12 +236,12 @@ class NugetServiceTest {
   @Test
   void groupSearchPropagatesBadUpstreamWhenNoMemberReturnsResults() {
     FakeRawProxyService proxy = new FakeRawProxyService(
-        new MavenExceptions.BadUpstreamException("upstream timed out"));
+        new RepositoryExceptions.BadUpstreamException("upstream timed out"));
     NugetService service = new NugetService(null, proxy, new FakeAssetDao(List.of()), MAPPER);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/repository/nuget-group/query");
     request.setParameter("q", "seri");
 
-    MavenExceptions.BadUpstreamException error = assertThrows(MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(group(proxy("https://api.nuget.org/v3/index.json")),
             "query", "http://localhost:28090/repository/nuget-group", request, false));
 
@@ -207,7 +254,7 @@ class NugetServiceTest {
     FakeRawHostedService hosted = new FakeRawHostedService();
     NugetService service = new NugetService(hosted, null, new FakeAssetDao(List.of()), MAPPER);
 
-    MavenResponse response = service.putPackage(hosted(), "api/v2/package",
+    RepositoryResponse response = service.putPackage(hosted(), "api/v2/package",
         new ByteArrayInputStream(nupkg("NuGet.ContentType", "1.2.3")),
         "application/octet-stream", "admin", "127.0.0.1");
 
@@ -225,7 +272,7 @@ class NugetServiceTest {
     FakeRawHostedService hosted = new FakeRawHostedService();
     NugetService service = new NugetService(hosted, null, new FakeAssetDao(List.of()), MAPPER);
 
-    MavenResponse response = service.putPackage(hosted(), "api/v2/package/",
+    RepositoryResponse response = service.putPackage(hosted(), "api/v2/package/",
         new ByteArrayInputStream(nupkg("NuGet.TrailingSlash", "1.2.3")),
         "application/octet-stream", "admin", "127.0.0.1");
 
@@ -240,7 +287,7 @@ class NugetServiceTest {
     hosted.deleteStatuses = new int[] {204, 404};
     NugetService service = new NugetService(hosted, null, new FakeAssetDao(List.of()), MAPPER);
 
-    MavenResponse response = service.deletePackage(hosted(), "api/v2/package/Demo.Package/1.2.3");
+    RepositoryResponse response = service.deletePackage(hosted(), "api/v2/package/Demo.Package/1.2.3");
 
     assertEquals(204, response.status());
     assertEquals(List.of(
@@ -254,12 +301,47 @@ class NugetServiceTest {
     hosted.deleteStatuses = new int[] {404, 404};
     NugetService service = new NugetService(hosted, null, new FakeAssetDao(List.of()), MAPPER);
 
-    MavenResponse response = service.deletePackage(hosted(), "api/v2/package/Demo.Package/1.2.3");
+    RepositoryResponse response = service.deletePackage(hosted(), "api/v2/package/Demo.Package/1.2.3");
 
     assertEquals(404, response.status());
   }
 
-  private static String body(MavenResponse response) throws Exception {
+  @Test
+  void invalidNugetManifestsAreRejectedBeforeStorage() throws Exception {
+    var service = new NugetService(null, null, new FakeAssetDao(List.of()), MAPPER);
+    var cases = Map.of(
+        "content.txt", "missing a .nuspec manifest",
+        "<package/>", "missing metadata",
+        "<package><metadata><id>example</id></metadata></package>", "missing id or version",
+        "<package>", "Invalid NuGet .nuspec manifest");
+    for (var entry : cases.entrySet()) {
+      var bytes = new ByteArrayOutputStream();
+      try (var zip = new ZipOutputStream(bytes)) {
+        zip.putNextEntry(new ZipEntry(entry.getKey().endsWith(".txt") ? "content.txt" : "demo.nuspec"));
+        zip.write(entry.getKey().getBytes(StandardCharsets.UTF_8));
+      }
+      var failure = assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+          () -> service.putPackage(hosted(), "api/v2/package", new ByteArrayInputStream(bytes.toByteArray()),
+              "application/octet-stream", "alice", "127.0.0.1"));
+      assertTrue(failure.getMessage().contains(entry.getValue()), failure::getMessage);
+    }
+  }
+
+  @Test
+  void readAndPublishEndpointsAreNotInterchangeable() {
+    var service = new NugetService(null, null, new FakeAssetDao(List.of()), MAPPER);
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.get(hosted(), "api/v2/package", "https://example.org/repo",
+            new MockHttpServletRequest(), false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.putPackage(hosted(), "index.json", InputStream.nullInputStream(), null, "alice", null));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.deletePackage(hosted(), "index.json"));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.deletePackage(group(hosted()), "api/v2/package/demo/1.0.0"));
+  }
+
+  private static String body(RepositoryResponse response) throws Exception {
     try (InputStream body = response.body()) {
       return new String(body.readAllBytes(), StandardCharsets.UTF_8);
     }
@@ -391,27 +473,27 @@ class NugetServiceTest {
     }
 
     @Override
-    public MavenResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, String createdBy, String createdByIp) {
       packagePath = rawPath;
       packageContentType = contentType;
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }
 
     @Override
-    public MavenResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, String createdBy, String createdByIp) {
       nuspecPath = rawPath;
       nuspecContentType = contentType;
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }
 
     @Override
-    public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+    public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
       deletedPaths.add(rawPath);
       int index = Math.min(deleteIndex, deleteStatuses.length - 1);
       deleteIndex++;
-      return MavenResponse.noBody(deleteStatuses[index]);
+      return RepositoryResponse.noBody(deleteStatuses[index]);
     }
   }
 
@@ -421,15 +503,15 @@ class NugetServiceTest {
     private String lastRemoteUrl;
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(
+    public RepositoryResponse getMetadataFromUrlHidden(
         RepositoryRuntime runtime, String path, String url, boolean head,
         String validationId, java.util.function.UnaryOperator<java.io.InputStream> validator) {
-      MavenResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
-      return MavenResponse.ok(validator.apply(response.body()), response.contentLength(), "application/json", null, null);
+      RepositoryResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
+      return RepositoryResponse.ok(validator.apply(response.body()), response.contentLength(), "application/json", null, null);
     }
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(
+    public RepositoryResponse getMetadataFromUrlHidden(
         RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
       if (path.startsWith("_nuget/index/")) {
         assertEquals("https://api.nuget.org/v3/index.json", remoteUrl);
@@ -438,7 +520,7 @@ class NugetServiceTest {
               {"@type":"SearchQueryService/3.5.0","@id":"https://search.example/search"},
               {"@type":"SearchAutocompleteService/3.5.0","@id":"https://search.example/suggest"}]}
             """.getBytes(StandardCharsets.UTF_8);
-        return MavenResponse.ok(new ByteArrayInputStream(index), index.length, "application/json", null, null);
+        return RepositoryResponse.ok(new ByteArrayInputStream(index), index.length, "application/json", null, null);
       }
       return getAssetFromUrl(runtime, path, remoteUrl, headOnly);
     }
@@ -456,16 +538,16 @@ class NugetServiceTest {
     }
 
     @Override
-    public MavenResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
+    public RepositoryResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
       lastRemoteUrl = remoteUrl;
       if (failure != null) {
         throw failure;
       }
       byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
-        return MavenResponse.noBody(200, bytes.length, "application/json", null, null);
+        return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
       }
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
     }
   }
 }

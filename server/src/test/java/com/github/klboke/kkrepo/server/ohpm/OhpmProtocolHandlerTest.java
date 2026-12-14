@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
@@ -80,7 +80,7 @@ class OhpmProtocolHandlerTest {
     when(runtime.online()).thenReturn(true);
     when(runtime.name()).thenReturn("ohpm");
     when(hosted.metadata(any(), any(), anyString(), eq(false))).thenReturn(
-        com.github.klboke.kkrepo.server.maven.MavenResponse.ok(
+        com.github.klboke.kkrepo.server.runtime.RepositoryResponse.ok(
             new java.io.ByteArrayInputStream(new byte[] {'{', '}'}), 2, "application/json", null, null));
     var handler = new OhpmProtocolHandler(hosted, proxy, group, access, new ObjectMapper(),
         new ForwardedHeaderPolicy(trusted ? "127.0.0.1" : ""));

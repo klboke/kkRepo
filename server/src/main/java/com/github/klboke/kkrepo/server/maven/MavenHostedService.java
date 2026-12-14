@@ -1,5 +1,9 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -89,16 +93,16 @@ public class MavenHostedService {
     return parser;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
     CachedAssetMetadata snapshot = assetMetadataCache.find(
         runtime.id(),
         path.path(),
         () -> AssetMetadataCache.Loaded.from(
             assetDao.findAssetByPath(runtime.id(), path.path()), assetDao))
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(
@@ -109,26 +113,26 @@ public class MavenHostedService {
     String etag = blob.sha1();
     Instant lastModified = snapshot.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(ref)
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), snapshot.contentType(), etag, lastModified);
   }
 
-  public MavenResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
+  public RepositoryResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
       String contentTypeHint, String createdBy, String createdByIp) {
     return put(runtime, path, body, contentTypeHint, createdBy, createdByIp, false, false);
   }
 
-  public MavenResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
+  public RepositoryResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
       String contentTypeHint, String createdBy, String createdByIp, boolean writeChecksumSiblings) {
     return put(runtime, path, body, contentTypeHint, createdBy, createdByIp,
         writeChecksumSiblings, writeChecksumSiblings);
   }
 
-  public MavenResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
+  public RepositoryResponse put(RepositoryRuntime runtime, MavenPath path, InputStream body,
       String contentTypeHint, String createdBy, String createdByIp,
       boolean writeChecksumSiblings, boolean rebuildMetadata) {
     enforceWriteableMethod(runtime);
@@ -137,7 +141,7 @@ public class MavenHostedService {
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path.path());
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (!writeGate.canWrite(policy, path, existing.isPresent())) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Write policy " + policy + " forbids writing " + path.path());
     }
     long blobStoreId = requireBlobStore(runtime);
@@ -149,24 +153,24 @@ public class MavenHostedService {
     if (rebuildMetadata) {
       rebuildMetadataAfterChange(runtime, storage, blobStoreId, path, createdBy, createdByIp);
     }
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, MavenPath path) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, MavenPath path) {
     enforceWriteableMethod(runtime);
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (!writeGate.canDelete(policy, path)) {
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Write policy " + policy + " forbids deleting " + path.path());
     }
     long blobStoreId = requireBlobStore(runtime);
     BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
     int deleted = writer.deleteAsset(runtime, storage, path);
     if (deleted == 0) {
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     }
     rebuildMetadataAfterChange(runtime, storage, blobStoreId, path, "system", null);
-    return MavenResponse.noBody(204);
+    return RepositoryResponse.noBody(204);
   }
 
   private void rebuildMetadataAfterChange(
@@ -211,7 +215,7 @@ public class MavenHostedService {
   private void enforceLayout(RepositoryRuntime runtime, MavenPath path) {
     LayoutPolicy policy = LayoutPolicy.parse(runtime.layoutPolicy());
     if (!layoutValidator.isLayoutCompliant(policy, path)) {
-      throw new MavenExceptions.LayoutPolicyViolation(
+      throw new RepositoryExceptions.LayoutPolicyViolation(
           "Layout policy " + policy + " rejects " + path.path());
     }
   }
@@ -219,14 +223,14 @@ public class MavenHostedService {
   private void enforceVersion(RepositoryRuntime runtime, MavenPath path) {
     VersionPolicy policy = VersionPolicy.parse(runtime.versionPolicy());
     if (!versionValidator.isVersionCompliant(policy, path)) {
-      throw new MavenExceptions.VersionPolicyViolation(
+      throw new RepositoryExceptions.VersionPolicyViolation(
           "Version policy " + policy + " rejects " + path.path());
     }
   }
 
   private void enforceWriteableMethod(RepositoryRuntime runtime) {
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Write methods are only valid on hosted repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Write methods are only valid on hosted repositories");
     }
   }
 

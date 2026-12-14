@@ -3,15 +3,15 @@ package com.github.klboke.kkrepo.server.docker;
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import io.micrometer.core.instrument.Timer;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -168,7 +168,7 @@ public class DockerRemoteRegistryClient {
     ProxiedHttpClientFactory.ProxiedResponse response = null;
     try {
       boolean publicHttps = runtime != null && runtime.contentRedirectPolicy()
-          == com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS;
+          == com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS;
       OutboundProxyConfig proxy = OutboundProxyConfig.forTarget(runtime.outboundProxy(), url);
       OutboundRequestPolicy.ResolvedHttpTarget target = publicHttps
           ? outboundPolicy.resolvePublicHttpsTarget(url, "docker remote fetch")
@@ -356,7 +356,7 @@ public class DockerRemoteRegistryClient {
   private static void requireAllowedRedirect(
       RepositoryRuntime runtime, URI current, URI redirected) {
     if (runtime != null && runtime.contentRedirectPolicy()
-        == com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS) {
+        == com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS) {
       if (!"https".equalsIgnoreCase(current.getScheme())
           || !"https".equalsIgnoreCase(redirected.getScheme())) {
         throw new SecurityValidationException("PUBLIC_HTTPS redirect must remain https");

@@ -17,10 +17,10 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmUnpublishRequest;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmVersions;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
@@ -247,7 +247,7 @@ public class OhpmHostedService {
 
   private boolean importFileMatches(RepositoryRuntime runtime, OhpmPackageId packageId, String version,
       String extension, OhpmIntegrity expected) throws IOException {
-    MavenResponse response = download(runtime, packageId.downloadPath(file(packageId, version, extension)), false);
+    RepositoryResponse response = download(runtime, packageId.downloadPath(file(packageId, version, extension)), false);
     if (!OhpmContentIntegrity.matches(response, expected)) return false;
     try (var input = response.body()) {
       return OhpmIntegrity.compute(input).equals(expected);
@@ -322,7 +322,7 @@ public class OhpmHostedService {
     if (!created) throw new OhpmException(400, "OHPM version content already exists");
   }
 
-  public MavenResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId,
+  public RepositoryResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId,
       String repositoryBaseUrl, boolean head) throws IOException {
     requireHosted(runtime, false);
     AssetRecord root = assets.findAssetByPath(runtime.id(), packageId.id()).orElseThrow(OhpmHostedService::missing);
@@ -340,12 +340,12 @@ public class OhpmHostedService {
     String etag = java.util.HexFormat.of().formatHex(PersistenceHashes.sha256(
         new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
     return (head
-        ? MavenResponse.noBody(200, bytes.length, "application/json", etag, root.lastUpdatedAt())
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, root.lastUpdatedAt()))
+        ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, root.lastUpdatedAt())
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, root.lastUpdatedAt()))
         .withHeader("Cache-Control", "private, no-cache");
   }
 
-  public MavenResponse download(RepositoryRuntime runtime, String path, boolean head) {
+  public RepositoryResponse download(RepositoryRuntime runtime, String path, boolean head) {
     requireHosted(runtime, false);
     AssetRecord asset = assets.findAssetByPath(runtime.id(), path)
         .filter(value -> value.format() == RepositoryFormat.OHPM && value.assetBlobId() != null)
@@ -354,11 +354,11 @@ public class OhpmHostedService {
     downloads.beforeReadFromRepository(asset.id(), blob.id(), runtime.id());
     if (head) {
       return OhpmContentIntegrity.attach(
-          MavenResponse.noBody(200, blob.size(), "application/octet-stream", blob.sha256(), asset.lastUpdatedAt()),
+          RepositoryResponse.noBody(200, blob.size(), "application/octet-stream", blob.sha256(), asset.lastUpdatedAt()),
           blob.attributes().get("sha512"));
     }
     var reference = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
-    return OhpmContentIntegrity.attach(MavenResponse.ok(() -> storages.forBlobStoreId(blob.blobStoreId()).get(reference)
+    return OhpmContentIntegrity.attach(RepositoryResponse.ok(() -> storages.forBlobStoreId(blob.blobStoreId()).get(reference)
         .orElseThrow(OhpmHostedService::missing),
         blob.size(), "application/octet-stream", blob.sha256(), asset.lastUpdatedAt())
         .withHeader("Cache-Control", "private, no-cache"), blob.attributes().get("sha512"));

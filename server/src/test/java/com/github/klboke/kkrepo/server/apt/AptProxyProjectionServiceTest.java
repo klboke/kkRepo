@@ -24,9 +24,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
 import com.github.klboke.kkrepo.protocol.apt.AptRelease;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.luben.zstd.ZstdOutputStream;
 import java.io.ByteArrayInputStream;
@@ -51,6 +51,27 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class AptProxyProjectionServiceTest {
+  @Test
+  void resignRequiresEveryConfiguredArchitectureAndBoundsTheProjectedSize() throws Exception {
+    byte[] bytes = "deb".getBytes(StandardCharsets.UTF_8);
+    String valid = INDEX.formatted(digest("MD5", bytes), digest("SHA-1", bytes), digest("SHA-256", bytes));
+    var missing = configuredIndex(valid, bytes);
+    var settings = new AptRepositorySettings.Settings(
+        "stable", "main", List.of("arm64"), false, true, true, null, "kkRepo", "kkRepo");
+    var absent = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> missing.service.refreshForResign(missing.runtime, settings, "stable"));
+    assertTrue(absent.getMessage().contains("main/arm64"), absent::getMessage);
+
+    String large = valid.replace("Size: 3", "Size: " + Long.MAX_VALUE);
+    for (String index : List.of(large, large + valid.replace("demo", "other"))) {
+      var fixture = configuredIndex(index, bytes);
+      var error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+          () -> fixture.service.refreshForResign(fixture.runtime, fixture.settings, "stable"));
+      assertTrue(error.getMessage().contains(index.equals(large) ? "byte limit" : "overflow"), error::getMessage);
+      verify(fixture.registry, never()).savePackage(any());
+    }
+  }
+
   @Test
   void progressivePackageMustMatchKnownSizeAndChecksumBeforeCompleting(
       @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
@@ -101,7 +122,7 @@ class AptProxyProjectionServiceTest {
         .thenReturn(Optional.of(fixture.distribution(indices)));
     when(fixture.proxy.getMetadataFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), eq(false)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.assets.requireBlob(eq(fixture.runtime), anyString())).thenAnswer(invocation -> {
       byte[] bytes = encoded.get(invocation.getArgument(1, String.class));
       return blob(bytes);
@@ -146,10 +167,10 @@ class AptProxyProjectionServiceTest {
 
     when(fixture.proxy.getMetadataFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), eq(false)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), eq(true)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.registry.findProxyDistribution(fixture.runtime.id(), "stable"))
         .thenReturn(Optional.of(distribution));
     when(fixture.assets.requireBlob(eq(fixture.runtime), anyString())).thenAnswer(invocation -> {
@@ -255,7 +276,7 @@ class AptProxyProjectionServiceTest {
     AptPathParser parser = new AptPathParser();
     when(fixture.proxy.getMetadataFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.assets.requireBlob(fixture.runtime, "dists/stable/Release"))
         .thenReturn(blob("invalid".getBytes(StandardCharsets.UTF_8)));
     when(fixture.assets.serve(fixture.runtime, "dists/stable/Release", false))
@@ -279,7 +300,7 @@ class AptProxyProjectionServiceTest {
   void rejectsIncompleteReleaseInvalidIndexAndPackageMismatch() throws Exception {
     Fixture incomplete = new Fixture();
     incomplete.installRelease(Map.of(), new byte[0], new byte[0]);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         incomplete.service.refreshForResign(incomplete.runtime, incomplete.settings, "stable"));
 
     byte[] packageBytes = "deb".getBytes(StandardCharsets.UTF_8);
@@ -287,14 +308,14 @@ class AptProxyProjectionServiceTest {
         digest("MD5", packageBytes), digest("SHA-1", packageBytes), digest("SHA-256", packageBytes))
         .replace("Architecture: amd64", "Architecture: arm64");
     Fixture invalidIndex = configuredIndex(badArchitecture, packageBytes);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         invalidIndex.service.refreshForResign(
             invalidIndex.runtime, invalidIndex.settings, "stable"));
 
     String goodIndex = INDEX.formatted(
         digest("MD5", packageBytes), digest("SHA-1", packageBytes), digest("SHA-256", packageBytes));
     Fixture mismatch = configuredIndex(goodIndex, "bad".getBytes(StandardCharsets.UTF_8));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         mismatch.service.refreshForResign(mismatch.runtime, mismatch.settings, "stable"));
   }
 
@@ -312,7 +333,7 @@ class AptProxyProjectionServiceTest {
 
     for (String invalidIndex : invalidIndices) {
       Fixture fixture = configuredIndex(invalidIndex, packageBytes);
-      assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
           fixture.service.refreshForResign(fixture.runtime, fixture.settings, "stable"));
     }
   }
@@ -324,33 +345,33 @@ class AptProxyProjectionServiceTest {
     byte[] unsafeRelease = ("SHA256:\n " + checksum + " 1 metadata/not-packages\n")
         .getBytes(StandardCharsets.UTF_8);
     unsafe.installRawRelease(unsafeRelease);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         unsafe.service.refreshForResign(unsafe.runtime, unsafe.settings, "stable"));
 
     Fixture invalid = new Fixture();
     invalid.installRawRelease("SHA256:\n broken\n".getBytes(StandardCharsets.UTF_8));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         invalid.service.refreshForResign(invalid.runtime, invalid.settings, "stable"));
 
     Fixture oversized = new Fixture();
     oversized.installRawRelease(new byte[8 * 1024 * 1024 + 1]);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         oversized.service.refreshForResign(oversized.runtime, oversized.settings, "stable"));
 
     Fixture unreadable = new Fixture();
     when(unreadable.proxy.getMetadataFromUrlUnindexed(
         eq(unreadable.runtime), anyString(), anyString(), eq(false)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(unreadable.assets.requireBlob(unreadable.runtime, "dists/stable/Release"))
         .thenReturn(blob(new byte[0]));
     when(unreadable.assets.serve(unreadable.runtime, "dists/stable/Release", false))
-        .thenReturn(MavenResponse.ok(new InputStream() {
+        .thenReturn(RepositoryResponse.ok(new InputStream() {
           @Override
           public int read() throws IOException {
             throw new IOException("broken stream");
           }
         }, 0, "text/plain", null, Instant.EPOCH));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () ->
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
         unreadable.service.refreshForResign(
             unreadable.runtime, unreadable.settings, "stable"));
   }
@@ -366,7 +387,7 @@ class AptProxyProjectionServiceTest {
         .thenReturn(blob(packageBlob));
     when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), eq(true)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.assets.bindProxyPackage(
         eq(fixture.runtime), anyString(), any(), anyString(), any()))
         .thenReturn(asset(fixture.runtime, 10L, 20L));
@@ -408,7 +429,7 @@ class AptProxyProjectionServiceTest {
           .thenReturn(Optional.of(distribution));
       when(proxy.getMetadataFromUrlUnindexed(
           eq(runtime), anyString(), anyString(), eq(false)))
-          .thenReturn(MavenResponse.noBody(200));
+          .thenReturn(RepositoryResponse.noBody(200));
       when(assets.requireBlob(eq(runtime), anyString())).thenAnswer(invocation -> {
         String path = invocation.getArgument(1, String.class);
         return blob("dists/stable/Release".equals(path) ? releaseBytes : indexBytes);
@@ -422,7 +443,7 @@ class AptProxyProjectionServiceTest {
     void installRawRelease(byte[] releaseBytes) {
       when(proxy.getMetadataFromUrlUnindexed(
           eq(runtime), anyString(), anyString(), eq(false)))
-          .thenReturn(MavenResponse.noBody(200));
+          .thenReturn(RepositoryResponse.noBody(200));
       when(assets.requireBlob(runtime, "dists/stable/Release")).thenReturn(blob(releaseBytes));
       when(assets.serve(runtime, "dists/stable/Release", false))
           .thenReturn(response(releaseBytes));
@@ -461,8 +482,8 @@ class AptProxyProjectionServiceTest {
     return bytes.toByteArray();
   }
 
-  private static MavenResponse response(byte[] bytes) {
-    return MavenResponse.ok(
+  private static RepositoryResponse response(byte[] bytes) {
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null,
         Instant.EPOCH);
   }

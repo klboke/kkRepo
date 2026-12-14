@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,7 +26,7 @@ class CondaPublishLimiterTest {
         return "published";
       }));
       assertTrue(entered.await(2, TimeUnit.SECONDS));
-      assertThrows(MavenExceptions.WritePolicyDenied.class,
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
           () -> limiter.execute(() -> "blocked"));
       release.countDown();
       assertEquals("published", holder.get(2, TimeUnit.SECONDS));
@@ -42,7 +42,7 @@ class CondaPublishLimiterTest {
     CondaPublishLimiter limiter = new CondaPublishLimiter(1, 25);
     Thread.currentThread().interrupt();
     try {
-      assertThrows(MavenExceptions.WritePolicyDenied.class,
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
           () -> limiter.execute(() -> "never"));
       assertTrue(Thread.currentThread().isInterrupted());
     } finally {

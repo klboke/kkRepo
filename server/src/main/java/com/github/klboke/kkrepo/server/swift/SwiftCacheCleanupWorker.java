@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.swift;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

@@ -32,9 +32,10 @@ import com.github.klboke.kkrepo.protocol.yum.RpmDependency;
 import com.github.klboke.kkrepo.protocol.yum.RpmFile;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -53,6 +54,23 @@ import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 
 class YumServiceTest {
+  @Test
+  void repositoryInfoAndGeneratedMetadataKeepHeadBodyAndErrorSemantics() throws Exception {
+    var service = new YumService(null, null, null, new FakeAssetDao(List.of()), null, null);
+    var repo = group(hosted(11L));
+    var info = service.get(repo, "", false);
+    assertEquals("text/html", info.contentType());
+    assertEquals(info.body().readAllBytes().length, service.get(repo, "", true).contentLength());
+    var head = service.get(repo, "repodata/repomd.xml", true);
+    assertTrue(head.contentLength() > 0);
+    assertEquals(false, head.hasBody());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(repo, "repodata/missing-primary.xml.gz", false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.delete(repo, "demo.rpm"));
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> service.put(hosted(11L),
+        "demo-1.0-1.noarch.rpm", new ByteArrayInputStream(new byte[] {1}), null, "alice", null));
+  }
+
   @Test
   void buildsRepomdForPrimaryFilelistsAndOtherMetadata() {
     YumService.MetadataFile primary = YumService.gzipMetadata(YumService.primaryXml(List.of(
@@ -105,9 +123,9 @@ class YumServiceTest {
     String path = "Packages/demo-1.2.3-4.x86_64.rpm";
     when(hosted.putWithAttributes(eq(runtime), eq(path), any(InputStream.class),
         eq("application/x-rpm"), anyMap(), eq("tester"), eq("127.0.0.1")))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
 
-    MavenResponse response = service.put(runtime, path,
+    RepositoryResponse response = service.put(runtime, path,
         new ByteArrayInputStream(rpmFixture()), null, "tester", "127.0.0.1");
 
     assertEquals(200, response.status());
@@ -125,10 +143,10 @@ class YumServiceTest {
     byte[] bytes = "rpm".getBytes(StandardCharsets.UTF_8);
     String path = "Packages/demo-1.0-1.noarch.rpm";
     when(proxy.get(eq(runtime), eq(path), eq(false)))
-        .thenReturn(MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+        .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
             "application/x-rpm", "sha1", Instant.parse("2026-06-09T00:00:00Z")));
 
-    MavenResponse response = service.get(runtime, path, false);
+    RepositoryResponse response = service.get(runtime, path, false);
 
     assertEquals(200, response.status());
     assertEquals("application/x-rpm", response.contentType());
@@ -227,7 +245,7 @@ class YumServiceTest {
         asset(11L, 101L, "a/demo-1.0-1.noarch.rpm"),
         asset(12L, 102L, "b/tool-2.0-3.x86_64.rpm"))), null, null);
 
-    MavenResponse response = service.get(group(hosted(11L), hosted(12L)), "repodata/repomd.xml", false);
+    RepositoryResponse response = service.get(group(hosted(11L), hosted(12L)), "repodata/repomd.xml", false);
     String repomd = body(response);
 
     assertEquals(200, response.status());
@@ -244,7 +262,7 @@ class YumServiceTest {
     RangeBlobStorage storage = new RangeBlobStorage(rpmFixture());
     YumService service = new YumService(null, null, null, assetDao, new SingleBlobStorageRegistry(storage), null);
 
-    MavenResponse response = service.get(group(hosted(11L)), "repodata/repomd.xml", false);
+    RepositoryResponse response = service.get(group(hosted(11L)), "repodata/repomd.xml", false);
 
     assertEquals(200, response.status());
     assertEquals(0L, storage.lastStart);
@@ -278,7 +296,7 @@ class YumServiceTest {
     Map<String, byte[]> written = new LinkedHashMap<>();
     doAnswer(call -> {
       written.put(call.getArgument(1), ((InputStream) call.getArgument(2)).readAllBytes());
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }).when(writer).putGenerated(any(), any(), any(), any(), any(), any());
     var dao = org.mockito.Mockito.spy(new FakeAssetDao(new ArrayList<>(List.of(
         asset(11, 101, "fedora-44/untouched-1.0-1.noarch.rpm"),
@@ -333,7 +351,7 @@ class YumServiceTest {
     Map<String, byte[]> written = new LinkedHashMap<>();
     doAnswer(call -> {
       written.put(call.getArgument(1), ((InputStream) call.getArgument(2)).readAllBytes());
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }).when(hosted).putGenerated(any(), any(), any(), any(), any(), any());
     FakeAssetDao dao = new FakeAssetDao(List.of(
         asset(11, 101, "fedora-44/demo-1.0-1.noarch.rpm"),
@@ -369,7 +387,7 @@ class YumServiceTest {
       Map<String, byte[]> written = new LinkedHashMap<>();
       doAnswer(call -> {
         written.put(call.getArgument(1), ((InputStream) call.getArgument(2)).readAllBytes());
-        return MavenResponse.created();
+        return RepositoryResponse.created();
       }).when(hosted).putGenerated(any(), any(), any(), any(), any(), any());
       String path = "fedora-45/x86_64/Packages/demo-1.0-1.noarch.rpm";
       YumService service = new YumService(hosted, null, null,
@@ -393,7 +411,7 @@ class YumServiceTest {
       Map<String, byte[]> written = new LinkedHashMap<>();
       doAnswer(call -> {
         written.put(call.getArgument(1), ((InputStream) call.getArgument(2)).readAllBytes());
-        return MavenResponse.created();
+        return RepositoryResponse.created();
       }).when(hosted).putGenerated(any(), any(), any(), any(), any(), any());
       YumService service = new YumService(hosted, null, null, new FakeAssetDao(List.of(
           asset(11, 101, "fedora-45/Packages/demo-1.0-1.noarch.rpm"),
@@ -420,9 +438,9 @@ class YumServiceTest {
     YumService service = new YumService(hosted, null, null, null, null, queue);
     RepositoryRuntime runtime = hosted(11, 1);
     String path = "fedora-45/repodata/repomd.xml";
-    when(hosted.delete(runtime, path)).thenReturn(MavenResponse.noBody(204));
+    when(hosted.delete(runtime, path)).thenReturn(RepositoryResponse.noBody(204));
     assertEquals(204, service.delete(runtime, path).status());
-    when(hosted.delete(runtime, path)).thenReturn(MavenResponse.noBody(404));
+    when(hosted.delete(runtime, path)).thenReturn(RepositoryResponse.noBody(404));
     assertEquals(404, service.delete(runtime, path).status());
     assertEquals(List.of("11:" + RepositoryIndexRebuildDao.YUM_METADATA + ":d1:6665646f72612d34352f"), queue.enqueues);
   }
@@ -446,7 +464,7 @@ class YumServiceTest {
     RawHostedService hosted = mock(RawHostedService.class);
     RecordingIndexRebuildDao queue = new RecordingIndexRebuildDao();
     YumService service = new YumService(hosted, null, null, null, null, queue);
-    assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.BadRequestException.class,
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
         () -> service.put(hosted(11, 2), "fedora-45/demo.rpm", new ByteArrayInputStream(rpmFixture()),
             null, "tester", null));
     verifyNoInteractions(hosted);
@@ -460,13 +478,13 @@ class YumServiceTest {
         java.util.Set.of(), null, depth);
   }
 
-  private static String body(MavenResponse response) throws Exception {
+  private static String body(RepositoryResponse response) throws Exception {
     try (InputStream body = response.body()) {
       return new String(body.readAllBytes(), StandardCharsets.UTF_8);
     }
   }
 
-  private static String gunzip(MavenResponse response) throws Exception {
+  private static String gunzip(RepositoryResponse response) throws Exception {
     try (InputStream body = response.body();
          GZIPInputStream gzip = new GZIPInputStream(body)) {
       return new String(gzip.readAllBytes(), StandardCharsets.UTF_8);

@@ -7,10 +7,10 @@ import com.github.klboke.kkrepo.protocol.alpine.AlpineIndexRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePackageInfo;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePath;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -84,7 +84,7 @@ final class AlpineProxyProjectionService {
     AlpineIndexArchive.Parsed parsed = projectIndex(
         runtime, settings, indexPath, true, MAX_RESIGN_PACKAGES);
     if (!parsed.signatureVerified()) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Alpine re-sign mode requires a verified upstream index");
     }
     long total = 0;
@@ -92,12 +92,12 @@ final class AlpineProxyProjectionService {
       try {
         total = Math.addExact(total, record.downloadSize());
       } catch (ArithmeticException overflow) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Alpine re-sign package size overflow");
       }
     }
     if (total > MAX_RESIGN_PACKAGE_BYTES) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Alpine re-sign projection exceeds cached byte limit: " + total);
     }
 
@@ -201,14 +201,14 @@ final class AlpineProxyProjectionService {
     }
   }
 
-  MavenResponse getVerifiedGroupPackage(
+  RepositoryResponse getVerifiedGroupPackage(
       RepositoryRuntime runtime,
       String path,
       String identity,
       long size,
       boolean headOnly) {
     AlpineRegistryDao.PackageRecord expected = registry.findPackageByPath(runtime.id(), path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     requireGroupBinding(expected, identity, size, path);
     if (expected.assetId() == null) {
       fetchPackage(runtime, path);
@@ -236,7 +236,7 @@ final class AlpineProxyProjectionService {
     if (!record.path().equals(path)
         || !record.identity().equals(identity)
         || record.size() != size) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Alpine proxy package no longer matches its group snapshot binding: " + path);
     }
   }
@@ -248,21 +248,21 @@ final class AlpineProxyProjectionService {
       boolean verificationRequired,
       int packageLimit) {
     if (path.kind() != AlpinePath.Kind.INDEX) {
-      throw new MavenExceptions.BadUpstreamException("Expected an Alpine APKINDEX path");
+      throw new RepositoryExceptions.BadUpstreamException("Expected an Alpine APKINDEX path");
     }
-    MavenResponse response = proxy.getMetadataFromUrlUnindexed(
+    RepositoryResponse response = proxy.getMetadataFromUrlUnindexed(
         runtime,
         path.normalized(),
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), path.normalized()),
         false);
     response.closeBodyIfOpen();
-    MavenResponse cached = assets.serve(runtime, path.normalized(), false);
+    RepositoryResponse cached = assets.serve(runtime, path.normalized(), false);
     AlpineIndexArchive.Parsed parsed = AlpineIndexArchive.read(
         cached.body(),
         settings.upstreamPublicKeys(),
         verificationRequired || settings.verifyUpstreamSignatures());
     if (parsed.records().size() > packageLimit) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Alpine index projection exceeds package limit: " + parsed.records().size());
     }
     LinkedHashMap<String, AlpineRegistryDao.ProxyIndex> manifest = new LinkedHashMap<>();
@@ -311,7 +311,7 @@ final class AlpineProxyProjectionService {
       RepositoryRuntime runtime,
       AlpineRegistryDao.PackageRecord expected,
       String packagePath) {
-    MavenResponse cached = assets.serve(runtime, packagePath, false);
+    RepositoryResponse cached = assets.serve(runtime, packagePath, false);
     String filename = packagePath.substring(packagePath.lastIndexOf('/') + 1);
     try (InputStream body = cached.body();
         AlpinePackageInspector.InspectedPackage inspected = inspector.inspect(body, filename)) {
@@ -321,7 +321,7 @@ final class AlpineProxyProjectionService {
           || !compatibleArchitecture(expected.packageArchitecture(), info.architecture())
           || !expected.identity().equals(inspected.identity())
           || expected.size() != inspected.size()) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Upstream Alpine package does not match the signed index: " + packagePath);
       }
       ComponentRecord component = components.component(
@@ -355,10 +355,10 @@ final class AlpineProxyProjectionService {
           AlpineRegistryDao.SOURCE_PROXY, expected.revision(), expected.indexedAt(),
           expected.createdAt(), now);
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Unable to inspect upstream Alpine package: " + packagePath, error);
-    } catch (MavenExceptions.BadRequestException invalid) {
-      throw new MavenExceptions.BadUpstreamException(
+    } catch (RepositoryExceptions.BadRequestException invalid) {
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid upstream Alpine package: " + packagePath, invalid);
     }
   }
@@ -370,7 +370,7 @@ final class AlpineProxyProjectionService {
   }
 
   private void fetchPackage(RepositoryRuntime runtime, String path) {
-    MavenResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+    RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
         runtime,
         path,
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), path),

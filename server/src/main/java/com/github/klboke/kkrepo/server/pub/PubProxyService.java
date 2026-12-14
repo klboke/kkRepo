@@ -12,14 +12,14 @@ import com.github.klboke.kkrepo.protocol.pub.PubPaths;
 import com.github.klboke.kkrepo.protocol.pub.PubVersions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -76,7 +76,7 @@ public class PubProxyService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
     ensureProxy(runtime);
     return switch (path.kind()) {
       case PACKAGE_METADATA -> packageMetadata(runtime, path.packageName(), baseUrl, headOnly);
@@ -90,14 +90,14 @@ public class PubProxyService {
     };
   }
 
-  MavenResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
+  RepositoryResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
     String normalized = PubPackageName.require(packageName);
     CachedMetadata metadata = cachedOrFetchedMetadata(runtime, normalized, Instant.now());
     Map<String, Object> rewritten = rewriteMetadata(normalized, metadata.body(), baseUrl);
     return PubResponses.json(objectMapper, rewritten, 200, metadata.etag(), metadata.lastModified(), headOnly);
   }
 
-  MavenResponse versionMetadata(
+  RepositoryResponse versionMetadata(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -114,7 +114,7 @@ public class PubProxyService {
     throw new PubExceptions.PubNotFoundException(packageName + " " + safeVersion);
   }
 
-  MavenResponse versionJson(
+  RepositoryResponse versionJson(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -130,7 +130,7 @@ public class PubProxyService {
     throw new PubExceptions.PubNotFoundException(packageName + " " + safeVersion);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
     ensureProxy(runtime);
     String path = PubPaths.archivePath(packageName, version);
     com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path);
@@ -162,7 +162,7 @@ public class PubProxyService {
             sameOrigin(runtime.proxyRemoteUrl(), archiveUrl),
             PUB_ARCHIVE_REDIRECT_HOSTS);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
           expectedSha256, file -> PubAssetWriter.validateProgressiveArchive(file, packageName, version), result -> {
         int status = result.status();
@@ -187,10 +187,10 @@ public class PubProxyService {
               stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
           if (headOnly) {
             stored.discardBody();
-            return MavenResponse.noBody(200, stored.digests().size(),
+            return RepositoryResponse.noBody(200, stored.digests().size(),
                 stored.asset().contentType(), stored.digests().sha1(), stored.asset().lastUpdatedAt());
           }
-          return MavenResponse.ok(stored::openBody, stored.digests().size(),
+          return RepositoryResponse.ok(stored::openBody, stored.digests().size(),
               stored.asset().contentType(), stored.digests().sha1(), stored.asset().lastUpdatedAt());
         }
         if (isNegative(status)) {
@@ -372,7 +372,7 @@ public class PubProxyService {
     }
   }
 
-  private MavenResponse packageNames(boolean headOnly) {
+  private RepositoryResponse packageNames(boolean headOnly) {
     return PubResponses.json(objectMapper, Map.of("packages", List.of()), 200, headOnly);
   }
 

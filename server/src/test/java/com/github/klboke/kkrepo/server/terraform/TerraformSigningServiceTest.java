@@ -15,8 +15,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.core.security.OpenPgpKeyIds;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -89,12 +89,12 @@ class TerraformSigningServiceTest {
     assertTrue(signature.verify());
 
     TerraformSignatureVerifier verifier = new TerraformSignatureVerifier();
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> verifier.verify("tampered".getBytes(StandardCharsets.UTF_8), detached,
             List.of(material.publicArmor())));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> verifier.verify(contents, detached, List.of()));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> verifier.verify(contents, "not a signature".getBytes(StandardCharsets.UTF_8),
             List.of(material.publicArmor())));
   }

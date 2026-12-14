@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.protocol.yum;
 
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import java.util.Map;
 import java.util.HexFormat;
 import java.nio.charset.StandardCharsets;
@@ -10,21 +11,7 @@ public final class YumMetadataDepth {
   }
 
   public static int read(Map<String, Object> attributes) {
-    Object value = nested(attributes, "yum", "repodataDepth");
-    // Older migrations retained the source configuration without activating its Yum settings.
-    if (value == null) value = nested(attributes, "sourceRepository", "yum", "repodataDepth");
-    if (value == null) value = nested(attributes, "sourceRepository", "attributes", "yum", "repodataDepth");
-    int depth = value == null ? 0 : Integer.parseInt(value.toString());
-    if (depth < 0) throw new IllegalArgumentException("Yum repodata depth must be non-negative");
-    return depth;
-  }
-
-  private static Object nested(Object value, String... keys) {
-    for (String key : keys) {
-      if (!(value instanceof Map<?, ?> map)) return null;
-      value = map.get(key);
-    }
-    return value;
+    return RepositoryAttributes.yumRepodataDepth(attributes);
   }
 
   /** Returns a trailing-slash root, or null for a package above the configured depth. */

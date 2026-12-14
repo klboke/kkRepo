@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.huggingface;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -52,8 +52,8 @@ final class HuggingFaceLeaseManager {
     throw busy(key);
   }
 
-  private static MavenExceptions.BadUpstreamException busy(String key) {
-    return new MavenExceptions.BadUpstreamException(
+  private static RepositoryExceptions.BadUpstreamException busy(String key) {
+    return new RepositoryExceptions.BadUpstreamException(
         "Another replica is still caching this Hugging Face model file; retry: " + key);
   }
 

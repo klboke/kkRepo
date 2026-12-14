@@ -9,11 +9,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -25,12 +27,12 @@ import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
 import com.github.klboke.kkrepo.protocol.pub.PubPaths;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,6 +47,32 @@ class PubProxyServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {
   };
+
+  @Test
+  void cachedArchiveHeadAndGetShareMetadataButOnlyGetOpensTheBlob() throws Exception {
+    var registry = mock(BlobStorageRegistry.class);
+    var storage = mock(BlobStorage.class);
+    when(registry.forBlobStoreId(1L)).thenReturn(storage);
+    when(storage.stat(any())).thenReturn(Optional.of(mock(BlobObjectMetadata.class)));
+    var reader = new PubAssetReader(mock(AssetDao.class), registry);
+    var stored = storedArchive();
+    var snapshot = CachedAssetMetadata.of(stored.asset(), stored.blob());
+    String path = stored.asset().path();
+    byte[] data = "data".getBytes(StandardCharsets.UTF_8);
+    when(storage.get(any())).thenReturn(Optional.of(new ByteArrayInputStream(data)));
+
+    var head = reader.serveSnapshot(snapshot, true, path);
+    var get = reader.serveSnapshot(snapshot, false, path);
+    assertFalse(head.hasBody());
+    assertEquals(data.length, head.contentLength());
+    assertEquals(head.etag(), get.etag());
+    assertEquals(head.contentType(), get.contentType());
+    verify(storage, never()).get(any());
+    try (var body = get.body()) {
+      assertEquals("data", new String(body.readAllBytes(), StandardCharsets.UTF_8));
+    }
+    verify(storage).get(any());
+  }
 
   @Test
   void manualBlockKeepsCachedPubMetadataAndArchivesAvailable() throws Exception {
@@ -74,7 +102,7 @@ class PubProxyServiceTest {
         "version", "1.0.0", "archive_url", "https://pub.dev/" + path))),
         assets, registry, writer, reader, state, fetcher, negative, cache);
     when(cache.find(eq(runtime.id()), eq(path), any())).thenReturn(Optional.of(stale), Optional.empty());
-    when(reader.serveSnapshot(stale, true, path)).thenReturn(MavenResponse.noBody(200));
+    when(reader.serveSnapshot(stale, true, path)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, archiveProxy.download(runtime, name, "1.0.0", true).status());
     assertThrows(PubExceptions.PubNotFoundException.class,
         () -> archiveProxy.download(runtime, name, "1.0.0", true));
@@ -93,7 +121,7 @@ class PubProxyServiceTest {
             "archive_url", "https://pub.dev/packages/example_package/versions/1.0.0.tar.gz",
             "archive_sha256", "abc"))));
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.packageMetadata(runtime(), "example_package", "https://repo.test/repository/pub-proxy", false);
 
     Map<String, Object> body = readJson(response);
@@ -116,7 +144,7 @@ class PubProxyServiceTest {
             "archive_url", "https://pub.dev/api/archives/example_package-1.0.0.tar.gz",
             "archive_sha256", "abc"))));
 
-    MavenResponse response = service.versionJson(runtime(), "example_package", "1.0.0", false);
+    RepositoryResponse response = service.versionJson(runtime(), "example_package", "1.0.0", false);
 
     assertEquals(PubContentTypes.VERSION_JSON, response.contentType());
     Map<String, Object> body = readJson(response);
@@ -136,7 +164,7 @@ class PubProxyServiceTest {
                 "version", "2.0.0-dev.1",
                 "archive_url", "https://pub.dev/api/archives/example_package-2.0.0-dev.1.tar.gz"))));
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.packageMetadata(runtime(), "example_package", "https://repo.test/repository/pub-proxy", false);
 
     Map<String, Object> body = readJson(response);
@@ -209,21 +237,21 @@ class PubProxyServiceTest {
         .thenReturn(stored);
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200,
           Map.of("Content-Type", PubContentTypes.ARCHIVE),
           new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8))));
     }).when(fetcher).fetchWithBodyRetry(any(), anyString(), any());
 
-    MavenResponse response = service.download(runtime, "example_package", "1.0.0", true);
+    RepositoryResponse response = service.download(runtime, "example_package", "1.0.0", true);
 
     assertEquals(200, response.status());
     verify(reader).beforeRead(
         stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
   }
 
-  private static Map<String, Object> readJson(MavenResponse response) throws IOException {
+  private static Map<String, Object> readJson(RepositoryResponse response) throws IOException {
     try (var body = response.body()) {
       return MAPPER.readValue(body, JSON_MAP);
     }

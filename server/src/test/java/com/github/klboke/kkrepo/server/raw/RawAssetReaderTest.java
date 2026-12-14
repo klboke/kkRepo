@@ -17,9 +17,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -36,7 +36,7 @@ class RawAssetReaderTest {
     AssetBlobRecord blob = blob();
     when(assetDao.findBlobById(2L)).thenReturn(Optional.of(blob));
 
-    MavenResponse response = new RawAssetReader(assetDao, registry)
+    RepositoryResponse response = new RawAssetReader(assetDao, registry)
         .serve(asset(), true, "docs/readme.txt", "ATTACHMENT");
 
     assertEquals(200, response.status());
@@ -56,7 +56,7 @@ class RawAssetReaderTest {
     when(storage.get(any(BlobReference.class)))
         .thenReturn(Optional.of(new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8))));
 
-    MavenResponse response = new RawAssetReader(assetDao, registry)
+    RepositoryResponse response = new RawAssetReader(assetDao, registry)
         .serveSnapshot(CachedAssetMetadata.of(asset(), blob()), false, "docs/readme.txt", "INLINE");
 
     assertTrue(response.hasBody());
@@ -73,15 +73,15 @@ class RawAssetReaderTest {
     AssetRecord missingBinding = new AssetRecord(
         1L, 10L, null, null, RepositoryFormat.RAW, "missing.txt", null,
         "missing.txt", "raw", "text/plain", 4L, null, Instant.EPOCH, Map.of());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> reader.serve(missingBinding, false, "missing.txt", null));
 
     when(assetDao.findBlobById(2L)).thenReturn(Optional.of(blob()));
     BlobStorage storage = mock(BlobStorage.class);
     when(registry.forBlobStoreId(7L)).thenReturn(storage);
     when(storage.get(any(BlobReference.class))).thenReturn(Optional.empty());
-    MavenResponse response = reader.serve(asset(), false, "docs/readme.txt", null);
-    assertThrows(MavenExceptions.MavenNotFoundException.class, response::body);
+    RepositoryResponse response = reader.serve(asset(), false, "docs/readme.txt", null);
+    assertThrows(RepositoryExceptions.NotFoundException.class, response::body);
   }
 
   @Test

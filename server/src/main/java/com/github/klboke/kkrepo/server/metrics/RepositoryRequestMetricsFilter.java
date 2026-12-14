@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.metrics;
 
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.http.UriPathDecoder;

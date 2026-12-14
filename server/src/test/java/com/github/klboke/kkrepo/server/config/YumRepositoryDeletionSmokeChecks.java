@@ -4,8 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static com.github.klboke.kkrepo.server.config.BrowseDirectoryDeletionSmokeChecks.request;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
@@ -107,7 +108,7 @@ final class YumRepositoryDeletionSmokeChecks {
     }
     // Overwriting a generated path with user content must clear provenance, even for the SAME blob.
     raw.put(runtime, metadata.path(), new ByteArrayInputStream(bytes), "application/xml", "admin", null);
-    assertEquals(false, assets.findAssetById(metadata.id()).orElseThrow().attributes().get(YumMetadataCleanup.GENERATED_ATTRIBUTE));
+    assertEquals(false, assets.findAssetById(metadata.id()).orElseThrow().attributes().get(YumRepositoryProtocol.GENERATED_METADATA_ATTRIBUTE));
     assertThrows(RepositoryValidationException.class, () -> otherRepositories.delete(runtime.name()));
     raw.putGenerated(runtime, metadata.path(), new ByteArrayInputStream(bytes), "application/xml", "system", null);
 

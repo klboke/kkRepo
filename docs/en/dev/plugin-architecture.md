@@ -18,8 +18,8 @@ The storage SPI is the first successful step of the inversion:
   `create`, `invalidate`).
 - `core/blobstore/BlobStoreProviders` resolves a persisted `blob_store` row to a provider.
 - `storage-file`, `storage-s3` and `storage-azure` implement the port.
-- `server/maven/BlobStorageRegistry` depends on `List<BlobStoreProvider>`, not on a concrete
-  factory.
+- `server/runtime/BlobStorageRegistry` selects a provider from its injected
+  `List<BlobStoreProvider>`.
 
 This proposal applies the same pattern to repository formats and network transports, behind a
 common registration mechanism.
@@ -41,8 +41,8 @@ first consumers, and validates them with Git LFS end to end. Everything else is 
 | --- | --- | --- |
 | Closed format enum | `core/RepositoryFormat` (891 references in `server`) | A new format requires editing the enum and every switch. |
 | Servlet/Spring in the handler port | `server/routing/RepositoryProtocolHandler`, `RepositoryProtocolRequest` | A plugin cannot stay framework-agnostic; it depends on `ResponseEntity`, `HttpServletRequest` and `MultipartFile`. |
-| Wide runtime record | `server/maven/RepositoryRuntime` | The request context mixes configuration with server-only concerns (proxy credentials, NTLM, redirect hosts). |
-| Concrete network client | `server/maven/HttpRemoteFetcher` | No transport SPI; proxy services cannot use an alternative implementation. |
+| Wide runtime record | `server/runtime/RepositoryRuntime` | The request context mixes configuration with server-only concerns (proxy credentials, NTLM, redirect hosts). |
+| Concrete network client | `server/runtime/proxy/HttpRemoteFetcher` | Proxy services depend on the fetcher directly and cannot select a different transport. |
 | No plugin loader | none | External JARs cannot contribute handlers or providers. |
 | Broad persistence contract | `PersistenceStores` (all DAOs) | A plugin would depend on the full JDBC surface and the internal schema. |
 
@@ -231,8 +231,8 @@ interfaces later:
 
 - `core/src/main/java/com/github/klboke/kkrepo/core/blobstore/BlobStoreProvider.java`
 - `core/src/main/java/com/github/klboke/kkrepo/core/blobstore/BlobStoreProviders.java`
-- `server/src/main/java/com/github/klboke/kkrepo/server/maven/BlobStorageRegistry.java`
-- `server/src/main/java/com/github/klboke/kkrepo/server/maven/HttpRemoteFetcher.java`
+- `server/src/main/java/com/github/klboke/kkrepo/server/runtime/BlobStorageRegistry.java`
+- `server/src/main/java/com/github/klboke/kkrepo/server/runtime/proxy/HttpRemoteFetcher.java`
 - `persistence-jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/api/PersistenceStoreFactories.java`
 - `scanner-adapter/` (out-of-process adapter pattern)
 - #508 (implementation) and the review of this ADR

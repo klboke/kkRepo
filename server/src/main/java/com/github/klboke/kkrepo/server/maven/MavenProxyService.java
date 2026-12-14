@@ -1,5 +1,12 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -23,7 +30,7 @@ import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.MinimumReleaseAge;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
@@ -187,7 +194,7 @@ public class MavenProxyService {
         null);
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
     if (!runtime.isProxy()) {
       throw new IllegalStateException("MavenProxyService.get called on non-proxy " + runtime.name());
     }
@@ -195,10 +202,10 @@ public class MavenProxyService {
     // would otherwise round-trip to upstream and (for many Maven mirrors) come back as an HTML
     // index page that we'd then happily cache as an "asset". Stop them at the door.
     if (path.path().endsWith("/") || path.fileName().isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (runtime.minimumReleaseAgeEnabled()) {
-      MavenResponse quarantined = applyMinimumReleaseAge(runtime, path, headOnly);
+      RepositoryResponse quarantined = applyMinimumReleaseAge(runtime, path, headOnly);
       if (quarantined != null) {
         return quarantined;
       }
@@ -207,7 +214,7 @@ public class MavenProxyService {
   }
 
   /** Cached/conditional upstream fetch with no release-age policy applied. */
-  private MavenResponse serve(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+  private RepositoryResponse serve(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
     Optional<CachedAssetMetadata> cached = assetMetadataCache.find(
         runtime.id(),
         path.path(),
@@ -219,12 +226,12 @@ public class MavenProxyService {
     if (fresh) {
       return serveCached(cached.get(), headOnly, path);
     }
-    if (negativeCache != null && negativeCache.isNotFoundCached(runtime, path)) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+    if (negativeCache != null && negativeCache.isNotFoundCached(runtime, path.path())) {
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-      throw new MavenExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
+      throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
     return fetchAndCache(runtime, path, cached, headOnly, now);
   }
@@ -235,7 +242,7 @@ public class MavenProxyService {
    * Returns the response for metadata that had to be rewritten, or {@code null} when the request
    * should be served normally (after the age check passed or when the policy does not apply).
    */
-  private MavenResponse applyMinimumReleaseAge(
+  private RepositoryResponse applyMinimumReleaseAge(
       RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
     if (parser.isRepositoryMetadata(path)) {
       return filteredMetadata(runtime, path, headOnly);
@@ -245,7 +252,7 @@ public class MavenProxyService {
       return null;
     }
     // Decide before the cache lookup so content cached before the policy was enabled is gated too.
-    // An upstream that has neither the pom nor this file raises MavenNotFoundException from here, and
+    // An upstream that has neither the pom nor this file raises NotFoundException from here, and
     // that is deliberately NOT turned into "allowed": the request answers 404 without consulting the
     // cache. Falling through would serve bytes cached before the policy was enabled, or a release the
     // upstream has since withdrawn, which is exactly what the cooldown must not do. A 404 (unlike a
@@ -259,7 +266,7 @@ public class MavenProxyService {
     return null;
   }
 
-  private MavenResponse filteredMetadata(
+  private RepositoryResponse filteredMetadata(
       RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
     MavenPath metadataPath = path.main();
     String[] artifact = artifactDirectory(metadataPath);
@@ -282,13 +289,13 @@ public class MavenProxyService {
       }
       filtered = result.get();
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Unreadable maven-metadata.xml: " + e.getMessage());
+      throw new RepositoryExceptions.BadUpstreamException("Unreadable maven-metadata.xml: " + e.getMessage());
     }
     if (filtered.removed().isEmpty()) {
       return null; // nothing hidden, keep the upstream bytes and checksums byte-for-byte
     }
     if (filtered.kept().isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     byte[] body = filtered.xml();
     String contentType = MavenContentType.XML;
@@ -298,9 +305,9 @@ public class MavenProxyService {
     }
     String etag = checksum(body, HashType.SHA1);
     if (headOnly) {
-      return MavenResponse.noBody(200, body.length, contentType, etag, clock.instant());
+      return RepositoryResponse.noBody(200, body.length, contentType, etag, clock.instant());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(body), body.length, contentType, etag, clock.instant());
   }
 
@@ -354,7 +361,7 @@ public class MavenProxyService {
       return Optional.of(head.lastModified());
     }
     if (head.absent()) {
-      throw new MavenExceptions.MavenNotFoundException(
+      throw new RepositoryExceptions.NotFoundException(
           groupId + ":" + artifactId + ":" + version + " does not exist upstream");
     }
     return Optional.empty();
@@ -387,7 +394,7 @@ public class MavenProxyService {
           result.put(entry.getKey(), entry.getValue().get());
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          throw new MavenExceptions.BadUpstreamException("Interrupted while checking release ages");
+          throw new RepositoryExceptions.BadUpstreamException("Interrupted while checking release ages");
         } catch (ExecutionException e) {
           result.put(entry.getKey(), null);
         }
@@ -412,7 +419,7 @@ public class MavenProxyService {
     } catch (Blocked blocked) {
       throw blocked;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Unable to determine publish time of " + path + ": " + e.getMessage());
     }
   }
@@ -427,18 +434,18 @@ public class MavenProxyService {
         + artifactId + "-" + version + ".pom";
   }
 
-  private static byte[] readBounded(MavenResponse response) {
+  private static byte[] readBounded(RepositoryResponse response) {
     try (InputStream body = response.body()) {
       if (body == null) {
         return new byte[0];
       }
       byte[] bytes = body.readNBytes(MAX_METADATA_BYTES + 1);
       if (bytes.length > MAX_METADATA_BYTES) {
-        throw new MavenExceptions.BadUpstreamException("maven-metadata.xml exceeds the release-age limit");
+        throw new RepositoryExceptions.BadUpstreamException("maven-metadata.xml exceeds the release-age limit");
       }
       return bytes;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Failed reading metadata: " + e.getMessage());
+      throw new RepositoryExceptions.BadUpstreamException("Failed reading metadata: " + e.getMessage());
     }
   }
 
@@ -450,7 +457,7 @@ public class MavenProxyService {
     }
   }
 
-  private MavenResponse fetchAndCache(RepositoryRuntime runtime, MavenPath path,
+  private RepositoryResponse fetchAndCache(RepositoryRuntime runtime, MavenPath path,
       Optional<CachedAssetMetadata> cached, boolean headOnly, Instant now) {
     String url = buildRemoteUrl(runtime.proxyRemoteUrl(), path.path());
     String etag = null;
@@ -468,7 +475,7 @@ public class MavenProxyService {
         .withTimeoutProfile(mavenTimeoutProfile(path))
         .withRepositoryForContent(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path.path(), runtime,
           !headOnly && cached.isEmpty() && path.coordinates() != null && !path.isSubordinate() && !path.isPom(),
           null, null, result -> {
@@ -484,11 +491,11 @@ public class MavenProxyService {
           // without re-reading MySQL on their next hit.
           assetMetadataCache.touchVerified(runtime.id(), path.path(), now, attributes);
           proxyStateDao.recordSuccess(runtime.id(), now);
-          if (negativeCache != null) negativeCache.invalidate(runtime, path);
+          if (negativeCache != null) negativeCache.invalidate(runtime, path.path());
           return serveCached(cached.get(), headOnly, path);
         }
         if (status >= 200 && status < 300) {
-          if (negativeCache != null) negativeCache.invalidate(runtime, path);
+          if (negativeCache != null) negativeCache.invalidate(runtime, path.path());
           if (headOnly) {
             proxyStateDao.recordSuccess(runtime.id(), now);
             // An uncached HEAD has no bytes from which to create a scan subject. The first GET
@@ -503,22 +510,22 @@ public class MavenProxyService {
           if (cached.isPresent()) {
             return serveCached(cached.get(), headOnly, path);
           }
-          if (status == 404 && negativeCache != null) negativeCache.rememberNotFound(runtime, path);
-          throw new MavenExceptions.MavenNotFoundException(path.path());
+          if (status == 404 && negativeCache != null) negativeCache.rememberNotFound(runtime, path.path());
+          throw new RepositoryExceptions.NotFoundException(path.path());
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
       });
     } catch (Blocked blocked) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     } catch (IOException e) {
       return handleUpstreamFailure(runtime, path, cached, headOnly,
           "Upstream IO error: " + e.getMessage(), now);
     }
   }
 
-  private MavenResponse persistAndServe(RepositoryRuntime runtime, MavenPath path,
+  private RepositoryResponse persistAndServe(RepositoryRuntime runtime, MavenPath path,
       HttpRemoteFetcher.Result result, boolean headOnly, Instant now) {
     String contentType = result.contentType();
     // Defense in depth: some upstream mirrors return an HTML directory page (200 OK) for
@@ -526,7 +533,7 @@ public class MavenProxyService {
     // — otherwise the bogus entry shows up in browse_node and poisons future lookups.
     // Real Maven content is never text/html; metadata XML files have content-type application/xml.
     if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("text/html")) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     long blobStoreId = requireBlobStore(runtime);
     BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
@@ -548,17 +555,17 @@ public class MavenProxyService {
       Instant lastModified = asset.lastUpdatedAt();
       if (headOnly) {
         stored.discardBody();
-        return MavenResponse.noBody(200, blob.size(), asset.contentType(), etag, lastModified);
+        return RepositoryResponse.noBody(200, blob.size(), asset.contentType(), etag, lastModified);
       }
-      return MavenResponse.ok(stored.openBody(), blob.size(), asset.contentType(), etag, lastModified);
+      return RepositoryResponse.ok(stored.openBody(), blob.size(), asset.contentType(), etag, lastModified);
     } catch (RuntimeException e) {
       stored.discardBody();
       throw e;
     }
   }
 
-  private MavenResponse remoteHeadResponse(HttpRemoteFetcher.Result result) {
-    return MavenResponse.noBody(
+  private RepositoryResponse remoteHeadResponse(HttpRemoteFetcher.Result result) {
+    return RepositoryResponse.noBody(
         result.status(),
         result.contentLength(),
         result.contentType(),
@@ -566,10 +573,10 @@ public class MavenProxyService {
         result.lastModified());
   }
 
-  private MavenResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, MavenPath path) {
+  private RepositoryResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, MavenPath path) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(
@@ -578,16 +585,16 @@ public class MavenProxyService {
     String etag = blob.sha1();
     Instant lastModified = snapshot.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), snapshot.contentType(), etag, lastModified);
   }
 
-  private MavenResponse handleUpstreamFailure(RepositoryRuntime runtime, MavenPath path,
+  private RepositoryResponse handleUpstreamFailure(RepositoryRuntime runtime, MavenPath path,
       Optional<CachedAssetMetadata> cached, boolean headOnly, String error, Instant now) {
     int failCount = proxyStateDao.loadState(runtime.id())
         .map(ProxyStateDao.ProxyRemoteState::failCount).orElse(0);
@@ -596,7 +603,7 @@ public class MavenProxyService {
         : 0;
     proxyStateDao.recordFailure(runtime.id(), block, error, now);
     if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-    throw new MavenExceptions.BadUpstreamException(error);
+    throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
   private boolean isFresh(

@@ -7,8 +7,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.YumMetadataCleanupDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
+import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.repositories.RepositoryValidationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,7 +27,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 public class YumMetadataCleanup {
-  public static final String GENERATED_ATTRIBUTE = "yumGeneratedMetadata";
   private static final int BATCH_SIZE = 128;
   private static final Pattern HASHED_METADATA =
       Pattern.compile("([0-9a-f]{64})-(primary|filelists|other)\\.xml\\.gz");
@@ -80,7 +80,7 @@ public class YumMetadataCleanup {
     var hashed = HASHED_METADATA.matcher(name);
     boolean repomd = name.equals("repomd.xml");
     if (!repomd && (!hashed.matches() || !hashed.group(1).equals(blob.sha256()))) return false;
-    Object generated = asset.attributes().get(GENERATED_ATTRIBUTE);
+    Object generated = asset.attributes().get(YumRepositoryProtocol.GENERATED_METADATA_ATTRIBUTE);
     if (generated != null) return Boolean.TRUE.equals(generated);
     // Pre-upgrade assets have no per-asset provenance. Fail closed unless both the system audit
     // identity and the legacy generator's filename/content signature agree. Do not infer ownership

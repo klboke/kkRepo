@@ -20,6 +20,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.CapturingFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -34,10 +42,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -81,8 +89,8 @@ class MavenProxyServiceTest {
     RecordingProxyStateDao proxyState = new RecordingProxyStateDao();
     MavenProxyService service = service(fetcher, proxyState);
 
-    MavenExceptions.MavenNotFoundException error = assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+    RepositoryExceptions.NotFoundException error = assertThrows(
+        RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtime(), path("org/gradle/kotlin/missing/missing-1.0.jar"), true));
 
     assertEquals("org/gradle/kotlin/missing/missing-1.0.jar", error.getMessage());
@@ -115,7 +123,7 @@ class MavenProxyServiceTest {
             + "gradle-kotlin-dsl-plugins-4.2.1.jar");
 
     RepositoryRuntime runtime = runtime();
-    MavenResponse response = service.get(runtime, requestedPath, true);
+    RepositoryResponse response = service.get(runtime, requestedPath, true);
 
     assertNotNull(fetcher.request);
     assertTrue(fetcher.request.headOnly());
@@ -185,7 +193,7 @@ class MavenProxyServiceTest {
         null,
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(),
         path("com/acme/demo/1.0.0/demo-1.0.0.jar"),
         false);
@@ -256,7 +264,7 @@ class MavenProxyServiceTest {
         null,
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
 
-    MavenResponse response = service.get(gradlePluginPortalRuntime(), path(requestedPath), false);
+    RepositoryResponse response = service.get(gradlePluginPortalRuntime(), path(requestedPath), false);
 
     assertEquals(200, response.status());
     try (InputStream body = response.body()) {
@@ -294,7 +302,7 @@ class MavenProxyServiceTest {
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
 
     RepositoryRuntime runtime = runtime(remote);
-    MavenResponse response = service.get(runtime, requestedPath, false);
+    RepositoryResponse response = service.get(runtime, requestedPath, false);
 
     try (InputStream body = response.body()) {
       assertArrayEquals(upstream, body.readAllBytes());
@@ -324,7 +332,7 @@ class MavenProxyServiceTest {
         null,
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
 
-    MavenResponse refreshedResponse = refreshService.get(runtime, requestedPath, false);
+    RepositoryResponse refreshedResponse = refreshService.get(runtime, requestedPath, false);
 
     try (InputStream body = refreshedResponse.body()) {
       assertArrayEquals(refreshed, body.readAllBytes());
@@ -356,7 +364,7 @@ class MavenProxyServiceTest {
         null,
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(),
         path("com/acme/demo/1.0.0/demo-1.0.0.jar"),
         false);
@@ -403,7 +411,7 @@ class MavenProxyServiceTest {
         null,
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
 
-    MavenResponse response = service.get(runtime(), path, false);
+    RepositoryResponse response = service.get(runtime(), path, false);
 
     assertEquals(200, response.status());
     try (InputStream body = response.body()) {
@@ -430,9 +438,9 @@ class MavenProxyServiceTest {
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
     MavenPath missing = path("org/example/missing/1.0.0/missing-1.0.0.module");
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtime(), missing, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtime(), missing, false));
 
     assertEquals(1, fetcher.calls);
@@ -468,7 +476,7 @@ class MavenProxyServiceTest {
     when(repositories.findByName(runtime().name())).thenReturn(Optional.of(proxyRecord(blocked)));
     fetcher.setOutboundBlock(new RepositoryOutboundBlock(repositories));
 
-    MavenResponse response = service.get(runtime(), path, false);
+    RepositoryResponse response = service.get(runtime(), path, false);
 
     assertEquals(200, response.status());
     try (InputStream body = response.body()) {
@@ -492,8 +500,8 @@ class MavenProxyServiceTest {
     when(repositories.findByName(runtime.name())).thenReturn(Optional.of(proxyRecord(true)));
     fetcher.setOutboundBlock(new RepositoryOutboundBlock(repositories));
     var missing = path("com/acme/example/1.0/example-1.0.pom");
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(runtime, missing, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(runtime, missing, true));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(runtime, missing, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(runtime, missing, true));
     assertEquals(0, fetcher.calls);
     assertEquals(0, state.failureCount);
 
@@ -666,25 +674,6 @@ class MavenProxyServiceTest {
     public ProxyRemoteState recordFailure(long repositoryId, long blockSeconds, String error, Instant now) {
       failureCount++;
       return new ProxyRemoteState(repositoryId, null, failureCount, null, now, error);
-    }
-  }
-
-  private static class CapturingFetcher extends HttpRemoteFetcher {
-    private final HttpRemoteFetcher.Result result;
-    private HttpRemoteFetcher.Request request;
-    private int calls;
-
-    CapturingFetcher(HttpRemoteFetcher.Result result) {
-      super(null);
-      this.result = result;
-    }
-
-    @Override
-    public HttpRemoteFetcher.Result fetch(HttpRemoteFetcher.Request req) throws IOException {
-      checkOutbound(req);
-      calls++;
-      request = req;
-      return result;
     }
   }
 

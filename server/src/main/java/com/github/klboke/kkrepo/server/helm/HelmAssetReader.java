@@ -8,10 +8,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.time.Instant;
 import org.springframework.stereotype.Component;
@@ -42,44 +42,44 @@ class HelmAssetReader {
     this.downloadPolicy = downloadPolicy;
   }
 
-  MavenResponse serve(AssetRecord asset, boolean headOnly, String path) {
+  RepositoryResponse serve(AssetRecord asset, boolean headOnly, String path) {
     AssetBlobRecord blob = asset.assetBlobId() == null
         ? null
         : assetDao.findBlobById(asset.assetBlobId()).orElse(null);
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     beforeRead(asset.id(), blob.id(), asset.repositoryId());
     String etag = blob.sha1();
     Instant lastModified = asset.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), asset.contentType(), etag, lastModified)
+      return RepositoryResponse.noBody(200, blob.size(), asset.contentType(), etag, lastModified)
           .withInternalAttribute(SHA256_ATTRIBUTE, blob.sha256());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
         blob.size(), asset.contentType(), etag, lastModified)
         .withInternalAttribute(SHA256_ATTRIBUTE, blob.sha256());
   }
 
-  MavenResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
+  RepositoryResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     beforeRead(snapshot.assetId(), blob.id(), snapshot.repositoryId());
     String etag = blob.sha1();
     Instant lastModified = snapshot.lastUpdatedAt();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified)
+      return RepositoryResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified)
           .withInternalAttribute(SHA256_ATTRIBUTE, blob.sha256());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
         blob.size(), snapshot.contentType(), etag, lastModified)
         .withInternalAttribute(SHA256_ATTRIBUTE, blob.sha256());
   }

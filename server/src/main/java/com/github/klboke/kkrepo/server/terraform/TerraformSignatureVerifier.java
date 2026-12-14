@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.terraform;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.Provider;
@@ -42,10 +42,10 @@ final class TerraformSignatureVerifier {
         if (signature.verify()) return;
       }
       throw invalid();
-    } catch (MavenExceptions.BadUpstreamException e) {
+    } catch (RepositoryExceptions.BadUpstreamException e) {
       throw e;
     } catch (Exception e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Terraform upstream checksum signature is invalid", e);
     }
   }
@@ -62,7 +62,7 @@ final class TerraformSignatureVerifier {
     throw invalid();
   }
 
-  private static MavenExceptions.BadUpstreamException invalid() {
-    return new MavenExceptions.BadUpstreamException("Terraform upstream checksum signature is invalid");
+  private static RepositoryExceptions.BadUpstreamException invalid() {
+    return new RepositoryExceptions.BadUpstreamException("Terraform upstream checksum signature is invalid");
   }
 }
