@@ -30,6 +30,7 @@ import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
@@ -57,6 +58,8 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
       RepositoryRuntimeRegistry runtimes, ForwardedHeaderPolicy headers, Consumer<Services> configure) {
     Services services = new Services();
     configure.accept(services);
+    var http = new RepositoryRouteSupport(headers, null);
+    var raw = new RawProtocolHandler(services.rawHosted, services.rawProxy, services.rawGroup, http);
     BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
         services.hosted, null, null,
         services.goProxy, services.goGroup,
@@ -69,10 +72,9 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
         services.pubHosted, null, services.pubGroup,
         services.composerHosted, null, null,
         services.yum,
-        services.rawHosted, services.rawProxy, services.rawGroup,
-        new ObjectMapper(), new RepositoryRouteSupport(headers, null), services.terraform);
+        new ObjectMapper(), http, services.terraform);
     return new RepositoryProtocolControllerTestSupport(
-        new RepositoryProtocolDispatcher(runtimes, List.of(handler)), handler);
+        new RepositoryProtocolDispatcher(runtimes, List.of(handler, raw)), handler);
   }
 
   /** Only the services used by focused built-in routing tests need to be provided. */

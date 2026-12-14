@@ -61,9 +61,6 @@ import com.github.klboke.kkrepo.server.pypi.PypiPartialFetchSupport;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
 import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.r.RService;
-import com.github.klboke.kkrepo.server.raw.RawGroupService;
-import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -112,7 +109,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       Arrays.stream(RepositoryFormat.values())
-          .filter(format -> format != RepositoryFormat.NUGET
+          .filter(format -> format != RepositoryFormat.RAW
+              && format != RepositoryFormat.NUGET
               && format != RepositoryFormat.RUBYGEMS
               && format != RepositoryFormat.HUGGINGFACE)
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -155,9 +153,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private AlpineService alpine;
   private RService r;
   private final YumService yum;
-  private final RawHostedService rawHosted;
-  private final RawProxyService rawProxy;
-  private final RawGroupService rawGroup;
   private final ObjectMapper objectMapper;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
@@ -227,7 +222,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       ComposerHostedService composerHosted, ComposerProxyService composerProxy,
       ComposerGroupService composerGroup,
       YumService yum,
-      RawHostedService rawHosted, RawProxyService rawProxy, RawGroupService rawGroup,
       ObjectMapper objectMapper,
       RepositoryRouteSupport http,
       TerraformService terraform) {
@@ -259,9 +253,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     this.composerGroup = composerGroup;
     this.terraform = terraform;
     this.yum = yum;
-    this.rawHosted = rawHosted;
-    this.rawProxy = rawProxy;
-    this.rawGroup = rawGroup;
     this.objectMapper = objectMapper;
     this.http = http;
   }
@@ -384,13 +375,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse resp = yum.get(runtime, raw, true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (isPathRepository(runtime.format())) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
-          ? http.badRepositoryPath(true)
-          : dispatchRawGet(runtime, raw, true);
       return http.toHeadResponse(resp, request);
     }
     var dir = http.detectDirectory(name, request);
@@ -576,15 +560,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       }
       return ResponseEntity.status(resp.status()).build();
     }
-    if (isPathRepository(runtime.format())) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp;
-      try (InputStream body = request.getInputStream()) {
-        resp = rawHosted.put(runtime, raw, body, contentType,
-            userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(resp.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
@@ -667,11 +642,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse resp = yum.delete(runtime, raw);
-      return ResponseEntity.status(resp.status()).build();
-    }
-    if (isPathRepository(runtime.format())) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp = rawHosted.delete(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
@@ -1007,13 +977,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse resp = yum.get(runtime, raw, headOnly);
       return http.toStreamingResponse(resp, request, false);
     }
-    if (isPathRepository(runtime.format())) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
-          ? http.badRepositoryPath(headOnly)
-          : dispatchRawGet(runtime, raw, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
       if (dir.needsRedirect()) {
@@ -1091,14 +1054,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           : http.repositoryInfo(runtime, request, "r", headOnly);
     }
     return r().get(runtime, http.extractRepositoryPath(name, request, true), headOnly);
-  }
-
-  private RepositoryResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
-    return switch (runtime.type()) {
-      case HOSTED -> rawHosted.get(runtime, rawPath, headOnly);
-      case PROXY -> rawProxy.get(runtime, rawPath, headOnly);
-      case GROUP -> rawGroup.get(runtime, rawPath, headOnly);
-    };
   }
 
   private RepositoryResponse dispatchCargoGet(
@@ -1317,17 +1272,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       HttpServletRequest request,
       boolean headOnly) {
     return http.repositoryInfo(runtime, request, "helm", headOnly);
-  }
-
-  private RepositoryResponse rawRepositoryInfo(
-      RepositoryRuntime runtime,
-      HttpServletRequest request,
-      boolean headOnly) {
-    return http.repositoryInfo(runtime, request, "raw", headOnly);
-  }
-
-  private static boolean isPathRepository(RepositoryFormat format) {
-    return format == RepositoryFormat.RAW;
   }
 
   private RepositoryResponse npmJson(Object value, boolean headOnly) {

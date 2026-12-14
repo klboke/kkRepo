@@ -16,9 +16,13 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.raw.RawGroupService;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -46,6 +50,8 @@ class DedicatedProtocolHandlersTest {
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.of(
       RepositoryFormat.NUGET, new NugetProtocolHandler(nuget, http),
+      RepositoryFormat.RAW, new RawProtocolHandler(
+          mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http),
       RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http),
       RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http));
 
