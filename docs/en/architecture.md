@@ -92,7 +92,10 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `persistence-mysql` | MySQL dialect, driver, migrations, and contract suite |
 | `persistence-postgresql` | PostgreSQL dialect, driver, migrations, and contract suite |
 | `migration-nexus` | Nexus metadata and security migration support |
-| `server` | Spring Boot runtime, controllers, services, filters, workers |
+| `repository-runtime` | Repository snapshots, storage lookup, shared HTTP, cache and transfer services, routing SPI |
+| `protocol-raw-runtime` | Raw services and handler, including the asset read and write paths used by other formats |
+| `protocol-nuget-runtime`, `protocol-rubygems-runtime`, `protocol-huggingface-runtime` | Format services and their HTTP handlers |
+| `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
 | `compat-test` | Black-box and protocol compatibility tests |
@@ -103,14 +106,26 @@ The built-in catch-all handler preserves existing behavior while runtime service
 incrementally into their protocol modules or dedicated `protocol-*-runtime` modules. ArchUnit tests
 keep controllers on the routing SPI and prevent protocol modules from referencing `server`.
 
-### Dependency boundaries inside server
+### Repository runtime dependencies
+
+The application depends on the four protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems and Hugging Face also reuse Raw asset services. The shared runtime has no
+dependency on a protocol, a storage backend or the application. The host supplies storage
+providers, scan decisions, request-specific cache tokens and download handoff. The shared
+runtime registers its JSON binding metadata through `RepositoryRuntimeHints`.
+
+The extracted classes retain their `server.*` Java packages. Spring still scans the
+`com.github.klboke.kkrepo` tree, and the server remains a single deployable application.
+Run `mvn -pl protocol-nuget-runtime -am test` to test NuGet and its prerequisites.
+Controller, database and cross-module tests run with `mvn -pl server -am test`.
+Only the reusable test helpers under `server.support` ship in the runtime test JAR.
 
 `server.runtime` owns repository snapshots, storage lookup, upstream HTTP access, negative
 caching and the common response type. It has no dependency on protocol implementations or
 other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
 PyPI and Docker adapt shared progressive transfers to their own response types.
 
-NuGet, RubyGems and Hugging Face each register a handler for every repository type and verb
+Raw, NuGet, RubyGems and Hugging Face each register a handler for every repository type and verb
 exposed by `RepositoryProtocolController`. The built-in handler skips these formats. Each
 handler decides which operations to reject and when to allow byte ranges. They share
 conditional responses, streaming and download handoff through `RepositoryRouteSupport`.

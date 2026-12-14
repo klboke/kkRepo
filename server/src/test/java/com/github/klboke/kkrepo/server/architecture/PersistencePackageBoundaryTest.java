@@ -31,8 +31,11 @@ class PersistencePackageBoundaryTest {
         root.resolve("migration-nexus/src/main/java"),
         root.resolve("migration-nexus/src/test/java")));
     try (Stream<Path> modules = Files.list(root)) {
-      modules.filter(path -> path.getFileName().toString().startsWith("protocol-"))
-          .map(path -> path.resolve("src/main/java"))
+      modules.filter(path -> path.getFileName().toString().startsWith("protocol-")
+              || path.getFileName().toString().equals("repository-runtime"))
+          .flatMap(path -> path.getFileName().toString().endsWith("-runtime")
+              ? Stream.of(path.resolve("src/main/java"), path.resolve("src/test/java"))
+              : Stream.of(path.resolve("src/main/java")))
           .filter(Files::isDirectory)
           .forEach(sourceRoots::add);
     }
