@@ -169,10 +169,7 @@ public final class RepositoryRouteSupport {
         boolean headOnly = HttpMethod.HEAD.equals(context.method());
         var directory = rootLabel == null ? null : detectDirectory(name, request);
         if (directory != null && directory.path().isEmpty()) {
-          RepositoryResponse root = directory.needsRedirect()
-              ? badRepositoryPath(headOnly)
-              : repositoryInfo(runtime, request, rootLabel, headOnly);
-          yield headOnly ? toHeadResponse(root, request) : toStreamingResponse(root, request, false);
+          yield directoryResponse(context, directory, rootLabel);
         }
         String raw = extractRepositoryPath(name, request, true);
         RepositoryResponse response = service.get().get(runtime, raw, headOnly);
@@ -242,6 +239,17 @@ public final class RepositoryRouteSupport {
     } catch (IOException | ServletException e) {
       throw new RepositoryExceptions.InvalidMultipartFields(e);
     }
+  }
+
+  /** Handles a directory after the protocol has decided which paths get a repository page. */
+  public ResponseEntity<?> directoryResponse(
+      RepositoryProtocolRequest context, DirectoryRequest directory, String formatLabel) {
+    boolean headOnly = HttpMethod.HEAD.equals(context.method());
+    var request = context.servletRequest();
+    RepositoryResponse response = directory.needsRedirect()
+        ? badRepositoryPath(headOnly)
+        : repositoryInfo(context.runtime(), request, formatLabel, headOnly);
+    return headOnly ? toHeadResponse(response, request) : toStreamingResponse(response, request, false);
   }
 
   public RepositoryResponse repositoryInfo(

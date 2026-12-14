@@ -368,10 +368,6 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
 
   @Override
   public boolean isGroupFiltered(long repositoryId) {
-    return filtersGroup(repositoryId);
-  }
-
-  public static boolean filtersGroup(long repositoryId) {
     Context context = context();
     return context != null && context.groupFingerprints.containsKey(repositoryId);
   }

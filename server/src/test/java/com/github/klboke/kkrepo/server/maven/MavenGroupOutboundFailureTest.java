@@ -129,7 +129,8 @@ class MavenGroupOutboundFailureTest {
     when(storage.get(any())).thenAnswer(invocation -> Optional.of(new ByteArrayInputStream(merged.get())));
     BlobStorageRegistry registry = mock(BlobStorageRegistry.class);
     when(registry.forBlobStoreId(anyLong())).thenReturn(storage);
-    groupService = new MavenGroupService(hosted, proxy, dao, registry, writer, cache);
+    groupService = new MavenGroupService(
+        hosted, proxy, dao, registry, writer, cache, null, null, id -> false);
     proxyRepo = runtime(1, RepositoryType.PROXY, "http://127.0.0.1:" + upstream.getAddress().getPort(), List.of());
     hostedRepo = runtime(2, RepositoryType.HOSTED, null, List.of());
   }

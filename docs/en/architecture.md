@@ -111,20 +111,21 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-apt-runtime` | Debian packages, repository signing, metadata publication, migration and APT upload routes |
 | `protocol-alpine-runtime` | APK packages, signed indexes, publication, migration and Alpine upload routes |
 | `protocol-r-runtime` | R package archives, indexes, group bindings, publication, migration and repository routes |
+| `protocol-conan-runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
+| `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
 | `compat-test` | Black-box and protocol compatibility tests |
 
-Protocol logic should live in services and protocol modules, not in controllers. Exact and prefix
-routes take precedence over catch-all routes; equal-priority conflicting registrations fail closed.
-The built-in catch-all handler preserves existing behavior while runtime services are moved
-incrementally into their protocol modules or dedicated `protocol-*-runtime` modules. ArchUnit tests
-keep controllers on the routing SPI and prevent protocol modules from referencing `server`.
+Protocol services implement client behavior. Each format registers its own routes.
+Exact and prefix routes take precedence over catch-all paths. Equal-priority conflicting
+registrations fail closed. ArchUnit tests keep controllers on the routing SPI and prevent
+protocol modules from referencing `server`.
 
 ### Repository runtime dependencies
 
-The application assembles twenty-two protocol runtimes and the shared `repository-runtime`.
+The application assembles twenty-three protocol runtimes and the shared `repository-runtime`.
 NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
 Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime module depends on the application.
 The host provides storage backends, scan decisions, authentication, permission checks,
@@ -179,10 +180,17 @@ Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before openi
 the current routing rules exclude that member. Swift and Terraform register their own
 JSON binding hints on their services.
 
-The built-in handler skips all twenty-two formats. Git LFS registers hosted routes only. Each of
-the other twenty-one registers a handler for every repository type and verb exposed by
+Maven checks cached content and merged metadata through `RepositoryGroupPolicy` when a
+legacy row has no policy-scoped cache generation. For a cached group artifact,
+`RepositoryReadPolicy.GroupCacheRead` carries the entry group, concrete source and served blob
+to the host's download policy. Each cache retains its own TTL and generation.
+
+All 24 formats have explicit handlers. Git LFS registers hosted routes only. Each of the
+other 23 registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
+Maven and Docker retain their original route order of 1,000. The host serves Docker directory
+pages and method errors at generic repository URLs. Registry operations continue to use `/v2`.
 
 `ServerDependencyArchitectureTest` groups production classes by the first package below
 `server`. Each row in `server/src/test/resources/architecture/server-cycles.txt` lists the

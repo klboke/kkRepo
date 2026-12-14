@@ -5,7 +5,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -22,7 +22,7 @@ import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,14 +35,13 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
  * Maven group facet — dispatches binary artifact requests to members in order (first 200 wins)
  * and merges {@code maven-metadata.xml} responses from all members into a unified document.
- * Round 1 only caches merged metadata; binary artifacts are streamed straight from the winning
- * member so the underlying hosted/proxy facet keeps full authority over caching.
+ * Group cache rows reference the winning member's blob. Merged metadata and artifact
+ * references are both subject to the current request's routing policy.
  *
  * <p>Nested groups recurse through {@link #get} so member order is the depth-first order seen
  * during traversal — matches Nexus behavior.
@@ -59,16 +58,17 @@ public class MavenGroupService {
   private final MavenAssetWriter writer;
   private final AssetMetadataCache assetMetadataCache;
   private final NexusLikeCacheController cacheController;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
+  private final RepositoryGroupPolicy routingPolicy;
   private final MavenPathParser parser = new MavenPathParser();
   private final MavenMetadataMerger metadataMerger = new MavenMetadataMerger();
 
-  @Autowired
   public MavenGroupService(MavenHostedService hosted, MavenProxyService proxy,
       AssetDao assetDao, BlobStorageRegistry blobStorageRegistry, MavenAssetWriter writer,
       AssetMetadataCache assetMetadataCache,
       NexusLikeCacheController cacheController,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy,
+      RepositoryGroupPolicy routingPolicy) {
     this.hosted = hosted;
     this.proxy = proxy;
     this.assetDao = assetDao;
@@ -77,39 +77,7 @@ public class MavenGroupService {
     this.assetMetadataCache = assetMetadataCache;
     this.cacheController = cacheController;
     this.downloadPolicy = downloadPolicy;
-  }
-
-  public MavenGroupService(
-      MavenHostedService hosted,
-      MavenProxyService proxy,
-      AssetDao assetDao,
-      BlobStorageRegistry blobStorageRegistry,
-      MavenAssetWriter writer,
-      AssetMetadataCache assetMetadataCache,
-      NexusLikeCacheController cacheController) {
-    this(
-        hosted,
-        proxy,
-        assetDao,
-        blobStorageRegistry,
-        writer,
-        assetMetadataCache,
-        cacheController,
-        null);
-  }
-
-  public MavenGroupService(MavenHostedService hosted, MavenProxyService proxy,
-      AssetDao assetDao, BlobStorageRegistry blobStorageRegistry, MavenAssetWriter writer,
-      AssetMetadataCache assetMetadataCache) {
-    this(
-        hosted,
-        proxy,
-        assetDao,
-        blobStorageRegistry,
-        writer,
-        assetMetadataCache,
-        null,
-        null);
+    this.routingPolicy = routingPolicy;
   }
 
   public RepositoryResponse get(RepositoryRuntime group, MavenPath path, boolean headOnly) {
@@ -179,7 +147,8 @@ public class MavenGroupService {
     if (cached.isEmpty()) {
       return Optional.empty();
     }
-    if (isGroupCacheFresh(group, path, cached.get(), now)) {
+    if (isGroupCacheFresh(group, cached.get(), NexusCacheType.CONTENT,
+        group.effectiveContentMaxAgeMinutesOrDefault(), now)) {
       return cached;
     }
     return Optional.empty();
@@ -187,15 +156,15 @@ public class MavenGroupService {
 
   private boolean isGroupCacheFresh(
       RepositoryRuntime group,
-      MavenPath path,
       CachedAssetMetadata snapshot,
+      NexusCacheType type,
+      int ttl,
       Instant now) {
-    int ttl = group.effectiveContentMaxAgeMinutesOrDefault();
     Optional<NexusLikeCacheInfo> cacheInfo = NexusLikeCacheInfo.fromAttributes(snapshot.attributes());
     if (cacheController != null && cacheInfo.isPresent()) {
-      return !cacheController.isStale(group.id(), NexusCacheType.CONTENT, cacheInfo.get(), ttl, now);
+      return !cacheController.isStale(group.id(), type, cacheInfo.get(), ttl, now);
     }
-    if (RepositoryRoutingPolicy.filtersGroup(group.id())) {
+    if (routingPolicy.isGroupFiltered(group.id())) {
       return false; // Legacy group cache entries lack a policy-scoped generation.
     }
     if (snapshot.lastUpdatedAt() == null) {
@@ -221,7 +190,8 @@ public class MavenGroupService {
       // Only promote a source snapshot valid for this request's nested-group policy generation;
       // never stamp bytes selected under another projection with the outer group's current token.
       memberSnapshot.filter(snapshot -> !member.isGroup()
-              || isGroupCacheFresh(member, path, snapshot, Instant.now()))
+              || isGroupCacheFresh(member, snapshot, NexusCacheType.CONTENT,
+                  member.effectiveContentMaxAgeMinutesOrDefault(), Instant.now()))
           .ifPresent(snapshot -> writer.referenceCachedAsset(group, path, snapshot, "group", member.name()));
     } catch (RuntimeException e) {
       log.warn("Failed writing Maven group cache for group {} member {} path {}",
@@ -253,7 +223,8 @@ public class MavenGroupService {
         path.path(),
         () -> AssetMetadataCache.Loaded.from(
             assetDao.findAssetByPath(group.id(), path.path()), assetDao));
-    if (cached.isPresent() && isGroupMetadataFresh(group, cached.get(), ttl, now)) {
+    if (cached.isPresent()
+        && isGroupCacheFresh(group, cached.get(), NexusCacheType.METADATA, ttl, now)) {
       return serveCached(cached.get(), headOnly, path);
     }
     List<byte[]> members = collectMemberMetadata(group, path, dispatched);
@@ -296,27 +267,6 @@ public class MavenGroupService {
       }
     }
     return false;
-  }
-
-  private boolean isGroupMetadataFresh(
-      RepositoryRuntime group,
-      CachedAssetMetadata snapshot,
-      int ttl,
-      Instant now) {
-    Optional<NexusLikeCacheInfo> cacheInfo = NexusLikeCacheInfo.fromAttributes(snapshot.attributes());
-    if (cacheController != null && cacheInfo.isPresent()) {
-      return !cacheController.isStale(group.id(), NexusCacheType.METADATA, cacheInfo.get(), ttl, now);
-    }
-    if (RepositoryRoutingPolicy.filtersGroup(group.id())) {
-      return false; // Legacy group cache entries lack a policy-scoped generation.
-    }
-    if (snapshot.lastUpdatedAt() == null) {
-      return false;
-    }
-    if (ttl < 0) {
-      return true;
-    }
-    return snapshot.lastUpdatedAt().plusSeconds(ttl * 60L).isAfter(now);
   }
 
   private List<byte[]> collectMemberMetadata(
@@ -368,7 +318,7 @@ public class MavenGroupService {
     if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
     if (downloadPolicy != null) {
       GroupCacheSource source = groupCacheSource(snapshot);
-      downloadPolicy.beforeGroupCacheRead(
+      downloadPolicy.beforeGroupCacheRead(new RepositoryReadPolicy.GroupCacheRead(
           source.assetId(),
           blob.id(),
           source.repositoryId(),
@@ -377,7 +327,7 @@ public class MavenGroupService {
           snapshot.kind(),
           snapshot.contentType(),
           blob.size(),
-          entryRepositoryId);
+          entryRepositoryId));
     }
     return cachedResponse(snapshot, blob, headOnly, path);
   }

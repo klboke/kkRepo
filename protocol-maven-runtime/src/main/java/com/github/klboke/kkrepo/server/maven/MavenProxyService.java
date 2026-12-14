@@ -32,7 +32,7 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.MinimumReleaseAge;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -105,7 +105,7 @@ public class MavenProxyService {
   private final ProxyNegativeCache negativeCache;
   private final AssetMetadataCache assetMetadataCache;
   private final NexusLikeCacheController cacheController;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
   private final MavenPathParser parser = new MavenPathParser();
 
   private MavenPublicationTimesDao publicationTimes;
@@ -125,7 +125,7 @@ public class MavenProxyService {
       ProxyNegativeCache negativeCache,
       AssetMetadataCache assetMetadataCache,
       NexusLikeCacheController cacheController,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this(assetDao, blobStorageRegistry, writer, proxyStateDao, fetcher, negativeCache,
         assetMetadataCache, cacheController, downloadPolicy, Clock.systemUTC());
   }
@@ -139,7 +139,7 @@ public class MavenProxyService {
       ProxyNegativeCache negativeCache,
       AssetMetadataCache assetMetadataCache,
       NexusLikeCacheController cacheController,
-      ArtifactDownloadPolicy downloadPolicy,
+      RepositoryReadPolicy downloadPolicy,
       Clock clock) {
     this.clock = clock;
     this.assetDao = assetDao;

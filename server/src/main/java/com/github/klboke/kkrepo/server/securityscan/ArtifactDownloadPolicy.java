@@ -136,6 +136,13 @@ public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
     return snapshot;
   }
 
+  @Override
+  public void beforeGroupCacheRead(GroupCacheRead read) {
+    beforeGroupCacheRead(
+        read.sourceAssetId(), read.sourceBlobId(), read.sourceRepositoryId(), read.format(),
+        read.path(), read.kind(), read.contentType(), read.contentLength(), read.entryRepositoryId());
+  }
+
   /**
    * Enforces a Maven group cache hit against its concrete hosted/proxy source.
    *

@@ -32,14 +32,15 @@ import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
-import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.maven.MavenProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
@@ -92,10 +93,11 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var alpine = new AlpineProtocolHandler(services.alpine, http);
     var r = new RProtocolHandler(services.r, http);
     var conan = new ConanProtocolHandler(services.conan, http);
-    var handler = new BuiltinRepositoryProtocolHandler(services.hosted, null, null, http);
+    var maven = new MavenProtocolHandler(services.hosted, null, null, http);
+    var docker = new DockerRepositoryProtocolHandler(http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
-            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
+            List.of(maven, docker, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
                 go, terraform, swift, conda, ansible, apt, alpine, r, conan)));
   }
 

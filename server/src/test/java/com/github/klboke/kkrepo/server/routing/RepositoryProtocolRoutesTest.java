@@ -48,11 +48,11 @@ import org.springframework.mock.web.MockPart;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /** Exercise the formats still using shared HTTP handling after the first routes move out. */
-class BuiltinProtocolRoutesTest {
+class RepositoryProtocolRoutesTest {
   private static final String BASE_URL = "http://localhost/repository/repo";
 
   @ParameterizedTest
-  @EnumSource(value = RepositoryFormat.class, names = {"MAVEN2", "GO", "HELM", "NPM"})
+  @EnumSource(value = RepositoryFormat.class, names = {"MAVEN2", "DOCKER", "GO", "HELM", "NPM"})
   void rootInfoHasTheSameLengthForGetAndHead(RepositoryFormat format) throws Exception {
     var controller = controller(runtime(format), services -> {});
     var response = controller.get("repo", request("GET", ""));
@@ -66,10 +66,17 @@ class BuiltinProtocolRoutesTest {
   }
 
   @Test
-  void unsupportedFormatsCannotReachMavenReadsOrMutations() {
+  void dockerRepositoryUrlsKeepTheirCompatibilityResponses() throws Exception {
     var controller = controller(runtime(RepositoryFormat.DOCKER), services -> {});
+    var directory = controller.get("repo", request("GET", "org/demo/"));
+    assertTrue(read(directory.getBody()).contains("maven2 hosted repository"));
+    assertEquals(400, controller.head("repo", new MockHttpServletRequest("HEAD", "/repository/repo"))
+        .getStatusCode().value());
+    assertEquals("Repository is not Maven format: repo",
+        assertThrows(RepositoryExceptions.NotFoundException.class,
+            () -> controller.get("repo", request("GET", "file"))).getMessage());
     assertThrows(RepositoryExceptions.NotFoundException.class,
-        () -> controller.get("repo", request("GET", "file")));
+        () -> controller.head("repo", request("HEAD", "file")));
     assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> controller.put("repo", request("PUT", "file")));
     assertThrows(RepositoryExceptions.MethodNotAllowed.class,
