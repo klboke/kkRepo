@@ -73,6 +73,7 @@
     <module>protocol-r-runtime</module>
     <module>protocol-conan-runtime</module>
     <module>protocol-maven-runtime</module>
+    <module>protocol-docker-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -508,6 +509,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-maven-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-docker-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

@@ -64,7 +64,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-public class SecurityAuthenticationService implements OhpmAuthentication, StoredSubjectAuthenticator {
+public class SecurityAuthenticationService implements OhpmAuthentication, RepositorySessionAuthentication {
   private static final Logger log = LoggerFactory.getLogger(SecurityAuthenticationService.class);
   private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ANONYMOUS_USER_ID = "anonymous";
@@ -181,6 +181,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Stored
     this.authenticationTransactions = null;
   }
 
+  @Override
   public Optional<AuthenticatedSubject> authenticate(HttpServletRequest request) {
     // Anonymous repository reads do not carry credentials or a session. Avoid opening a JDBC
     // transaction before that inexpensive fact is known; credential-bearing requests retain the
@@ -457,6 +458,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Stored
     return apiKey.apiKeyHash() == null ? null : SecurityHashing.sha256("generation:" + apiKey.apiKeyHash());
   }
 
+  @Override
   public Optional<AuthenticatedSubject> authenticateAnonymous() {
     if (securityCatalogCache != null) {
       Optional<SecurityCatalogCache.SecurityCatalog> catalog = securityCatalogCache.current();

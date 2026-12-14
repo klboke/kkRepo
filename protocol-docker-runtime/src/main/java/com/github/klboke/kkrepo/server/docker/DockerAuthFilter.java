@@ -12,9 +12,8 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,7 +33,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
 
   private final RepositoryRuntimeRegistry registry;
   private final DockerAuthService authService;
-  private final SecurityAuthenticationService authenticationService;
+  private final RepositorySessionAuthentication authenticationService;
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final DockerPathParser parser = new DockerPathParser();
@@ -42,7 +41,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   public DockerAuthFilter(
       RepositoryRuntimeRegistry registry,
       DockerAuthService authService,
-      SecurityAuthenticationService authenticationService,
+      RepositorySessionAuthentication authenticationService,
       AccessDecisionService accessDecisionService,
       ForwardedHeaderPolicy forwardedHeaderPolicy) {
     this.registry = registry;
@@ -76,7 +75,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       return;
     }
     request.setAttribute(
-        RepositorySecurityFilter.ENTRY_REPOSITORY_ID_ATTRIBUTE, runtime.get().id());
+        RepositoryRequestAttributes.ENTRY_REPOSITORY_ID, runtime.get().id());
     String action = dockerAction(request.getMethod(), target.path());
     String[] challengeActions = challengeActions(action);
     Optional<DockerAuthService.BearerAuthentication> bearerAuthentication;
@@ -121,7 +120,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
     if (scannerToken) {
-      request.setAttribute(ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST_ATTRIBUTE, true);
+      request.setAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST, true);
     }
     filterChain.doFilter(request, response);
   }

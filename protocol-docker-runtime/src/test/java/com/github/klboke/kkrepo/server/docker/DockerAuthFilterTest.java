@@ -24,8 +24,8 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,7 +71,7 @@ class DockerAuthFilterTest {
         "127.0.0.1:18090"))
         .thenReturn("Bearer realm=\"http://127.0.0.1:18090/service/rest/v1/docker/token\","
             + "service=\"127.0.0.1:18090\"");
-    SecurityAuthenticationService authenticationService = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
@@ -107,7 +107,7 @@ class DockerAuthFilterTest {
         "https://registry.example.com/service/rest/v1/docker/token",
         "registry.example.com"))
         .thenCallRealMethod();
-    SecurityAuthenticationService authenticationService = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
@@ -148,7 +148,7 @@ class DockerAuthFilterTest {
         "https://" + expectedAuthority + "/service/rest/v1/docker/token", expectedAuthority))
         .thenCallRealMethod();
     var filter = new DockerAuthFilter(registry, authService,
-        mock(SecurityAuthenticationService.class), accessDecisionService,
+        mock(RepositorySessionAuthentication.class), accessDecisionService,
         new ForwardedHeaderPolicy("10.0.0.1"));
     var request = new MockHttpServletRequest("GET", "/v2/");
     request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-hosted");
@@ -176,7 +176,7 @@ class DockerAuthFilterTest {
         "http://kkrepo.internal:8080/service/rest/v1/docker/token",
         "kkrepo.internal:8080"))
         .thenReturn("internal-challenge");
-    SecurityAuthenticationService authenticationService = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
@@ -206,7 +206,7 @@ class DockerAuthFilterTest {
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
-        mock(SecurityAuthenticationService.class),
+        mock(RepositorySessionAuthentication.class),
         accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/");
@@ -235,7 +235,7 @@ class DockerAuthFilterTest {
         "pull"))
         .thenReturn("Bearer realm=\"http://127.0.0.1:18090/service/rest/v1/docker/token\","
             + "service=\"127.0.0.1:18090\",scope=\"repository:docker-live-proxy/library/alpine:pull\"");
-    SecurityAuthenticationService authenticationService = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
     DockerAuthFilter filter = new DockerAuthFilter(
         registry, authService, authenticationService, accessDecisionService, forwardedHeaderPolicy);
     MockHttpServletRequest request =
@@ -270,7 +270,7 @@ class DockerAuthFilterTest {
         .thenReturn("Bearer realm=\"http://127.0.0.1:18180/service/rest/v1/docker/token\","
             + "service=\"127.0.0.1:18180\",scope=\"repository:codex/alpine:pull\"");
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/codex/alpine/manifests/latest");
@@ -304,7 +304,7 @@ class DockerAuthFilterTest {
     when(accessDecisionService.decide(org.mockito.ArgumentMatchers.eq(subject.permissionSubject()), org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.allow());
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/docker-live-proxy/library/alpine/manifests/latest");
@@ -343,7 +343,7 @@ class DockerAuthFilterTest {
         org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.deny("missing read"));
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/docker-live-proxy/library/alpine/manifests/latest");
@@ -372,7 +372,7 @@ class DockerAuthFilterTest {
         .thenReturn(Optional.of(
             new DockerAuthService.BearerAuthentication(subject, true)));
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/docker-live-proxy/library/alpine/manifests/latest");
@@ -382,9 +382,8 @@ class DockerAuthFilterTest {
     filter.doFilter(request, response, new MockFilterChain());
 
     assertEquals(200, response.getStatus());
-    assertEquals(
-        true,
-        request.getAttribute(ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST_ATTRIBUTE));
+    assertEquals(runtime.id(), request.getAttribute(RepositoryRequestAttributes.ENTRY_REPOSITORY_ID));
+    assertEquals(true, request.getAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST));
     verify(
         accessDecisionService,
         never()).decide(
@@ -409,7 +408,7 @@ class DockerAuthFilterTest {
         org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.allow());
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("POST", "/v2/docker-live-proxy/library/alpine/blobs/uploads/");
@@ -441,7 +440,7 @@ class DockerAuthFilterTest {
     when(accessDecisionService.decide(org.mockito.ArgumentMatchers.eq(permissionSubject), org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.allow());
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("POST", "/v2/docker-live-proxy/library/alpine/blobs/uploads/");
@@ -470,7 +469,7 @@ class DockerAuthFilterTest {
     when(accessDecisionService.decide(org.mockito.ArgumentMatchers.eq(permissionSubject), org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.allow());
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("PUT", "/v2/docker-live-proxy/library/alpine/manifests/latest");
@@ -499,7 +498,7 @@ class DockerAuthFilterTest {
     when(accessDecisionService.decide(org.mockito.ArgumentMatchers.eq(permissionSubject), org.mockito.ArgumentMatchers.any()))
         .thenReturn(AccessDecision.allow());
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/docker-live-proxy/_catalog");
@@ -519,7 +518,7 @@ class DockerAuthFilterTest {
   void catalogReadIsCheckedAgainstTheTargetRepository(boolean connector, String credential) throws Exception {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     when(accessDecisionService.decide(eq(permissionSubject), any())).thenAnswer(invocation -> {
       RepositoryPermission permission = invocation.getArgument(1);
       return permission.repository().equals("docker-live-proxy") && permission.action() == PermissionAction.READ
@@ -558,7 +557,7 @@ class DockerAuthFilterTest {
   @CsvSource({"Basic invalid", "Bearer invalid"})
   void invalidCatalogCredentialsCannotFallBackToAnonymous(String credential) throws Exception {
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(dockerProxy("docker-live-proxy")));
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/docker-live-proxy/_catalog");
     request.addHeader(HttpHeaders.AUTHORIZATION, credential);
     when(authentication.hasPresentedCredentials(request)).thenReturn(true);
@@ -586,7 +585,7 @@ class DockerAuthFilterTest {
     request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer catalog-token");
     MockHttpServletResponse response = new MockHttpServletResponse();
     MockFilterChain chain = new MockFilterChain();
-    new DockerAuthFilter(registry, authService, mock(SecurityAuthenticationService.class),
+    new DockerAuthFilter(registry, authService, mock(RepositorySessionAuthentication.class),
         accessDecisionService, forwardedHeaderPolicy).doFilter(request, response, chain);
 
     assertEquals(null, chain.getRequest());
@@ -611,7 +610,7 @@ class DockerAuthFilterTest {
         .thenReturn("Bearer realm=\"http://127.0.0.1:18090/service/rest/v1/docker/token\","
             + "service=\"127.0.0.1:18090\",scope=\"registry:catalog:*\"");
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/v2/docker-live-proxy/_catalog");

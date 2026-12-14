@@ -2,6 +2,8 @@ package com.github.klboke.kkrepo.server.runtime;
 
 /** Servlet attributes shared by the host filters and runtime. Keep the existing wire names. */
 public final class RepositoryRequestAttributes {
+  public static final String ENTRY_REPOSITORY_ID =
+      "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.ENTRY_REPOSITORY_ID";
   public static final String REPOSITORY_RECORD =
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.REPOSITORY_RECORD";
   public static final String OPERATION_DETAILS =

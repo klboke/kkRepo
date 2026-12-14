@@ -1,10 +1,8 @@
 browse -> cleanup docker ohpm repositories security
 cleanup -> browse conan docker security
 conan -> security
-docker -> offload security securityscan
+docker -> security
 gitlfs -> security
-offload -> security
 ohpm -> security
 repositories -> conan docker security
 security -> browse gitlfs ohpm repositories
-securityscan -> cleanup docker security
