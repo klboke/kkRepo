@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.yum;
+package com.github.klboke.kkrepo.protocol.yum;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

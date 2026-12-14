@@ -7,6 +7,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.protocol.yum.RpmCoordinate;
+import com.github.klboke.kkrepo.protocol.yum.RpmDependency;
+import com.github.klboke.kkrepo.protocol.yum.RpmFile;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
+import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.maven.MavenExceptions;
@@ -598,9 +604,6 @@ public class YumService {
     long unixTime() {
       return lastUpdated.getEpochSecond();
     }
-  }
-
-  record RpmCoordinate(String name, String version, String release, String arch) {
   }
 
   record MetadataFile(

@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.yum;
+package com.github.klboke.kkrepo.protocol.yum;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-record RpmMetadata(
+public record RpmMetadata(
     String name,
     String version,
     String release,
@@ -33,7 +33,7 @@ record RpmMetadata(
     List<RpmFile> files) {
   private static final String PREFIX = "yum.rpm.";
 
-  static RpmMetadata fallback(YumService.RpmCoordinate coordinate, Instant lastUpdated) {
+  public static RpmMetadata fallback(RpmCoordinate coordinate, Instant lastUpdated) {
     long timestamp = lastUpdated == null ? Instant.now().getEpochSecond() : lastUpdated.getEpochSecond();
     return new RpmMetadata(
         coordinate.name(), coordinate.version(), coordinate.release(), "0", coordinate.arch(),
@@ -41,7 +41,7 @@ record RpmMetadata(
         timestamp, 0L, 0L, 0L, 0L, List.of(), List.of(), List.of(), List.of(), List.of());
   }
 
-  Map<String, Object> toAttributes() {
+  public Map<String, Object> toAttributes() {
     Map<String, Object> attrs = new LinkedHashMap<>();
     put(attrs, "name", name);
     put(attrs, "version", version);
@@ -70,7 +70,7 @@ record RpmMetadata(
     return attrs;
   }
 
-  static RpmMetadata fromAttributes(Map<String, Object> attrs) {
+  public static RpmMetadata fromAttributes(Map<String, Object> attrs) {
     if (attrs == null || !attrs.containsKey(PREFIX + "name")) {
       return null;
     }
@@ -188,10 +188,4 @@ record RpmMetadata(
   private static boolean booleanValue(Object value) {
     return value instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(value));
   }
-}
-
-record RpmDependency(String name, String flags, String epoch, String version, String release, boolean pre) {
-}
-
-record RpmFile(String path, String type, String digest) {
 }

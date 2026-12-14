@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.yum;
+package com.github.klboke.kkrepo.protocol.yum;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-final class RpmMetadataParser {
+public final class RpmMetadataParser {
   private static final int LEAD_SIZE = 96;
   private static final int HEADER_PREFIX_SIZE = 16;
   private static final int INDEX_ENTRY_SIZE = 16;
@@ -89,7 +89,7 @@ final class RpmMetadataParser {
   private RpmMetadataParser() {
   }
 
-  static RpmMetadata parse(Path rpm) throws IOException {
+  public static RpmMetadata parse(Path rpm) throws IOException {
     long size = Files.size(rpm);
     int readBytes = (int) Math.min(size, DEFAULT_RANGE_READ_BYTES);
     while (readBytes <= Math.min(size, MAX_HEADER_BYTES)) {
@@ -105,20 +105,20 @@ final class RpmMetadataParser {
     throw new IllegalArgumentException("RPM header exceeds supported size");
   }
 
-  static RpmMetadata parse(InputStream input) throws IOException {
+  public static RpmMetadata parse(InputStream input) throws IOException {
     return parse(input.readAllBytes());
   }
 
-  static RpmMetadata parse(byte[] bytes) {
+  public static RpmMetadata parse(byte[] bytes) {
     Headers headers = readHeaders(bytes);
     return toMetadata(headers.signature(), headers.main(), headers.range());
   }
 
-  static int defaultRangeReadBytes() {
+  public static int defaultRangeReadBytes() {
     return DEFAULT_RANGE_READ_BYTES;
   }
 
-  static HeaderRange headerRange(byte[] bytes) {
+  public static HeaderRange headerRange(byte[] bytes) {
     if (bytes.length < LEAD_SIZE + HEADER_PREFIX_SIZE) {
       throw new IllegalArgumentException("RPM is too small to contain headers");
     }
@@ -323,7 +323,7 @@ final class RpmMetadataParser {
     return primary;
   }
 
-  static boolean isPrimaryFile(String path) {
+  public static boolean isPrimaryFile(String path) {
     if (path == null) return false;
     return path.contains("bin/") || path.startsWith("/etc/") || "/usr/lib/sendmail".equals(path);
   }
@@ -408,7 +408,7 @@ final class RpmMetadataParser {
     return value == null ? "" : value;
   }
 
-  record HeaderRange(long start, long end) {
+  public record HeaderRange(long start, long end) {
   }
 
   private record Headers(Header signature, Header main, HeaderRange range) {

@@ -74,7 +74,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `cache` | Rebuildable in-process TTL cache abstractions |
 | `protocol-maven` | Maven parsing, metadata, layout, and policy helpers |
 | `protocol-npm` | npm path and metadata helpers |
-| `protocol-pypi` | PyPI protocol helpers |
+| `protocol-pypi` | PyPI name normalization, paths, simple index parsing/rendering, remote index path, request path decoding, and errors |
 | `protocol-go` | Go module path/version validation plus hosted, proxy, and group protocol helpers |
 | `protocol-helm` | Helm chart and index helpers |
 | `protocol-cargo` | Cargo sparse registry path, index, publish body, checksum, and error helpers |
@@ -86,8 +86,8 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-conda` | Conda channel/subdir paths, package identity, VersionOrder, archive/repodata models, hashes, and media types |
 | `protocol-docker` | Docker Registry V2 / OCI path, digest, manifest, media type, and error helpers |
 | `protocol-nuget` | NuGet path helpers |
-| `protocol-rubygems` | RubyGems metadata helpers |
-| `protocol-yum` | Yum/RPM metadata helpers |
+| `protocol-rubygems` | RubyGems Marshal specs/dependencies index codec and limits |
+| `protocol-yum` | RPM header parsing, RPM metadata/coordinate models, and Yum repodata depth scoping |
 | `persistence-jdbc` | Shared JDBC DAOs and database-dialect contracts |
 | `persistence-mysql` | MySQL dialect, driver, migrations, and contract suite |
 | `persistence-postgresql` | PostgreSQL dialect, driver, migrations, and contract suite |

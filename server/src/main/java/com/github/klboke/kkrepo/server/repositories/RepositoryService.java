@@ -29,7 +29,7 @@ import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmGroupPackumentCache;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupSimpleIndexCache;
-import com.github.klboke.kkrepo.server.pypi.PypiRemoteIndexPath;
+import com.github.klboke.kkrepo.protocol.pypi.PypiRemoteIndexPath;
 import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig.Mode;
 import com.github.klboke.kkrepo.server.proxy.OutboundProxySettings;
@@ -47,7 +47,7 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSet
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.PypiSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.YumSettings;
-import com.github.klboke.kkrepo.server.yum.YumMetadataDepth;
+import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSettings;

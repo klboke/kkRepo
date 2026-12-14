@@ -971,8 +971,8 @@ public class BrowseContentDeleteController {
     }
     if (target.format() == RepositoryFormat.YUM) {
       repositoryIndexRebuildDao.enqueue(target.id(), RepositoryIndexRebuildDao.YUM_METADATA,
-          com.github.klboke.kkrepo.server.yum.YumMetadataDepth.rebuildScope(
-              com.github.klboke.kkrepo.server.yum.YumMetadataDepth.read(target.attributes()), storagePath));
+          com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth.rebuildScope(
+              com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth.read(target.attributes()), storagePath));
       return;
     }
     if (target.format() == RepositoryFormat.RUBYGEMS) {

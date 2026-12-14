@@ -74,7 +74,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `cache` | 可重建的进程内 TTL cache 抽象 |
 | `protocol-maven` | Maven 路径、metadata、layout、policy 辅助逻辑 |
 | `protocol-npm` | npm 路径和 metadata 辅助逻辑 |
-| `protocol-pypi` | PyPI 协议辅助逻辑 |
+| `protocol-pypi` | PyPI 名称规范化、路径、simple index 解析与生成、Remote Index Path、请求路径解码和错误类型 |
 | `protocol-go` | Go module path/version 校验，以及 hosted、proxy、group 协议辅助逻辑 |
 | `protocol-helm` | Helm chart 和 index 辅助逻辑 |
 | `protocol-cargo` | Cargo sparse registry 路径、index、publish body、checksum 和错误模型辅助逻辑 |
@@ -86,8 +86,8 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-conda` | Conda channel/subdir 路径、package identity、VersionOrder、archive/repodata model、hash 和 media type |
 | `protocol-docker` | Docker Registry V2 / OCI 路径、digest、manifest、media type 和错误模型辅助逻辑 |
 | `protocol-nuget` | NuGet 路径辅助逻辑 |
-| `protocol-rubygems` | RubyGems metadata 辅助逻辑 |
-| `protocol-yum` | Yum/RPM metadata 辅助逻辑 |
+| `protocol-rubygems` | RubyGems Marshal specs/dependencies 索引编解码和限额 |
+| `protocol-yum` | RPM header 解析、RPM metadata/坐标模型和 Yum repodata 深度作用域 |
 | `persistence-jdbc` | 公共 JDBC DAO 和数据库 dialect 契约 |
 | `persistence-mysql` | MySQL dialect、驱动、迁移和契约测试 |
 | `persistence-postgresql` | PostgreSQL dialect、驱动、迁移和契约测试 |

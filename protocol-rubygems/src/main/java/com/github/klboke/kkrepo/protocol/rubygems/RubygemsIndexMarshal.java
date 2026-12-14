@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.rubygems;
+package com.github.klboke.kkrepo.protocol.rubygems;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -19,13 +19,13 @@ import java.util.function.Consumer;
 import java.util.zip.GZIPOutputStream;
 
 /** Data-only reader for RubyGems indexes. Never instantiates classes named by the wire format. */
-final class RubygemsIndexMarshal {
-  static final int MAX_ROWS = 3_000_000;
-  static final long MAX_EXPANDED_BYTES = 256L * 1024 * 1024;
-  record Version(String value) { }
-  record Spec(String name, String version, String platform) { }
+public final class RubygemsIndexMarshal {
+  public static final int MAX_ROWS = 3_000_000;
+  public static final long MAX_EXPANDED_BYTES = 256L * 1024 * 1024;
+  public record Version(String value) { }
+  public record Spec(String name, String version, String platform) { }
 
-  static void readSpecs(InputStream input, Consumer<Spec> consumer) throws IOException {
+  public static void readSpecs(InputStream input, Consumer<Spec> consumer) throws IOException {
     new Reader(input).rows(row -> {
       if (!(row instanceof List<?> fields) || fields.size() != 3
           || !(fields.get(0) instanceof String name) || !(fields.get(1) instanceof Version version)
@@ -34,7 +34,7 @@ final class RubygemsIndexMarshal {
     });
   }
 
-  static void readDependencies(InputStream input, Consumer<Map<String, Object>> consumer) throws IOException {
+  public static void readDependencies(InputStream input, Consumer<Map<String, Object>> consumer) throws IOException {
     new Reader(input).rows(row -> {
       if (!(row instanceof Map<?, ?> fields) || !(fields.get("name") instanceof String)
           || !(fields.get("number") instanceof String) || !(fields.get("platform") instanceof String)
@@ -52,7 +52,7 @@ final class RubygemsIndexMarshal {
     });
   }
 
-  static byte[] specs(Collection<Spec> specs) throws IOException {
+  public static byte[] specs(Collection<Spec> specs) throws IOException {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (OutputStream out = new BufferedOutputStream(new GZIPOutputStream(bytes))) {
       header(out, specs.size());
@@ -62,7 +62,7 @@ final class RubygemsIndexMarshal {
     return bytes.toByteArray();
   }
 
-  static byte[] dependencies(Collection<Map<String, Object>> rows) throws IOException {
+  public static byte[] dependencies(Collection<Map<String, Object>> rows) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     header(out, rows.size());
     Map<String, Integer> symbols = new LinkedHashMap<>();

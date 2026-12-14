@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.protocol.pypi;
 
 import java.time.Instant;
 

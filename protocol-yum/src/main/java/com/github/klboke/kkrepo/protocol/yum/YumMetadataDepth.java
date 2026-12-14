@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.yum;
+package com.github.klboke.kkrepo.protocol.yum;
 
 import java.util.Map;
 import java.util.HexFormat;
@@ -28,7 +28,7 @@ public final class YumMetadataDepth {
   }
 
   /** Returns a trailing-slash root, or null for a package above the configured depth. */
-  static String root(String path, int depth) {
+  public static String root(String path, int depth) {
     int end = -1;
     for (int i = 0; i < depth; i++) {
       end = path.indexOf('/', end + 1);
@@ -37,7 +37,7 @@ public final class YumMetadataDepth {
     return path.substring(0, end + 1);
   }
 
-  static String metadataRoot(String path) {
+  public static String metadataRoot(String path) {
     if (path.startsWith("repodata/")) return "";
     int marker = path.lastIndexOf("/repodata/");
     return marker < 0 ? null : path.substring(0, marker + 1);
@@ -54,7 +54,7 @@ public final class YumMetadataDepth {
     return scope.length() <= 512 ? scope : "";
   }
 
-  static String scopedRoot(int depth, String scope) {
+  public static String scopedRoot(int depth, String scope) {
     String prefix = "d" + depth + ":";
     if (scope == null || !scope.startsWith(prefix)) return null;
     String root;

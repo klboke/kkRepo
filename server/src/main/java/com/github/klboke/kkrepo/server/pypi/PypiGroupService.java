@@ -1,6 +1,10 @@
 package com.github.klboke.kkrepo.server.pypi;
 
 import com.github.klboke.kkrepo.core.BlobStorage;
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
+import com.github.klboke.kkrepo.protocol.pypi.PypiIndex;
+import com.github.klboke.kkrepo.protocol.pypi.PypiLink;
+import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
