@@ -12,10 +12,15 @@ import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
+import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
+import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
+import com.github.klboke.kkrepo.server.npm.NpmProxyService;
+import com.github.klboke.kkrepo.server.npm.NpmSearchService;
 import com.github.klboke.kkrepo.server.npm.NpmTokenService;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
+import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
 import com.github.klboke.kkrepo.server.r.RService;
@@ -29,6 +34,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.yum.YumService;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -54,15 +60,15 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
         services.hosted, null, null,
         services.goProxy, services.goGroup,
-        null, null, null,
+        services.helmHosted, null, null,
         null,
-        services.npmHosted, null, null, null,
+        services.npmHosted, services.npmProxy, services.npmGroup, services.npmSearch,
         services.npmToken,
         services.pypiHosted, services.pypiProxy, null,
         services.cargoHosted, null, null,
-        null, null, services.pubGroup,
+        services.pubHosted, null, services.pubGroup,
         services.composerHosted, null, null,
-        null,
+        services.yum,
         services.rawHosted, services.rawProxy, services.rawGroup,
         new ObjectMapper(), new RepositoryRouteSupport(headers, null), services.terraform);
     return new RepositoryProtocolControllerTestSupport(
@@ -74,13 +80,19 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public MavenHostedService hosted;
     public GoProxyService goProxy;
     public GoGroupService goGroup;
+    public HelmHostedService helmHosted;
     public NpmHostedService npmHosted;
+    public NpmGroupService npmGroup;
+    public NpmProxyService npmProxy;
+    public NpmSearchService npmSearch;
     public NpmTokenService npmToken;
     public PypiHostedService pypiHosted;
     public PypiProxyService pypiProxy;
     public CargoHostedService cargoHosted;
+    public PubHostedService pubHosted;
     public PubGroupService pubGroup;
     public ComposerHostedService composerHosted;
+    public YumService yum;
     public RawHostedService rawHosted;
     public RawProxyService rawProxy;
     public RawGroupService rawGroup;

@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.routing;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -26,6 +27,9 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +48,19 @@ class DedicatedProtocolHandlersTest {
       RepositoryFormat.NUGET, new NugetProtocolHandler(nuget, http),
       RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http),
       RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http));
+
+  @Test
+  void builtinAndExtractedRubyHandlerBothRejectUnknownMethods() {
+    var builtin = mock(BuiltinRepositoryProtocolHandler.class, CALLS_REAL_METHODS);
+    var routes = Map.of(RepositoryFormat.MAVEN2, builtin,
+        RepositoryFormat.RUBYGEMS, handlers.get(RepositoryFormat.RUBYGEMS));
+    routes.forEach((format, handler) -> {
+      var context = new RepositoryProtocolRequest(runtime(format), "repo", "file", HttpMethod.PATCH,
+          request(HttpMethod.PATCH, "file"), null, null);
+      assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> handler.handle(context));
+    });
+    verifyNoInteractions(ruby);
+  }
 
   @Test
   void eachRouteHasExactlyOneOwnerAcrossAllRepositoryTypes() {
@@ -95,6 +112,36 @@ class DedicatedProtocolHandlersTest {
     when(nuget.deletePackage(runtime, path)).thenReturn(RepositoryResponse.noBody(204));
     assertEquals(204, routes.dispatch("repo", request(HttpMethod.DELETE, path),
         HttpMethod.DELETE, null).getStatusCode().value());
+  }
+
+  @Test
+  void malformedNugetMultipartIsAClientErrorBeforePublication() throws Exception {
+    var routes = dispatcher(runtime(RepositoryFormat.NUGET));
+    var request = mock(HttpServletRequest.class);
+    when(request.getContextPath()).thenReturn("");
+    when(request.getRequestURI()).thenReturn("/repository/repo/api/v2/package");
+    when(request.getContentType()).thenReturn("multipart/form-data");
+    when(request.getParts()).thenThrow(new ServletException("malformed multipart"));
+
+    var error = assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
+        () -> routes.dispatch("repo", request, HttpMethod.PUT, null));
+    assertEquals("Invalid NuGet multipart upload", error.getMessage());
+    verifyNoInteractions(nuget);
+  }
+
+  @Test
+  void unreadableRubyPushPreservesTheBodyReadFailure() throws Exception {
+    var routes = dispatcher(runtime(RepositoryFormat.RUBYGEMS));
+    var request = mock(HttpServletRequest.class);
+    when(request.getContextPath()).thenReturn("");
+    when(request.getRequestURI()).thenReturn("/repository/repo/api/v1/gems");
+    var cause = new IOException("read failed");
+    when(request.getInputStream()).thenThrow(cause);
+
+    var error = assertThrows(IllegalStateException.class,
+        () -> routes.dispatch("repo", request, HttpMethod.POST, null));
+    assertSame(cause, error.getCause());
+    verifyNoInteractions(ruby);
   }
 
   @Test

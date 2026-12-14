@@ -22,8 +22,11 @@ import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.time.Instant;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -88,6 +91,44 @@ class RepositoryErrorAdviceTest {
     assertEquals(400, pub.getStatus());
     assertEquals(PubContentTypes.JSON, pub.getContentType());
     assertEquals("bad_request", json.readTree(pub.getContentAsByteArray()).at("/error/code").asText());
+  }
+
+  @ParameterizedTest
+  @MethodSource("httpErrors")
+  void mapsFailuresThroughTheMatchingAdvice(
+      RuntimeException failure, int status, String pointer, String expected) throws Exception {
+    var dispatcher = mock(RepositoryProtocolDispatcher.class);
+    doThrow(failure).when(dispatcher).dispatchRead(eq("packages"), any(), eq(HttpMethod.GET));
+    var mvc = MockMvcBuilders.standaloneSetup(new RepositoryProtocolController(dispatcher))
+        .setControllerAdvice(new RepositoryErrorAdvice(), new ComposerErrorAdvice(),
+            new NpmErrorAdvice(), new CargoErrorAdvice(), new PubErrorAdvice())
+        .build();
+    var response = mvc.perform(get("/repository/packages/file")).andReturn().getResponse();
+    assertEquals(status, response.getStatus());
+    var body = new ObjectMapper().readTree(response.getContentAsByteArray());
+    assertEquals(expected, body.at(pointer).asText());
+  }
+
+  private static Stream<Arguments> httpErrors() {
+    return Stream.of(
+        Arguments.of(new RepositoryExceptions.LayoutPolicyViolation("path"), 400, "/message", "path"),
+        Arguments.of(new RepositoryExceptions.VersionPolicyViolation("version"), 400, "/message", "version"),
+        Arguments.of(new RepositoryExceptions.WritePolicyDenied("write"), 400, "/message", "write"),
+        Arguments.of(new RepositoryExceptions.BadRequestException("body"), 400, "/message", "body"),
+        Arguments.of(new RepositoryExceptions.MethodNotAllowed("verb"), 405, "/message", "verb"),
+        Arguments.of(new RepositoryExceptions.BadUpstreamException(null), 502, "/message", "Bad Gateway"),
+        Arguments.of(new NpmExceptions.NpmNotFoundException("missing"), 404, "/error", "missing"),
+        Arguments.of(new NpmExceptions.BadRequestException("body"), 400, "/error", "body"),
+        Arguments.of(new NpmExceptions.WritePolicyDenied("write"), 400, "/error", "write"),
+        Arguments.of(new NpmExceptions.MethodNotAllowed("verb"), 405, "/error", "verb"),
+        Arguments.of(new NpmExceptions.BadUpstreamException("remote"), 502, "/error", "remote"),
+        Arguments.of(new CargoExceptions.WritePolicyDenied("write"), 400, "/errors/0/detail", "write"),
+        Arguments.of(new CargoExceptions.MethodNotAllowed("verb"), 405, "/errors/0/detail", "verb"),
+        Arguments.of(new CargoExceptions.BadUpstreamException("remote"), 502, "/errors/0/detail", "remote"),
+        Arguments.of(new PubExceptions.PubNotFoundException("missing"), 404, "/error/code", "not_found"),
+        Arguments.of(new PubExceptions.WritePolicyDenied("write"), 400, "/error/code", "bad_request"),
+        Arguments.of(new PubExceptions.MethodNotAllowed("verb"), 405, "/error/code", "method_not_allowed"),
+        Arguments.of(new PubExceptions.BadUpstreamException("remote"), 502, "/error/code", "bad_upstream"));
   }
 
   @Test

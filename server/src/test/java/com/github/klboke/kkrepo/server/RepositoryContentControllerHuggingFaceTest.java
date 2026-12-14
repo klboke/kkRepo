@@ -195,6 +195,31 @@ class RepositoryContentControllerHuggingFaceTest {
   }
 
   @Test
+  void byteRangesApplyOnlyToResolveDownloadsAndPreserveTheRawQuery() throws Exception {
+    var runtime = proxy();
+    var service = mock(HuggingFaceService.class);
+    var controller = controller(runtimes(runtime), service);
+    String query = "revision=a%2Fb&download=true";
+    for (String path : List.of("api/models/org/repo/resolve/main", "org/repo/resolve/main/weights")) {
+      var request = request("GET", "/repository/hf/" + path);
+      request.setQueryString(query);
+      request.addHeader("Range", "bytes=1-3");
+      byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
+      when(service.get(runtime, path, query, "https://repo.example/repository/hf", false))
+          .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+              MediaType.APPLICATION_OCTET_STREAM_VALUE, "v1", null));
+
+      var response = controller.get("hf", request);
+      var body = new ByteArrayOutputStream();
+      response.getBody().writeTo(body);
+      boolean metadata = path.startsWith("api/");
+      assertEquals(metadata ? 200 : 206, response.getStatusCode().value());
+      assertEquals(metadata ? null : "bytes 1-3/6", response.getHeaders().getFirst("Content-Range"));
+      assertEquals(metadata ? "abcdef" : "bcd", body.toString(StandardCharsets.UTF_8));
+    }
+  }
+
+  @Test
   void rejectsUnreadablePathsInfoBody() {
     RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
     when(runtimes.resolve("hf")).thenReturn(Optional.of(proxy()));

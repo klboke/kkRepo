@@ -110,6 +110,25 @@ class RepositoryContentControllerNugetTest {
     assertEquals("fake nupkg", nuget.body);
   }
 
+  @Test
+  void multipartUsesTheFirstFileUnlessANamedPackageIsPresent() throws Exception {
+    FakeRepositoryDao repositories = new FakeRepositoryDao();
+    repositories.repository(repository("nuget-hosted", RepositoryFormat.NUGET, RepositoryType.HOSTED));
+    CapturingNugetService service = new CapturingNugetService();
+    RepositoryProtocolController controller = controller(repositories, service);
+    for (boolean named : List.of(false, true)) {
+      var request = new MockHttpServletRequest("PUT", "/repository/nuget-hosted/api/v2/package");
+      request.setContentType("multipart/form-data; boundary=test");
+      request.addPart(new MockPart("description", "text".getBytes(StandardCharsets.UTF_8)));
+      request.addPart(new MockPart("file", "first.nupkg", "first".getBytes(StandardCharsets.UTF_8)));
+      request.addPart(new MockPart("other", "second.nupkg", "other".getBytes(StandardCharsets.UTF_8)));
+      if (named) request.addPart(new MockPart("package", "preferred".getBytes(StandardCharsets.UTF_8)));
+
+      assertEquals(201, controller.put("nuget-hosted", request).getStatusCode().value());
+      assertEquals(named ? "preferred" : "first", service.body);
+    }
+  }
+
   private static RepositoryProtocolController controller(FakeRepositoryDao repositories, NugetService nuget) {
     var http = new RepositoryRouteSupport(new ForwardedHeaderPolicy(""), null);
     var handler = new NugetProtocolHandler(nuget, http);
