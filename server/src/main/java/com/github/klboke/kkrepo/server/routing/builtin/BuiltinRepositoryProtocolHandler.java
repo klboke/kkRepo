@@ -1,18 +1,9 @@
 package com.github.klboke.kkrepo.server.routing.builtin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
-import com.github.klboke.kkrepo.protocol.cargo.CargoPathParser;
-import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
-import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.protocol.npm.NpmPath;
-import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
-import com.github.klboke.kkrepo.protocol.pub.PubPath;
-import com.github.klboke.kkrepo.protocol.pub.PubPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
@@ -21,14 +12,6 @@ import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
-import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
-import com.github.klboke.kkrepo.server.cargo.CargoGroupService;
-import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
-import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
-import com.github.klboke.kkrepo.server.cargo.CargoSearchQuery;
-import com.github.klboke.kkrepo.server.composer.ComposerGroupService;
-import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
-import com.github.klboke.kkrepo.server.composer.ComposerProxyService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
@@ -38,18 +21,6 @@ import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
-import com.github.klboke.kkrepo.server.npm.NpmExceptions;
-import com.github.klboke.kkrepo.server.npm.NpmGroupService;
-import com.github.klboke.kkrepo.server.npm.NpmHostedService;
-import com.github.klboke.kkrepo.server.npm.NpmPackumentVariant;
-import com.github.klboke.kkrepo.server.npm.NpmProxyService;
-import com.github.klboke.kkrepo.server.npm.NpmSearchService;
-import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
-import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
-import com.github.klboke.kkrepo.server.pub.PubExceptions;
-import com.github.klboke.kkrepo.server.pub.PubGroupService;
-import com.github.klboke.kkrepo.server.pub.PubHostedService;
-import com.github.klboke.kkrepo.server.pub.PubProxyService;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
@@ -67,17 +38,14 @@ import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -94,7 +62,8 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private static final List<RepositoryProtocolRoute> ROUTES =
       Arrays.stream(RepositoryFormat.values())
           .filter(format -> switch (format) {
-            case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM -> false;
+            case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM,
+                NPM, CARGO, PUB, COMPOSER -> false;
             default -> true;
           })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -106,20 +75,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final GoProxyService goProxy;
   private final GoGroupService goGroup;
   private GoHostedService goHosted;
-  private final NpmHostedService npmHosted;
-  private final NpmProxyService npmProxy;
-  private final NpmGroupService npmGroup;
-  private final NpmSearchService npmSearch;
-  private final NpmTokenOperations npmToken;
-  private final CargoHostedService cargoHosted;
-  private final CargoProxyService cargoProxy;
-  private final CargoGroupService cargoGroup;
-  private final PubHostedService pubHosted;
-  private final PubProxyService pubProxy;
-  private final PubGroupService pubGroup;
-  private final ComposerHostedService composerHosted;
-  private final ComposerProxyService composerProxy;
-  private final ComposerGroupService composerGroup;
   private final TerraformService terraform;
   private SwiftService swift;
   private AnsibleGalaxyService ansible;
@@ -129,13 +84,8 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private AptService apt;
   private AlpineService alpine;
   private RService r;
-  private final ObjectMapper objectMapper;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
-  private final NpmPathParser npmParser = new NpmPathParser();
-  private final CargoPathParser cargoParser = new CargoPathParser();
-  private final PubPathParser pubParser = new PubPathParser();
-  private final ComposerPathParser composerParser = new ComposerPathParser();
   private final TerraformPathParser terraformParser = new TerraformPathParser();
 
   @Autowired(required = false)
@@ -187,13 +137,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   public BuiltinRepositoryProtocolHandler(
       MavenHostedService hosted, MavenProxyService proxy, MavenGroupService group,
       GoProxyService goProxy, GoGroupService goGroup,
-      NpmHostedService npmHosted, NpmProxyService npmProxy, NpmGroupService npmGroup,
-      NpmSearchService npmSearch, NpmTokenOperations npmToken,
-      CargoHostedService cargoHosted, CargoProxyService cargoProxy, CargoGroupService cargoGroup,
-      PubHostedService pubHosted, PubProxyService pubProxy, PubGroupService pubGroup,
-      ComposerHostedService composerHosted, ComposerProxyService composerProxy,
-      ComposerGroupService composerGroup,
-      ObjectMapper objectMapper,
       RepositoryRouteSupport http,
       TerraformService terraform) {
     this.hosted = hosted;
@@ -201,22 +144,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     this.group = group;
     this.goProxy = goProxy;
     this.goGroup = goGroup;
-    this.npmHosted = npmHosted;
-    this.npmProxy = npmProxy;
-    this.npmGroup = npmGroup;
-    this.npmSearch = npmSearch;
-    this.npmToken = npmToken;
-    this.cargoHosted = cargoHosted;
-    this.cargoProxy = cargoProxy;
-    this.cargoGroup = cargoGroup;
-    this.pubHosted = pubHosted;
-    this.pubProxy = pubProxy;
-    this.pubGroup = pubGroup;
-    this.composerHosted = composerHosted;
-    this.composerProxy = composerProxy;
-    this.composerGroup = composerGroup;
     this.terraform = terraform;
-    this.objectMapper = objectMapper;
     this.http = http;
   }
 
@@ -249,31 +177,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<Void> head(
       RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.NPM) {
-      NpmPath path = npmParser.parse(extractRepositoryPath(name, request));
-      return http.toHeadResponse(dispatchNpmGet(runtime, path, request, true), request);
-    }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse resp = raw.isBlank()
           ? http.repositoryInfo(runtime, request, "go", true)
           : dispatchGoGet(runtime, raw, true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (runtime.format() == RepositoryFormat.CARGO) {
-      CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp = dispatchCargoGet(
-          runtime, path, http.repositoryBaseUrl(request, runtime.name()), cargoSearchQuery(request), true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (runtime.format() == RepositoryFormat.PUB) {
-      PubPath path = pubParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp = dispatchPubGet(runtime, path, request, true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (runtime.format() == RepositoryFormat.COMPOSER) {
-      ComposerPath path = composerRequestPath(name, request);
-      RepositoryResponse resp = dispatchComposerGet(runtime, path, request, true);
       return http.toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
@@ -340,26 +248,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String contentType)
       throws IOException, ServletException {
     String userId = http.requestUserId(request);
-    if (runtime.format() == RepositoryFormat.NPM) {
-      String rawPath = extractRepositoryPath(name, request);
-      if (NpmTokenPaths.isLoginPath(rawPath)) {
-        try (InputStream body = request.getInputStream()) {
-          return http.toByteArrayResponse(npmToken.login(body));
-        }
-      }
-      NpmPath path = npmParser.parse(rawPath);
-      RepositoryResponse resp;
-      try (InputStream body = request.getInputStream()) {
-        resp = switch (path.kind()) {
-          case PACKAGE_ROOT -> npmHosted.putPackage(runtime, path.packageId(), path.revision(),
-              body, userId, ClientAddress.from(request));
-          case DIST_TAG -> npmHosted.putDistTag(runtime, path.packageId(), path.tag(),
-              body, userId, ClientAddress.from(request));
-          default -> throw new NpmExceptions.MethodNotAllowed("Unsupported npm PUT path: " + path.rawPath());
-        };
-      }
-      return http.toStreamingResponse(resp);
-    }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response;
@@ -368,20 +256,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         response = RepositoryResponse.created();
       }
       return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.CARGO) {
-      CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp;
-      if (path.kind() == CargoPath.Kind.PUBLISH) {
-        try (InputStream body = request.getInputStream()) {
-          resp = cargoHosted.publish(runtime, body, userId, ClientAddress.from(request));
-        }
-      } else if (path.kind() == CargoPath.Kind.UNYANK) {
-        resp = cargoHosted.yank(runtime, path.crateName(), path.version(), false);
-      } else {
-        throw new CargoExceptions.MethodNotAllowed("Unsupported Cargo PUT path: " + path.rawPath());
-      }
-      return http.toByteArrayResponse(resp);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
       TerraformPath path = terraformParser.parse(http.extractRepositoryPath(name, request, true));
@@ -501,29 +375,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<?> delete(
       RepositoryRuntime runtime, String name, HttpServletRequest request) throws IOException {
-    if (runtime.format() == RepositoryFormat.NPM) {
-      String rawPath = extractRepositoryPath(name, request);
-      if (NpmTokenPaths.isLogoutPath(rawPath)) {
-        return http.toByteArrayResponse(npmToken.logout(request));
-      }
-      NpmPath path = npmParser.parse(rawPath);
-      String userId = http.requestUserId(request);
-      RepositoryResponse resp = switch (path.kind()) {
-        case PACKAGE_ROOT -> npmHosted.deletePackage(runtime, path.packageId(), path.revision());
-        case TARBALL -> npmHosted.deleteTarball(runtime, path.packageId(), path.tarballName(), path.revision());
-        case DIST_TAG -> npmHosted.deleteDistTag(runtime, path.packageId(), path.tag(), userId, ClientAddress.from(request));
-        default -> throw new NpmExceptions.MethodNotAllowed("Unsupported npm DELETE path: " + path.rawPath());
-      };
-      return http.toStreamingResponse(resp);
-    }
-    if (runtime.format() == RepositoryFormat.CARGO) {
-      CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
-      if (path.kind() != CargoPath.Kind.YANK) {
-        throw new CargoExceptions.MethodNotAllowed("Unsupported Cargo DELETE path: " + path.rawPath());
-      }
-      RepositoryResponse resp = cargoHosted.yank(runtime, path.crateName(), path.version(), true);
-      return http.toByteArrayResponse(resp);
-    }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
       throw new RepositoryExceptions.MethodNotAllowed("Terraform client repository paths do not support DELETE");
     }
@@ -597,7 +448,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           }
         }
         Part part = aptPackagePart(request);
-        Map<String, String> fields = multipartFields(request);
+        Map<String, String> fields = http.multipartFields(request);
         try (InputStream body = part.getInputStream()) {
           AptService.PublishedPackage published = apt().publish(
               runtime,
@@ -629,7 +480,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       }
       try {
         Part part = alpinePackagePart(request);
-        Map<String, String> fields = multipartFields(request);
+        Map<String, String> fields = http.multipartFields(request);
         try (InputStream body = part.getInputStream()) {
           AlpineService.PublishedPackage published = alpine().publish(
               runtime,
@@ -689,86 +540,16 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           .header(HttpHeaders.CACHE_CONTROL, "no-store")
           .build();
     }
-    if (runtime.format() == RepositoryFormat.NPM) {
-      NpmPath path = npmParser.parse(extractRepositoryPath(name, request));
-      if (path.kind() == NpmPath.Kind.ADVISORIES_BULK) {
-        return ResponseEntity.ok()
-            .contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of());
-      }
-      if (path.kind() == NpmPath.Kind.AUDIT || path.kind() == NpmPath.Kind.AUDIT_QUICK) {
-        return ResponseEntity.ok()
-            .contentType(MediaType.APPLICATION_JSON)
-            .body(emptyNpmAuditReport());
-      }
-      throw new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
-    }
-    if (runtime.format() == RepositoryFormat.PUB) {
-      PubPath path = pubParser.parse(http.extractRepositoryPath(name, request, true));
-      if (!runtime.isHosted()) {
-        throw new PubExceptions.PubNotFoundException(path.rawPath());
-      }
-      if (path.kind() != PubPath.Kind.PUBLISH_UPLOAD) {
-        throw new PubExceptions.MethodNotAllowed("Unsupported Pub POST path: " + path.rawPath());
-      }
-      Part part = pubFilePart(request);
-      try {
-        return http.toStreamingResponse(pubHosted.upload(runtime, path.sessionId(), multipartFields(request), part,
-            http.repositoryBaseUrl(request, runtime.name()), http.requestUserId(request), requestApiKeyId(request)));
-      } catch (IOException e) {
-        throw new PubExceptions.BadRequestException("Failed reading Pub multipart upload", e);
-      }
-    }
     throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
-  }
-
-  private Map<String, Object> emptyNpmAuditReport() {
-    Map<String, Integer> severities = Map.of(
-        "info", 0,
-        "low", 0,
-        "moderate", 0,
-        "high", 0,
-        "critical", 0);
-    return Map.of(
-        "actions", List.of(),
-        "advisories", Map.of(),
-        "muted", List.of(),
-        "metadata", Map.of(
-            "vulnerabilities", severities,
-            "dependencies", 0,
-            "devDependencies", 0,
-            "optionalDependencies", 0,
-            "totalDependencies", 0));
   }
 
   private ResponseEntity<StreamingResponseBody> serveBody(
       RepositoryRuntime runtime, String name, HttpServletRequest request, boolean headOnly) {
-    if (runtime.format() == RepositoryFormat.NPM) {
-      NpmPath path = npmParser.parse(extractRepositoryPath(name, request));
-      RepositoryResponse resp = dispatchNpmGet(runtime, path, request, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse resp = raw.isBlank()
           ? http.repositoryInfo(runtime, request, "go", headOnly)
           : dispatchGoGet(runtime, raw, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.CARGO) {
-      CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp = dispatchCargoGet(
-          runtime, path, http.repositoryBaseUrl(request, runtime.name()), cargoSearchQuery(request), headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.PUB) {
-      PubPath path = pubParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp = dispatchPubGet(runtime, path, request, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.COMPOSER) {
-      ComposerPath path = composerRequestPath(name, request);
-      RepositoryResponse resp = dispatchComposerGet(runtime, path, request, headOnly);
       return http.toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
@@ -900,55 +681,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return r().get(runtime, http.extractRepositoryPath(name, request, true), headOnly);
   }
 
-  private RepositoryResponse dispatchCargoGet(
-      RepositoryRuntime runtime,
-      CargoPath path,
-      String baseUrl,
-      CargoSearchQuery search,
-      boolean headOnly) {
-    return switch (runtime.type()) {
-      case HOSTED -> cargoHosted.get(runtime, path, baseUrl, search, headOnly);
-      case PROXY -> cargoProxy.get(runtime, path, baseUrl, search, headOnly);
-      case GROUP -> cargoGroup.get(runtime, path, baseUrl, search, headOnly);
-    };
-  }
-
-  private RepositoryResponse dispatchPubGet(
-      RepositoryRuntime runtime,
-      PubPath path,
-      HttpServletRequest request,
-      boolean headOnly) {
-    String baseUrl = http.repositoryBaseUrl(request, runtime.name());
-    return switch (runtime.type()) {
-      case HOSTED -> {
-        if (path.kind() == PubPath.Kind.PUBLISH_INIT) {
-          yield pubHosted.initPublish(runtime, baseUrl, http.requestUserId(request), requestApiKeyId(request), headOnly);
-        }
-        if (path.kind() == PubPath.Kind.PUBLISH_FINALIZE) {
-          yield pubHosted.finalizeUpload(runtime, path.sessionId(), http.requestUserId(request),
-              requestApiKeyId(request), request.getHeader(HttpHeaders.USER_AGENT), headOnly);
-        }
-        yield pubHosted.get(runtime, path, baseUrl, headOnly);
-      }
-      case PROXY -> pubProxy.get(runtime, path, baseUrl, headOnly);
-      case GROUP -> pubGroup.get(runtime, path, baseUrl, headOnly);
-    };
-  }
-
-  private RepositoryResponse dispatchComposerGet(
-      RepositoryRuntime runtime,
-      ComposerPath path,
-      HttpServletRequest request,
-      boolean headOnly) {
-    String baseUrl = http.repositoryBaseUrl(request, runtime.name());
-    String filter = request.getParameter("filter");
-    return switch (runtime.type()) {
-      case HOSTED -> composerHosted.get(runtime, path, baseUrl, filter, headOnly);
-      case PROXY -> composerProxy.get(runtime, path, baseUrl, filter, headOnly);
-      case GROUP -> composerGroup.get(runtime, path, baseUrl, filter, headOnly);
-    };
-  }
-
   private RuntimeAndPath resolve(RepositoryRuntime runtime, String name, HttpServletRequest request) {
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.NotFoundException("Repository is not Maven format: " + name);
@@ -1014,35 +746,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return r;
   }
 
-  private RepositoryResponse dispatchNpmGet(
-      RepositoryRuntime runtime,
-      NpmPath path,
-      HttpServletRequest request,
-      boolean headOnly) {
-    return switch (path.kind()) {
-      case REPOSITORY_ROOT -> npmRepositoryRoot(runtime, request, headOnly);
-      case PING -> npmJson(Map.of(), headOnly);
-      case WHOAMI -> npmWhoami(request, headOnly);
-      case SEARCH_V1 -> npmJson(npmSearch.search(runtime, request.getParameter("text"),
-          parsePositiveInt(request.getParameter("size"), 20),
-          http.repositoryBaseUrl(request, runtime.name())), headOnly);
-      case SEARCH_INDEX -> npmJson(npmSearch.legacyIndex(runtime), headOnly);
-      case PACKAGE_ROOT, PACKAGE_VERSION, TARBALL, DIST_TAGS -> switch (runtime.type()) {
-        case HOSTED -> npmHosted.get(runtime, path, http.repositoryBaseUrl(request, runtime.name()), headOnly,
-            npmPackumentVariant(request));
-        case PROXY -> npmProxy.get(runtime, path, http.repositoryBaseUrl(request, runtime.name()), headOnly,
-            npmPackumentVariant(request));
-        case GROUP -> npmGroup.get(runtime, path, http.repositoryBaseUrl(request, runtime.name()), headOnly,
-            npmPackumentVariant(request));
-      };
-      default -> throw new NpmExceptions.NpmNotFoundException(path.rawPath());
-    };
-  }
-
-  private NpmPackumentVariant npmPackumentVariant(HttpServletRequest request) {
-    return NpmPackumentVariant.fromAccept(request.getHeader(HttpHeaders.ACCEPT));
-  }
-
   private RepositoryResponse mavenRepositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
@@ -1050,21 +753,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return http.repositoryInfo(runtime, request, "maven2", headOnly);
   }
 
-  private RepositoryResponse npmWhoami(HttpServletRequest request, boolean headOnly) {
-    return npmJson(Map.of("username", http.requestUserId(request)), headOnly);
-  }
-
   private AuthenticatedSubject requestAuthenticatedSubject(HttpServletRequest request) {
     Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
     return subject instanceof AuthenticatedSubject authenticated ? authenticated : null;
-  }
-
-  private Long requestApiKeyId(HttpServletRequest request) {
-    Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
-    if (subject instanceof AuthenticatedSubject authenticated) {
-      return authenticated.apiKeyId();
-    }
-    return null;
   }
 
   private PermissionSubject requestPermissionSubject(HttpServletRequest request) {
@@ -1072,26 +763,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return subject instanceof AuthenticatedSubject authenticated
         ? authenticated.permissionSubject()
         : null;
-  }
-
-  private RepositoryResponse npmRepositoryRoot(
-      RepositoryRuntime runtime,
-      HttpServletRequest request,
-      boolean headOnly) {
-    return http.repositoryInfo(runtime, request, "npm", headOnly);
-  }
-
-  private RepositoryResponse npmJson(Object value, boolean headOnly) {
-    byte[] bytes;
-    try {
-      bytes = objectMapper.writeValueAsBytes(value);
-    } catch (IOException e) {
-      throw new IllegalStateException("Failed to serialize npm JSON", e);
-    }
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
   }
 
   private String extractMavenPath(String name, HttpServletRequest request) {
@@ -1108,54 +779,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return rest;
   }
 
-  private String extractRepositoryPath(String name, HttpServletRequest request) {
-    Object normalized = request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE);
-    if (normalized instanceof String path) return path;
-    String uri = request.getRequestURI();
-    String base = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
-    if (uri.equals(base)) {
-      return "";
-    }
-    String prefix = base + "/";
-    int idx = uri.indexOf(prefix);
-    if (idx < 0) {
-      throw new NpmExceptions.NpmNotFoundException("Bad npm URL: " + uri);
-    }
-    return uri.substring(idx + prefix.length());
-  }
-
-  private ComposerPath composerRequestPath(String name, HttpServletRequest request) {
-    String path = http.extractRepositoryPath(name, request, true);
-    return hasNormalizedRepositoryPath(request)
-        ? composerParser.parseCanonical(path)
-        : composerParser.parse(path);
-  }
-
-  private static boolean hasNormalizedRepositoryPath(HttpServletRequest request) {
-    return request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE)
-        instanceof String;
-  }
-
   private static String terraformUrlTokenSegment(HttpServletRequest request) {
     Object value = request.getAttribute(RepositorySecurityFilter.TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE);
     return value instanceof String token && !token.isBlank() ? token : null;
-  }
-
-  private static int parsePositiveInt(String raw, int fallback) {
-    if (raw == null || raw.isBlank()) return fallback;
-    try {
-      return Math.max(1, Integer.parseInt(raw));
-    } catch (NumberFormatException e) {
-      return fallback;
-    }
-  }
-
-  private static CargoSearchQuery cargoSearchQuery(HttpServletRequest request) {
-    int perPage = Math.min(
-        parsePositiveInt(request.getParameter("per_page"), CargoSearchQuery.DEFAULT_PER_PAGE),
-        CargoSearchQuery.MAX_PER_PAGE);
-    int page = parsePositiveInt(request.getParameter("page"), 1);
-    return new CargoSearchQuery(request.getParameter("q"), perPage, page);
   }
 
   private record RuntimeAndPath(RepositoryRuntime runtime, MavenPath path) {}
@@ -1168,32 +794,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           "Swift publish multipart body exceeds the configured limit");
     } catch (ServletException | IOException e) {
       throw new SwiftExceptions.BadRequest("Unable to parse Swift publish multipart body", e);
-    }
-  }
-
-  private static Part pubFilePart(HttpServletRequest request) {
-    try {
-      Part firstFile = null;
-      for (Part part : request.getParts()) {
-        if (part == null || part.getSize() <= 0) {
-          continue;
-        }
-        boolean namedFile = "file".equals(part.getName());
-        boolean hasFilename = part.getSubmittedFileName() != null
-            && !part.getSubmittedFileName().isBlank();
-        if (namedFile) {
-          return part;
-        }
-        if (firstFile == null && hasFilename) {
-          firstFile = part;
-        }
-      }
-      if (firstFile != null) {
-        return firstFile;
-      }
-      throw new PubExceptions.BadRequestException("Pub multipart upload requires a file part");
-    } catch (IOException | ServletException e) {
-      throw new PubExceptions.BadRequestException("Invalid Pub multipart upload", e);
     }
   }
 
@@ -1266,22 +866,5 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private static String firstNonBlank(String first, String second) {
     if (first != null && !first.isBlank()) return first;
     return second == null || second.isBlank() ? null : second;
-  }
-
-  private static Map<String, String> multipartFields(HttpServletRequest request) {
-    Map<String, String> fields = new java.util.LinkedHashMap<>();
-    try {
-      for (Part part : request.getParts()) {
-        if (part == null || part.getSubmittedFileName() != null) {
-          continue;
-        }
-        try (InputStream in = part.getInputStream()) {
-          fields.put(part.getName(), new String(in.readAllBytes(), StandardCharsets.UTF_8));
-        }
-      }
-      return fields;
-    } catch (IOException | ServletException e) {
-      throw new PubExceptions.BadRequestException("Invalid Pub multipart fields", e);
-    }
   }
 }

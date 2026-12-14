@@ -1,22 +1,19 @@
 alpine -> migration repositories
 ansible -> migration securityscan
 apt -> migration repositories
-browse -> alpine apt cleanup conda docker npm ohpm r repositories security
-cargo -> securityscan
-cleanup -> alpine apt browse conan docker maven npm r security
+browse -> alpine apt cleanup conda docker ohpm r repositories security
+cleanup -> alpine apt browse conan docker maven r security
 conan -> repositories security
 conda -> migration
 docker -> offload security securityscan
 gitlfs -> security
 maven -> securityscan
-migration -> alpine ansible apt cargo conan conda docker gitlfs npm pub r repositories security swift terraform
-npm -> security securityscan
+migration -> alpine ansible apt conan conda docker gitlfs r repositories security swift terraform
 offload -> security
 ohpm -> security
-pub -> securityscan
 r -> migration repositories
-repositories -> alpine apt conan docker npm r security
-security -> browse conan gitlfs npm ohpm repositories
+repositories -> alpine apt conan docker r security
+security -> browse conan gitlfs ohpm repositories
 securityscan -> cleanup docker security
 swift -> securityscan
 terraform -> securityscan

@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.server.npm.NpmExceptions;
 import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
 import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -125,6 +126,8 @@ class RepositoryErrorAdviceTest {
         Arguments.of(new CargoExceptions.WritePolicyDenied("write"), 400, "/errors/0/detail", "write"),
         Arguments.of(new CargoExceptions.MethodNotAllowed("verb"), 405, "/errors/0/detail", "verb"),
         Arguments.of(new CargoExceptions.BadUpstreamException("remote"), 502, "/errors/0/detail", "remote"),
+        Arguments.of(new RepositoryExceptions.InvalidMultipartFields(new IOException("unreadable")),
+            400, "/error/message", "Invalid Pub multipart fields"),
         Arguments.of(new PubExceptions.PubNotFoundException("missing"), 404, "/error/code", "not_found"),
         Arguments.of(new PubExceptions.WritePolicyDenied("write"), 400, "/error/code", "bad_request"),
         Arguments.of(new PubExceptions.MethodNotAllowed("verb"), 405, "/error/code", "method_not_allowed"),

@@ -30,8 +30,12 @@ import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
@@ -69,20 +73,19 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var pypi = new PypiProtocolHandler(services.pypiHosted, services.pypiProxy, null,
         (repository, path) -> java.util.Optional.empty(), http);
     var yum = new YumProtocolHandler(services.yum, http);
+    var npm = new NpmProtocolHandler(services.npmHosted, services.npmProxy, services.npmGroup,
+        services.npmSearch, services.npmToken, new ObjectMapper(), http);
+    var cargo = new CargoProtocolHandler(services.cargoHosted, null, null, http);
+    var pub = new PubProtocolHandler(services.pubHosted, null, services.pubGroup, http);
+    var composer = new ComposerProtocolHandler(services.composerHosted, null, null, http);
     BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
-        services.hosted, null, null,
-        services.goProxy, services.goGroup,
-        services.npmHosted, services.npmProxy, services.npmGroup, services.npmSearch,
-        services.npmToken,
-        services.cargoHosted, null, null,
-        services.pubHosted, null, services.pubGroup,
-        services.composerHosted, null, null,
-        new ObjectMapper(), http, services.terraform);
+        services.hosted, null, null, services.goProxy, services.goGroup, http, services.terraform);
     return new RepositoryProtocolControllerTestSupport(
-        new RepositoryProtocolDispatcher(runtimes, List.of(handler, raw, helm, charts, pypi, yum)), handler);
+        new RepositoryProtocolDispatcher(runtimes,
+            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer)), handler);
   }
 
-  /** Only the services used by focused built-in routing tests need to be provided. */
+  /** Only the services used by focused routing tests need to be provided. */
   public static final class Services {
     public MavenHostedService hosted;
     public GoProxyService goProxy;

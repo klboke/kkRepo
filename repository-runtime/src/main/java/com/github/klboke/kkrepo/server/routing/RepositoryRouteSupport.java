@@ -4,20 +4,24 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
-import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Part;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -123,6 +127,41 @@ public final class RepositoryRouteSupport {
       return authenticated.userId();
     }
     return "anonymous";
+  }
+
+  public Long requestApiKeyId(HttpServletRequest request) {
+    Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
+    if (subject instanceof AuthenticatedSubject authenticated) {
+      return authenticated.apiKeyId();
+    }
+    return null;
+  }
+
+  public int positiveIntParameter(HttpServletRequest request, String name, int fallback) {
+    String raw = request.getParameter(name);
+    if (raw == null || raw.isBlank()) return fallback;
+    try {
+      return Math.max(1, Integer.parseInt(raw));
+    } catch (NumberFormatException e) {
+      return fallback;
+    }
+  }
+
+  public Map<String, String> multipartFields(HttpServletRequest request) {
+    Map<String, String> fields = new LinkedHashMap<>();
+    try {
+      for (Part part : request.getParts()) {
+        if (part == null || part.getSubmittedFileName() != null) {
+          continue;
+        }
+        try (InputStream in = part.getInputStream()) {
+          fields.put(part.getName(), new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+      }
+      return fields;
+    } catch (IOException | ServletException e) {
+      throw new RepositoryExceptions.InvalidMultipartFields(e);
+    }
   }
 
   public RepositoryResponse repositoryInfo(

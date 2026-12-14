@@ -30,6 +30,10 @@ public final class RepositoryExceptions {
     public BadRequestException(String message, Throwable cause) { super(message, cause); }
   }
 
+  public static final class InvalidMultipartFields extends RuntimeException {
+    public InvalidMultipartFields(Exception cause) { super(cause); }
+  }
+
   public static class MethodNotAllowed extends RuntimeException {
     public MethodNotAllowed(String message) { super(message); }
   }
