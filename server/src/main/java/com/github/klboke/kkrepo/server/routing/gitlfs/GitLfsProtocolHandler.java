@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.routing.gitlfs;
 
-import com.github.klboke.kkrepo.server.offload.DownloadOffload;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsException;
@@ -11,7 +11,7 @@ import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.routing.*;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
@@ -24,20 +24,20 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class GitLfsProtocolHandler implements RepositoryProtocolHandler {
-  private DownloadOffload downloadOffload;
+  private DownloadHandoff downloadOffload;
 
   @org.springframework.beans.factory.annotation.Autowired
-  public void setDownloadOffload(DownloadOffload downloadOffload) {
+  public void setDownloadOffload(DownloadHandoff downloadOffload) {
     this.downloadOffload = downloadOffload;
   }
 
   private final GitLfsHostedService service;
   private final BlobStorageRegistry storages;
-  private final ArtifactDownloadPolicy downloads;
+  private final RepositoryReadPolicy downloads;
   private final ObjectMapper json;
 
   public GitLfsProtocolHandler(GitLfsHostedService service, BlobStorageRegistry storages,
-      ArtifactDownloadPolicy downloads, ObjectMapper json) {
+      RepositoryReadPolicy downloads, ObjectMapper json) {
     this.service = service;
     this.storages = storages;
     this.downloads = downloads;

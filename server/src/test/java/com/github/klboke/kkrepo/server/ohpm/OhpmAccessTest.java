@@ -15,8 +15,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +30,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 class OhpmAccessTest {
-  private final SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+  private final OhpmAuthentication authentication = mock(OhpmAuthentication.class);
   private final AccessDecisionService permissions = mock(AccessDecisionService.class);
   private final RepositoryDao repositories = mock(RepositoryDao.class);
   private final OhpmAccess access = new OhpmAccess(authentication, permissions, repositories, new ObjectMapper());
@@ -103,7 +103,7 @@ class OhpmAccessTest {
     verify(permissions).decideAllFresh(subject.permissionSubject(), List.of(permission));
     if (action == PermissionAction.READ) {
       assertEquals(permissionPath, request.getAttribute(
-          com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE));
+          RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH));
     }
   }
 

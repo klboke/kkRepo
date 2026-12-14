@@ -28,7 +28,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -62,7 +62,7 @@ class OhpmProxyServiceTest {
   private final RawHostedService writer = mock(RawHostedService.class);
   private final BlobStorageRegistry storages = mock(BlobStorageRegistry.class);
   private final BlobStorage storage = mock(BlobStorage.class);
-  private final ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+  private final RepositoryReadPolicy policy = mock(RepositoryReadPolicy.class);
   private final HttpRemoteFetcher fetcher = mock(HttpRemoteFetcher.class);
   private final ProxyStateDao state = mock(ProxyStateDao.class);
   private final NexusLikeCacheController cache = mock(NexusLikeCacheController.class);

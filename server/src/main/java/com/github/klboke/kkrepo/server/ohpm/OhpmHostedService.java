@@ -22,7 +22,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -43,14 +43,14 @@ public class OhpmHostedService {
   private final TransientTransactionRetry transactions;
   private final ObjectMapper json;
   private final BlobStorageRegistry storages;
-  private final ArtifactDownloadPolicy downloads;
+  private final RepositoryReadPolicy downloads;
   private final OhpmPublishParser parser;
   private final OhpmStreamParser streamParser;
   private final OhpmArchiveUpload archiveParser;
   private final RepositoryRuntimeRegistry repositories;
 
   public OhpmHostedService(AssetDao assets, RawHostedService content, TransientTransactionRetry transactions,
-      ObjectMapper json, BlobStorageRegistry storages, ArtifactDownloadPolicy downloads,
+      ObjectMapper json, BlobStorageRegistry storages, RepositoryReadPolicy downloads,
       @Value("${kkrepo.ohpm.max-file-bytes:1073741824}") long maxFileBytes,
       RepositoryRuntimeRegistry repositories) {
     this.assets = assets;

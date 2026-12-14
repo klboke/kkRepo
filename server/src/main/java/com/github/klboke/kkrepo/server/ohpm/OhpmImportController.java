@@ -7,10 +7,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.OhpmImportDao.Source;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageId;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageMetadata;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.ManagementAuditFilter;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
+import com.github.klboke.kkrepo.server.security.FreshPermissionCheck;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,11 +31,11 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/internal/ohpm/imports")
 public class OhpmImportController {
   private final OhpmImportService imports;
-  private final SecurityAuthenticationService authentication;
-  private final SecurityManagementService security;
+  private final RepositoryAuthentication authentication;
+  private final FreshPermissionCheck security;
 
-  public OhpmImportController(OhpmImportService imports, SecurityAuthenticationService authentication,
-      SecurityManagementService security) {
+  public OhpmImportController(OhpmImportService imports, RepositoryAuthentication authentication,
+      FreshPermissionCheck security) {
     this.imports = imports;
     this.authentication = authentication;
     this.security = security;
@@ -142,7 +142,7 @@ public class OhpmImportController {
       throw new OhpmException(403, "Administrator permission required");
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject);
-    request.setAttribute(ManagementAuditFilter.OPERATION_DETAILS_ATTRIBUTE, Map.of("format", "ohpm", "operation", "import"));
+    request.setAttribute(RepositoryRequestAttributes.OPERATION_DETAILS, Map.of("format", "ohpm", "operation", "import"));
     return subject;
   }
 

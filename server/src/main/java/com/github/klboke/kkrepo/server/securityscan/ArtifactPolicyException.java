@@ -1,8 +1,9 @@
 package com.github.klboke.kkrepo.server.securityscan;
 
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 
-public class ArtifactPolicyException extends RuntimeException {
+public class ArtifactPolicyException extends RepositoryExceptions.ReadDenied {
   private final PolicyDecision decision;
   private final int retryAfterSeconds;
 

@@ -12,7 +12,7 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.time.Instant;
 import org.springframework.stereotype.Component;
 
@@ -23,7 +23,7 @@ class HelmAssetReader {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final AssetMetadataCache assetMetadataCache;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   HelmAssetReader(AssetDao assetDao, BlobStorageRegistry blobStorageRegistry,
       AssetMetadataCache assetMetadataCache) {
@@ -35,7 +35,7 @@ class HelmAssetReader {
       AssetDao assetDao,
       BlobStorageRegistry blobStorageRegistry,
       AssetMetadataCache assetMetadataCache,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;
     this.assetMetadataCache = assetMetadataCache;

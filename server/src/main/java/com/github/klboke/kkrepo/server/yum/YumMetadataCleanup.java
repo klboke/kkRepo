@@ -10,7 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.repositories.RepositoryValidationException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;

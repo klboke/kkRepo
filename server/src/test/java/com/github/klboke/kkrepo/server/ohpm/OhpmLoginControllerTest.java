@@ -9,8 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
+import com.github.klboke.kkrepo.server.security.FreshPermissionCheck;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,8 +21,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class OhpmLoginControllerTest {
   private final OhpmLoginService login = mock(OhpmLoginService.class);
-  private final SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
-  private final SecurityManagementService security = mock(SecurityManagementService.class);
+  private final RepositoryAuthentication authentication = mock(RepositoryAuthentication.class);
+  private final FreshPermissionCheck security = mock(FreshPermissionCheck.class);
   private final AuthenticatedSubject subject = new AuthenticatedSubject("Local", "alice", "api-key", 1L,
       new PermissionSubject("Local", "alice", Set.of(), "1"));
   private MockMvc mvc;

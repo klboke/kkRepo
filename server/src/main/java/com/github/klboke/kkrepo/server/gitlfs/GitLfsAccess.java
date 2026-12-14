@@ -10,8 +10,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsException;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
@@ -36,12 +37,12 @@ public class GitLfsAccess {
   public static final String ANONYMOUS_ATTRIBUTE = GitLfsAccess.class.getName() + ".anonymous";
   public static final String BATCH_ATTRIBUTE = GitLfsAccess.class.getName() + ".batch";
   private final RepositoryDao repositories;
-  private final SecurityAuthenticationService authentication;
+  private final RepositoryAuthentication authentication;
   private final AccessDecisionService permissions;
   private final ObjectMapper json;
   private final long maxObjectBytes;
 
-  public GitLfsAccess(SecurityAuthenticationService authentication, AccessDecisionService permissions,
+  public GitLfsAccess(RepositoryAuthentication authentication, AccessDecisionService permissions,
       RepositoryDao repositories, ObjectMapper json, @Value("${kkrepo.gitlfs.max-object-bytes:34359738368}") long maxObjectBytes) {
     if (maxObjectBytes < 0 || maxObjectBytes > VerifiedBlobReader.MAX_BYTES) {
       throw new IllegalArgumentException("Invalid Git LFS maximum object size");
@@ -81,7 +82,7 @@ public class GitLfsAccess {
       // The catalog is a local hot cache. Actions must observe current repository state on any pod.
       repository = repositories.findById(repository.id())
           .orElseThrow(() -> new GitLfsException(404, "Repository does not exist"));
-      request.setAttribute(com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, repository);
+      request.setAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD, repository);
       if (!repository.online()) throw new GitLfsException(503, "Repository is offline");
       if (!batchRoute && !path.startsWith("info/lfs/locks")) {
         String oid = GitLfsProtocol.objectOid(path);

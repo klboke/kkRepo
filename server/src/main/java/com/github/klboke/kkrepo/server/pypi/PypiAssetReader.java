@@ -10,7 +10,7 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.time.Instant;
 import org.springframework.stereotype.Component;
 
@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 class PypiAssetReader {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   PypiAssetReader(AssetDao assetDao, BlobStorageRegistry blobStorageRegistry) {
     this(assetDao, blobStorageRegistry, null);
@@ -28,7 +28,7 @@ class PypiAssetReader {
   PypiAssetReader(
       AssetDao assetDao,
       BlobStorageRegistry blobStorageRegistry,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;
     this.downloadPolicy = downloadPolicy;

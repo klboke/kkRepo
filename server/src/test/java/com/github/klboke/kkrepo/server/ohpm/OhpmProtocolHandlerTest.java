@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
@@ -32,9 +33,9 @@ class OhpmProtocolHandlerTest {
   @Test
   void securityPolicyRejectionIsNotRewrittenAsAnUnexpectedStorageFailure() throws Exception {
     var context = request(false);
-    var rejection = mock(com.github.klboke.kkrepo.server.securityscan.ArtifactPolicyException.class);
+    var rejection = mock(RepositoryExceptions.ReadDenied.class);
     doThrow(rejection).when(hosted).publish(any(), any(), any(), anyString(), any(), any());
-    assertSame(rejection, assertThrows(com.github.klboke.kkrepo.server.securityscan.ArtifactPolicyException.class,
+    assertSame(rejection, assertThrows(RepositoryExceptions.ReadDenied.class,
         () -> handler.handle(context)));
   }
 

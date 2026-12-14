@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.routing.ohpm;
 
-import com.github.klboke.kkrepo.server.offload.DownloadOffload;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmUnpublishRequest;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.ohpm.OhpmAccess;
 import com.github.klboke.kkrepo.server.ohpm.OhpmGroupService;
@@ -27,8 +28,7 @@ import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.security.ManagementAuditFilter;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactPolicyException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -47,10 +47,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 @Component
 public class OhpmProtocolHandler implements RepositoryProtocolHandler {
-  private DownloadOffload downloadOffload;
+  private DownloadHandoff downloadOffload;
 
   @org.springframework.beans.factory.annotation.Autowired
-  public void setDownloadOffload(DownloadOffload downloadOffload) {
+  public void setDownloadOffload(DownloadHandoff downloadOffload) {
     this.downloadOffload = downloadOffload;
   }
 
@@ -96,7 +96,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
         throw new OhpmException(404, "OHPM endpoint is not available");
       }
       if (path.kind() == OhpmPath.Kind.LOGIN) {
-        request.setAttribute(ManagementAuditFilter.OPERATION_DETAILS_ATTRIBUTE,
+        request.setAttribute(RepositoryRequestAttributes.OPERATION_DETAILS,
             Map.of("format", "ohpm", "repository", context.runtime().name(), "operation", "login"));
         if (login == null || !login.enabled()) throw new OhpmException(404, "OHPM Login is disabled");
         if (!context.runtime().online()) throw new OhpmException(503, "Repository is offline");
@@ -129,7 +129,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
         throw new OhpmException(405, "OHPM proxy and group repositories are read-only");
       }
       if (path.kind() != OhpmPath.Kind.PING) {
-        request.setAttribute(ManagementAuditFilter.OPERATION_DETAILS_ATTRIBUTE,
+        request.setAttribute(RepositoryRequestAttributes.OPERATION_DETAILS,
             Map.of("format", "ohpm", "repository", context.runtime().name(),
                 "operation", path.kind().name().toLowerCase(java.util.Locale.ROOT),
                 "package", path.packageId().id()));
@@ -170,7 +170,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
         default -> throw new OhpmException(404, "OHPM endpoint is not available");
       }
       return json(request, 200, Map.of("code", 200, "message", "success"));
-    } catch (ArtifactPolicyException error) {
+    } catch (RepositoryExceptions.ReadDenied error) {
       throw error;
     } catch (OhpmException error) {
       return json(request, error.status(), path.kind() == OhpmPath.Kind.LOGIN

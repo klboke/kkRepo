@@ -10,9 +10,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPath;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
@@ -24,7 +23,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class OhpmAccess {
   public static final String PATH_ATTRIBUTE = OhpmAccess.class.getName() + ".path";
-  private final SecurityAuthenticationService authentication;
+  private final OhpmAuthentication authentication;
   private final AccessDecisionService permissions;
   private final RepositoryDao repositories;
   private final ObjectMapper json;
@@ -36,7 +35,7 @@ public class OhpmAccess {
     this.login = login;
   }
 
-  public OhpmAccess(SecurityAuthenticationService authentication, AccessDecisionService permissions,
+  public OhpmAccess(OhpmAuthentication authentication, AccessDecisionService permissions,
       RepositoryDao repositories, ObjectMapper json) {
     this.authentication = authentication;
     this.permissions = permissions;
@@ -58,7 +57,7 @@ public class OhpmAccess {
       repository = repositories.findById(repository.id())
           .filter(value -> value.format() == RepositoryFormat.OHPM)
           .orElseThrow(() -> new OhpmException(404, "Repository does not exist"));
-      request.setAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, repository);
+      request.setAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD, repository);
       if (!repository.online()) throw new OhpmException(503, "Repository is offline");
       if (path.kind() == OhpmPath.Kind.LOGIN) {
         if (repository.type() != com.github.klboke.kkrepo.core.RepositoryType.HOSTED) {
@@ -75,7 +74,7 @@ public class OhpmAccess {
         default -> throw new OhpmException(404, "OHPM endpoint is not available");
       };
       if (action == PermissionAction.READ) {
-        request.setAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE, path.assetPath());
+        request.setAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH, path.assetPath());
       }
       boolean explicit = authentication.hasPresentedCredentials(request);
       if (action != PermissionAction.READ && !explicit) throw new OhpmException(401, "Authentication required");

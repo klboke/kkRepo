@@ -16,6 +16,11 @@ public final class RepositoryExceptions {
     public VersionPolicyViolation(String message) { super(message); }
   }
 
+  /** A host policy rejection must reach the host exception handler unchanged. */
+  public abstract static class ReadDenied extends RuntimeException {
+    protected ReadDenied(String message) { super(message); }
+  }
+
   public static class WritePolicyDenied extends RuntimeException {
     public WritePolicyDenied(String message) { super(message); }
   }

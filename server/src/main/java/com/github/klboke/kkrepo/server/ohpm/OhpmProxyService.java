@@ -28,7 +28,7 @@ import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -60,7 +60,7 @@ public class OhpmProxyService {
   private final AssetDao assets;
   private final RawHostedService content;
   private final BlobStorageRegistry storages;
-  private final ArtifactDownloadPolicy downloads;
+  private final RepositoryReadPolicy downloads;
   private final HttpRemoteFetcher fetcher;
   private final ProxyStateDao proxyState;
   private final NexusLikeCacheController cache;
@@ -74,7 +74,7 @@ public class OhpmProxyService {
   private final com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry repositories;
 
   public OhpmProxyService(AssetDao assets, RawHostedService content, BlobStorageRegistry storages,
-      ArtifactDownloadPolicy downloads, HttpRemoteFetcher fetcher, ProxyStateDao proxyState,
+      RepositoryReadPolicy downloads, HttpRemoteFetcher fetcher, ProxyStateDao proxyState,
       NexusLikeCacheController cache, SharedCache shared, TransientTransactionRetry transactions,
       ObjectMapper json, @Value("${kkrepo.ohpm.max-file-bytes:1073741824}") long maxFileBytes,
       @Value("${kkrepo.proxy.negative-cache.enabled:true}") boolean negativeEnabled,

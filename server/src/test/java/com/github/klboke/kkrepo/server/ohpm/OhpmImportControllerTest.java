@@ -12,8 +12,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.OhpmImportDao.JobState;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageMetadata;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
+import com.github.klboke.kkrepo.server.security.FreshPermissionCheck;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,8 +30,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class OhpmImportControllerTest {
   private final OhpmImportService imports = mock(OhpmImportService.class);
-  private final SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
-  private final SecurityManagementService security = mock(SecurityManagementService.class);
+  private final RepositoryAuthentication authentication = mock(RepositoryAuthentication.class);
+  private final FreshPermissionCheck security = mock(FreshPermissionCheck.class);
   private final OhpmImportController controller = new OhpmImportController(imports, authentication, security);
   private final AuthenticatedSubject subject = new AuthenticatedSubject("Local", "alice", "api-key", 1L,
       new PermissionSubject("Local", "alice", Set.of(), "1"));

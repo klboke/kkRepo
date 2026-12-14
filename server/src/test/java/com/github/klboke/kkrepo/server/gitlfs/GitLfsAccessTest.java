@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.*;
 
 class GitLfsAccessTest {
-  private final SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+  private final RepositoryAuthentication authentication = mock(RepositoryAuthentication.class);
   private final AccessDecisionService permissions = mock(AccessDecisionService.class);
   private final com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao repositories = mock(com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.class);
   private final GitLfsAccess access = new GitLfsAccess(authentication, permissions, repositories, new ObjectMapper(), 1024);

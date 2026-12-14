@@ -2,8 +2,8 @@ package com.github.klboke.kkrepo.server.pypi;
 
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
-import com.github.klboke.kkrepo.server.offload.DownloadOffload;
-import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
@@ -25,17 +25,17 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RestController
 @RequestMapping("${kkrepo.compatibility.repository-url-prefix:/repository}/{name}")
 public class PypiRepositoryController {
-  private DownloadOffload downloadOffload;
+  private DownloadHandoff downloadOffload;
 
   @org.springframework.beans.factory.annotation.Autowired
-  public void setDownloadOffload(DownloadOffload downloadOffload) {
+  public void setDownloadOffload(DownloadHandoff downloadOffload) {
     this.downloadOffload = downloadOffload;
   }
 
-  private RepositoryRoutingPolicy routingPolicy;
+  private RepositoryPathPolicy routingPolicy;
 
   @org.springframework.beans.factory.annotation.Autowired
-  void setRoutingPolicy(RepositoryRoutingPolicy policy) {
+  void setRoutingPolicy(RepositoryPathPolicy policy) {
     this.routingPolicy = policy;
   }
 

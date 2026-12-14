@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.docker;
 
-import com.github.klboke.kkrepo.server.repositories.RepositoryValidationException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;

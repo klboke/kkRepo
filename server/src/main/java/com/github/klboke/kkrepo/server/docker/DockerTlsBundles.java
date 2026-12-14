@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.docker;
 
-import com.github.klboke.kkrepo.server.repositories.RepositoryValidationException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.PrivateKey;

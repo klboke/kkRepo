@@ -1,10 +1,10 @@
 package com.github.klboke.kkrepo.server.ohpm;
 
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.ManagementAuditFilter;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
+import com.github.klboke.kkrepo.server.security.FreshPermissionCheck;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -23,11 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/ohpm/login")
 public class OhpmLoginController {
   private final OhpmLoginService login;
-  private final SecurityAuthenticationService authentication;
-  private final SecurityManagementService security;
+  private final RepositoryAuthentication authentication;
+  private final FreshPermissionCheck security;
 
-  public OhpmLoginController(OhpmLoginService login, SecurityAuthenticationService authentication,
-      SecurityManagementService security) {
+  public OhpmLoginController(OhpmLoginService login, RepositoryAuthentication authentication,
+      FreshPermissionCheck security) {
     this.login = login;
     this.authentication = authentication;
     this.security = security;
@@ -81,7 +81,7 @@ public class OhpmLoginController {
       throw new OhpmException(403, "Administrator permission required");
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject);
-    request.setAttribute(ManagementAuditFilter.OPERATION_DETAILS_ATTRIBUTE,
+    request.setAttribute(RepositoryRequestAttributes.OPERATION_DETAILS,
         Map.of("format", "ohpm", "operation", "signing_key_configuration"));
   }
 
