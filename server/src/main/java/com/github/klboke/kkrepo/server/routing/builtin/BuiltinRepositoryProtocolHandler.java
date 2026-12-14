@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.routing.builtin;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
@@ -16,7 +15,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
-import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -24,7 +22,6 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -43,7 +40,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           .filter(format -> switch (format) {
             case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM,
                 NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT, CONDA, ANSIBLEGALAXY,
-                APT, ALPINE, R -> false;
+                APT, ALPINE, R, CONAN -> false;
             default -> true;
           })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -52,16 +49,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final MavenHostedService hosted;
   private final MavenProxyService proxy;
   private final MavenGroupService group;
-  private ConanService conan;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
 
-  @Autowired(required = false)
-  public void setConanService(ConanService conan) {
-    this.conan = conan;
-  }
-
-  @Autowired
   public BuiltinRepositoryProtocolHandler(
       MavenHostedService hosted, MavenProxyService proxy, MavenGroupService group,
       RepositoryRouteSupport http) {
@@ -100,12 +90,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<Void> head(
       RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.CONAN) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      return http.toHeadResponse(conan().get(
-          runtime, raw, request.getQueryString(), true, requestAuthenticatedSubject(request)),
-          request);
-    }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
       RepositoryResponse resp = dir.needsRedirect()
@@ -125,23 +109,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String contentType)
       throws IOException, ServletException {
     String userId = http.requestUserId(request);
-    if (runtime.format() == RepositoryFormat.CONAN) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = conan().put(
-            runtime,
-            raw,
-            body,
-            request.getContentLengthLong(),
-            contentType,
-            request.getHeader("X-Checksum-Sha1"),
-            request.getHeader("X-Checksum-Deploy") != null,
-            requestAuthenticatedSubject(request),
-            ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
@@ -156,11 +123,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<?> delete(
       RepositoryRuntime runtime, String name, HttpServletRequest request) throws IOException {
-    if (runtime.format() == RepositoryFormat.CONAN) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = conan().delete(runtime, raw);
-      return ResponseEntity.status(response.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("DELETE is not supported for " + runtime.format() + " repositories");
     }
@@ -171,20 +133,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<StreamingResponseBody> serveBody(
       RepositoryRuntime runtime, String name, HttpServletRequest request, boolean headOnly) {
-    if (runtime.format() == RepositoryFormat.CONAN) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = conan().get(
-          runtime,
-          raw,
-          request.getQueryString(),
-          headOnly,
-          requestAuthenticatedSubject(request));
-      boolean packageResponse = !headOnly
-          && (raw.endsWith("/conan_package.tgz")
-              || raw.endsWith("/conan_package.txz")
-              || raw.endsWith("/conan_package.tzst"));
-      return http.toStreamingResponse(response, request, packageResponse);
-    }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
       if (dir.needsRedirect()) {
@@ -214,23 +162,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return new RuntimeAndPath(runtime, path);
   }
 
-  private ConanService conan() {
-    if (conan == null) {
-      throw new IllegalStateException("Conan repository service is unavailable");
-    }
-    return conan;
-  }
-
   private RepositoryResponse mavenRepositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
     return http.repositoryInfo(runtime, request, "maven2", headOnly);
-  }
-
-  private AuthenticatedSubject requestAuthenticatedSubject(HttpServletRequest request) {
-    Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
-    return subject instanceof AuthenticatedSubject authenticated ? authenticated : null;
   }
 
   private String extractMavenPath(String name, HttpServletRequest request) {

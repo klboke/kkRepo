@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
 import com.github.klboke.kkrepo.server.composer.ComposerGroupService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerProxyService;
+import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
@@ -55,6 +56,7 @@ import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
@@ -104,6 +106,7 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.APT, new AptProtocolHandler(mock(AptService.class), http)),
       Map.entry(RepositoryFormat.ALPINE, new AlpineProtocolHandler(mock(AlpineService.class), http)),
       Map.entry(RepositoryFormat.R, new RProtocolHandler(mock(RService.class), http)),
+      Map.entry(RepositoryFormat.CONAN, new ConanProtocolHandler(mock(ConanService.class), http)),
       Map.entry(RepositoryFormat.CONDA, new CondaProtocolHandler(mock(CondaService.class), http)),
       Map.entry(RepositoryFormat.ANSIBLEGALAXY, new AnsibleGalaxyProtocolHandler(
           mock(AnsibleGalaxyService.class), mock(AnsibleGalaxyMultipartReader.class), http)),

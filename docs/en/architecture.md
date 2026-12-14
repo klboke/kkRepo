@@ -124,9 +124,9 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application assembles twenty-one protocol runtimes and the shared `repository-runtime`.
+The application assembles twenty-two protocol runtimes and the shared `repository-runtime`.
 NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
-Ansible Galaxy, APT, Alpine and R reuse Raw asset services. No runtime module depends on the application.
+Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime module depends on the application.
 The host provides storage backends, scan decisions, authentication, permission checks,
 directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
@@ -144,7 +144,13 @@ other `server` packages. Routing rules project a snapshot through `RepositoryRun
 PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
 handler applies byte ranges before conditional responses. Directory listings and simple index
 pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub,
-Composer, Swift and Ansible Galaxy because it handles errors from the shared controller.
+Composer, Swift, Ansible Galaxy and Conan because it handles errors from the shared controller.
+
+The Conan runtime owns the repository routes, migration writer and repository-scoped bearer tokens.
+The host filter uses `ConanBearerAuthentication`. The runtime calls `StoredSubjectAuthenticator`
+to check the current identity and key generation, and listens for `ApiKeyRotatedEvent`.
+The management API and manifest policy share `RepositoryAttributes.ConanOverrides`.
+Each missing field inherits its own server default.
 
 The npm handler delegates login and logout to the host through `NpmTokenOperations`.
 The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to classify requests.
@@ -173,8 +179,8 @@ Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before openi
 the current routing rules exclude that member. Swift and Terraform register their own
 JSON binding hints on their services.
 
-The built-in handler skips all twenty-one formats. Git LFS registers hosted routes only. Each of
-the other twenty registers a handler for every repository type and verb exposed by
+The built-in handler skips all twenty-two formats. Git LFS registers hosted routes only. Each of
+the other twenty-one registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 

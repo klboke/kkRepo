@@ -71,6 +71,7 @@
     <module>protocol-apt-runtime</module>
     <module>protocol-alpine-runtime</module>
     <module>protocol-r-runtime</module>
+    <module>protocol-conan-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -496,6 +497,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-r-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-conan-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

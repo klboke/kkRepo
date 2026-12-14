@@ -21,7 +21,6 @@ import com.github.klboke.kkrepo.protocol.pub.PubPath;
 import com.github.klboke.kkrepo.protocol.pub.PubPathParser;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
-import com.github.klboke.kkrepo.server.conan.ConanAuthService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
@@ -75,7 +74,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private final TerraformRegistryDao terraformRegistryDao;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final NexusLegacyUiCompatibility legacyUi;
-  private ConanAuthService conanAuth;
+  private ConanBearerAuthentication conanAuth;
   private com.github.klboke.kkrepo.server.gitlfs.GitLfsAccess gitLfsAccess;
   private com.github.klboke.kkrepo.server.ohpm.OhpmAccess ohpmAccess;
 
@@ -90,7 +89,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   }
 
   @Autowired(required = false)
-  void setConanAuthService(ConanAuthService conanAuth) {
+  void setConanAuthService(ConanBearerAuthentication conanAuth) {
     this.conanAuth = conanAuth;
   }
 

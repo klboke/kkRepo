@@ -15,6 +15,9 @@ import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
+import com.github.klboke.kkrepo.server.conan.ConanAuthService;
+import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
+import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
@@ -35,6 +38,7 @@ import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHand
 import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
@@ -59,6 +63,9 @@ import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
 import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
+import com.github.klboke.kkrepo.server.security.ConanBearerAuthentication;
+import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import com.github.klboke.kkrepo.server.yum.YumService;
@@ -75,10 +82,13 @@ class RepositoryRoutingArchitectureTest {
     var modules = List.of(
         List.of(RepositoryProtocolController.class),
         List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class,
-            PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class),
+            PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
+            ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class),
         List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
+        List.of(ConanService.class, ConanAuthService.class, ConanProtocolHandler.class,
+            ConanRepositoryDataMigrationWriter.class),
         List.of(CondaService.class, CondaProtocolHandler.class, CondaRepositoryDataMigrationWriter.class),
         List.of(AnsibleGalaxyService.class, AnsibleGalaxyProtocolHandler.class,
             AnsibleGalaxyRepositoryDataMigrationWriter.class),

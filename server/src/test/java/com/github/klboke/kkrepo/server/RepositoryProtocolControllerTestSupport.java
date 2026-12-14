@@ -35,6 +35,7 @@ import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
@@ -57,12 +58,8 @@ import java.util.function.Consumer;
 
 /** Keeps focused legacy routing tests readable while production controllers stay protocol-free. */
 public final class RepositoryProtocolControllerTestSupport extends RepositoryProtocolController {
-  private final BuiltinRepositoryProtocolHandler handler;
-
-  private RepositoryProtocolControllerTestSupport(
-      RepositoryProtocolDispatcher dispatcher, BuiltinRepositoryProtocolHandler handler) {
+  private RepositoryProtocolControllerTestSupport(RepositoryProtocolDispatcher dispatcher) {
     super(dispatcher);
-    this.handler = handler;
   }
 
   public static RepositoryProtocolControllerTestSupport controller(
@@ -94,12 +91,12 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var apt = new AptProtocolHandler(services.apt, http);
     var alpine = new AlpineProtocolHandler(services.alpine, http);
     var r = new RProtocolHandler(services.r, http);
+    var conan = new ConanProtocolHandler(services.conan, http);
     var handler = new BuiltinRepositoryProtocolHandler(services.hosted, null, null, http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
             List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
-                go, terraform, swift, conda, ansible, apt, alpine, r)),
-        handler);
+                go, terraform, swift, conda, ansible, apt, alpine, r, conan)));
   }
 
   /** Only the services used by focused routing tests need to be provided. */
@@ -132,9 +129,6 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public AptService apt;
     public AlpineService alpine;
     public RService r;
-  }
-
-  void setConanService(ConanService service) {
-    handler.setConanService(service);
+    public ConanService conan;
   }
 }

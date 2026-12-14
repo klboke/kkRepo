@@ -1,16 +1,18 @@
 package com.github.klboke.kkrepo.server.conan;
 
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryAttributes;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.protocol.conan.ConanManifestLimits;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSettings;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /** Server defaults with durable, independently nullable repository overrides. */
 @Component
+@RegisterReflectionForBinding(ConanOverrides.class)
 public final class ConanManifestPolicy {
   private final ConanManifestLimits defaults;
 
@@ -21,8 +23,8 @@ public final class ConanManifestPolicy {
   }
 
   /** The same resolved server defaults used by runtime validation, including property/env overrides. */
-  public ConanSettings defaults() {
-    return new ConanSettings(defaults.maxEntries(), defaults.maxBytes());
+  public ConanOverrides defaults() {
+    return new ConanOverrides(defaults.maxEntries(), defaults.maxBytes());
   }
 
   public ConanManifestLimits forRepository(RepositoryRuntime runtime) {
@@ -34,12 +36,12 @@ public final class ConanManifestPolicy {
         runtime.conanManifestMaxBytes() == null ? defaults.maxBytes() : runtime.conanManifestMaxBytes());
   }
 
-  public static ConanSettings read(Map<String, Object> attributes) {
-    var overrides = RepositoryAttributes.conanOverrides(attributes);
-    return new ConanSettings(overrides.manifestMaxEntries(), overrides.manifestMaxBytes());
+  public static ConanOverrides read(Map<String, Object> attributes) {
+    return RepositoryAttributes.conanOverrides(attributes);
   }
 
-  public static Map<String, Object> attributes(ConanSettings settings) {
+  /** When supplied, replace both overrides. Null fields inherit the server defaults. */
+  public static Map<String, Object> attributes(ConanOverrides settings) {
     Map<String, Object> values = new LinkedHashMap<>();
     if (settings == null) return values;
     // Validate each override without coupling it to the other field or server defaults.

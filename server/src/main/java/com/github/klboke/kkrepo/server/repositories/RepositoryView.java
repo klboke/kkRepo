@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CargoSettings;
@@ -12,7 +13,6 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AptSettin
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AlpineSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.PypiSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.YumSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSettings;
 
 public record RepositoryView(
     Long id,
@@ -34,7 +34,7 @@ public record RepositoryView(
     AlpineSettings alpine,
     PypiSettings pypi,
     YumSettings yum,
-    ConanSettings conan,
+    ConanOverrides conan,
     String routingRuleName) {
   /** Compatibility constructor for repository clients without routing rules. */
   public RepositoryView(
@@ -57,7 +57,7 @@ public record RepositoryView(
       AlpineSettings alpine,
       PypiSettings pypi,
       YumSettings yum,
-      ConanSettings conan) {
+      ConanOverrides conan) {
     this(id, name, recipe, format, type, online, blobStoreName, strictContentTypeValidation, url, hosted, proxy, raw,
           docker, cargo, group, apt, alpine, pypi, yum, conan, null);
   }

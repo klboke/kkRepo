@@ -3,7 +3,8 @@ package com.github.klboke.kkrepo.server.conan;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.ConanBearerAuthentication;
+import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,16 +21,16 @@ import org.springframework.stereotype.Service;
 
 /** Repository-scoped Conan bearer exchange backed by durable, hashed tokens. */
 @Service
-public class ConanAuthService {
+public class ConanAuthService implements ConanBearerAuthentication {
   private static final String PREFIX = "kkrepo_conan_";
   private final ConanRegistryDao registry;
-  private final SecurityAuthenticationService authentication;
+  private final StoredSubjectAuthenticator authentication;
   private final SecureRandom random = new SecureRandom();
   private final Duration ttl;
 
   public ConanAuthService(
       ConanRegistryDao registry,
-      SecurityAuthenticationService authentication,
+      StoredSubjectAuthenticator authentication,
       @Value("${kkrepo.conan.auth-token-ttl-minutes:60}") long ttlMinutes) {
     this.registry = registry;
     this.authentication = authentication;
@@ -56,10 +57,12 @@ public class ConanAuthService {
     registry.deleteAuthTokensByApiKeyId(event.apiKeyId());
   }
 
+  @Override
   public boolean hasConanBearer(HttpServletRequest request) {
     return token(request).isPresent();
   }
 
+  @Override
   public Optional<AuthenticatedSubject> authenticate(HttpServletRequest request, long repositoryId) {
     Optional<String> token = token(request);
     if (token.isEmpty()) return Optional.empty();

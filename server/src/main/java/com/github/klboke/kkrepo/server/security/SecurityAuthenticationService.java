@@ -64,7 +64,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-public class SecurityAuthenticationService implements OhpmAuthentication {
+public class SecurityAuthenticationService implements OhpmAuthentication, StoredSubjectAuthenticator {
   private static final Logger log = LoggerFactory.getLogger(SecurityAuthenticationService.class);
   private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ANONYMOUS_USER_ID = "anonymous";
@@ -431,6 +431,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication {
    * working once that key is revoked, expires or is reset: the shared database must still hold the
    * secret generation the bearer was issued from, whatever a replica's node-local cache returned.
    */
+  @Override
   @Transactional(readOnly = true)
   public Optional<AuthenticatedSubject> authenticateStoredSubject(
       String source, String userId, String realmId, Long apiKeyId, String apiKeyGeneration) {
