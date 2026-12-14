@@ -1,14 +1,11 @@
-alpine -> repositories
-apt -> repositories
-browse -> alpine apt cleanup docker ohpm r repositories security
-cleanup -> alpine apt browse conan docker maven r security
+browse -> cleanup docker ohpm repositories security
+cleanup -> browse conan docker maven security
 conan -> repositories security
 docker -> offload security securityscan
 gitlfs -> security
 maven -> securityscan
 offload -> security
 ohpm -> security
-r -> repositories
-repositories -> alpine apt conan docker r security
+repositories -> conan docker security
 security -> browse conan gitlfs ohpm repositories
 securityscan -> cleanup docker security

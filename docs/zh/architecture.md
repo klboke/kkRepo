@@ -108,6 +108,9 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-swift-runtime` | Swift 包服务、GitHub 代理、上传后台任务和仓库路由 |
 | `protocol-conda-runtime` | 频道元数据、包传输、库存刷新、迁移写入和仓库路由 |
 | `protocol-ansible-runtime` | Galaxy 集合、分段上传、导入后台任务、迁移写入和仓库路由 |
+| `protocol-apt-runtime` | Debian 包、仓库签名、元数据发布、迁移和 APT 上传路由 |
+| `protocol-alpine-runtime` | APK 包、索引签名、发布、迁移和 Alpine 上传路由 |
+| `protocol-r-runtime` | R 包、索引、组成员绑定、发布、迁移和仓库路由 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -120,8 +123,8 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 ### 仓库运行时依赖
 
-应用装配十八个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
-Yum、OHPM、Composer、Terraform、Swift、Conda 和 Ansible Galaxy 复用 Raw 的资产服务。
+应用装配二十一个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpine 和 R 复用 Raw 的资产服务。
 所有运行时模块均不依赖应用模块。应用提供存储适配器、
 扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
 共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
@@ -143,6 +146,15 @@ npm 处理器通过 `NpmTokenOperations` 将登录和退出交给应用处理。
 `protocol-npm` 的 `NpmTokenPaths` 识别请求路径。`RepositoryRouteSupport` 负责解析 npm
 和 Cargo 的正整数搜索参数，以及读取 Pub、APT 和 Alpine 上传请求中的表单字段。
 
+APT、Alpine 和 R 实现 `PackageRepository`，通过 `RepositoryRouteSupport` 共用 GET、HEAD、PUT
+和 DELETE 的响应处理逻辑。各协议指定支持分段下载的包后缀。Alpine 和 R 在仓库根路径显示仓库信息，
+APT 将根路径请求交给自己的服务。APT 和 Alpine 各自处理 hosted 仓库的表单上传。
+
+每个发布任务持有独立的 `PublicationPoll`。查询仓库目录不会触发加载。没有目录快照时，发布任务正常轮询。
+若快照中没有该格式，各副本仍会在四到五秒后的首个调度周期检查持久化队列。
+目录刷新后若该格式出现，任务在下一次调度时恢复正常轮询。
+R 通过 `RepositoryGroupPolicy` 判断当前请求是否有组路由限制，再根据已保存的组成员绑定读取包。
+
 Conda 和 Ansible Galaxy 的运行时各自负责迁移时的包和集合写入。两个模块与 APT、Alpine、R
 共用 `repository-runtime` 中的 `MigrationSourceMetadata`，由各格式指定校验和字段的别名和摘要长度。
 应用仍负责调度迁移。Ansible Galaxy 运行时为版本列表缓存注册 JSON 绑定提示。
@@ -151,7 +163,7 @@ Go、Terraform、Swift 和 Ansible Galaxy 在打开已存储的资产前通过 `
 如果当前路由规则排除了之前绑定的组成员，Swift 会捕获 `RepositoryPathPolicy.Blocked`
 并尝试其他可用成员。Swift 和 Terraform 在各自的服务上注册 JSON 绑定提示。
 
-内置处理器跳过这十八种格式。Git LFS 只注册 hosted 路由。其余十七种格式各自注册处理器，
+内置处理器跳过这二十一种格式。Git LFS 只注册 hosted 路由。其余二十种格式各自注册处理器，
 覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
 Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。
 

@@ -315,10 +315,10 @@ class RepositoryContentControllerAptTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, AptService apt, PypiHostedService pypi) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""), services -> services.pypiHosted = pypi);
-    controller.setAptService(apt);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> {
+          services.apt = apt;
+          services.pypiHosted = pypi;
+        });
   }
 }

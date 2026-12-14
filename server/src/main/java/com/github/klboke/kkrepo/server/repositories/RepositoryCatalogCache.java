@@ -5,8 +5,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
+import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
+import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -38,7 +39,7 @@ import org.springframework.stereotype.Service;
  * than waiting on a TTL.
  */
 @Service
-public class RepositoryCatalogCache {
+public class RepositoryCatalogCache implements PublicationPoll.Catalog {
   private static final Logger log = LoggerFactory.getLogger(RepositoryCatalogCache.class);
   private static final String CATALOG_NAME = "repository";
   private static final Object REFRESH_RESOURCE_KEY =
@@ -78,7 +79,8 @@ public class RepositoryCatalogCache {
   }
 
   /** Scheduling hint only. Never trigger a catalog load just to decide whether to poll. */
-  boolean mayContain(RepositoryFormat format) {
+  @Override
+  public boolean mayContain(RepositoryFormat format) {
     RepositoryCatalog local = catalog.get();
     return local == null || local.records().stream().anyMatch(record -> record.format() == format);
   }

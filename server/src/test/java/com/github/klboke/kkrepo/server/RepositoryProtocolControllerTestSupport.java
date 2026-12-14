@@ -29,7 +29,9 @@ import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
@@ -40,6 +42,7 @@ import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.r.RProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
@@ -88,11 +91,14 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var swift = new SwiftProtocolHandler(services.swift, http);
     var conda = new CondaProtocolHandler(services.conda, http);
     var ansible = new AnsibleGalaxyProtocolHandler(services.ansible, services.ansibleMultipart, http);
+    var apt = new AptProtocolHandler(services.apt, http);
+    var alpine = new AlpineProtocolHandler(services.alpine, http);
+    var r = new RProtocolHandler(services.r, http);
     var handler = new BuiltinRepositoryProtocolHandler(services.hosted, null, null, http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
             List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
-                go, terraform, swift, conda, ansible)),
+                go, terraform, swift, conda, ansible, apt, alpine, r)),
         handler);
   }
 
@@ -123,21 +129,12 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public CondaService conda;
     public AnsibleGalaxyService ansible;
     public AnsibleGalaxyMultipartReader ansibleMultipart;
+    public AptService apt;
+    public AlpineService alpine;
+    public RService r;
   }
 
   void setConanService(ConanService service) {
     handler.setConanService(service);
-  }
-
-  void setAptService(AptService service) {
-    handler.setAptService(service);
-  }
-
-  void setAlpineService(AlpineService service) {
-    handler.setAlpineService(service);
-  }
-
-  void setRService(RService service) {
-    handler.setRService(service);
   }
 }
