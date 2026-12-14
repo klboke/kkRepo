@@ -1,12 +1,12 @@
 package com.github.klboke.kkrepo.server.cache;
 
-import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.cache.LocalCache;
 import com.github.klboke.kkrepo.cache.LocalCacheFactory;
 import java.time.Duration;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -19,10 +19,18 @@ public class NexusLikeCacheController {
 
   private final VersionWatermark watermark;
   private final LocalCache<String, String> localTokens;
+  private final RepositoryCacheScope scope;
 
+  public NexusLikeCacheController(VersionWatermark watermark, long localTokenTtlSeconds) {
+    this(watermark, localTokenTtlSeconds, (repositoryId, token) -> token);
+  }
+
+  @Autowired
   public NexusLikeCacheController(
       VersionWatermark watermark,
-      @Value("${kkrepo.cache.repository-token.local-ttl-seconds:2}") long localTokenTtlSeconds) {
+      @Value("${kkrepo.cache.repository-token.local-ttl-seconds:2}") long localTokenTtlSeconds,
+      RepositoryCacheScope scope) {
+    this.scope = scope;
     this.watermark = watermark;
     this.localTokens = LocalCacheFactory.standard()
         .<String, String>builder("nexus-like-repository-tokens")
@@ -90,7 +98,7 @@ public class NexusLikeCacheController {
   }
 
   public String currentToken(long repositoryId, NexusCacheType type) {
-    return RepositoryRoutingPolicy.cacheToken(
+    return scope.cacheToken(
         repositoryId, unscopedCurrentToken(repositoryId, type));
   }
 
@@ -114,7 +122,7 @@ public class NexusLikeCacheController {
    * fail closed instead of publishing under a synthetic token.
    */
   public String currentDurableToken(long repositoryId, NexusCacheType type) {
-    return RepositoryRoutingPolicy.cacheToken(
+    return scope.cacheToken(
         repositoryId, loadDurableToken(tokenKey(repositoryId, type)));
   }
 

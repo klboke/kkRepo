@@ -17,6 +17,19 @@ import org.junit.jupiter.api.Test;
 
 class NexusLikeCacheControllerTest {
   @Test
+  void requestScopeIsAppliedAfterReadingBothLocalAndDurableGenerations() {
+    var scopes = new java.util.concurrent.atomic.AtomicReference<>("restricted");
+    var watermark = new InMemoryVersionWatermark();
+    var tokens = new NexusLikeCacheController(watermark, 60,
+        (repositoryId, token) -> repositoryId + ":" + scopes.get() + ":" + token);
+    assertEquals("7:restricted:0", tokens.currentToken(7L, NexusCacheType.CONTENT));
+    assertEquals("7:restricted:0", tokens.currentDurableToken(7L, NexusCacheType.CONTENT));
+    scopes.set("public");
+    assertEquals("7:public:0", tokens.currentToken(7L, NexusCacheType.CONTENT));
+    assertEquals("7:public:0", tokens.currentDurableToken(7L, NexusCacheType.CONTENT));
+  }
+
+  @Test
   void staleMatchesNexusInvalidatedTokenAndAgeRules() {
     NexusLikeCacheController controller = new NexusLikeCacheController(new InMemoryVersionWatermark(), 60);
     Instant now = Instant.parse("2026-06-02T00:00:00Z");

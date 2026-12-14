@@ -22,6 +22,7 @@ import com.github.klboke.kkrepo.protocol.pub.PubPathParser;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.server.conan.ConanAuthService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmTokenService;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
@@ -58,7 +59,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   public static final String ENTRY_REPOSITORY_ID_ATTRIBUTE =
       RepositorySecurityFilter.class.getName() + ".ENTRY_REPOSITORY_ID";
   public static final String NORMALIZED_REPOSITORY_PATH_ATTRIBUTE =
-      RepositorySecurityFilter.class.getName() + ".NORMALIZED_REPOSITORY_PATH";
+      RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH;
   public static final String TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE =
       RepositorySecurityFilter.class.getName() + ".TERRAFORM_URL_TOKEN_SEGMENT";
   private static final AnsibleGalaxyPathParser ANSIBLE_GALAXY_PATH_PARSER =

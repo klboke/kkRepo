@@ -94,7 +94,7 @@ class RawProxyServiceTest {
       throws Exception {
     Fixture fixture = fixture();
     var repositories = mock(com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.class);
-    var policy = mock(com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy.class);
+    var policy = mock(com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy.class);
     var streaming = new com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService(
         repositories, fixture.assetDao, fixture.registry, policy, 1, 1000);
     org.springframework.test.util.ReflectionTestUtils.setField(fixture.service, "streaming", streaming);
@@ -121,7 +121,7 @@ class RawProxyServiceTest {
       throws Exception {
     Fixture fixture = fixture();
     var repositories = mock(com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.class);
-    var policy = mock(com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy.class);
+    var policy = mock(com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy.class);
     var streaming = new com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService(
         repositories, fixture.assetDao, fixture.registry, policy, 1, 1000);
     org.springframework.test.util.ReflectionTestUtils.setField(fixture.service, "streaming", streaming);

@@ -20,7 +20,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -88,7 +88,7 @@ class RawAssetReaderTest {
   void enforcesDownloadPolicyBeforeServingProtocolPackageBodies() {
     AssetDao assetDao = mock(AssetDao.class);
     BlobStorageRegistry registry = mock(BlobStorageRegistry.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    RepositoryReadPolicy policy = mock(RepositoryReadPolicy.class);
     RawAssetReader reader = new RawAssetReader(assetDao, registry, policy);
 
     for (RepositoryFormat format :

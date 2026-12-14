@@ -60,11 +60,11 @@ class RepositoryRoutingPolicyTest {
     first.initialize(); second.initialize();
     var inflight = request();
     assertEquals(List.of(proxy), first.prepare(group, "private/a", inflight).members());
-    String oldToken = RepositoryRoutingPolicy.cacheToken(group.id(), "1");
+    String oldToken = first.cacheToken(group.id(), "1");
     when(rules.bindings()).thenReturn(List.of(binding("BLOCK", "/private/.*")));
     first.syncDatabaseToMemory();
     assertTrue(first.prepare(group, "private/a", request()).members().isEmpty());
-    assertNotEquals(oldToken, RepositoryRoutingPolicy.cacheToken(group.id(), "1"));
+    assertNotEquals(oldToken, first.cacheToken(group.id(), "1"));
     assertEquals(List.of(proxy), second.prepare(group, "private/a", request()).members());
     second.syncDatabaseToMemory();
     assertTrue(second.prepare(group, "private/a", request()).members().isEmpty());
@@ -72,7 +72,7 @@ class RepositoryRoutingPolicyTest {
     when(rules.bindings()).thenReturn(List.of());
     first.syncDatabaseToMemory(); second.syncDatabaseToMemory();
     assertEquals(List.of(proxy), first.prepare(group, "private/a", request()).members());
-    assertEquals("1", RepositoryRoutingPolicy.cacheToken(group.id(), "1"));
+    assertEquals("1", first.cacheToken(group.id(), "1"));
     assertEquals(List.of(proxy), second.prepare(group, "private/a", request()).members());
   }
 
@@ -172,13 +172,13 @@ class RepositoryRoutingPolicyTest {
     RepositoryRuntime filtered = policy.prepare(group, "private/a", request());
     assertEquals(List.of(hosted), filtered.members().getFirst().members());
     assertEquals(List.of(proxy, hosted), group.members().getFirst().members());
-    String blockedToken = RepositoryRoutingPolicy.cacheToken(group.id(), "1");
+    String blockedToken = policy.cacheToken(group.id(), "1");
     assertNotEquals("1", blockedToken);
     policy.prepare(group, "public/a", request());
-    assertNotEquals(blockedToken, RepositoryRoutingPolicy.cacheToken(group.id(), "1"));
+    assertNotEquals(blockedToken, policy.cacheToken(group.id(), "1"));
     assertSame(group, policy.project(group));
     RequestContextHolder.resetRequestAttributes();
-    assertEquals("1", RepositoryRoutingPolicy.cacheToken(group.id(), "1"));
+    assertEquals("1", policy.cacheToken(group.id(), "1"));
   }
 
   @Test void durableGroupReloadsCannotRestoreDeniedMembers() {

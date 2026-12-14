@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -22,7 +22,7 @@ class RepositoryRouteSupportTest {
       assertThrows(RepositoryExceptions.NotFoundException.class, () -> http.extractRepositoryPath("a", request, false));
     }
     var normalized = new MockHttpServletRequest("GET", "/repository/a/original");
-    normalized.setAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE, "normalized");
+    normalized.setAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH, "normalized");
     assertEquals("normalized", http.extractRepositoryPath("a", normalized, false));
   }
 

@@ -11,7 +11,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -202,7 +202,7 @@ public final class RepositoryRouteSupport {
   }
 
   public String extractRepositoryPath(String name, HttpServletRequest request, boolean allowEmpty) {
-    Object normalized = request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE);
+    Object normalized = request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
     if (normalized instanceof String path) return path;
     String uri = request.getRequestURI();
     String root = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;

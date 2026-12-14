@@ -9,7 +9,8 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -52,14 +53,14 @@ public class ProgressiveProxyService {
   private final RepositoryDao repositories;
   private final AssetDao assets;
   private final BlobStorageRegistry storage;
-  private final ArtifactDownloadPolicy policy;
+  private final RepositoryReadPolicy policy;
   private final Semaphore slots;
   private final AtomicLong stagedBytes = new AtomicLong();
   private final long maxStagedBytes;
   private final ThreadPoolExecutor publisher;
 
   public ProgressiveProxyService(RepositoryDao repositories, AssetDao assets,
-      BlobStorageRegistry storage, ArtifactDownloadPolicy policy,
+      BlobStorageRegistry storage, RepositoryReadPolicy policy,
       @Value("${kkrepo.proxy.streaming.max-concurrent:16}") int maxConcurrent,
       @Value("${kkrepo.proxy.streaming.max-staged-bytes:21474836480}") long maxStagedBytes) {
     this.repositories = repositories;
@@ -131,7 +132,7 @@ public class ProgressiveProxyService {
     if (!runtime.streamingEnabled() || !runtime.isProxy() || request.headOnly()
         || !matchesClientPath(runtime, path, client)
         || client == null || !"GET".equals(client.getMethod())
-        || Boolean.TRUE.equals(client.getAttribute(ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST_ATTRIBUTE))
+        || Boolean.TRUE.equals(client.getAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST))
         || !policy.allowsProgressiveRead(runtime.id())) {
       return fallback.fetch(request, buffered);
     }
