@@ -48,6 +48,16 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     assertEmptyPage(referenceSearch.body());
     assertEmptyPage(candidateSearch.body());
 
+    String componentSearchPath = "/service/rest/v1/search?repository="
+        + URLEncoder.encode(missingRepository, StandardCharsets.UTF_8);
+    Exchange referenceComponents = send(referenceBase + componentSearchPath);
+    Exchange candidateComponents = send(candidateBase + componentSearchPath);
+    assertEquals(referenceComponents.status(), candidateComponents.status(),
+        "missing repository component search status");
+    assertEquals(200, candidateComponents.status(), "missing repository component search should return an empty page");
+    assertEmptyPage(referenceComponents.body());
+    assertEmptyPage(candidateComponents.body());
+
     String malformedPath = "/service/rest/v1/assets/not-a-valid-id";
     Exchange referenceMalformed = send(referenceBase + malformedPath);
     Exchange candidateMalformed = send(candidateBase + malformedPath);
@@ -155,6 +165,72 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
       assertPath(candidate, candidateAsset, path);
       assertTrue(!artifactName.equals(path), "component name must differ from the asset path");
     }
+  }
+
+  @Test
+  void mavenComponentSearchMatchesNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(),
+        "Set COMPAT_WRITE_ENABLED=true to run Maven component search compatibility");
+    Endpoint reference = Endpoint.referenceEndpoint();
+    Endpoint candidate = Endpoint.candidateEndpoint();
+    String repository = setting(
+        "compat.asset.mavenRepository", "COMPAT_ASSET_MAVEN_REPOSITORY")
+        .orElse("maven-releases");
+    try (MavenRepositoryBlackBoxCompatibilityTest.ReleaseDeployment deployment =
+        MavenRepositoryBlackBoxCompatibilityTest.deployReleaseFixture(
+            repository,
+            reference.baseUrl(),
+            CompatDefaults.nexusUsername().orElseThrow(),
+            CompatDefaults.nexusPassword().orElseThrow(),
+            candidate.baseUrl(),
+            CompatDefaults.nexusPlusUsername().orElseThrow(),
+            CompatDefaults.nexusPlusPassword().orElseThrow())) {
+      String group = "com.github.klboke.compat";
+      String path = "/service/rest/v1/search?repository=" + query(repository)
+          + "&format=maven2&group=" + query(group)
+          + "&name=" + query(deployment.artifactId())
+          + "&version=" + query(deployment.version());
+      JsonNode referencePage = awaitComponentPage(reference, path);
+      JsonNode candidatePage = awaitComponentPage(candidate, path);
+      for (JsonNode page : java.util.List.of(referencePage, candidatePage)) {
+        assertEquals(1, page.path("items").size(), "exactly one component: " + page);
+        assertTrue(page.path("continuationToken").isNull(), "single page: " + page);
+        JsonNode component = page.path("items").get(0);
+        assertFalse(requiredText(component, "id").isBlank());
+        assertEquals(repository, requiredText(component, "repository"));
+        assertEquals("maven2", requiredText(component, "format"));
+        assertEquals(group, requiredText(component, "group"));
+        assertEquals(deployment.artifactId(), requiredText(component, "name"));
+        assertEquals(deployment.version(), requiredText(component, "version"));
+      }
+      assertTrue(componentAssetPaths(reference, referencePage).contains(deployment.jarPath()),
+          "reference component lists the jar: " + referencePage);
+      assertTrue(componentAssetPaths(candidate, candidatePage).contains(deployment.jarPath()),
+          "candidate component lists the jar: " + candidatePage);
+    }
+  }
+
+  private static JsonNode awaitComponentPage(Endpoint endpoint, String path) throws Exception {
+    byte[] lastBody = new byte[0];
+    for (int attempt = 0; attempt < 120; attempt++) {
+      Exchange response = send(endpoint.request(path).GET());
+      assertEquals(200, response.status(), "component search status at " + endpoint.baseUrl());
+      lastBody = response.body();
+      JsonNode page = json(lastBody);
+      if (!page.path("items").isEmpty()) {
+        return page;
+      }
+      Thread.sleep(500);
+    }
+    throw new AssertionError("component search did not index " + path
+        + ", endpoint=" + endpoint.baseUrl() + ", lastResponse=" + diagnosticBody(lastBody));
+  }
+
+  private static Set<String> componentAssetPaths(Endpoint endpoint, JsonNode page) {
+    Set<String> paths = new HashSet<>();
+    page.path("items").get(0).path("assets")
+        .forEach(asset -> paths.add(comparablePath(endpoint, asset.path("path").asText())));
+    return paths;
   }
 
   private static JsonNode awaitAssetByPath(

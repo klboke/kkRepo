@@ -523,6 +523,10 @@ class MavenRepositoryBlackBoxCompatibilityTest {
       return fixture.jarPath();
     }
 
+    String version() {
+      return fixture.version();
+    }
+
     @Override
     public void close() throws Exception {
       Exception failure = null;
