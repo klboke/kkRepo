@@ -29,7 +29,9 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanCompleteness;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
+import com.github.klboke.kkrepo.server.cleanup.CleanupUsageTracker;
 import com.github.klboke.kkrepo.server.docker.DockerAuthService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -201,6 +203,27 @@ class ArtifactDownloadPolicyTest {
     } finally {
       RequestContextHolder.resetRequestAttributes();
     }
+  }
+
+  @Test
+  void sharedReadPolicyChecksTheEntryGroupAndRecordsUsageAgainstTheActualSource() {
+    properties.setEnabled(true);
+    var usage = mock(CleanupUsageTracker.class);
+    RepositoryReadPolicy reads = new ArtifactDownloadPolicy(scans, new SecurityScanCandidateClassifier(),
+        properties, new SecurityScanMetrics(registry, scans, properties), null, usage);
+    var request = new MockHttpServletRequest("GET", "/repository/group/file.zip");
+    request.setAttribute(RepositorySecurityFilter.ENTRY_REPOSITORY_ID_ATTRIBUTE, 2L);
+    when(scans.findDownloadPolicySnapshots(10L, 2L)).thenReturn(List.of());
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      reads.beforeReadFromRepository(10L, 100L, 1L);
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
+
+    assertSingleSnapshotLookup(2L);
+    verify(usage).record(10L, 1L);
+    verifyNoMoreInteractions(usage);
   }
 
   @Test
