@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.pypi;
 
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
+import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.offload.DownloadOffload;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.core.RepositoryFormat;

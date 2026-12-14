@@ -1,11 +1,11 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.protocol.pypi;
 
 import java.util.Locale;
 import java.util.Map;
 
-final class PypiPaths {
-  static final String INDEX_PREFIX = "simple/";
-  static final String PACKAGES_PREFIX = "packages/";
+public final class PypiPaths {
+  public static final String INDEX_PREFIX = "simple/";
+  public static final String PACKAGES_PREFIX = "packages/";
   private static final Map<String, String> KNOWN_EXTENSIONS = Map.ofEntries(
       Map.entry(".tar.bz2", ".tar.bz2"),
       Map.entry(".tbz", ".tbz"),
@@ -27,38 +27,38 @@ final class PypiPaths {
   private PypiPaths() {
   }
 
-  static String normalizeName(String name) {
+  public static String normalizeName(String name) {
     return safe(name).replaceAll("[-_.]+", "-").toLowerCase(Locale.ENGLISH);
   }
 
-  static String indexPath(String name) {
+  public static String indexPath(String name) {
     String normalized = normalizeName(name);
     return INDEX_PREFIX + normalized + "/";
   }
 
-  static String packagePath(String name, String version, String filename) {
+  public static String packagePath(String name, String version, String filename) {
     return PACKAGES_PREFIX + normalizeName(name) + "/" + safe(version) + "/" + safe(filename);
   }
 
-  static String packageNameFromPath(String path) {
+  public static String packageNameFromPath(String path) {
     String[] parts = safe(path).split("/");
     return parts.length >= 2 && PACKAGES_PREFIX.substring(0, PACKAGES_PREFIX.length() - 1).equals(parts[0])
         ? parts[1]
         : "";
   }
 
-  static String versionFromPath(String path) {
+  public static String versionFromPath(String path) {
     String[] parts = safe(path).split("/");
     return parts.length >= 3 ? parts[2] : "";
   }
 
-  static String fileName(String path) {
+  public static String fileName(String path) {
     String normalized = safe(path);
     int slash = normalized.lastIndexOf('/');
     return slash < 0 ? normalized : normalized.substring(slash + 1);
   }
 
-  static String versionFromFilename(String filename) {
+  public static String versionFromFilename(String filename) {
     String base = removeExtension(filename);
     int begin;
     int end;
@@ -75,7 +75,7 @@ final class PypiPaths {
     return base.substring(begin, end);
   }
 
-  static String nameFromFilename(String filename) {
+  public static String nameFromFilename(String filename) {
     int start = filenameVersionStart(filename);
     return start <= 0 ? removeExtension(filename) : filename.substring(0, start);
   }

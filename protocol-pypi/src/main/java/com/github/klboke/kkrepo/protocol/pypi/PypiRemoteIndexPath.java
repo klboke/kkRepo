@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.protocol.pypi;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +44,7 @@ public final class PypiRemoteIndexPath {
   }
 
   /** Builds the relative upstream index path without changing the client-facing /simple path. */
-  static String upstreamPath(String configured, String normalizedProjectName) {
+  public static String upstreamPath(String configured, String normalizedProjectName) {
     String indexPath = normalize(configured);
     String relative = indexPath.isEmpty() ? "" : indexPath.substring(1);
     if (normalizedProjectName != null && !normalizedProjectName.isBlank()) {

@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.protocol.pypi;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-final class PypiIndex {
+public final class PypiIndex {
   private static final Pattern LINK = Pattern.compile(
       "<a\\b([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
   private static final Pattern HREF = Pattern.compile(
@@ -34,7 +34,7 @@ final class PypiIndex {
    * Parses a PEP 691 JSON project page. Files without a parseable PEP 700 {@code upload-time} keep a
    * null time so callers can treat them as unknown.
    */
-  static List<PypiLink> parseJson(String json) throws IOException {
+  public static List<PypiLink> parseJson(String json) throws IOException {
     List<PypiLink> result = new ArrayList<>();
     JsonNode files = JSON.readTree(json == null ? "" : json).path("files");
     for (JsonNode file : files) {
@@ -58,7 +58,7 @@ final class PypiIndex {
     }
   }
 
-  static List<PypiLink> parse(String html) {
+  public static List<PypiLink> parse(String html) {
     List<PypiLink> result = new ArrayList<>();
     Matcher matcher = LINK.matcher(html == null ? "" : html);
     while (matcher.find()) {
@@ -74,7 +74,7 @@ final class PypiIndex {
     return result;
   }
 
-  static String buildRoot(Collection<PypiLink> links) {
+  public static String buildRoot(Collection<PypiLink> links) {
     StringBuilder out = new StringBuilder();
     out.append("<html>\n");
     out.append("<head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><title>Simple index</title></head>\n");
@@ -91,7 +91,7 @@ final class PypiIndex {
     return out.toString();
   }
 
-  static String buildProject(String projectName, Collection<PypiLink> links) {
+  public static String buildProject(String projectName, Collection<PypiLink> links) {
     return buildProject(projectName, links, false);
   }
 
@@ -99,7 +99,7 @@ final class PypiIndex {
    * {@code includeUploadTimes} adds a {@code data-upload-time} attribute so the cached copy keeps the
    * publish time for later release-age filtering; it is stripped again before serving to clients.
    */
-  static String buildProject(
+  public static String buildProject(
       String projectName, Collection<PypiLink> links, boolean includeUploadTimes) {
     StringBuilder out = new StringBuilder();
     out.append("<html lang=\"en\">\n");
@@ -124,7 +124,7 @@ final class PypiIndex {
     return out.toString();
   }
 
-  static List<PypiLink> rewriteRootLinks(List<PypiLink> links) {
+  public static List<PypiLink> rewriteRootLinks(List<PypiLink> links) {
     List<PypiLink> result = new ArrayList<>(links.size());
     for (PypiLink link : links) {
       String href = link.href();
@@ -137,7 +137,7 @@ final class PypiIndex {
     return result;
   }
 
-  static List<PypiLink> rewriteProjectLinks(String normalizedName, List<PypiLink> links) {
+  public static List<PypiLink> rewriteProjectLinks(String normalizedName, List<PypiLink> links) {
     List<PypiLink> result = new ArrayList<>(links.size());
     for (PypiLink link : links) {
       String version = PypiPaths.versionFromFilename(link.file());
@@ -152,7 +152,7 @@ final class PypiIndex {
     return result;
   }
 
-  static boolean validatesForProject(String normalizedName, List<PypiLink> links) {
+  public static boolean validatesForProject(String normalizedName, List<PypiLink> links) {
     String normalized = PypiPaths.normalizeName(normalizedName);
     return links.stream()
         .map(PypiLink::file)

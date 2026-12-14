@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.protocol.pypi;
 
 import com.github.klboke.kkrepo.core.http.UriPathDecoder;
 
@@ -15,7 +15,7 @@ public final class PypiRequestPath {
     }
   }
 
-  static String decodeSegment(String rawSegment) {
+  public static String decodeSegment(String rawSegment) {
     try {
       return UriPathDecoder.decodeSegment(rawSegment);
     } catch (IllegalArgumentException e) {

@@ -27,6 +27,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.protocol.yum.RpmCoordinate;
+import com.github.klboke.kkrepo.protocol.yum.RpmDependency;
+import com.github.klboke.kkrepo.protocol.yum.RpmFile;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.maven.MavenResponse;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
@@ -70,7 +75,7 @@ class YumServiceTest {
 
   @Test
   void parsesRpmCoordinateFromFileName() {
-    YumService.RpmCoordinate coordinate = YumService.rpmCoordinate("packages/demo-lib-1.2.3-4.x86_64.rpm");
+    RpmCoordinate coordinate = YumService.rpmCoordinate("packages/demo-lib-1.2.3-4.x86_64.rpm");
 
     assertEquals("demo-lib", coordinate.name());
     assertEquals("1.2.3", coordinate.version());
@@ -554,7 +559,7 @@ class YumServiceTest {
   }
 
   private static RpmMetadata metadata(String name, String version, String release, String arch) {
-    return RpmMetadata.fallback(new YumService.RpmCoordinate(name, version, release, arch),
+    return RpmMetadata.fallback(new RpmCoordinate(name, version, release, arch),
         Instant.parse("2026-06-09T00:00:00Z"));
   }
 
