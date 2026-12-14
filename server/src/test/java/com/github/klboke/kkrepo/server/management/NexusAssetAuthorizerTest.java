@@ -150,6 +150,31 @@ class NexusAssetAuthorizerTest {
   }
 
   @Test
+  void repositoryBrowseModesAreKeyedByRepositoryIdAndDefaultToDenied() {
+    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    SecurityManagementService security = mock(SecurityManagementService.class);
+    NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
+    AuthenticatedSubject anonymous = subject("anonymous");
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(anonymous));
+    RepositoryRecord raw = repository();
+    RepositoryRecord releases = new RepositoryRecord(
+        9L, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED,
+        "maven2-hosted", true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    RepositoryPermission rawBrowse = new RepositoryPermission(
+        "raw-hosted", RepositoryFormat.RAW, "", PermissionAction.BROWSE);
+    when(security.repositoryAccessModes(any(PermissionSubject.class), any()))
+        .thenReturn(Map.of(rawBrowse, RepositoryAccessMode.CONTENT_SELECTOR));
+
+    assertEquals(
+        Map.of(7L, RepositoryAccessMode.CONTENT_SELECTOR, 9L, RepositoryAccessMode.DENIED),
+        authorizer.repositoryBrowseModes(request, List.of(raw, releases)));
+    verify(security).repositoryAccessModes(anonymous.permissionSubject(), Set.of(
+        rawBrowse,
+        new RepositoryPermission("maven-releases", RepositoryFormat.MAVEN2, "", PermissionAction.BROWSE)));
+  }
+
+  @Test
   void invalidExplicitCredentialsNeverDowngradeToAnonymous() {
     SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
     SecurityManagementService security = mock(SecurityManagementService.class);

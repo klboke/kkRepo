@@ -16,6 +16,9 @@ public class NexusAssetIdCodec {
       Pattern.compile("([A-Za-z0-9][A-Za-z0-9_.-]{0,199}):([0-9a-f]{32})");
   private static final Pattern CONTINUATION_PAYLOAD =
       Pattern.compile("v1:([0-9a-f]{16}):([0-9a-f]{16})");
+  private static final String COMPONENT_ID_MARKER = ":component:";
+  private static final Pattern COMPONENT_CONTINUATION_PAYLOAD =
+      Pattern.compile("c1:([0-9a-f]{16}):([0-9a-f]{16})");
   private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
   private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
@@ -59,6 +62,43 @@ public class NexusAssetIdCodec {
     }
   }
 
+  /**
+   * Encodes a component ID. The marker keeps component IDs from decoding as asset IDs, because
+   * both are numeric keys of different tables in the same repository.
+   */
+  public String encodeComponentId(String repositoryName, long componentId) {
+    if (repositoryName == null || !REPOSITORY_NAME.matcher(repositoryName).matches()
+        || componentId <= 0) {
+      throw new IllegalArgumentException("Repository name and a positive component ID are required");
+    }
+    return encode(repositoryName + COMPONENT_ID_MARKER + String.format("%032x", componentId));
+  }
+
+  /**
+   * Encodes a component search position: the repository being scanned and the last component ID
+   * read in it, or {@code 0} when the scan resumes at the start of that repository.
+   */
+  public String encodeComponentContinuation(long repositoryId, long lastComponentId) {
+    if (repositoryId <= 0 || lastComponentId < 0) {
+      throw new IllegalArgumentException("A positive repository ID and a non-negative component ID are required");
+    }
+    return encode("c1:" + String.format("%016x", repositoryId)
+        + ":" + String.format("%016x", lastComponentId));
+  }
+
+  public DecodedComponentContinuation decodeComponentContinuation(String encoded) {
+    try {
+      Matcher matcher = COMPONENT_CONTINUATION_PAYLOAD.matcher(decodeCanonical(encoded));
+      if (!matcher.matches()) {
+        throw new IllegalArgumentException("Invalid payload");
+      }
+      return new DecodedComponentContinuation(
+          positiveLong(matcher.group(1)), nonNegativeLong(matcher.group(2)));
+    } catch (IllegalArgumentException e) {
+      throw new InvalidContinuationTokenException("Invalid continuation token", e);
+    }
+  }
+
   private static String encode(String payload) {
     return ENCODER.encodeToString(payload.getBytes(StandardCharsets.UTF_8));
   }
@@ -87,9 +127,23 @@ public class NexusAssetIdCodec {
     }
   }
 
+  private static long nonNegativeLong(String hex) {
+    try {
+      long value = new BigInteger(hex, 16).longValueExact();
+      if (value < 0) {
+        throw new ArithmeticException("negative");
+      }
+      return value;
+    } catch (ArithmeticException e) {
+      throw new IllegalArgumentException("Identifier is outside the supported range", e);
+    }
+  }
+
   public record DecodedAssetId(String repositoryName, long assetId) {}
 
   public record DecodedContinuation(long repositoryId, long lastAssetId) {}
+
+  public record DecodedComponentContinuation(long repositoryId, long lastComponentId) {}
 
   public static class InvalidAssetIdException extends RuntimeException {
     public InvalidAssetIdException(String message) {

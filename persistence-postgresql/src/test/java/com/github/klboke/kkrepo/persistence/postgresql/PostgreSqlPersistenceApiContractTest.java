@@ -77,10 +77,20 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
     backend.verifyCompletionPlans(repositoryId, taskId, runId);
   }
 
+  @Override
+  protected void verifyComponentSearchPagePlans(long repositoryId, String namespace, String name) {
+    backend.verifyComponentSearchPagePlans(repositoryId, namespace, name);
+  }
+
   private static final class Backend extends PostgreSqlIntegrationTestSupport {
     private void verifyCompletionPlans(long repositoryId, long taskId, long runId) {
       com.github.klboke.kkrepo.persistence.jdbc.internal.ScanCompletionQueryPlanAssertions.verify(
           jdbc(), dialect(), true, repositoryId, taskId, runId);
+    }
+
+    private void verifyComponentSearchPagePlans(long repositoryId, String namespace, String name) {
+      com.github.klboke.kkrepo.persistence.jdbc.internal.ComponentSearchPageQueryPlanAssertions.verify(
+          jdbc(), dialect(), true, repositoryId, namespace, name);
     }
 
     private static void start() {

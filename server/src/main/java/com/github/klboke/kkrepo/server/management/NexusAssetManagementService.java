@@ -233,7 +233,7 @@ public class NexusAssetManagementService {
     return response.status();
   }
 
-  private AssetSummaryView toSummary(
+  public AssetSummaryView toSummary(
       RepositoryRecord repository, AssetWithBlob stored, HttpServletRequest request) {
     AssetRecord asset = stored.asset();
     return new AssetSummaryView(

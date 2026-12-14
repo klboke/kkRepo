@@ -66,6 +66,35 @@ class NexusAssetIdCodecTest {
   }
 
   @Test
+  void componentIdsAndContinuationsCannotBeConfusedWithAssetOnes() {
+    String componentId = codec.encodeComponentId("maven-releases", 42L);
+    assertEquals(base64("maven-releases:component:" + "0".repeat(30) + "2a"), componentId);
+    assertThrows(InvalidAssetIdException.class, () -> codec.decodeAssetId(componentId));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeComponentId("invalid/name", 1L));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeComponentId("repo", 0L));
+
+    String continuation = codec.encodeComponentContinuation(7L, 0L);
+    assertEquals(
+        new NexusAssetIdCodec.DecodedComponentContinuation(7L, 0L),
+        new NexusAssetIdCodec().decodeComponentContinuation(continuation));
+    assertEquals(
+        new NexusAssetIdCodec.DecodedComponentContinuation(7L, 99L),
+        codec.decodeComponentContinuation(codec.encodeComponentContinuation(7L, 99L)));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeContinuation(continuation));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeComponentContinuation(codec.encodeContinuation(7L, 99L)));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeComponentContinuation(base64("c1:0000000000000000:0000000000000001")));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeComponentContinuation(base64("c1:0000000000000001:8000000000000000")));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeComponentContinuation(null));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeComponentContinuation(0L, 1L));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeComponentContinuation(1L, -1L));
+  }
+
+  @Test
   void publicExceptionTypesPreserveMessages() {
     assertEquals("asset", new InvalidAssetIdException("asset").getMessage());
     assertEquals("continuation",

@@ -76,6 +76,33 @@ public interface ComponentDao {
         .sorted(java.util.Comparator.comparingLong(ComponentRecord::id)).limit(limit).toList();
   }
 
+  /**
+   * Returns a bounded keyset page of one repository's components in ascending id order.
+   *
+   * <p>Used by the Nexus component search API. {@code format} is the repository format; a null
+   * {@code namespace}, {@code name} or {@code version} leaves that coordinate unconstrained, and a
+   * non-null one must match exactly and case-sensitively on every backend. The default keeps
+   * lightweight adapters source-compatible and must not be used for large repositories.
+   */
+  default List<ComponentRecord> listSearchPage(
+      long repositoryId,
+      RepositoryFormat format,
+      String namespace,
+      String name,
+      String version,
+      long afterComponentId,
+      int maxItems) {
+    return listByRepositoryId(repositoryId).stream()
+        .filter(component -> component.id() != null && component.id() > afterComponentId)
+        .filter(component -> component.format() == format)
+        .filter(component -> namespace == null || namespace.equals(component.namespace()))
+        .filter(component -> name == null || name.equals(component.name()))
+        .filter(component -> version == null || version.equals(component.version()))
+        .sorted(java.util.Comparator.comparingLong(ComponentRecord::id))
+        .limit(Math.max(1, maxItems))
+        .toList();
+  }
+
   List<String> listDistinctNamesByRepositoryId(long repositoryId);
 
   List<ComponentRecord> listByName(long repositoryId, String name);

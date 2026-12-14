@@ -60,6 +60,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   private final SearchPersistenceDialect searchDialect;
   private final String searchProjection;
   private final String searchSelect;
+  private final String searchCrawlTable;
   private final List<String> cleanupFamilyOrder;
   private final RowMapper<ComponentRecord> rowMapper;
   // Advisory node-local cache only: both plans enforce identical repository predicates and
@@ -77,6 +78,9 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     this.componentDialect = databaseDialect.components();
     this.searchDialect = databaseDialect.search();
     this.cleanupFamilyOrder = List.copyOf(componentDialect.cleanupFamilyOrderExpressions());
+    // Its InnoDB key ends with the primary key, so MySQL walks it in id order without a filesort.
+    this.searchCrawlTable = databaseDialect.tableReferenceWithPreferredIndex(
+        "component", "idx_component_repository_format");
     if (cleanupFamilyOrder.isEmpty()) {
       throw new IllegalStateException("cleanup family order must not be empty");
     }
@@ -253,6 +257,50 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     args.add(limit);
     return jdbcTemplate.query("SELECT * FROM component WHERE repository_id = ? AND " + predicate
         + " AND id > ? ORDER BY id LIMIT ?", rowMapper, args.toArray());
+  }
+
+  @Override
+  public List<ComponentRecord> listSearchPage(
+      long repositoryId,
+      RepositoryFormat format,
+      String namespace,
+      String name,
+      String version,
+      long afterComponentId,
+      int maxItems) {
+    // Name filters go to the name indexes; a crawl stays on the (repository, id) keyset.
+    String table = namespace == null && name == null ? searchCrawlTable : "component";
+    StringBuilder sql = new StringBuilder(
+        "SELECT * FROM " + table + " WHERE repository_id = ? AND format = ?");
+    List<Object> arguments = new ArrayList<>();
+    arguments.add(repositoryId);
+    arguments.add(EnumColumns.write(java.util.Objects.requireNonNull(format, "format")));
+    appendExactCoordinate(sql, arguments, "namespace", namespace, true);
+    appendExactCoordinate(sql, arguments, "name", name, true);
+    appendExactCoordinate(sql, arguments, "version", version, false);
+    sql.append(" AND id > ? ORDER BY id LIMIT ?");
+    arguments.add(Math.max(0, afterComponentId));
+    arguments.add(Math.max(1, maxItems));
+    return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());
+  }
+
+  /**
+   * The plain equality reaches the MySQL prefix indexes, the LEFT() copy reaches the PostgreSQL
+   * expression indexes, and the case-sensitive copy makes the match exact on every backend.
+   */
+  private void appendExactCoordinate(
+      StringBuilder sql, List<Object> arguments, String column, String value, boolean indexed) {
+    if (value == null) {
+      return;
+    }
+    sql.append(" AND ").append(column).append(" = ?");
+    arguments.add(value);
+    if (indexed) {
+      sql.append(" AND LEFT(").append(column).append(", 191) = LEFT(?, 191)");
+      arguments.add(value);
+    }
+    sql.append(" AND ").append(componentDialect.caseSensitiveText(column)).append(" = ?");
+    arguments.add(value);
   }
 
   public List<String> listDistinctNamesByRepositoryId(long repositoryId) {

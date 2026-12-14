@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 74;
+  private static final int LATEST_MIGRATION = 75;
 
   @Test
   void completionIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
@@ -56,6 +56,29 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
         WHERE c.relname IN ('idx_repository_scan_policy_ref', 'idx_asset_scan_policy_ref',
           'idx_asset_context_policy_ref', 'idx_scan_waiver_policy_ref') AND i.indisvalid
         """, Integer.class));
+  }
+
+  @Test
+  void componentKeysetIndexCanResumeAnInterruptedConcurrentBuild() throws Exception {
+    String path = "db/migration/postgresql/V75__component_repository_keyset_index.sql";
+    try (InputStream stream = getClass().getResourceAsStream("/" + path + ".conf")) {
+      assertNotNull(stream);
+      assertEquals("executeInTransaction=false", new String(stream.readAllBytes(), StandardCharsets.UTF_8).trim());
+    }
+    jdbc().execute("DROP INDEX idx_component_repository_id");
+    jdbc().execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+      org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+          new org.springframework.core.io.support.EncodedResource(
+              new org.springframework.core.io.ClassPathResource(path), StandardCharsets.UTF_8));
+      return null;
+    });
+    assertEquals(
+        "CREATE INDEX idx_component_repository_id ON public.component USING btree (repository_id, id)",
+        jdbc().queryForObject("""
+            SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'idx_component_repository_id' AND i.indisvalid
+            """, String.class));
   }
 
   @Test

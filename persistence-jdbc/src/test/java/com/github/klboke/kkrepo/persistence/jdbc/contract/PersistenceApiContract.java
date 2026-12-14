@@ -419,6 +419,9 @@ public abstract class PersistenceApiContract {
   protected abstract void verifySecurityScanCompletionPlans(
       long repositoryId, long taskId, long runId);
 
+  protected abstract void verifyComponentSearchPagePlans(
+      long repositoryId, String namespace, String name);
+
   protected abstract int seedHelmProxyLegacyCacheFence(long repositoryId, long assetId);
 
   protected abstract int activateHelmProxyLegacyCacheFence(long repositoryId);
@@ -1520,6 +1523,79 @@ public abstract class PersistenceApiContract {
         repositoryId, List.of(single.getFirst().id()), true)).getFirst().id());
     assertEquals(List.of("artifact", "beta"),
         resumed.stream().map(ComponentRecord::name).toList());
+  }
+
+  @Test
+  void componentSearchPageIsAnExactCaseSensitiveIdKeysetWithinOneRepository() {
+    long repositoryId = createRepository("component-search-page", RepositoryFormat.MAVEN2);
+    long otherRepositoryId = createRepository("component-search-page-other", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    String longPrefix = "x".repeat(300);
+    ToLongFunction<String[]> insert = coordinates -> stores().components().insert(component(
+        coordinates[0].equals("other") ? otherRepositoryId : repositoryId,
+        RepositoryFormat.MAVEN2, coordinates[1], coordinates[2], coordinates[3], Map.of(), now));
+    long first = insert.applyAsLong(new String[] {"main", "com.acme", "tool", "1.0"});
+    insert.applyAsLong(new String[] {"other", "com.acme", "tool", "1.0"});
+    long second = insert.applyAsLong(new String[] {"main", "com.acme", "tool", "2.0"});
+    long upperCase = insert.applyAsLong(new String[] {"main", "com.acme", "Tool", "1.0"});
+    long otherGroup = insert.applyAsLong(new String[] {"main", "com.acme.other", "tool", "1.0"});
+    long trailingSpace = insert.applyAsLong(new String[] {"main", "com.acme", "tool ", "1.0"});
+    long longName = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "a", "1.0"});
+    long longSibling = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "b", "1.0"});
+    var components = stores().components();
+    ToLongFunction<ComponentRecord> id = ComponentRecord::id;
+
+    assertEquals(
+        List.of(first, second, upperCase, otherGroup, trailingSpace, longName, longSibling),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, null, null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, null, null, 0, 2)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(upperCase, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, null, null, second, 2)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, "tool", null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(second, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, "tool", null, first, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, "com.acme", "tool", null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, "com.acme", "tool", "1.0", 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, "com.acme.other", null, null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(upperCase),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, "Tool", null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(longName),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, longPrefix + "a", null, 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertTrue(components.listSearchPage(
+        repositoryId, RepositoryFormat.MAVEN2, null, "TOOL", null, 0, 100).isEmpty());
+    assertTrue(components.listSearchPage(
+        repositoryId, RepositoryFormat.MAVEN2, null, null, "1.0 ", 0, 100).isEmpty());
+    assertTrue(components.listSearchPage(
+        repositoryId, RepositoryFormat.NPM, null, "tool", null, 0, 100).isEmpty());
+  }
+
+  @Test
+  void componentSearchPagesUseRepositoryKeysetAndCoordinateIndexes() {
+    long repositoryId = createRepository("component-search-plan", RepositoryFormat.MAVEN2);
+    long largerRepositoryId = createRepository("component-search-plan-large", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    for (int index = 0; index < 2_100; index++) {
+      stores().components().insert(component(
+          index % 21 == 0 ? repositoryId : largerRepositoryId, RepositoryFormat.MAVEN2,
+          "com.acme.g" + (index % 7), "lib" + index, "1.0", Map.of(), now));
+    }
+
+    verifyComponentSearchPagePlans(repositoryId, "com.acme.g0", "lib0");
   }
 
   @Test

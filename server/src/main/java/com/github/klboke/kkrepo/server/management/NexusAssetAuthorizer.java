@@ -12,8 +12,11 @@ import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -38,6 +41,26 @@ public class NexusAssetAuthorizer {
     String permission = "nexus:search:read";
     request.setAttribute(SecurityManagementFilter.REQUESTED_PERMISSION_ATTRIBUTE, permission);
     requireAllowed(securityService.decide(subject.permissionSubject(), permission));
+  }
+
+  /**
+   * Classifies the caller's BROWSE grant on each repository without evaluating content selectors
+   * against a fake path. {@code FULL} grants every path; {@code CONTENT_SELECTOR} still requires
+   * {@link #repositoryActionAllowed} per path.
+   */
+  public Map<Long, RepositoryAccessMode> repositoryBrowseModes(
+      HttpServletRequest request, Collection<RepositoryRecord> repositories) {
+    AuthenticatedSubject subject = requireSubject(request);
+    Map<RepositoryPermission, Long> ids = new LinkedHashMap<>();
+    for (RepositoryRecord repository : repositories) {
+      ids.put(repositoryPermission(repository, "", PermissionAction.BROWSE), repository.id());
+    }
+    Map<RepositoryPermission, RepositoryAccessMode> modes =
+        securityService.repositoryAccessModes(subject.permissionSubject(), ids.keySet());
+    Map<Long, RepositoryAccessMode> result = new LinkedHashMap<>();
+    ids.forEach((permission, id) ->
+        result.put(id, modes.getOrDefault(permission, RepositoryAccessMode.DENIED)));
+    return result;
   }
 
   public void checkAssetRepositoryAccess(
