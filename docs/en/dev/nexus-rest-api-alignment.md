@@ -17,6 +17,7 @@ running Nexus. It is not a compatibility claim.
 | kkRepo baseline | `klboke/kkRepo` `upstream/main` | `6b72b3f12936404f26dc065965ba073d9938e1ba` |
 | kkRepo reviewed head (before this correction) | `docs/nexus-rest-api-review` | `f1c801ba087296248309812737021875d24baaf7` |
 | kkRepo staging branch, reference only | PR #455 `feat/multi-repo-staging` head | `ef7132e4874d10a731ce36e8fbbc35760ca447b4` |
+| kkRepo component search head (inventory source) | `feat/rest-v1-search` | `f94c70513f9889703fc11d1d4576e1978e0fe1ad` |
 
 The endpoint list contains 462 `/v1` method/path pairs, including the three `PATCH /v1/evaluation*`
 routes of the pinned client README.
@@ -51,6 +52,7 @@ heads are reported separately, always with their SHA.
 | `upstream/main` (baseline) | `6b72b3f1` | 44/462 |
 | `docs/nexus-rest-api-review` (PR head) | `f1c801ba` | 44/462, identical matched set to main |
 | `feat/multi-repo-staging` (PR #455, not merged) | `ef7132e` | 52/462 |
+| `feat/rest-v1-search` (#653, inventory source) | `f94c7051` | 45/462, main plus `GET /v1/search` |
 
 Regenerate the inventory from a git ref without checking it out:
 
@@ -116,7 +118,7 @@ Generator limits, so a `no` is not over-read:
 | tags | 7 | 0 | not implemented |
 | hosted-repository-evaluation | 6 | 0 | not implemented |
 | script | 6 | 0 | deliberate non-goal |
-| search | 6 | 1 | `GET /v1/search/assets` only |
+| search | 6 | 1 | `GET /v1/search/assets` only; `GET /v1/search` added after the baseline, see [Search](#search) |
 | capabilities | 5 | 0 | not implemented |
 | cleanup-policies | 5 | 0 | custom `/internal/cleanup` |
 | routing-rules | 5 | 5 | present |
@@ -275,8 +277,43 @@ configuration model. Azure/Google can stay unsupported (explicit 400/404) until 
 Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1/search/assets/download`,
 `/v1/search/repositories`, `/v1/search/suggest` and `/v1/search/versions`.
 
-Recommendation: implement `/v1/search` and `/v1/search/repositories` first (the UI and automation
-use them for discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
+`GET /v1/search` (component search) is implemented after the baseline. Its behavior:
+
+- Parameters: `repository`, `format`, `group`, `name`, `version` and `continuationToken`. Any other
+  parameter returns `400`, including `q` (Nexus keyword search is tokenized and cannot be served by
+  the bounded keyset query), `sort`, `direction`, `timeout`, checksum and format-specific
+  parameters such as `maven.extension`. Blank values are ignored, as in Nexus.
+- `group`, `name` and `version` match exactly and case-sensitively on MySQL and PostgreSQL. A `*`
+  wildcard returns `400`; Nexus trailing and positional wildcards are not supported.
+- Pages hold 50 components. Repositories are read in ascending ID and components in ascending ID
+  inside each repository. The `continuationToken` is an opaque, self-contained position (repository
+  ID and last component ID), so any replica can serve the next page; a malformed token or a
+  `/v1/search/assets` token returns `400`. The response token is `null` once every visible
+  repository has been read. When permissions hide many components a page can be shorter than 50,
+  or empty, and still carry a token, so clients must follow the token until it is `null`.
+- Group repositories hold no components and are never the `repository` of a result.
+  `repository=<group>` searches the group's leaf members and each result names its member
+  repository, as `RepositoryElasticSearchContribution` does in Nexus 3.70. An unknown repository or
+  format returns an empty page; offline repositories are skipped.
+- `nexus:search:read` is required. A component is listed when the caller can browse at least one of
+  its assets in the component's own repository, and only those assets are listed. Unlike Nexus, a
+  browse grant held only on a containing group does not reveal member components; this is the same
+  rule as `/v1/search/assets`.
+- Items carry `id`, `repository`, `format`, `group`, `name`, `version` and `assets`. Assets use the
+  `/v1/search/assets` item shape (`downloadUrl`, `path`, `id`, `repository`, `format`, `checksum`);
+  Nexus search assets also carry `contentType`, `lastModified`, `lastDownloaded`, `uploader`,
+  `uploaderIp`, `fileSize`, `blobCreated` and format attributes, which kkRepo does not emit yet.
+  Component IDs are opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is
+  still absent.
+- Results come from kkRepo's component table. Content whose format runtime does not record
+  components (for example Docker images) is not returned.
+
+`NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
+with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates. Paging, permissions and
+group expansion have not been compared against a running Nexus.
+
+Recommendation: implement `/v1/search/repositories` next (the UI and automation use it for
+discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
 `suggest`/`versions` are optional.
 
 ## Staging and lifecycle
@@ -320,8 +357,8 @@ proving it. Before claiming alignment for an endpoint, compare against a Nexus i
 
 - `continuationToken` paging (request parameter and response field), including invalid/foreign
   tokens; at the baseline only `/v1/search/assets` implements the token, and it is the only asset
-  path compared today. Component paging does not exist yet (no list route), so it must be compared
-  when the route is added.
+  path compared today. `/v1/search` adds component paging after the baseline; its token has not
+  been compared against Nexus yet.
 - Error payload shape and status codes (`400`, `401`, `403`, `404`, `409`, `422`), including
   validation messages.
 - Permission mapping: the `nexus:*` expressions listed above must gate the same operations;
@@ -347,7 +384,7 @@ usage against implementation cost.
 
 | Priority | Work | Rationale |
 | --- | --- | --- |
-| P0 | `GET /v1/status`, `/v1/status/check`, `/v1/status/writable` (provided by #455), `GET /v1/search`, `/v1/search/repositories`, `DELETE /v1/components/{id}`, `DELETE /v1/repositories/{repositoryName}` | small, used by UI, probes and automation; generic DELETE is the only generic repository write Nexus has |
+| P0 | `GET /v1/status`, `/v1/status/check`, `/v1/status/writable` (provided by #455), `/v1/search/repositories`, `DELETE /v1/components/{id}`, `DELETE /v1/repositories/{repositoryName}` | small, used by UI, probes and automation; generic DELETE is the only generic repository write Nexus has |
 | P1 | `GET /v1/repositorySettings`, format-specific `POST`/`PUT` repository routes, `/v1/search/assets/download`, cleanup-policy aliases, tasks read view | IaC and operations compatibility |
 | P2 | security tokens/SAML/LDAP/SSL/IP allowlist, blobstore CRUD, capabilities/tags/system, legacy staging/lifecycle | deeper management parity |
 | P3 | format-specific request schemas for every repository format, `script` (only if required) | full schema parity |

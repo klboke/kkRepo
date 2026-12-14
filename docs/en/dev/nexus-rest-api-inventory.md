@@ -2,13 +2,13 @@
 
 Reference endpoint list: `sonatype-nexus-community/nexus-repo-api-client-go` at `17645c8ed520893e2515e8bd76202b537b1acc24` (462 `/v1` method/path pairs).
 
-kkRepo baseline: `6b72b3f12936404f26dc065965ba073d9938e1ba` -- 44/462 exact method/path matches.
+kkRepo baseline: `f94c70513f9889703fc11d1d4576e1978e0fe1ad` -- 45/462 exact method/path matches.
 
 `yes` means an exact method/path match exists under `/service/rest/v1`, derived from Spring `@RestController` annotations; `no` means the Nexus-shaped path is absent (functional equivalents may exist under `/internal`). A `yes` is not evidence of wire or behavioral compatibility: schemas, status codes, headers and paging still need a `compat-test` case.
 
 Regenerate with:
 
-    python3 scripts/nexus-rest-api-inventory.py --git-ref 6b72b3f12936404f26dc065965ba073d9938e1ba
+    python3 scripts/nexus-rest-api-inventory.py --git-ref f94c70513f9889703fc11d1d4576e1978e0fe1ad
 
 | Area | Method | Path | kkRepo |
 | --- | --- | --- | --- |
@@ -338,7 +338,7 @@ Regenerate with:
 | script | GET | `/v1/script/{name}` | no |
 | script | PUT | `/v1/script/{name}` | no |
 | script | POST | `/v1/script/{name}/run` | no |
-| search | GET | `/v1/search` | no |
+| search | GET | `/v1/search` | yes |
 | search | GET | `/v1/search/assets` | yes |
 | search | GET | `/v1/search/assets/download` | no |
 | search | GET | `/v1/search/repositories` | no |
