@@ -162,7 +162,7 @@ public class PubProxyService {
             sameOrigin(runtime.proxyRemoteUrl(), archiveUrl),
             PUB_ARCHIVE_REDIRECT_HOSTS);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
           expectedSha256, file -> PubAssetWriter.validateProgressiveArchive(file, packageName, version), result -> {
         int status = result.status();

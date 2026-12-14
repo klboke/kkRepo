@@ -459,7 +459,7 @@ public class PypiProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchPypi(
+      return PypiProgressiveFetch.fetch(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && !path.endsWith(".asc"), null, null, result -> {
         int status = result.status();

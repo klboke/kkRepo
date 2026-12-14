@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.github.klboke.kkrepo.server.docker.DockerProgressiveFetch;
+import com.github.klboke.kkrepo.server.pypi.PypiProgressiveFetch;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -426,7 +428,7 @@ class ProgressiveProxyServiceTest {
     service.stop();
     service = new ProgressiveProxyService(repositories, assets, stores, policy, 4, 500_000);
     when(runtime.format()).thenReturn(RepositoryFormat.DOCKER);
-    var buffered = ProgressiveProxyService.fetchDocker(service, fetcher::fetch, request, "pkg.bin",
+    var buffered = DockerProgressiveFetch.fetch(service, fetcher::fetch, request, "pkg.bin",
         runtime, true, "00".repeat(32), result -> {
           assertArrayEquals(content, result.body().readAllBytes());
           return com.github.klboke.kkrepo.server.docker.DockerResponse.noBody(200);
@@ -450,7 +452,7 @@ class ProgressiveProxyServiceTest {
             "Content-Disposition", "attachment", "Last-Modified", "Sun, 15 Nov 2026 12:00:00 GMT"),
         new ByteArrayInputStream(content)));
     CountDownLatch pypiCached = new CountDownLatch(1);
-    var pypi = ProgressiveProxyService.fetchPypi(service, fetcher, request, "pkg.bin", runtime,
+    var pypi = PypiProgressiveFetch.fetch(service, fetcher, request, "pkg.bin", runtime,
         true, null, null, result -> {
           pypiCached.countDown();
           return com.github.klboke.kkrepo.server.pypi.PypiResponse.ok(
@@ -466,7 +468,7 @@ class ProgressiveProxyServiceTest {
     when(runtime.format()).thenReturn(RepositoryFormat.DOCKER);
     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
     CountDownLatch dockerCached = new CountDownLatch(1);
-    var docker = ProgressiveProxyService.fetchDocker(service, fetcher::fetch, request, "pkg.bin", runtime,
+    var docker = DockerProgressiveFetch.fetch(service, fetcher::fetch, request, "pkg.bin", runtime,
         true, sha, result -> {
           dockerCached.countDown();
           return com.github.klboke.kkrepo.server.docker.DockerResponse.body(200,
@@ -579,7 +581,7 @@ class ProgressiveProxyServiceTest {
 
   private RepositoryResponse fetch(String checksum, ProgressiveProxyService.Validator validator,
       HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler) throws IOException {
-    return ProgressiveProxyService.fetchMaven(service, fetcher, request, "pkg.bin", runtime,
+    return ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
         true, checksum, validator, handler);
   }
 

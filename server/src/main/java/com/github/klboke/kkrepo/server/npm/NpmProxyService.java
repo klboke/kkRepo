@@ -972,7 +972,7 @@ public class NpmProxyService {
       throw new NpmExceptions.BadUpstreamException(denied.getMessage());
     }
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, download.assetPath(), runtime,
           !headOnly && cached.isEmpty(), null, null, result -> {
         int status = result.status();

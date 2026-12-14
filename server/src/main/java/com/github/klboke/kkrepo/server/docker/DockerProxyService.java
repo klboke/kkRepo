@@ -175,7 +175,7 @@ public class DockerProxyService {
       throw new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value());
     }
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchDocker(
+      return DockerProgressiveFetch.fetch(
           streaming, request -> {
             HttpRemoteFetcher.Result fetched = request.byteRange() == null
                 ? remoteClient.get(runtime, remotePath, "application/octet-stream")

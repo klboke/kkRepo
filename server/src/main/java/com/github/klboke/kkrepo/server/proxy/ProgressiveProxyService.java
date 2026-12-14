@@ -9,7 +9,6 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
@@ -80,7 +79,7 @@ public class ProgressiveProxyService {
     void validate(Path file) throws IOException;
   }
 
-  public static RepositoryResponse fetchMaven(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
+  public static RepositoryResponse fetchArtifact(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
       HttpRemoteFetcher.Request request, String path, RepositoryRuntime runtime, boolean eligible,
       String expectedSha256, Validator validator, HttpRemoteFetcher.ResultHandler<RepositoryResponse> buffered)
       throws IOException {
@@ -99,42 +98,7 @@ public class ProgressiveProxyService {
         }, response -> { if (response.hasBody()) response.body().close(); });
   }
 
-  public static PypiResponse fetchPypi(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
-      HttpRemoteFetcher.Request request, String path, RepositoryRuntime runtime, boolean eligible,
-      String expectedSha256, Validator validator, HttpRemoteFetcher.ResultHandler<PypiResponse> buffered)
-      throws IOException {
-    if (service == null || !eligible) return fetcher.fetchWithBodyRetry(request, path, buffered);
-    return service.fetch(fetcher::fetch,
-        (req, handler) -> fetcher.fetchWithBodyRetry(req, path, handler),
-        request, path, runtime, expectedSha256, validator, buffered,
-        transfer -> {
-          PypiResponse response = PypiResponse.ok(transfer.body(), transfer.length(),
-              transfer.contentType(), transfer.headers().get("ETag"), transfer.lastModified()).withStatus(transfer.status());
-          transfer.headers().forEach((name, value) -> {
-            if (!"ETag".equalsIgnoreCase(name)) response.withHeader(name, value);
-          });
-          return response;
-        }, response -> { if (response.hasBody()) response.body().close(); });
-  }
-
-  public static com.github.klboke.kkrepo.server.docker.DockerResponse fetchDocker(
-      ProgressiveProxyService service, RemoteFetch remote, HttpRemoteFetcher.Request request,
-      String path, RepositoryRuntime runtime, boolean eligible, String digest,
-      HttpRemoteFetcher.ResultHandler<com.github.klboke.kkrepo.server.docker.DockerResponse> buffered)
-      throws IOException {
-    BufferedFetch<com.github.klboke.kkrepo.server.docker.DockerResponse> fallback = (req, handler) -> {
-      try (var result = remote.fetch(req)) { return handler.handle(result); }
-    };
-    if (service == null || !eligible) return fallback.fetch(request, buffered);
-    return service.fetch(remote, fallback, request, path, runtime, digest, null, buffered, transfer -> {
-      var response = com.github.klboke.kkrepo.server.docker.DockerResponse.body(
-          transfer.status(), transfer::body, transfer.length(), transfer.contentType(), transfer.lastModified());
-      transfer.headers().forEach(response::withHeader);
-      return response.withHeader("Docker-Content-Digest", "sha256:" + digest);
-    }, response -> { if (response.body() != null) response.body().close(); });
-  }
-
-  @FunctionalInterface private interface Discard<T> { void close(T response) throws IOException; }
+  @FunctionalInterface public interface Discard<T> { void close(T response) throws IOException; }
   public record Transfer(int status, InputStream body, long length, String contentType,
       Instant lastModified, Map<String, String> headers, CompletionHooks hooks) {}
 
@@ -153,11 +117,12 @@ public class ProgressiveProxyService {
   @FunctionalInterface public interface RemoteFetch {
     HttpRemoteFetcher.Result fetch(HttpRemoteFetcher.Request request) throws IOException;
   }
-  @FunctionalInterface private interface BufferedFetch<T> {
+  @FunctionalInterface public interface BufferedFetch<T> {
     T fetch(HttpRemoteFetcher.Request request, HttpRemoteFetcher.ResultHandler<T> handler) throws IOException;
   }
 
-  private <T> T fetch(RemoteFetch fetcher, BufferedFetch<T> fallback,
+  /** Protocol adapters supply response construction, cleanup and the original retry policy. */
+  public <T> T fetch(RemoteFetch fetcher, BufferedFetch<T> fallback,
       HttpRemoteFetcher.Request request, String path,
       RepositoryRuntime runtime, String expectedSha256, Validator validator,
       HttpRemoteFetcher.ResultHandler<T> buffered, Function<Transfer, T> responseFactory,

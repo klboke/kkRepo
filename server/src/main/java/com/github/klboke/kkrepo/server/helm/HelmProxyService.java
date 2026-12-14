@@ -331,7 +331,7 @@ public class HelmProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && kind == HelmAssetKind.PACKAGE,
           null, writer::validateProgressiveChart, result -> {

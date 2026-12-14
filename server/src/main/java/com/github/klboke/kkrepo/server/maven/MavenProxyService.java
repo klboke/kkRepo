@@ -475,7 +475,7 @@ public class MavenProxyService {
         .withTimeoutProfile(mavenTimeoutProfile(path))
         .withRepositoryForContent(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path.path(), runtime,
           !headOnly && cached.isEmpty() && path.coordinates() != null && !path.isSubordinate() && !path.isPom(),
           null, null, result -> {

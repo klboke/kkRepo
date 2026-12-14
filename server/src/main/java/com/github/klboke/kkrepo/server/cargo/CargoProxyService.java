@@ -342,7 +342,7 @@ public class CargoProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime, upstreamAuthRequired);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
           expectedChecksum(indexEntry, path), null, result -> {
         int status = result.status();

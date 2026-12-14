@@ -396,7 +396,7 @@ public class RawProxyService {
       ComponentBinding componentBinding,
       String browsePath) {
     try {
-      RepositoryResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      RepositoryResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && componentBinding.validation() == null
               && req.timeoutProfile() == HttpRemoteFetcher.TimeoutProfile.CONTENT
