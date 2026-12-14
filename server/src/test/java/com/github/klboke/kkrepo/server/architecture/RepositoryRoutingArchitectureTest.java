@@ -20,6 +20,11 @@ import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conda.CondaService;
+import com.github.klboke.kkrepo.server.docker.DockerAuthService;
+import com.github.klboke.kkrepo.server.docker.DockerConnectorConfiguration;
+import com.github.klboke.kkrepo.server.docker.DockerManifestStore;
+import com.github.klboke.kkrepo.server.docker.DockerOperationsController;
+import com.github.klboke.kkrepo.server.docker.DockerRegistryController;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
@@ -45,6 +50,7 @@ import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
@@ -65,12 +71,15 @@ import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandle
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.MigrationSourceMetadata;
+import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
 import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.ConanBearerAuthentication;
+import com.github.klboke.kkrepo.server.security.ManagementPermissionCheck;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
@@ -89,10 +98,14 @@ class RepositoryRoutingArchitectureTest {
         List.of(RepositoryProtocolController.class),
         List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class,
             PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
-            ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class),
+            ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class,
+            RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class),
         List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
+        List.of(DockerRegistryController.class, DockerConnectorConfiguration.class,
+            DockerAuthService.class, DockerManifestStore.class, DockerOperationsController.class,
+            DockerRepositoryProtocolHandler.class),
         List.of(MavenHostedService.class, MavenGroupService.class, MavenProxyService.class,
             MavenProtocolHandler.class, MavenSnapshotBackfillWorker.class, MetadataRebuildWorker.class),
         List.of(ConanService.class, ConanAuthService.class, ConanProtocolHandler.class,

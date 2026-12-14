@@ -28,7 +28,7 @@ import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +43,7 @@ class DockerAuthServiceTest {
   void resetOfTheIssuingKeyRevokesItsBearerTokens() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
     new DockerAuthService(tokenDao, mock(DockerRegistryDao.class),
-        mock(SecurityAuthenticationService.class), mock(AccessDecisionService.class), 900)
+        mock(RepositorySessionAuthentication.class), mock(AccessDecisionService.class), 900)
         .revokeTokensOf(new com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent(30L));
     verify(tokenDao).deleteByApiKeyId(30L);
   }
@@ -51,7 +51,7 @@ class DockerAuthServiceTest {
   @Test
   void pushScopeCanBeGrantedFromEditPermissionForManifestAndTagUpdates() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     PermissionSubject permissionSubject = new PermissionSubject("Local", "alice", Set.of("docker-edit"), null);
     AuthenticatedSubject subject = new AuthenticatedSubject(
@@ -92,7 +92,7 @@ class DockerAuthServiceTest {
   @Test
   void registryCatalogScopeDefersRepositoryAuthorizationToTheRequest() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     PermissionSubject permissionSubject = new PermissionSubject("Local", "alice", Set.of("single-repo-reader"), null);
     AuthenticatedSubject subject = new AuthenticatedSubject(
@@ -127,7 +127,7 @@ class DockerAuthServiceTest {
   @Test
   void explicitInvalidTokenCredentialsCannotDowngradeToAnonymous() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
     when(authentication.hasPresentedCredentials(request)).thenReturn(true);
     DockerAuthService service = new DockerAuthService(tokenDao, mock(DockerRegistryDao.class),
@@ -142,7 +142,7 @@ class DockerAuthServiceTest {
   @Test
   void anonymousCatalogScopeCanBeGrantedWithoutGlobalRepositoryRead() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     var subject = new AuthenticatedSubject("Local", "anonymous", "local", null,
         new PermissionSubject("Local", "anonymous", Set.of("single-repo-reader"), null));
@@ -160,7 +160,7 @@ class DockerAuthServiceTest {
   @Test
   void anonymousTokenRestoresOnlyTheCurrentAnonymousIdentity() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     var subject = new AuthenticatedSubject("Local", "anonymous", "local", null,
         new PermissionSubject("Local", "anonymous", Set.of("single-repo-reader"), null));
     when(tokenDao.findValid(anyString(), any())).thenReturn(Optional.of(new DockerAuthTokenDao.TokenRecord(
@@ -185,7 +185,7 @@ class DockerAuthServiceTest {
   @Test
   void connectorPortScopeIsGrantedAgainstMappedRepository() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     PermissionSubject permissionSubject = new PermissionSubject("Local", "alice", Set.of("docker-write"), null);
     AuthenticatedSubject subject = new AuthenticatedSubject(
@@ -226,7 +226,7 @@ class DockerAuthServiceTest {
     DockerAuthService service = new DockerAuthService(
         tokenDao,
         docker,
-        mock(SecurityAuthenticationService.class),
+        mock(RepositorySessionAuthentication.class),
         mock(AccessDecisionService.class),
         900);
     String rootDigest = "sha256:" + "a".repeat(64);
@@ -374,7 +374,7 @@ class DockerAuthServiceTest {
   @Test
   void userTokenFromScannerNamedRealmDoesNotBecomeInternalScanner() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     DockerAuthService service = new DockerAuthService(
         tokenDao,
         mock(DockerRegistryDao.class),

@@ -56,7 +56,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
    * repository.
    */
   public static final String ENTRY_REPOSITORY_ID_ATTRIBUTE =
-      RepositorySecurityFilter.class.getName() + ".ENTRY_REPOSITORY_ID";
+      RepositoryRequestAttributes.ENTRY_REPOSITORY_ID;
   public static final String NORMALIZED_REPOSITORY_PATH_ATTRIBUTE =
       RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH;
   public static final String TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE =

@@ -36,7 +36,7 @@ import com.github.klboke.kkrepo.protocol.docker.DockerManifestMetadata;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +53,7 @@ class DockerManifestStoreTest {
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
     DockerBlobStore blobStore = mock(DockerBlobStore.class);
     DockerManifestParser parser = mock(DockerManifestParser.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    OciReadPolicy policy = mock(OciReadPolicy.class);
     RepositoryRuntime runtime = runtime("ALLOW");
     when(policy.shouldInspectDownload(runtime.id())).thenReturn(true);
     DockerDigest digest = DockerDigest.parse(
@@ -77,13 +77,13 @@ class DockerManifestStoreTest {
 
     store.beforeBlobRead(runtime, "team/alias", digest);
 
-    verify(policy).beforeReadAll(List.of(31L, 32L), false, runtime.id());
+    verify(policy).checkManifestReferences(List.of(31L, 32L), false, runtime.id());
   }
 
   @Test
   void allowsRepositoryScopedBlobBeforeAManifestReferencesIt() {
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    OciReadPolicy policy = mock(OciReadPolicy.class);
     RepositoryRuntime runtime = runtime("ALLOW");
     when(policy.shouldInspectDownload(runtime.id())).thenReturn(true);
     DockerDigest digest = DockerDigest.parse(
@@ -104,14 +104,14 @@ class DockerManifestStoreTest {
 
     store.beforeBlobRead(runtime, "team/other", digest);
 
-    verify(policy, never()).beforeReadAll(any(), anyBoolean(), anyLong());
-    verify(policy, never()).beforePendingOciImageRead(anyLong(), anyString());
+    verify(policy, never()).checkManifestReferences(any(), anyBoolean(), anyLong());
+    verify(policy, never()).checkPendingOciImage(anyLong(), anyString());
   }
 
   @Test
   void appliesPendingPolicyToAProxyBlobBeforeItsManifestIsCached() {
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    OciReadPolicy policy = mock(OciReadPolicy.class);
     RepositoryRuntime runtime = runtime("ALLOW", RepositoryType.PROXY);
     when(policy.shouldInspectDownload(runtime.id())).thenReturn(true);
     DockerDigest digest = DockerDigest.parse(
@@ -132,13 +132,13 @@ class DockerManifestStoreTest {
 
     store.beforeBlobRead(runtime, "team/app", digest);
 
-    verify(policy).beforePendingOciImageRead(runtime.id(), "team/app");
+    verify(policy).checkPendingOciImage(runtime.id(), "team/app");
   }
 
   @Test
   void boundsSharedBlobPolicyEvaluationAndMarksReferenceOverflow() {
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    OciReadPolicy policy = mock(OciReadPolicy.class);
     RepositoryRuntime runtime = runtime("ALLOW");
     when(policy.shouldInspectDownload(runtime.id())).thenReturn(true);
     DockerDigest digest = DockerDigest.parse(
@@ -165,7 +165,7 @@ class DockerManifestStoreTest {
 
     store.beforeBlobRead(runtime, "team/app", digest);
 
-    verify(policy).beforeReadAll(
+    verify(policy).checkManifestReferences(
         manifestAssetIds.subList(
             0,
             com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao
@@ -177,7 +177,7 @@ class DockerManifestStoreTest {
   @Test
   void bypassesManifestReferenceLookupWhenDownloadEnforcementIsInactive() {
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);
-    ArtifactDownloadPolicy policy = mock(ArtifactDownloadPolicy.class);
+    OciReadPolicy policy = mock(OciReadPolicy.class);
     RepositoryRuntime runtime = runtime("ALLOW");
     DockerDigest digest = DockerDigest.parse(
         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -196,8 +196,8 @@ class DockerManifestStoreTest {
 
     verify(dockerDao, never()).listManifestAssetIdsReferencingDigest(
         anyLong(), anyString(), anyInt());
-    verify(policy, never()).beforeReadAll(any(), anyBoolean(), anyLong());
-    verify(policy, never()).beforePendingOciImageRead(anyLong(), anyString());
+    verify(policy, never()).checkManifestReferences(any(), anyBoolean(), anyLong());
+    verify(policy, never()).checkPendingOciImage(anyLong(), anyString());
   }
 
   @Test

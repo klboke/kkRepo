@@ -26,7 +26,7 @@ import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -53,7 +53,7 @@ public class DockerManifestStore {
   private final TransientTransactionRetry transactionRetry;
   private final GroupMemberAssetCache groupMemberAssetCache;
   private final DockerMetrics metrics;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final OciReadPolicy downloadPolicy;
 
   @Autowired
   public DockerManifestStore(
@@ -65,7 +65,7 @@ public class DockerManifestStore {
       TransientTransactionRetry transactionRetry,
       GroupMemberAssetCache groupMemberAssetCache,
       DockerMetrics metrics,
-      ObjectProvider<ArtifactDownloadPolicy> downloadPolicyProvider) {
+      ObjectProvider<OciReadPolicy> downloadPolicyProvider) {
     this(assetDao, dockerDao, blobStore, manifestParser, assetMetadataCache, transactionRetry,
         groupMemberAssetCache, metrics,
         downloadPolicyProvider == null ? null : downloadPolicyProvider.getIfAvailable());
@@ -81,7 +81,7 @@ public class DockerManifestStore {
       GroupMemberAssetCache groupMemberAssetCache,
       DockerMetrics metrics) {
     this(assetDao, dockerDao, blobStore, manifestParser, assetMetadataCache, transactionRetry,
-        groupMemberAssetCache, metrics, (ArtifactDownloadPolicy) null);
+        groupMemberAssetCache, metrics, (OciReadPolicy) null);
   }
 
   DockerManifestStore(
@@ -93,7 +93,7 @@ public class DockerManifestStore {
       TransientTransactionRetry transactionRetry,
       GroupMemberAssetCache groupMemberAssetCache,
       DockerMetrics metrics,
-      ArtifactDownloadPolicy downloadPolicy) {
+      OciReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.dockerDao = dockerDao;
     this.blobStore = blobStore;
@@ -260,7 +260,7 @@ public class DockerManifestStore {
       // provides the OCI scan subject. The repository-wide query above also prevents an alias
       // image name from hiding an existing manifest reference to this repository-scoped digest.
       if (runtime.type() == RepositoryType.PROXY) {
-        downloadPolicy.beforePendingOciImageRead(runtime.id(), imageName);
+        downloadPolicy.checkPendingOciImage(runtime.id(), imageName);
       }
       return;
     }
@@ -270,7 +270,7 @@ public class DockerManifestStore {
       manifestAssetIds =
           manifestAssetIds.subList(0, SecurityScanDao.MAX_DOWNLOAD_POLICY_BATCH);
     }
-    downloadPolicy.beforeReadAll(manifestAssetIds, truncated, runtime.id());
+    downloadPolicy.checkManifestReferences(manifestAssetIds, truncated, runtime.id());
   }
 
   private static void ensureAccepted(String mediaType, List<String> acceptHeaders) {

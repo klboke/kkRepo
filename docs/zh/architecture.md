@@ -113,6 +113,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-r-runtime` | R 包、索引、组成员绑定、发布、迁移和仓库路由 |
 | `protocol-conan-runtime` | Conan 2 服务、仓库令牌、清单、迁移和仓库路由 |
 | `protocol-maven-runtime` | Maven 托管、代理和组仓库服务、快照与元数据后台任务和仓库路由 |
+| `protocol-docker-runtime` | 注册表 API、令牌、清单、blob、连接器、传输和 Docker 运维接口 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -124,7 +125,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 ### 仓库运行时依赖
 
-应用装配二十三个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+应用装配全部 24 个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
 Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpine、R 和 Conan 复用 Raw 的资产服务。
 所有运行时模块均不依赖应用模块。应用提供存储适配器、
 扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
@@ -175,7 +176,13 @@ Go、Terraform、Swift 和 Ansible Galaxy 在打开已存储的资产前通过 `
 全部 24 种格式都有明确的处理器。Git LFS 只注册 hosted 路由。其余 23 种格式各自注册处理器，
 覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
 Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。Maven 和 Docker 的路由顺序值仍为 1,000。
-宿主在通用仓库 URL 下返回 Docker 的目录页和方法错误，注册表操作仍使用 `/v2`。
+Docker 运行时在通用仓库 URL 下返回目录页和方法错误，注册表操作仍使用 `/v2`。
+
+Docker 运行时负责连接器过滤器、令牌服务和注册表控制器。宿主通过 `RepositorySessionAuthentication`
+核验会话和持久化身份，通过 `ManagementPermissionCheck` 判断管理权限。规范化路径交给
+`RepositoryPathPolicy`，共享镜像层和待处理镜像交给 `OciReadPolicy`。blob 先处理请求的字节范围，
+再由 `DownloadHandoff` 决定是否由宿主接管输出流。运维控制器为连接器状态、调优参数、
+TLS 证书包和传输限制注册 Native JSON 绑定。
 
 `ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
 `server/src/test/resources/architecture/server-cycles.txt` 每行列出该包的直接依赖中

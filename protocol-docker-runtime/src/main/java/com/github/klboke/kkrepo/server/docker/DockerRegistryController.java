@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
-import com.github.klboke.kkrepo.server.offload.DownloadOffload;
-import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
@@ -44,17 +44,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/v2")
 public class DockerRegistryController {
-  private DownloadOffload downloadOffload;
+  private DownloadHandoff downloadOffload;
 
   @org.springframework.beans.factory.annotation.Autowired
-  public void setDownloadOffload(DownloadOffload downloadOffload) {
+  public void setDownloadOffload(DownloadHandoff downloadOffload) {
     this.downloadOffload = downloadOffload;
   }
 
-  private RepositoryRoutingPolicy routingPolicy;
+  private RepositoryPathPolicy routingPolicy;
 
   @org.springframework.beans.factory.annotation.Autowired
-  void setRoutingPolicy(RepositoryRoutingPolicy policy) {
+  void setRoutingPolicy(RepositoryPathPolicy policy) {
     this.routingPolicy = policy;
   }
 

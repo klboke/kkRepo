@@ -5,26 +5,21 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
-import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -106,7 +101,7 @@ class DockerOperationsControllerTest {
     var controller = new DockerOperationsController(bundles, mock(DockerConnectorRuntime.class),
         new DockerTransferLimiter(0, 0), repositoryDao(List.of()), mock(NexusLikeCacheController.class),
         mock(AssetMetadataCache.class), mock(ProxyNegativeCache.class),
-        new StubAuthenticationService(Optional.empty()), new StubSecurityService(AccessDecision.allow()));
+        mock(RepositorySessionAuthentication.class), (subject, permission) -> AccessDecision.allow());
     var response = controller.tlsBundles(requestWithSubject(adminSubject()));
     assertEquals("registry", response.get("defaultBundle"));
     assertEquals(bundles.statuses(), response.get("bundles"));
@@ -130,8 +125,8 @@ class DockerOperationsControllerTest {
         cacheController,
         assetMetadataCache,
         proxyNegativeCache,
-        new StubAuthenticationService(Optional.empty()),
-        new StubSecurityService(AccessDecision.allow()));
+        mock(RepositorySessionAuthentication.class),
+        (subject, permission) -> AccessDecision.allow());
   }
 
   private static RepositoryDao repositoryDao(List<RepositoryRecord> repositories) {
@@ -171,33 +166,5 @@ class DockerOperationsControllerTest {
         "local",
         null,
         new PermissionSubject("Local", "admin", Set.of("nx-admin"), null));
-  }
-
-  private static class StubAuthenticationService extends SecurityAuthenticationService {
-    private final Optional<AuthenticatedSubject> subject;
-
-    private StubAuthenticationService(Optional<AuthenticatedSubject> subject) {
-      super(new SecurityDaoAdapter(null, null), new ObjectMapper(), "X-Nexus-Plus-Token");
-      this.subject = subject;
-    }
-
-    @Override
-    public Optional<AuthenticatedSubject> authenticate(jakarta.servlet.http.HttpServletRequest request) {
-      return subject;
-    }
-  }
-
-  private static class StubSecurityService extends SecurityManagementService {
-    private final AccessDecision decision;
-
-    private StubSecurityService(AccessDecision decision) {
-      super(new SecurityDaoAdapter(null, null));
-      this.decision = decision;
-    }
-
-    @Override
-    public AccessDecision decide(PermissionSubject subject, String requestedPermission) {
-      return decision;
-    }
   }
 }

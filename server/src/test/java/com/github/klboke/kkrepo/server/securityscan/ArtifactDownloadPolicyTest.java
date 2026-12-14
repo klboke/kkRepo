@@ -31,6 +31,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
 import com.github.klboke.kkrepo.server.cleanup.CleanupUsageTracker;
 import com.github.klboke.kkrepo.server.docker.DockerAuthService;
+import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy.GroupCacheRead;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
@@ -268,6 +269,27 @@ class ArtifactDownloadPolicyTest {
   }
 
   @Test
+  void ociPolicyUsesTheSourceAndEntryRepositoryForTheSameDownload() {
+    properties.setEnabled(true);
+    OciReadPolicy reads = policy;
+    var request = new MockHttpServletRequest("GET", "/v2/group/team/app/blobs/digest");
+    request.setAttribute(RepositorySecurityFilter.ENTRY_REPOSITORY_ID_ATTRIBUTE, 2L);
+    var ids = List.of(10L, 11L);
+    when(scans.findDownloadPolicySnapshots(ids, 2L)).thenReturn(List.of());
+    when(scans.findDownloadPolicyContexts(1L, 2L)).thenReturn(List.of());
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      reads.checkManifestReferences(ids, false, 1L);
+      reads.checkPendingOciImage(1L, "team/app");
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
+    verify(scans).findDownloadPolicySnapshots(ids, 2L);
+    verify(scans).findDownloadPolicyContexts(1L, 2L);
+    verifyNoMoreInteractions(scans);
+  }
+
+  @Test
   void proxyLayerWithoutACachedManifestUsesOciPendingPolicy() {
     properties.setEnabled(true);
     when(scans.findDownloadPolicyContexts(10L, null)).thenReturn(List.of(
@@ -277,7 +299,7 @@ class ArtifactDownloadPolicyTest {
 
     ArtifactPolicyException failure = assertThrows(
         ArtifactPolicyException.class,
-        () -> policy.beforePendingOciImageRead(10L, "team/app"));
+        () -> policy.checkPendingOciImage(10L, "team/app"));
 
     assertEquals(PolicyDecision.BLOCK_PENDING, failure.decision());
     verify(scans).findDownloadPolicyContexts(10L, null);

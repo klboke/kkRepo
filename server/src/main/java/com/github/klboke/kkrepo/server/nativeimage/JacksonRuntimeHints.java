@@ -17,12 +17,7 @@ public final class JacksonRuntimeHints implements RuntimeHintsRegistrar {
           "com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache$AuthorizationSnapshot",
           "com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord",
           "com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRepositoryTargetRecord",
-          "com.github.klboke.kkrepo.server.composer.ComposerProxyService$Route",
-          "com.github.klboke.kkrepo.server.docker.DockerConnectorManager$Snapshot",
-          "com.github.klboke.kkrepo.server.docker.DockerConnectorManager$ConnectorStatus",
-          "com.github.klboke.kkrepo.server.docker.DockerConnectorManager$ConnectorTuning",
-          "com.github.klboke.kkrepo.server.docker.DockerTlsBundles$BundleStatus",
-          "com.github.klboke.kkrepo.server.docker.DockerTransferLimiter$Snapshot");
+          "com.github.klboke.kkrepo.server.composer.ComposerProxyService$Route");
 
   @Override
   public void registerHints(RuntimeHints hints, ClassLoader classLoader) {

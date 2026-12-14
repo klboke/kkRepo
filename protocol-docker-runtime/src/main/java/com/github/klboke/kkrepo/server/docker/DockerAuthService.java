@@ -19,7 +19,7 @@ import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.security.scan.ScannerContract;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import jakarta.servlet.http.HttpServletRequest;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -59,14 +59,14 @@ public class DockerAuthService {
 
   private final DockerAuthTokenDao tokenDao;
   private final DockerRegistryDao dockerRegistryDao;
-  private final SecurityAuthenticationService authenticationService;
+  private final RepositorySessionAuthentication authenticationService;
   private final AccessDecisionService accessDecisionService;
   private final long tokenTtlSeconds;
 
   public DockerAuthService(
       DockerAuthTokenDao tokenDao,
       DockerRegistryDao dockerRegistryDao,
-      SecurityAuthenticationService authenticationService,
+      RepositorySessionAuthentication authenticationService,
       AccessDecisionService accessDecisionService,
       @Value("${kkrepo.docker.token-ttl-seconds:900}") long tokenTtlSeconds) {
     this.tokenDao = tokenDao;

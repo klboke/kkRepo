@@ -1,9 +1,10 @@
 package com.github.klboke.kkrepo.server.docker;
 
-import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
-import org.springframework.mock.web.MockHttpServletResponse;
-import com.github.klboke.kkrepo.server.security.ClientAddressFilter;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,13 +34,18 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,54 +55,41 @@ import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class DockerRegistryControllerTest {
-  @Test
-  void routingRulesUseParsedDockerPathsBeforeBlobReads() {
-    RepositoryRuntime runtime = repository("docker-proxy", RepositoryType.PROXY, "docker-proxy");
-    DockerProxyService proxy = mock(DockerProxyService.class);
-    var controller = controller(runtime, null, proxy, mock(DockerGroupService.class), null);
-    var rules = mock(com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao.class);
-    String digest = "sha256:" + "a".repeat(64);
-    when(rules.bindings()).thenReturn(List.of(new com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao.Binding(1,
-        new com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao.Rule(1, "blocked", "", "BLOCK",
-            List.of("/v2/private/pkg/blobs/" + digest, "/v2/private/pkg/tags/list")))));
-    var policy = new com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy(rules);
-    policy.initialize();
-    controller.setRoutingPolicy(policy);
-    for (String method : List.of("GET", "HEAD")) {
-      for (String path : List.of("private/pkg/blobs/" + digest + "/",
-          "private/pkg/blobs/" + digest.toUpperCase(java.util.Locale.ROOT), "private/pkg/tags/list/")) {
-        var request = new MockHttpServletRequest(method, "/v2/docker-proxy/" + path);
-        assertThrows(RepositoryPathPolicy.Blocked.class,
-            () -> { if (method.equals("GET")) controller.get(request, 100, null, null); else controller.head(request); });
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void rangeSelectionPrecedesHandoffAndOnlyOneOwnerStreamsTheBlob(boolean accepted) throws Exception {
+    var runtime = hosted("docker-hosted", null);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    var hosted = mock(DockerHostedService.class);
+    var controller = new DockerRegistryController(registry, hosted, mock(DockerProxyService.class),
+        mock(DockerGroupService.class), new DockerRangeSupport(), null, new ForwardedHeaderPolicy(""));
+    var digest = DockerDigest.parse("sha256:" + "a".repeat(64));
+    when(hosted.getBlob(runtime, "team/app", digest, false)).thenReturn(DockerResponse.body(
+        200, () -> new ByteArrayInputStream(new byte[] {1, 2, 3, 4}), 4, "application/octet-stream",
+        Instant.EPOCH).withHeader(DockerConstants.CONTENT_DIGEST_HEADER, digest.value()));
+    var request = new MockHttpServletRequest("GET", "/v2/docker-hosted/team/app/blobs/" + digest.value());
+    request.addHeader(HttpHeaders.RANGE, "bytes=1-2");
+    var supplied = new AtomicReference<InputStream>();
+    controller.setDownloadOffload((current, status, headers, stream) -> {
+      assertSame(request, current);
+      assertEquals(206, status);
+      assertEquals("bytes 1-2/4", headers.getFirst(HttpHeaders.CONTENT_RANGE));
+      assertTrue(supplied.compareAndSet(null, stream));
+      return accepted;
+    });
+
+    var response = controller.get(request, 100, null, null);
+    assertEquals(HttpStatus.PARTIAL_CONTENT, response.getStatusCode());
+    try (var stream = supplied.get()) {
+      if (accepted) {
+        assertNull(response.getBody());
+      } else {
+        assertSame(stream, assertInstanceOf(InputStreamResource.class, response.getBody()).getInputStream());
       }
+      assertArrayEquals(new byte[] {2, 3}, stream.readAllBytes());
     }
-    org.mockito.Mockito.verifyNoInteractions(proxy);
   }
-
-  @Test
-  void completedBlobUploadPersistsVerifiedClientProvenance() throws Exception {
-    RepositoryRuntime runtime = hosted("docker-hosted", null);
-    DockerHostedService hosted = mock(DockerHostedService.class);
-    DockerDigest digest = DockerDigest.parse("sha256:" + "a".repeat(64));
-    when(hosted.completeUpload(eq(runtime), eq("upload-1"), any(), eq(3L), eq(null),
-        eq(digest), anyString(), eq("203.0.113.45")))
-        .thenReturn(new DockerUploadService.CompleteResult(digest, 3L));
-    DockerRegistryController controller = controller(runtime, hosted);
-    var request = new MockHttpServletRequest(
-        "PUT", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
-    request.setContent(new byte[] {1, 2, 3});
-    request.setRemoteAddr("127.0.0.1");
-    request.addHeader("X-Forwarded-For", "198.51.100.1, 203.0.113.45");
-    new ClientAddressFilter(new ForwardedHeaderPolicy("127.0.0.1"))
-        .doFilter(request, new MockHttpServletResponse(), (req, res) -> {
-          var response = controller.put(request, digest.value(), null, "application/octet-stream", null);
-          assertEquals(HttpStatus.CREATED, response.getStatusCode());
-          assertEquals(digest.value(), response.getHeaders().getFirst(DockerConstants.CONTENT_DIGEST_HEADER));
-        });
-    verify(hosted).completeUpload(eq(runtime), eq("upload-1"), any(), eq(3L), eq(null),
-        eq(digest), anyString(), eq("203.0.113.45"));
-  }
-
 
   @Test
   void malformedRepositoryNameReturnsDockerProtocolError() {

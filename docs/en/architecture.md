@@ -113,6 +113,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-r-runtime` | R package archives, indexes, group bindings, publication, migration and repository routes |
 | `protocol-conan-runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
 | `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
+| `protocol-docker-runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -125,7 +126,7 @@ protocol modules from referencing `server`.
 
 ### Repository runtime dependencies
 
-The application assembles twenty-three protocol runtimes and the shared `repository-runtime`.
+The application assembles all 24 protocol runtimes and the shared `repository-runtime`.
 NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
 Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime module depends on the application.
 The host provides storage backends, scan decisions, authentication, permission checks,
@@ -189,8 +190,16 @@ All 24 formats have explicit handlers. Git LFS registers hosted routes only. Eac
 other 23 registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
-Maven and Docker retain their original route order of 1,000. The host serves Docker directory
+Maven and Docker retain their original route order of 1,000. Docker handles directory
 pages and method errors at generic repository URLs. Registry operations continue to use `/v2`.
+
+The Docker runtime owns the connector filters, token service and registry controllers.
+It delegates session and stored identity checks to `RepositorySessionAuthentication` and
+management permissions to `ManagementPermissionCheck`. Canonical paths use `RepositoryPathPolicy`.
+The host's `OciReadPolicy` checks shared layers and pending images. Blob ranges are applied
+before `DownloadHandoff` decides whether the host takes over the stream.
+The Docker operations controller registers Native JSON bindings for connector status,
+tuning, TLS bundles and transfer limits.
 
 `ServerDependencyArchitectureTest` groups production classes by the first package below
 `server`. Each row in `server/src/test/resources/architecture/server-cycles.txt` lists the

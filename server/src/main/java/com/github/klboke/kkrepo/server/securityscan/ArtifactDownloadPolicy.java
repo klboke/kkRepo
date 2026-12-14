@@ -18,9 +18,8 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyAction;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.server.cleanup.CleanupUsageTracker;
-import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import io.micrometer.core.instrument.Timer;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -37,7 +36,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  * is used for blocking.
  */
 @Service
-public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
+public class ArtifactDownloadPolicy implements OciReadPolicy {
   public static final String INTERNAL_SCANNER_REQUEST_ATTRIBUTE =
       RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST;
   private static final int DEFAULT_RETRY_AFTER_SECONDS = 30;
@@ -265,6 +264,17 @@ public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
                 context))
             .toList(),
         false);
+  }
+
+  @Override
+  public void checkPendingOciImage(long sourceRepositoryId, String imageName) {
+    beforePendingOciImageRead(sourceRepositoryId, imageName);
+  }
+
+  @Override
+  public void checkManifestReferences(
+      List<Long> assetIds, boolean referencesTruncated, long sourceRepositoryId) {
+    beforeReadAll(assetIds, referencesTruncated, sourceRepositoryId);
   }
 
   /**
@@ -506,12 +516,12 @@ public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
       return null;
     }
     Object repositoryId = attrs.getRequest().getAttribute(
-        RepositorySecurityFilter.ENTRY_REPOSITORY_ID_ATTRIBUTE);
+        RepositoryRequestAttributes.ENTRY_REPOSITORY_ID);
     if (repositoryId instanceof Number number) {
       return number.longValue();
     }
     Object value = attrs.getRequest().getAttribute(
-        RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE);
+        RepositoryRequestAttributes.REPOSITORY_RECORD);
     return value instanceof RepositoryRecord repository ? repository.id() : null;
   }
 
@@ -534,6 +544,7 @@ public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
   }
 
   /** Cheap guard for protocol paths that need a repository-wide reference lookup. */
+  @Override
   public boolean shouldInspectDownload(Long sourceRepositoryId) {
     return shouldEvaluateCurrentRequest()
         || (isExternalGetRequest()

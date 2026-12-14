@@ -8,11 +8,12 @@ import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
+import com.github.klboke.kkrepo.server.security.ManagementPermissionCheck;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,6 +22,13 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
+@RegisterReflectionForBinding({
+    DockerConnectorManager.Snapshot.class,
+    DockerConnectorManager.ConnectorStatus.class,
+    DockerConnectorManager.ConnectorTuning.class,
+    DockerTlsBundles.BundleStatus.class,
+    DockerTransferLimiter.Snapshot.class
+})
 @RequestMapping("/internal/docker")
 public class DockerOperationsController {
   private final DockerTlsBundles tlsBundles;
@@ -30,8 +38,8 @@ public class DockerOperationsController {
   private final NexusLikeCacheController cacheController;
   private final AssetMetadataCache assetMetadataCache;
   private final ProxyNegativeCache proxyNegativeCache;
-  private final SecurityAuthenticationService authenticationService;
-  private final SecurityManagementService securityService;
+  private final RepositorySessionAuthentication authenticationService;
+  private final ManagementPermissionCheck securityService;
 
   public DockerOperationsController(
       DockerTlsBundles tlsBundles,
@@ -41,8 +49,8 @@ public class DockerOperationsController {
       NexusLikeCacheController cacheController,
       AssetMetadataCache assetMetadataCache,
       ProxyNegativeCache proxyNegativeCache,
-      SecurityAuthenticationService authenticationService,
-      SecurityManagementService securityService) {
+      RepositorySessionAuthentication authenticationService,
+      ManagementPermissionCheck securityService) {
     this.tlsBundles = tlsBundles;
     this.connectorRuntime = connectorRuntime;
     this.transferLimiter = transferLimiter;
