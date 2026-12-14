@@ -9,9 +9,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
+import com.github.klboke.kkrepo.server.cargo.CargoErrorAdvice;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
+import com.github.klboke.kkrepo.server.composer.ComposerErrorAdvice;
+import com.github.klboke.kkrepo.server.composer.ComposerExceptions;
+import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmExceptions;
+import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
 import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
@@ -56,8 +61,38 @@ class MavenErrorAdviceTest {
   }
 
   @Test
+  void dispatcherFailuresKeepTheirProtocolSpecificHttpContracts() throws Exception {
+    var dispatcher = mock(RepositoryProtocolDispatcher.class);
+    var mvc = MockMvcBuilders.standaloneSetup(new RepositoryProtocolController(dispatcher))
+        .setControllerAdvice(new MavenErrorAdvice(), new ComposerErrorAdvice(),
+            new NpmErrorAdvice(), new CargoErrorAdvice(), new PubErrorAdvice())
+        .build();
+    var json = new ObjectMapper();
+    doThrow(new ComposerExceptions.BadRequestException("invalid"))
+        .doThrow(new NpmExceptions.ReleaseAgeDenied("quarantined"))
+        .doThrow(new CargoExceptions.CargoIndexNotFoundException("missing"))
+        .doThrow(new PubExceptions.BadRequestException("invalid"))
+        .when(dispatcher).dispatchRead(eq("packages"), any(), eq(HttpMethod.GET));
+    var composer = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
+    assertEquals(400, composer.getStatus());
+    assertEquals(MediaType.APPLICATION_JSON_VALUE, composer.getContentType());
+    assertEquals("invalid", json.readTree(composer.getContentAsByteArray()).path("message").asText());
+    var npm = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
+    assertEquals(404, npm.getStatus());
+    assertEquals("no-store", npm.getHeader(HttpHeaders.CACHE_CONTROL));
+    assertEquals("quarantined", json.readTree(npm.getContentAsByteArray()).path("error").asText());
+    var cargo = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
+    assertEquals(404, cargo.getStatus());
+    assertEquals(0, cargo.getContentAsByteArray().length);
+    var pub = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
+    assertEquals(400, pub.getStatus());
+    assertEquals(PubContentTypes.JSON, pub.getContentType());
+    assertEquals("bad_request", json.readTree(pub.getContentAsByteArray()).at("/error/code").asText());
+  }
+
+  @Test
   void npmMinimumReleaseAgeDenialIsNotFoundAndNotCacheable() {
-    MavenErrorAdvice advice = new MavenErrorAdvice();
+    NpmErrorAdvice advice = new NpmErrorAdvice();
 
     ResponseEntity<Map<String, Object>> response = advice.npmReleaseAgeDenied(
         new NpmExceptions.ReleaseAgeDenied("release is too new"));
@@ -98,7 +133,7 @@ class MavenErrorAdviceTest {
   @Test
   @SuppressWarnings("unchecked")
   void cargoNotFoundUsesCargoErrorBodyShape() {
-    MavenErrorAdvice advice = new MavenErrorAdvice();
+    CargoErrorAdvice advice = new CargoErrorAdvice();
 
     ResponseEntity<Map<String, Object>> response = advice.cargoNotFound(
         new CargoExceptions.CargoNotFoundException("missing-crate"));
@@ -110,7 +145,7 @@ class MavenErrorAdviceTest {
 
   @Test
   void cargoIndexNotFoundReturnsEmptyNotFoundForSparseIndexMisses() {
-    MavenErrorAdvice advice = new MavenErrorAdvice();
+    CargoErrorAdvice advice = new CargoErrorAdvice();
 
     ResponseEntity<Void> response = advice.cargoIndexNotFound(
         new CargoExceptions.CargoIndexNotFoundException("missing-crate"));
@@ -122,7 +157,7 @@ class MavenErrorAdviceTest {
   @Test
   @SuppressWarnings("unchecked")
   void cargoBadRequestUsesCargoErrorBodyShape() {
-    MavenErrorAdvice advice = new MavenErrorAdvice();
+    CargoErrorAdvice advice = new CargoErrorAdvice();
 
     ResponseEntity<Map<String, Object>> response = advice.cargoBadRequest(
         new CargoExceptions.BadRequestException("Invalid Cargo publish body"));
@@ -135,7 +170,7 @@ class MavenErrorAdviceTest {
   @Test
   @SuppressWarnings("unchecked")
   void pubBadRequestUsesPubErrorBodyShapeAndContentType() {
-    MavenErrorAdvice advice = new MavenErrorAdvice();
+    PubErrorAdvice advice = new PubErrorAdvice();
 
     ResponseEntity<Map<String, Object>> response = advice.pubBadRequest(
         new PubExceptions.BadRequestException("Invalid Pub upload form token"));

@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
 import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -86,7 +87,7 @@ class YumMetadataCleanupTest {
     when(asset.path()).thenReturn(path);
     when(asset.format()).thenReturn(RepositoryFormat.YUM);
     when(asset.attributes()).thenReturn(generated == null ? Map.of("path", path)
-        : Map.of("path", path, YumMetadataCleanup.GENERATED_ATTRIBUTE, generated));
+        : Map.of("path", path, YumRepositoryProtocol.GENERATED_METADATA_ATTRIBUTE, generated));
     return asset;
   }
 

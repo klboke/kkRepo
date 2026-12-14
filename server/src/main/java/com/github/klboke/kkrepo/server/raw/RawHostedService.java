@@ -5,13 +5,13 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
+import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.maven.MavenExceptions;
 import com.github.klboke.kkrepo.server.maven.MavenResponse;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
@@ -293,7 +293,7 @@ public class RawHostedService {
       // Provenance belongs to the asset binding: blob deduplication can cross users/repositories.
       writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
           blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp,
-          Map.of(YumMetadataCleanup.GENERATED_ATTRIBUTE, !enforcePolicy));
+          Map.of(YumRepositoryProtocol.GENERATED_METADATA_ATTRIBUTE, !enforcePolicy));
     } else {
       writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
           blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);

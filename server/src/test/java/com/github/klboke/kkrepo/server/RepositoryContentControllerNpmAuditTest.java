@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.maven.MavenErrorAdvice;
 import com.github.klboke.kkrepo.server.maven.MavenResponse;
 import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmTokenService;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayInputStream;
@@ -70,7 +71,7 @@ class RepositoryContentControllerNpmAuditTest {
     repositories.repository(repository("npm-example", RepositoryFormat.NPM, RepositoryType.HOSTED));
     MockMvc mvc = MockMvcBuilders
         .standaloneSetup(controller(repositories))
-        .setControllerAdvice(new MavenErrorAdvice())
+        .setControllerAdvice(new MavenErrorAdvice(), new NpmErrorAdvice())
         .build();
 
     mvc.perform(post("/repository/npm-example/-/v1/login")
