@@ -7,16 +7,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
+import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
+import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
+import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.yum.YumService;
 import com.tngtech.archunit.lang.ArchRule;
 import java.security.CodeSource;
 import java.util.HashSet;
@@ -33,6 +45,11 @@ class RepositoryRoutingArchitectureTest {
         List.of(RawHostedService.class, RawProtocolHandler.class),
         List.of(NugetService.class, NugetProtocolHandler.class),
         List.of(RubygemsService.class, RubygemsProtocolHandler.class),
+        List.of(YumService.class, YumProtocolHandler.class),
+        List.of(GitLfsHostedService.class, GitLfsProtocolHandler.class),
+        List.of(OhpmHostedService.class, OhpmProtocolHandler.class),
+        List.of(HelmHostedService.class, HelmProtocolHandler.class, HelmChartUploadProtocolHandler.class),
+        List.of(PypiHostedService.class, PypiProtocolHandler.class, PypiRepositoryController.class),
         List.of(HuggingFaceService.class, HuggingFaceProtocolHandler.class));
     var outputs = new HashSet<CodeSource>();
     for (var module : modules) {
@@ -78,6 +95,7 @@ class RepositoryRoutingArchitectureTest {
             "..server.maven..",
             "..server.npm..",
             "..server.nuget..",
+            "..server.ohpm..",
             "..server.pub..",
             "..server.pypi..",
             "..server.r..",

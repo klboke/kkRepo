@@ -14,16 +14,28 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.helm.HelmGroupService;
+import com.github.klboke.kkrepo.server.helm.HelmHostedService;
+import com.github.klboke.kkrepo.server.helm.HelmProxyService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
+import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
+import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -31,6 +43,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
+import com.github.klboke.kkrepo.server.yum.YumService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -41,6 +54,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockPart;
 
 class DedicatedProtocolHandlersTest {
@@ -49,6 +63,14 @@ class DedicatedProtocolHandlersTest {
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.of(
+      RepositoryFormat.YUM, new YumProtocolHandler(mock(YumService.class), http),
+      RepositoryFormat.GITLFS, mock(GitLfsProtocolHandler.class, CALLS_REAL_METHODS),
+      RepositoryFormat.OHPM, mock(OhpmProtocolHandler.class, CALLS_REAL_METHODS),
+      RepositoryFormat.HELM, new HelmProtocolHandler(
+          mock(HelmHostedService.class), mock(HelmProxyService.class), mock(HelmGroupService.class), http),
+      RepositoryFormat.PYPI, new PypiProtocolHandler(
+          mock(PypiHostedService.class), mock(PypiProxyService.class), mock(PypiGroupService.class),
+          (repository, path) -> Optional.empty(), http),
       RepositoryFormat.NUGET, new NugetProtocolHandler(nuget, http),
       RepositoryFormat.RAW, new RawProtocolHandler(
           mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http),
@@ -74,14 +96,32 @@ class DedicatedProtocolHandlersTest {
     assertFalse(builtin.routes().stream().anyMatch(route -> handlers.containsKey(route.format())));
     var methods = List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.POST);
     handlers.forEach((format, handler) -> {
-      assertEquals(RepositoryType.values().length * methods.size(), handler.routes().size());
-      for (RepositoryType type : RepositoryType.values()) {
+      var types = format == RepositoryFormat.GITLFS
+          ? List.of(RepositoryType.HOSTED) : List.of(RepositoryType.values());
+      assertEquals(types.size() * methods.size(), handler.routes().size());
+      for (RepositoryType type : types) {
         for (HttpMethod method : methods) {
           var expected = RepositoryProtocolRoute.anyPath(format, type, method, 0);
           assertEquals(1, handler.routes().stream().filter(expected::equals).count(), expected.toString());
         }
       }
     });
+  }
+
+  @Test
+  void exactHostedChartUploadTakesPrecedenceOverTheHelmFallback() throws Exception {
+    var repo = runtime(RepositoryFormat.HELM);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve("repo")).thenReturn(Optional.of(repo));
+    var helm = mock(HelmHostedService.class);
+    var chart = new MockMultipartFile("chart", new byte[] {1});
+    when(helm.push(eq(repo), eq(chart), eq("anonymous"), any())).thenReturn(RepositoryResponse.created());
+    var routes = new RepositoryProtocolDispatcher(registry,
+        List.of(handlers.get(RepositoryFormat.HELM), new HelmChartUploadProtocolHandler(helm)));
+    assertEquals(201, routes.dispatch("repo", request(HttpMethod.POST, "api/charts"), HttpMethod.POST, chart)
+        .getStatusCode().value());
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> routes.dispatch("repo", request(HttpMethod.POST, "api/other"), HttpMethod.POST, chart));
   }
 
   @Test
