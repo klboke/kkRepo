@@ -10,7 +10,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -332,24 +331,7 @@ class RepositoryContentControllerSwiftTest {
       RepositoryRuntimeRegistry runtimes, SwiftService swift) {
     RepositoryProtocolControllerTestSupport controller =
         RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
+        runtimes, new ForwardedHeaderPolicy(""));
     controller.setSwiftService(swift);
     return controller;
   }

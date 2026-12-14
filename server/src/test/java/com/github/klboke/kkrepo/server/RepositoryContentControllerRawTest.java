@@ -7,15 +7,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -56,19 +55,12 @@ class RepositoryContentControllerRawTest {
       }
     }
     RepositoryProtocolController controller = RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null,
-        null, null, null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        hosted, proxy, group,
-        new ObjectMapper(), new ForwardedHeaderPolicy(""), null);
+        runtimes, new ForwardedHeaderPolicy(""),
+        services -> {
+          services.rawHosted = hosted;
+          services.rawProxy = proxy;
+          services.rawGroup = group;
+        });
 
     assertEquals(400, controller.get("raw", request("GET", "/repository/raw")).getStatusCode().value());
     assertEquals(400, controller.head("raw", request("HEAD", "/repository/raw")).getStatusCode().value());

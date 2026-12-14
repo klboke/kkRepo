@@ -8,7 +8,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.conan.ConanService;
@@ -111,24 +110,7 @@ class RepositoryContentControllerConanTest {
       RepositoryRuntimeRegistry runtimes, ConanService conan) {
     RepositoryProtocolControllerTestSupport controller =
         RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
+        runtimes, new ForwardedHeaderPolicy(""));
     if (conan != null) controller.setConanService(conan);
     return controller;
   }

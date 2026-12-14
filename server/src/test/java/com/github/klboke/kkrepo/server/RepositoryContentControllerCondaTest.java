@@ -7,7 +7,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.conda.CondaService;
@@ -112,24 +111,7 @@ class RepositoryContentControllerCondaTest {
       RepositoryRuntimeRegistry runtimes, CondaService conda) {
     RepositoryProtocolControllerTestSupport controller =
         RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
+        runtimes, new ForwardedHeaderPolicy(""));
     controller.setCondaService(conda);
     return controller;
   }

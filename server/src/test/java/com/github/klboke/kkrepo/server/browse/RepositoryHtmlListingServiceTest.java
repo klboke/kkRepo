@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.browse;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,11 +23,11 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
-class MavenHtmlListingServiceTest {
+class RepositoryHtmlListingServiceTest {
 
   @Test
   void browseHtmlEscapesDisplayNamesAndHrefAttributes() {
-    MavenHtmlListingService service = new MavenHtmlListingService(
+    RepositoryHtmlListingService service = new RepositoryHtmlListingService(
         new FakeRepositoryDao(),
         new FakeBrowseNodeDao(),
         new AssetDaoAdapter(null, null),
@@ -42,7 +42,7 @@ class MavenHtmlListingServiceTest {
 
   @Test
   void composerBrowseHtmlHidesInternalCachePaths() {
-    MavenHtmlListingService service = new MavenHtmlListingService(
+    RepositoryHtmlListingService service = new RepositoryHtmlListingService(
         new FakeRepositoryDao(RepositoryFormat.COMPOSER, RepositoryType.PROXY, "composer-proxy"),
         new ComposerBrowseNodeDao(),
         new AssetDaoAdapter(null, null),
@@ -58,7 +58,7 @@ class MavenHtmlListingServiceTest {
 
   @Test
   void terraformBrowseHtmlHidesInternalCachePaths() {
-    MavenHtmlListingService service = new MavenHtmlListingService(
+    RepositoryHtmlListingService service = new RepositoryHtmlListingService(
         new FakeRepositoryDao(RepositoryFormat.TERRAFORM, RepositoryType.PROXY, "terraform-proxy"),
         new TerraformBrowseNodeDao(),
         new AssetDaoAdapter(null, null),
@@ -89,7 +89,7 @@ class MavenHtmlListingServiceTest {
             11L, 10L, 12L, 13L, RepositoryFormat.HUGGINGFACE,
             storagePath, null, "model.safetensors", "huggingface-model-file",
             "application/octet-stream", 1024L, null, Instant.EPOCH, Map.of())));
-    MavenHtmlListingService service = new MavenHtmlListingService(
+    RepositoryHtmlListingService service = new RepositoryHtmlListingService(
         new FakeRepositoryDao(
             RepositoryFormat.HUGGINGFACE, RepositoryType.PROXY, "huggingface-proxy"),
         browseNodes,
@@ -121,7 +121,7 @@ class MavenHtmlListingServiceTest {
             11L, 10L, 12L, 13L, RepositoryFormat.R,
             storagePath, null, "demo_1.2.3.tar.gz", "r-source-package",
             "application/x-gzip", 1024L, null, Instant.EPOCH, Map.of())));
-    MavenHtmlListingService service = new MavenHtmlListingService(
+    RepositoryHtmlListingService service = new RepositoryHtmlListingService(
         new FakeRepositoryDao(RepositoryFormat.R, RepositoryType.HOSTED, "r-hosted"),
         browseNodes,
         assets,

@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
@@ -123,21 +122,11 @@ class RepositoryContentControllerGoTest {
     GoGroupService group = mock(GoGroupService.class);
     RepositoryProtocolControllerTestSupport controller =
         RepositoryProtocolControllerTestSupport.controller(
-            runtimes,
-            null, null, null,
-            proxy, group,
-            null, null,
-            null,
-            null, null, null, null, null,
-            null, null, null,
-            null, null, null,
-            null, null, null,
-            null, null, null,
-            null, null, null,
-            null, null, null,
-            new ObjectMapper(),
-            new ForwardedHeaderPolicy(""),
-            null);
+        runtimes, new ForwardedHeaderPolicy(""),
+        services -> {
+          services.goProxy = proxy;
+          services.goGroup = group;
+        });
     if (hosted != null) controller.setGoHostedService(hosted);
     return controller;
   }

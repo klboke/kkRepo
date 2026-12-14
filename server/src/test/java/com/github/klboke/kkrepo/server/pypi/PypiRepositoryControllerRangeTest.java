@@ -3,10 +3,8 @@ package com.github.klboke.kkrepo.server.pypi;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
@@ -118,20 +116,11 @@ class PypiRepositoryControllerRangeTest {
       PypiHostedService hosted,
       PypiProxyService proxy) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(new SingleRepositoryDao(type), 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        hosted, proxy, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(new SingleRepositoryDao(type), 0), new ForwardedHeaderPolicy(""),
+        services -> {
+          services.pypiHosted = hosted;
+          services.pypiProxy = proxy;
+        });
   }
 
   private static MockHttpServletRequest request(String uri) {

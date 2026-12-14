@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,8 +14,8 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 
-class MavenPartialFetchSupportTest {
-  private final MavenPartialFetchSupport support = new MavenPartialFetchSupport();
+class RepositoryRangeSupportTest {
+  private final RepositoryRangeSupport support = new RepositoryRangeSupport();
 
   @Test
   void singleRangeReturnsPartialContent() throws IOException {

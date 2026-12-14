@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.browse;
 
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -10,9 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.browse.BrowseAssetVisibility;
 import com.github.klboke.kkrepo.server.browse.BrowseController.BrowseEntry;
-import com.github.klboke.kkrepo.server.browse.RHostedBrowseIndexes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -31,7 +29,7 @@ import org.springframework.stereotype.Service;
  * Backed by browse_node so GROUP repositories see the merged member view.
  */
 @Service
-public class MavenHtmlListingService {
+public class RepositoryHtmlListingService {
   private static final DateTimeFormatter DATE_FMT =
       DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US)
           .withZone(ZoneId.of("UTC"));
@@ -47,7 +45,7 @@ public class MavenHtmlListingService {
     this.rIndexes = rIndexes;
   }
 
-  public MavenHtmlListingService(
+  public RepositoryHtmlListingService(
       RepositoryDao repositoryDao,
       BrowseNodeDao browseNodeDao,
       AssetDao assetDao,

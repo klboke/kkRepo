@@ -7,14 +7,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.security.ClientAddressFilter;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.util.List;
@@ -47,19 +46,7 @@ class RepositoryContentControllerNpmProvenanceTest {
         .thenReturn(RepositoryResponse.noBody(200));
     var policy = new ForwardedHeaderPolicy("127.0.0.1");
     var controller = RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        npm, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(), policy);
+        runtimes, policy, services -> services.npmHosted = npm);
     var request = new MockHttpServletRequest(method, "/r/npm/" + path);
     new RepositoryUrlPrefix("/r").onStartup(request.getServletContext());
     request.setRemoteAddr("127.0.0.1");

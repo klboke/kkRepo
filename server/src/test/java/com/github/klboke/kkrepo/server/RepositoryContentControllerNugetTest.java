@@ -6,12 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
+import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayOutputStream;
@@ -108,21 +111,10 @@ class RepositoryContentControllerNugetTest {
   }
 
   private static RepositoryProtocolController controller(FakeRepositoryDao repositories, NugetService nuget) {
-    return RepositoryProtocolControllerTestSupport.controller(
-        new com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry(repositories, 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        nuget, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+    var http = new RepositoryRouteSupport(new ForwardedHeaderPolicy(""), null);
+    var handler = new NugetProtocolHandler(nuget, http);
+    return new RepositoryProtocolController(new RepositoryProtocolDispatcher(
+        new RepositoryRuntimeRegistry(repositories, 0), List.of(handler)));
   }
 
   private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type) {

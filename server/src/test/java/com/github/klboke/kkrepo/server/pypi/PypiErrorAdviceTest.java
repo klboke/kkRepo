@@ -27,7 +27,6 @@ class PypiErrorAdviceTest {
             new RepositoryRuntimeRegistry(new EmptyRepositoryDao(), 0),
             null,
             null,
-            null,
             null))
         .setControllerAdvice(new PypiErrorAdvice())
         .build();

@@ -319,7 +319,7 @@ class ProgressiveProxyServiceTest {
     var response = fetch(null, null, result -> RepositoryResponse.noBody(200));
     assertEquals(200, response.status());
     assertEquals(content.length, response.contentLength());
-    assertSame(response, new com.github.klboke.kkrepo.server.maven.MavenPartialFetchSupport().apply(client, response));
+    assertSame(response, new com.github.klboke.kkrepo.server.http.RepositoryRangeSupport().apply(client, response));
     response.body().close();
     assertNoStagedFiles();
   }

@@ -7,7 +7,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -83,23 +82,6 @@ class RepositoryContentControllerTerraformTest {
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, TerraformService terraform) {
     return RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        terraform);
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.terraform = terraform);
   }
 }

@@ -1,7 +1,6 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.http;
 
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import com.github.klboke.kkrepo.server.http.SingleRangePartialFetchSupport;
 import com.github.klboke.kkrepo.server.http.SingleRangePartialFetchSupport.ResponseAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.InputStream;
@@ -9,11 +8,8 @@ import java.time.Instant;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
 
-/**
- * Single-range partial fetch support for Maven content routes. Metadata routes do not call this
- * helper because Nexus intentionally does not attach PartialFetchHandler there.
- */
-public final class MavenPartialFetchSupport {
+/** Applies a single byte range when the protocol handler allows partial content. */
+public final class RepositoryRangeSupport {
   private static final SingleRangePartialFetchSupport<RepositoryResponse> SUPPORT =
       new SingleRangePartialFetchSupport<>();
   private static final ResponseAdapter<RepositoryResponse> ADAPTER = new ResponseAdapter<>() {

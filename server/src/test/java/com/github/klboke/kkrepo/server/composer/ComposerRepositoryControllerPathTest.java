@@ -2,7 +2,6 @@ package com.github.klboke.kkrepo.server.composer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -56,20 +55,8 @@ class ComposerRepositoryControllerPathTest {
 
   private static RepositoryProtocolController controller(ComposerHostedService hosted) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(new SingleRepositoryDao(), 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        hosted, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(new SingleRepositoryDao(), 0), new ForwardedHeaderPolicy(""),
+        services -> services.composerHosted = hosted);
   }
 
   private static MockHttpServletRequest request(String uri) {

@@ -31,7 +31,7 @@ class PypiRoutingRuleTest {
         new RoutingRuleDao.Rule(1, "private", "", "BLOCK", List.of("/simple/private/.*", "/simple/private-name/.*")))));
     var proxy = mock(PypiProxyService.class);
     when(proxy.getIndex(eq(runtime), anyString(), anyBoolean())).thenReturn(PypiResponse.noBody(200));
-    var controller = new PypiRepositoryController(registry, null, proxy, null, null);
+    var controller = new PypiRepositoryController(registry, null, proxy, null);
     controller.setRoutingPolicy(initializedPolicy(rules));
     var mvc = MockMvcBuilders.standaloneSetup(controller)
         .addPlaceholderValue("kkrepo.compatibility.repository-url-prefix", "/repository")

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
@@ -131,20 +130,11 @@ class RepositoryContentControllerConditionalTest {
       MavenHostedService hosted,
       CargoHostedService cargoHosted) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(repositories, 0),
-        hosted, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        cargoHosted, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(repositories, 0), new ForwardedHeaderPolicy(""),
+        services -> {
+          services.hosted = hosted;
+          services.cargoHosted = cargoHosted;
+        });
   }
 
   private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type) {

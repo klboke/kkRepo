@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.browse;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -55,7 +55,7 @@ class RepositoryListingPrefixTest {
             11L, 10L, null, 12L, format, path, null, path, "index", "text/yaml",
             20L, null, Instant.EPOCH, Map.of())));
       }
-      var service = new MavenHtmlListingService(repositories, nodes, assets, mock(ComponentDao.class));
+      var service = new RepositoryHtmlListingService(repositories, nodes, assets, mock(ComponentDao.class));
       String html = service.renderBrowse("hosted", browsePath).orElseThrow();
       assertTrue(html.contains("href=\"/artifacts/content/hosted/" + path + "\""), html);
       assertFalse(html.contains("/repository/hosted/"), html);

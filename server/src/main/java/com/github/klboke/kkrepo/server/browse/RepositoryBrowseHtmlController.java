@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.maven;
+package com.github.klboke.kkrepo.server.browse;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
@@ -13,9 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class RepositoryBrowseHtmlController {
-  private final MavenHtmlListingService htmlListing;
+  private final RepositoryHtmlListingService htmlListing;
 
-  public RepositoryBrowseHtmlController(MavenHtmlListingService htmlListing) {
+  public RepositoryBrowseHtmlController(RepositoryHtmlListingService htmlListing) {
     this.htmlListing = htmlListing;
   }
 

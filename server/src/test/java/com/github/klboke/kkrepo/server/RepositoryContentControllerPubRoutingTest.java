@@ -10,14 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
+import com.github.klboke.kkrepo.server.pub.PubGroupService;
+import com.github.klboke.kkrepo.server.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.pub.PubGroupService;
-import com.github.klboke.kkrepo.server.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayInputStream;
@@ -41,22 +40,9 @@ class RepositoryContentControllerPubRoutingTest {
     CapturingPubGroupService pubGroup = new CapturingPubGroupService();
     RepositoryProtocolController contentController =
         RepositoryProtocolControllerTestSupport.controller(
-        registry,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, pubGroup,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        registry, new ForwardedHeaderPolicy(""), services -> services.pubGroup = pubGroup);
     PypiRepositoryController pypiController =
-        new PypiRepositoryController(registry, null, null, null, null);
+        new PypiRepositoryController(registry, null, null, null);
     MockMvc mvc = MockMvcBuilders
         .standaloneSetup(contentController, pypiController)
         .build();

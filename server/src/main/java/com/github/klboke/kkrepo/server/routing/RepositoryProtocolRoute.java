@@ -3,6 +3,8 @@ package com.github.klboke.kkrepo.server.routing;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import org.springframework.http.HttpMethod;
 
@@ -27,6 +29,15 @@ public record RepositoryProtocolRoute(
     Objects.requireNonNull(method, "method");
     Objects.requireNonNull(pathPattern, "pathPattern");
     pathPattern = normalizePattern(pathPattern);
+  }
+
+  /** Own all repository endpoints for a format, including its unsupported-method responses. */
+  public static List<RepositoryProtocolRoute> forFormat(RepositoryFormat format, int order) {
+    return Arrays.stream(RepositoryType.values())
+        .flatMap(type -> List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT,
+                HttpMethod.DELETE, HttpMethod.POST).stream()
+            .map(method -> anyPath(format, type, method, order)))
+        .toList();
   }
 
   public static RepositoryProtocolRoute anyPath(
