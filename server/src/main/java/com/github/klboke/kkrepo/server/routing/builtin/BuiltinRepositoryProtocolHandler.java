@@ -44,7 +44,8 @@ import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmPackumentVariant;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmSearchService;
-import com.github.klboke.kkrepo.server.npm.NpmTokenService;
+import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
+import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
@@ -109,7 +110,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final NpmProxyService npmProxy;
   private final NpmGroupService npmGroup;
   private final NpmSearchService npmSearch;
-  private final NpmTokenService npmToken;
+  private final NpmTokenOperations npmToken;
   private final CargoHostedService cargoHosted;
   private final CargoProxyService cargoProxy;
   private final CargoGroupService cargoGroup;
@@ -187,7 +188,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       MavenHostedService hosted, MavenProxyService proxy, MavenGroupService group,
       GoProxyService goProxy, GoGroupService goGroup,
       NpmHostedService npmHosted, NpmProxyService npmProxy, NpmGroupService npmGroup,
-      NpmSearchService npmSearch, NpmTokenService npmToken,
+      NpmSearchService npmSearch, NpmTokenOperations npmToken,
       CargoHostedService cargoHosted, CargoProxyService cargoProxy, CargoGroupService cargoGroup,
       PubHostedService pubHosted, PubProxyService pubProxy, PubGroupService pubGroup,
       ComposerHostedService composerHosted, ComposerProxyService composerProxy,
@@ -341,7 +342,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     String userId = http.requestUserId(request);
     if (runtime.format() == RepositoryFormat.NPM) {
       String rawPath = extractRepositoryPath(name, request);
-      if (NpmTokenService.isLoginPath(rawPath)) {
+      if (NpmTokenPaths.isLoginPath(rawPath)) {
         try (InputStream body = request.getInputStream()) {
           return http.toByteArrayResponse(npmToken.login(body));
         }
@@ -502,7 +503,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryRuntime runtime, String name, HttpServletRequest request) throws IOException {
     if (runtime.format() == RepositoryFormat.NPM) {
       String rawPath = extractRepositoryPath(name, request);
-      if (NpmTokenService.isLogoutPath(rawPath)) {
+      if (NpmTokenPaths.isLogoutPath(rawPath)) {
         return http.toByteArrayResponse(npmToken.logout(request));
       }
       NpmPath path = npmParser.parse(rawPath);

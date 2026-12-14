@@ -9,7 +9,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,7 +23,7 @@ final class ComposerAssetSupport {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final RawHostedService rawHosted;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   ComposerAssetSupport(
       AssetDao assetDao,
@@ -37,7 +37,7 @@ final class ComposerAssetSupport {
       AssetDao assetDao,
       BlobStorageRegistry blobStorageRegistry,
       RawHostedService rawHosted,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;
     this.rawHosted = rawHosted;

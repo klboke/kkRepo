@@ -18,7 +18,7 @@ import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmSearchService;
-import com.github.klboke.kkrepo.server.npm.NpmTokenService;
+import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
@@ -92,7 +92,7 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public NpmGroupService npmGroup;
     public NpmProxyService npmProxy;
     public NpmSearchService npmSearch;
-    public NpmTokenService npmToken;
+    public NpmTokenOperations npmToken;
     public PypiHostedService pypiHosted;
     public PypiProxyService pypiProxy;
     public CargoHostedService cargoHosted;

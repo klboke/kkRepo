@@ -1,12 +1,9 @@
-package com.github.klboke.kkrepo.server.npm;
+package com.github.klboke.kkrepo.server.security;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.klboke.kkrepo.core.http.UriPathDecoder;
+import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyCommand;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.CreatedApiKeyView;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,7 +18,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 
 @Service
-public class NpmTokenService {
+public class NpmTokenService implements NpmTokenOperations {
   private static final String NPM_TOKEN_DOMAIN = "NpmToken";
   private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {
   };
@@ -39,6 +36,7 @@ public class NpmTokenService {
     this.objectMapper = objectMapper;
   }
 
+  @Override
   public RepositoryResponse login(InputStream body) {
     if (body == null) {
       return npmError(400, "Missing body");
@@ -84,6 +82,7 @@ public class NpmTokenService {
     return npmJson(response, 201);
   }
 
+  @Override
   public RepositoryResponse logout(HttpServletRequest request) {
     Optional<AuthenticatedSubject> authenticated = authenticationService.authenticate(request);
     if (authenticated.isEmpty()) {
@@ -96,22 +95,6 @@ public class NpmTokenService {
       return npmError(404, "Token not found");
     }
     return npmJson(Map.of("ok", Boolean.TRUE.toString()), 200);
-  }
-
-  public static boolean isLoginPath(String rawPath) {
-    return normalizedPath(rawPath).startsWith("-/user/org.couchdb.user:");
-  }
-
-  public static boolean isWebLoginPath(String rawPath) {
-    return "-/v1/login".equals(normalizedPath(rawPath));
-  }
-
-  public static boolean isLogoutPath(String rawPath) {
-    return normalizedPath(rawPath).startsWith("-/user/token/");
-  }
-
-  public static boolean isTokenPath(String rawPath) {
-    return isLoginPath(rawPath) || isWebLoginPath(rawPath) || isLogoutPath(rawPath);
   }
 
   private RepositoryResponse npmError(int status, String message) {
@@ -144,20 +127,4 @@ public class NpmTokenService {
     String text = String.valueOf(value).trim();
     return text.isEmpty() ? null : text;
   }
-
-  private static String normalizedPath(String rawPath) {
-    String path;
-    try {
-      // Only classify the endpoint here. The username/token suffix is opaque and may include
-      // encoded separators; authentication validates the actual credentials separately.
-      path = UriPathDecoder.decodeComponent(rawPath == null ? "" : rawPath);
-    } catch (IllegalArgumentException e) {
-      return ""; // Malformed paths must never be recognized as an authentication endpoint.
-    }
-    while (path.startsWith("/")) {
-      path = path.substring(1);
-    }
-    return path;
-  }
-
 }

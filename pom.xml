@@ -59,6 +59,10 @@
     <module>protocol-ohpm-runtime</module>
     <module>protocol-helm-runtime</module>
     <module>protocol-pypi-runtime</module>
+    <module>protocol-npm-runtime</module>
+    <module>protocol-cargo-runtime</module>
+    <module>protocol-pub-runtime</module>
+    <module>protocol-composer-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -424,6 +428,26 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-pypi-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-npm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-cargo-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-pub-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-composer-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>
