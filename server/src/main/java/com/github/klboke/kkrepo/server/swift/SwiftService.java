@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.swift;
 
+import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -27,7 +28,6 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftReleaseSigning;
 import com.github.klboke.kkrepo.protocol.swift.SwiftRequestTarget;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.protocol.swift.SwiftVersions;
-import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.apt;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -9,7 +10,6 @@ import com.github.klboke.kkrepo.protocol.apt.AptMediaTypes;
 import com.github.klboke.kkrepo.protocol.apt.AptPackageControl;
 import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
-import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;

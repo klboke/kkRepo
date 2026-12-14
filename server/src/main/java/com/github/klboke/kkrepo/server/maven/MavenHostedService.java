@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -20,7 +21,6 @@ import com.github.klboke.kkrepo.protocol.maven.policy.LayoutPolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.LayoutPolicyValidator;
 import com.github.klboke.kkrepo.protocol.maven.policy.VersionPolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.VersionPolicyValidator;
-import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicyGate;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import java.io.InputStream;

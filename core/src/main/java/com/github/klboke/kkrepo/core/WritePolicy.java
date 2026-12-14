@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.protocol.maven.policy;
+package com.github.klboke.kkrepo.core;
 
 public enum WritePolicy {
   ALLOW,

@@ -104,6 +104,24 @@ class RawHostedServiceTest {
   }
 
   @Test
+  void recordsYumProvenanceOnTheAssetEvenWhenTheContentIsIdentical() {
+    Fixture fixture = fixture();
+    var yum = new RepositoryRuntime(1L, "rpm", RepositoryFormat.YUM, RepositoryType.HOSTED,
+        "yum-hosted", true, 1L, "ALLOW", null, null, true, null, null, null, null, null, List.of());
+    var storage = mock(BlobStorage.class);
+    when(fixture.registry.forBlobStoreId(1L)).thenReturn(storage);
+    String path = "repodata/repomd.xml";
+    byte[] content = {1, 2};
+    fixture.service.putGenerated(yum, path, new ByteArrayInputStream(content), "text/xml", "system", null);
+    fixture.service.put(yum, path, new ByteArrayInputStream(content), "text/xml", "user", null);
+
+    verify(fixture.writer).write(eq(yum), eq(storage), eq(1L), eq(path), any(), eq("text/xml"),
+        eq(Map.of()), eq("system"), eq(null), eq(Map.of("yumGeneratedMetadata", true)));
+    verify(fixture.writer).write(eq(yum), eq(storage), eq(1L), eq(path), any(), eq("text/xml"),
+        eq(Map.of()), eq("user"), eq(null), eq(Map.of("yumGeneratedMetadata", false)));
+  }
+
+  @Test
   void delegatesInternalWritesAndMapsDeleteResults() {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 1L, "ALLOW");
