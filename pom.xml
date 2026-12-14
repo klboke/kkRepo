@@ -54,6 +54,11 @@
     <module>protocol-nuget-runtime</module>
     <module>protocol-rubygems-runtime</module>
     <module>protocol-huggingface-runtime</module>
+    <module>protocol-yum-runtime</module>
+    <module>protocol-gitlfs-runtime</module>
+    <module>protocol-ohpm-runtime</module>
+    <module>protocol-helm-runtime</module>
+    <module>protocol-pypi-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -394,6 +399,31 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-huggingface-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-yum-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-gitlfs-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-ohpm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-helm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-pypi-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

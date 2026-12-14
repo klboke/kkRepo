@@ -9,7 +9,6 @@ import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.core.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.protocol.gitlfs.*;
-import com.github.klboke.kkrepo.server.maven.*;
 import com.github.klboke.kkrepo.server.security.*;
 import java.time.Instant;
 import java.util.*;
