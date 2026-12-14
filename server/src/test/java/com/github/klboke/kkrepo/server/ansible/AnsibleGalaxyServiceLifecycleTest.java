@@ -25,10 +25,10 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
@@ -96,7 +96,7 @@ class AnsibleGalaxyServiceLifecycleTest {
       return task;
     });
 
-    MavenResponse response = service.publish(
+    RepositoryResponse response = service.publish(
         hosted, "api/v3/artifacts/collections", null, BASE,
         new ByteArrayInputStream(new byte[] {1}), FILENAME, SHA256.toUpperCase(),
         "alice", "127.0.0.1", false);
@@ -404,7 +404,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     AnsibleGalaxyRegistryDao.CollectionVersion stored = version(hosted.id(), 32L, 22L);
     stubPersistence(hosted, inspected, stored);
 
-    MavenResponse response = service.putArtifact(
+    RepositoryResponse response = service.putArtifact(
         hosted,
         "api/v3/plugin/ansible/content/published/collections/artifacts/" + FILENAME,
         new ByteArrayInputStream(new byte[] {1}), "nexus", "127.0.0.1");
@@ -464,7 +464,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     when(registry.findVersionByArtifactFilename(hosted.id(), FILENAME))
         .thenReturn(Optional.of(version));
     when(assets.serve(hosted.id(), version.artifactAssetId(), true))
-        .thenReturn(MavenResponse.noBody(200, 4L, "application/octet-stream", SHA256, Instant.EPOCH));
+        .thenReturn(RepositoryResponse.noBody(200, 4L, "application/octet-stream", SHA256, Instant.EPOCH));
 
     assertEquals("kkrepo", json(service.get(hosted, "api/", null, BASE, false, "alice"))
         .get("server_version"));
@@ -474,7 +474,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     Map<String, Object> versions = json(service.get(
         hosted, "api/v3/collections/acme/tools/versions/", null, BASE, false, "alice"));
     assertEquals("", map(versions.get("links")).get("next"));
-    MavenResponse artifact = service.get(
+    RepositoryResponse artifact = service.get(
         hosted,
         "api/v3/plugin/ansible/content/published/collections/artifacts/" + FILENAME,
         null, BASE, true, "alice");
@@ -628,7 +628,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     when(registry.findVersionByArtifactFilename(member.id(), FILENAME))
         .thenReturn(Optional.of(version));
     when(registry.bindGroupSourceIfCurrent(any())).thenReturn(true);
-    when(assets.serve(member.id(), version.artifactAssetId(), false)).thenReturn(MavenResponse.ok(
+    when(assets.serve(member.id(), version.artifactAssetId(), false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1}), 1L,
         "application/octet-stream", SHA256, Instant.EPOCH));
     assertEquals(200, service.get(
@@ -663,7 +663,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     when(registry.currentCoordinateSha256(second.id(), "acme", "tools", "1.2.3"))
         .thenReturn(Optional.of(SHA256));
     when(registry.findVersionById(winner.id())).thenReturn(Optional.of(winner));
-    when(assets.serve(second.id(), winner.artifactAssetId(), false)).thenReturn(MavenResponse.ok(
+    when(assets.serve(second.id(), winner.artifactAssetId(), false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {2}), 1L,
         "application/octet-stream", winner.artifactSha256(), Instant.EPOCH));
 
@@ -852,7 +852,7 @@ class AnsibleGalaxyServiceLifecycleTest {
         null, null, true, remote, 60, 60, members);
   }
 
-  private Map<String, Object> json(MavenResponse response) throws Exception {
+  private Map<String, Object> json(RepositoryResponse response) throws Exception {
     try (var body = response.body()) {
       return mapper.readValue(body, new TypeReference<>() { });
     }
@@ -863,7 +863,7 @@ class AnsibleGalaxyServiceLifecycleTest {
     return (Map<String, Object>) value;
   }
 
-  private static Object failedHeader(MavenResponse response, String name) {
+  private static Object failedHeader(RepositoryResponse response, String name) {
     return response.headers().get(name);
   }
 }

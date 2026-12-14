@@ -5,10 +5,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
@@ -124,11 +124,11 @@ final class TerraformAssetSupport {
         .orElseThrow(() -> notFound(path))) {
       return in.readAllBytes();
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Failed reading Terraform asset " + path, e);
+      throw new RepositoryExceptions.BadUpstreamException("Failed reading Terraform asset " + path, e);
     }
   }
 
-  MavenResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
+  RepositoryResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
     AssetRecord asset = find(runtime, path).orElseThrow(() -> notFound(path));
     AssetBlobRecord blob = blob(asset);
     if (blob == null) throw notFound(path);
@@ -139,12 +139,12 @@ final class TerraformAssetSupport {
     var storage = storages.forBlobStoreId(blob.blobStoreId());
     if (storage.stat(ref).isEmpty()) throw notFound(path);
     return headOnly
-        ? MavenResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt())
-        : MavenResponse.ok(() -> storage.get(ref).orElseThrow(() -> notFound(path)),
+        ? RepositoryResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt())
+        : RepositoryResponse.ok(() -> storage.get(ref).orElseThrow(() -> notFound(path)),
             blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
   }
 
-  private static MavenExceptions.MavenNotFoundException notFound(String path) {
-    return new MavenExceptions.MavenNotFoundException(path);
+  private static RepositoryExceptions.NotFoundException notFound(String path) {
+    return new RepositoryExceptions.NotFoundException(path);
   }
 }

@@ -13,9 +13,9 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -215,7 +215,7 @@ class RepositoryProtocolDispatcherTest {
             RepositoryFormat.NPM, RepositoryType.PROXY, HttpMethod.PUT, 0),
         ResponseEntity.ok().build());
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> dispatcher(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> dispatcher(
         runtime, wrongType, wrongMethod).dispatchRead(
             runtime.name(), request("GET", "/repository/repo/pkg"), HttpMethod.GET));
   }
@@ -342,7 +342,7 @@ class RepositoryProtocolDispatcherTest {
             ResponseEntity.ok().build())));
 
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> dispatcher.dispatchRead("repo", request, HttpMethod.GET));
     verifyNoInteractions(runtimes);
   }

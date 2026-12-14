@@ -8,7 +8,7 @@ import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;

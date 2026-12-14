@@ -18,14 +18,14 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.server.support.FakeHttpProxyServer;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.sun.net.httpserver.HttpServer;
@@ -162,7 +162,7 @@ class DockerRemoteRegistryClientTest {
     when(runtime.proxyRemoteUsername()).thenReturn("robot");
     when(runtime.proxyRemotePassword()).thenReturn("secret");
     when(runtime.contentRedirectPolicy()).thenReturn(
-        com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
+        com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
     var client = new DockerRemoteRegistryClient(null, policy, null, true, 300, null, transport);
     try (var result = client.get(runtime, "library/test/blobs/sha256:abc", "application/octet-stream")) {
       assertEquals(200, result.status());
@@ -192,7 +192,7 @@ class DockerRemoteRegistryClientTest {
     when(runtime.proxyRemoteUrl()).thenReturn("https://registry.example.org");
     when(runtime.allowedRedirectHosts()).thenReturn(Set.of("changing.example.org"));
     when(runtime.contentRedirectPolicy()).thenReturn(
-        com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
+        com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
     var client = new DockerRemoteRegistryClient(null, policy, null, true, 300, null, transport);
     assertThrows(SecurityValidationException.class,
         () -> client.get(runtime, "library/test/blobs/sha256:abc", "application/octet-stream"));
@@ -218,7 +218,7 @@ class DockerRemoteRegistryClientTest {
     when(runtime.name()).thenReturn("docker-proxy");
     when(runtime.proxyRemoteUrl()).thenReturn("https://registry.example");
     when(runtime.contentRedirectPolicy()).thenReturn(
-        com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
+        com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
     var client = new DockerRemoteRegistryClient(null, policy, null, true, 300, null, transport);
     var error = assertThrows(IOException.class,
         () -> client.get(runtime, "library/test/blobs/sha256:abc", "application/octet-stream"));

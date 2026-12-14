@@ -9,9 +9,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
@@ -51,7 +51,7 @@ class NugetPackageResourcesTest {
   void packageBodiesKeepCanonicalStorageAndDownloadPolicyPath(String file) throws Exception {
     RecordingProxy proxy = new RecordingProxy();
     String path = "v3-flatcontainer/arp.projects/1.10.21/" + file;
-    MavenResponse response = get(proxy, path, true);
+    RepositoryResponse response = get(proxy, path, true);
     assertEquals(200, response.status());
     assertNull(response.body());
     assertEquals(path, proxy.paths.getLast());
@@ -76,7 +76,7 @@ class NugetPackageResourcesTest {
           + (repository.type() == RepositoryType.GROUP ? "&_kkrepoNugetSource="
               + NugetResourceLinkToken.issue(group.id(), runtime().id(), path + "?sig=a%2Bb%2Fc&expires=123", NugetResourceLinkToken.identity(INDEX, proxy.flat)) : ""));
       for (boolean head : List.of(false, true)) {
-        MavenResponse response = service.get(repository, path, BASE, request, head);
+        RepositoryResponse response = service.get(repository, path, BASE, request, head);
         if (response.body() != null) response.body().close();
         assertEquals(FLAT + "arp.projects/1.10.21/" + file + "?tenant=feed&sig=a%2Bb%2Fc&expires=123",
             proxy.urls.getLast());
@@ -103,7 +103,7 @@ class NugetPackageResourcesTest {
         : NugetUpstreamResources.registrationPrefix(path);
     String endpoint = path.startsWith("v3-flatcontainer/") ? FLAT : REG;
     for (boolean head : List.of(false, true)) {
-      MavenResponse response = service.get(runtime(), path, BASE, request, head);
+      RepositoryResponse response = service.get(runtime(), path, BASE, request, head);
       if (response.body() != null) response.body().close();
       assertEquals(endpoint + path.substring(prefix.length()) + "?" + query, proxy.urls.getLast());
     }
@@ -151,7 +151,7 @@ class NugetPackageResourcesTest {
         request.setQueryString(link.getRawQuery());
         String path = link.getRawPath().substring(URI.create(BASE).getRawPath().length());
         for (boolean head : List.of(false, true)) {
-          MavenResponse response = service.get(entry, path, BASE, request, head);
+          RepositoryResponse response = service.get(entry, path, BASE, request, head);
           if (response.body() != null) response.body().close();
           assertEquals(remote, proxy.urls.getLast());
         }
@@ -177,7 +177,7 @@ class NugetPackageResourcesTest {
     request.setQueryString(changed.equals("query") ? link.getRawQuery().replace("cursor=1", "cursor=2") : link.getRawQuery());
     String requestedPath = changed.equals("path") ? path.replace("1.10.21", "1.10.22") : path;
     proxy.urls.clear();
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(current, requestedPath, BASE, request, false));
     assertEquals(List.of(current.proxyRemoteUrl()), proxy.urls);
     assertEquals(0, proxy.contentRequests);
@@ -211,7 +211,7 @@ class NugetPackageResourcesTest {
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setQueryString(link.getRawQuery());
     String path = link.getRawPath().substring(URI.create(BASE).getRawPath().length());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(2L, current), path, BASE, request, false));
     assertEquals(List.of(current.proxyRemoteUrl()), proxy.urls);
     assertEquals(0, proxy.contentRequests);
@@ -227,14 +227,14 @@ class NugetPackageResourcesTest {
         "nuget-group", true, 1L, null, null, null, true, null, null, null, null, null,
         List.of(hostedRepository, runtime()));
     String path = "v3-flatcontainer/arp.projects/1.10.21/arp.projects.1.10.21.nupkg";
-    when(hosted.get(hostedRepository, path, true)).thenThrow(new MavenExceptions.MavenNotFoundException(path));
+    when(hosted.get(hostedRepository, path, true)).thenThrow(new RepositoryExceptions.NotFoundException(path));
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setQueryString("sig=signature");
     NugetService service = new NugetService(hosted, proxy, null, MAPPER);
     for (String resourcePath : List.of(path, path.replace(".nupkg", ".nuspec"),
         "v3-flatcontainer/arp.projects/index.json", "v3/registration5-semver1/arp.projects/index.json",
         "v3/registration5-semver2/arp.projects/page.json")) {
-      assertThrows(MavenExceptions.MavenNotFoundException.class,
+      assertThrows(RepositoryExceptions.NotFoundException.class,
           () -> service.get(group, resourcePath, BASE, request, true));
     }
     org.mockito.Mockito.verifyNoInteractions(hosted);
@@ -268,7 +268,7 @@ class NugetPackageResourcesTest {
     request.setQueryString(link.getRawQuery());
     for (boolean head : List.of(false, true)) {
       proxy.repositories.clear();
-      MavenResponse response = new NugetService(null, proxy, null, MAPPER).get(group, packagePath, BASE, request, head);
+      RepositoryResponse response = new NugetService(null, proxy, null, MAPPER).get(group, packagePath, BASE, request, head);
       if (response.body() != null) response.body().close();
       assertEquals(List.of(1L, 1L), proxy.repositories);
       assertEquals(FLAT + "arp.projects/1.10.21/arp.projects.1.10.21.nupkg?sig=a%2Bb%2Fc&expires=123",
@@ -277,7 +277,7 @@ class NugetPackageResourcesTest {
     // A failed origin must not send its signature to a different group member.
     proxy.repositories.clear();
     proxy.missingRepository = 1L;
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group, packagePath, BASE, request, false));
     assertEquals(List.of(1L), proxy.repositories);
   }
@@ -290,7 +290,7 @@ class NugetPackageResourcesTest {
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setQueryString("sig=secret&_kkrepoNugetSource=" + source);
     NugetService service = new NugetService(null, proxy, null, MAPPER);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(2L, runtime()), "v3-flatcontainer/arp.projects/1.10.21/arp.projects.nuspec",
             BASE, request, false));
     assertTrue(proxy.repositories.isEmpty());
@@ -385,10 +385,10 @@ class NugetPackageResourcesTest {
   void registrationHeadDescribesRewrittenBodyAndClosesUpstreamResponse() throws Exception {
     RecordingProxy proxy = new RecordingProxy();
     proxy.metadata = "{\"@id\":\"" + REG + "arp.projects/index.json\",\"count\":0,\"items\":[]}";
-    MavenResponse get = get(proxy, "v3/registration5-semver1/arp.projects/index.json", false);
+    RepositoryResponse get = get(proxy, "v3/registration5-semver1/arp.projects/index.json", false);
     int length;
     try (var body = get.body()) { length = body.readAllBytes().length; }
-    MavenResponse head = get(proxy, "v3/registration5-semver1/arp.projects/index.json", true);
+    RepositoryResponse head = get(proxy, "v3/registration5-semver1/arp.projects/index.json", true);
     assertNull(head.body());
     assertEquals(length, head.contentLength());
     assertTrue(proxy.closed);
@@ -475,7 +475,7 @@ class NugetPackageResourcesTest {
     }
     proxy.index = null;
     proxy.registrationType = "RegistrationsBaseUrl/3.6.0";
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3/registration5-semver1/arp.projects/index.json", false));
   }
 
@@ -503,7 +503,7 @@ class NugetPackageResourcesTest {
   void registrationValidationRejectsBadJsonBeforeCachePublication(String malformed) {
     RecordingProxy proxy = new RecordingProxy();
     proxy.metadata = malformed;
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3/registration5-semver1/demo/index.json", false));
     assertTrue(proxy.closed);
   }
@@ -536,7 +536,7 @@ class NugetPackageResourcesTest {
         "{\"@id\":\"https://feed.example/leaf\",\"listed\":\"yes\"}",
         "{\"@id\":\"https://feed.example/leaf\",\"published\":123}")) {
       proxy.metadata = invalid;
-      assertThrows(MavenExceptions.BadUpstreamException.class,
+      assertThrows(RepositoryExceptions.BadUpstreamException.class,
           () -> get(proxy, "v3/registration5-semver1/demo/opaque", false), invalid);
       assertTrue(proxy.closed);
     }
@@ -548,7 +548,7 @@ class NugetPackageResourcesTest {
     RecordingProxy proxy = new RecordingProxy();
     proxy.gzipMetadata = gzip;
     proxy.metadata = "{\"description\":\"" + "x".repeat(32 * 1024 * 1024) + "\"}";
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3/registration5-semver1/demo/index.json", false));
     assertTrue(proxy.closed);
   }
@@ -626,8 +626,8 @@ class NugetPackageResourcesTest {
     proxy.missingRepository = 1L;
     assertTrue(json(service.get(group(2L, runtime()), path, BASE, null, false)).path("items").isEmpty());
     proxy.missingRepository = null;
-    proxy.resourceFailure = new MavenExceptions.BadUpstreamException("temporarily unavailable");
-    assertSame(proxy.resourceFailure, assertThrows(MavenExceptions.BadUpstreamException.class,
+    proxy.resourceFailure = new RepositoryExceptions.BadUpstreamException("temporarily unavailable");
+    assertSame(proxy.resourceFailure, assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(group(2L, runtime()), path, BASE, null, false)));
   }
 
@@ -655,7 +655,7 @@ class NugetPackageResourcesTest {
     RecordingProxy proxy = new RecordingProxy();
     proxy.metadata = document;
     NugetService service = new NugetService(null, proxy, null, MAPPER);
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(group(2L, runtime()), "v3/registration5-semver2/demo/index.json", BASE, null, false));
     assertTrue(proxy.closed);
   }
@@ -706,8 +706,8 @@ class NugetPackageResourcesTest {
   @Test
   void packageCacheRemainsReachableWhenDiscoveryWasNeverCached() throws Exception {
     RecordingProxy proxy = new RecordingProxy();
-    proxy.discoveryFailure = new MavenExceptions.BadUpstreamException("Upstream temporarily blocked");
-    proxy.legacyResponse = MavenResponse.noBody(200);
+    proxy.discoveryFailure = new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked");
+    proxy.legacyResponse = RepositoryResponse.noBody(200);
     String path = "v3-flatcontainer/arp.projects/1.10.21/arp.projects.1.10.21.nupkg";
     assertSame(proxy.legacyResponse, get(proxy, path, true));
     assertEquals(path, proxy.legacyPath);
@@ -715,8 +715,8 @@ class NugetPackageResourcesTest {
     assertSame(proxy.legacyResponse, get(proxy, "v3-flatcontainer/arp.projects/index.json", false));
     assertEquals("v3-flatcontainer/arp.projects/index.json", proxy.legacyPath);
     proxy.legacyResponse = null;
-    assertSame(proxy.discoveryFailure, assertThrows(MavenExceptions.BadUpstreamException.class, () -> get(proxy, path, true)));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertSame(proxy.discoveryFailure, assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> get(proxy, path, true)));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3-flatcontainer/arp.projects/index.json", false));
   }
 
@@ -724,19 +724,19 @@ class NugetPackageResourcesTest {
   void legacyVersionIndexesRemainReachableAfterDiscoveryWhenTheResourceIsUnavailable() {
     RecordingProxy proxy = new RecordingProxy();
     String path = "v3-flatcontainer/arp.projects/index.json";
-    proxy.resourceFailure = new MavenExceptions.BadUpstreamException("Resource temporarily unavailable");
-    proxy.legacyResponse = MavenResponse.noBody(200);
+    proxy.resourceFailure = new RepositoryExceptions.BadUpstreamException("Resource temporarily unavailable");
+    proxy.legacyResponse = RepositoryResponse.noBody(200);
     for (boolean head : List.of(false, true)) {
       assertSame(proxy.legacyResponse, get(proxy, path, head));
       assertEquals(path, proxy.legacyPath);
       assertEquals(head, proxy.lastHead);
     }
     proxy.legacyResponse = null;
-    assertSame(proxy.resourceFailure, assertThrows(MavenExceptions.BadUpstreamException.class, () -> get(proxy, path, false)));
+    assertSame(proxy.resourceFailure, assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> get(proxy, path, false)));
     proxy.legacyPath = null;
-    proxy.legacyResponse = MavenResponse.noBody(200);
-    proxy.resourceFailure = new MavenExceptions.MavenNotFoundException("Authoritative 404/410");
-    assertSame(proxy.resourceFailure, assertThrows(MavenExceptions.MavenNotFoundException.class, () -> get(proxy, path, false)));
+    proxy.legacyResponse = RepositoryResponse.noBody(200);
+    proxy.resourceFailure = new RepositoryExceptions.NotFoundException("Authoritative 404/410");
+    assertSame(proxy.resourceFailure, assertThrows(RepositoryExceptions.NotFoundException.class, () -> get(proxy, path, false)));
     assertNull(proxy.legacyPath);
   }
 
@@ -745,16 +745,16 @@ class NugetPackageResourcesTest {
     String path = "v3-flatcontainer/arp.projects/index.json";
     for (boolean discoveryFails : List.of(false, true)) {
       RecordingProxy proxy = new RecordingProxy();
-      var failure = new MavenExceptions.BadUpstreamException("Resource temporarily unavailable");
+      var failure = new RepositoryExceptions.BadUpstreamException("Resource temporarily unavailable");
       if (discoveryFails) proxy.discoveryFailure = failure;
       else proxy.resourceFailure = failure;
-      proxy.legacyResponse = MavenResponse.noBody(200);
-      assertSame(failure, assertThrows(MavenExceptions.BadUpstreamException.class,
+      proxy.legacyResponse = RepositoryResponse.noBody(200);
+      assertSame(failure, assertThrows(RepositoryExceptions.BadUpstreamException.class,
           () -> get(proxy, path + "?variant=fips", false)));
       String proof = NugetResourceLinkToken.issue(2L, 1L, path + "?variant=fips", NugetResourceLinkToken.identity(INDEX, FLAT));
       MockHttpServletRequest request = new MockHttpServletRequest();
       request.setQueryString("variant=fips&_kkrepoNugetSource=" + proof);
-      assertSame(failure, assertThrows(MavenExceptions.BadUpstreamException.class,
+      assertSame(failure, assertThrows(RepositoryExceptions.BadUpstreamException.class,
           () -> new NugetService(null, proxy, null, MAPPER).get(group(2L, runtime()), path, BASE, request, false)));
       assertNull(proxy.legacyPath);
     }
@@ -770,7 +770,7 @@ class NugetPackageResourcesTest {
       assertEquals(1L, NugetResourceLinkToken.verify(2L, "path?variant=fips", token));
       secrets.when(com.github.klboke.kkrepo.core.security.EncryptionSecrets::credentialSecret).thenReturn("another-deployment-secret");
       assertNotEquals(identity, NugetResourceLinkToken.identity(INDEX, FLAT + "?password=short"));
-      assertThrows(MavenExceptions.MavenNotFoundException.class,
+      assertThrows(RepositoryExceptions.NotFoundException.class,
           () -> NugetResourceLinkToken.verify(2L, "path?variant=fips", token));
     }
   }
@@ -800,7 +800,7 @@ class NugetPackageResourcesTest {
   @ValueSource(strings = {"%2e%2e/secret", "folder%2F..%2Fsecret", "%GG", "%00", "%ff"})
   void malformedEscapesAndEncodedTraversalNeverReachResourceFetch(String suffix) {
     RecordingProxy proxy = new RecordingProxy();
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> get(proxy, "v3/registration5-semver1/" + suffix, false));
     assertEquals(List.of(INDEX), proxy.urls);
   }
@@ -808,9 +808,9 @@ class NugetPackageResourcesTest {
   @Test
   void definitiveDiscoveryMissDoesNotFallBackToLegacyPackages() {
     RecordingProxy proxy = new RecordingProxy();
-    proxy.discoveryFailure = new MavenExceptions.MavenNotFoundException("missing index");
-    proxy.legacyResponse = MavenResponse.noBody(200);
-    assertSame(proxy.discoveryFailure, assertThrows(MavenExceptions.MavenNotFoundException.class,
+    proxy.discoveryFailure = new RepositoryExceptions.NotFoundException("missing index");
+    proxy.legacyResponse = RepositoryResponse.noBody(200);
+    assertSame(proxy.discoveryFailure, assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> get(proxy, "v3-flatcontainer/arp.projects/1.10.21/arp.projects.1.10.21.nupkg", true)));
     assertNull(proxy.legacyPath);
   }
@@ -825,16 +825,16 @@ class NugetPackageResourcesTest {
         "sig=changed&_kkrepoNugetSource=" + token, "sig=secret&_kkrepoNugetSource=" + token + "x")) {
       MockHttpServletRequest request = new MockHttpServletRequest();
       request.setQueryString(query);
-      assertThrows(MavenExceptions.MavenNotFoundException.class,
+      assertThrows(RepositoryExceptions.NotFoundException.class,
           () -> service.get(group(2L, runtime(), runtime(4L)), path, BASE, request, false));
     }
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setQueryString("sig=secret&_kkrepoNugetSource=" + token);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(3L, runtime()), path, BASE, request, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(2L, runtime()), path.replace("1.10.21", "1.10.22"), BASE, request, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(2L, runtime(4L)), path, BASE, request, false));
     assertTrue(proxy.urls.isEmpty());
   }
@@ -987,7 +987,7 @@ class NugetPackageResourcesTest {
     proxy.flat = FLAT + "?tenant=private";
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setQueryString(key + "=other");
-    var error = assertThrows(MavenExceptions.BadRequestException.class,
+    var error = assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> new NugetService(null, proxy, null, MAPPER).get(runtime(),
             "v3-flatcontainer/arp.projects/1.10.21/arp.projects.nuspec", BASE, request, false));
     assertFalse(error.getMessage().contains("private"));
@@ -998,7 +998,7 @@ class NugetPackageResourcesTest {
   void missingResourceFailsExplicitlyWithoutGuessingAPath() {
     RecordingProxy proxy = new RecordingProxy();
     proxy.index = "{\"resources\":[]}";
-    var error = assertThrows(MavenExceptions.BadUpstreamException.class,
+    var error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3-flatcontainer/arp.projects/index.json", false));
     assertTrue(error.getMessage().contains("PackageBaseAddress"));
     assertEquals(List.of(INDEX), proxy.urls);
@@ -1009,7 +1009,7 @@ class NugetPackageResourcesTest {
   void malformedRegistrationFailsAndClosesBody(String metadata) {
     RecordingProxy proxy = new RecordingProxy();
     proxy.metadata = metadata;
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> get(proxy, "v3/registration5-semver1/arp.projects/index.json", false));
     assertTrue(proxy.closed);
   }
@@ -1017,12 +1017,12 @@ class NugetPackageResourcesTest {
   @Test
   void rejectsTraversalBeforeFetchingContent() {
     RecordingProxy proxy = new RecordingProxy();
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> get(proxy, "v3/registration5-semver1/../secret.json", false));
     assertEquals(1, proxy.urls.size());
   }
 
-  private static MavenResponse get(RecordingProxy proxy, String path, boolean head) {
+  private static RepositoryResponse get(RecordingProxy proxy, String path, boolean head) {
     return new NugetService(null, proxy, null, MAPPER).get(runtime(), path, BASE, null, head);
   }
 
@@ -1039,7 +1039,7 @@ class NugetPackageResourcesTest {
         "nuget-proxy", true, 1L, null, null, null, true, configuredIndex, 1440, 5, true, null, List.of());
   }
 
-  private static JsonNode json(MavenResponse response) throws IOException {
+  private static JsonNode json(RepositoryResponse response) throws IOException {
     try (var body = response.body()) { return MAPPER.readTree(body); }
   }
 
@@ -1050,7 +1050,7 @@ class NugetPackageResourcesTest {
     private Long missingRepository;
     private RuntimeException discoveryFailure;
     private RuntimeException resourceFailure;
-    private MavenResponse legacyResponse;
+    private RepositoryResponse legacyResponse;
     private String legacyPath;
     private String flat = FLAT;
     private String registration = REG;
@@ -1067,19 +1067,19 @@ class NugetPackageResourcesTest {
     RecordingProxy() { super(null, null, null, null, null, null, null, null); }
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(
+    public RepositoryResponse getMetadataFromUrlHidden(
         RepositoryRuntime runtime, String path, String url, boolean head,
         String validationId, java.util.function.UnaryOperator<java.io.InputStream> validator) {
-      MavenResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
-      return MavenResponse.ok(validator.apply(response.body()), response.contentLength(), "application/json", null, null);
+      RepositoryResponse response = getMetadataFromUrlHidden(runtime, path, url, false);
+      return RepositoryResponse.ok(validator.apply(response.body()), response.contentLength(), "application/json", null, null);
     }
 
     @Override
-    public MavenResponse getMetadataFromUrlHidden(RepositoryRuntime runtime, String path, String url, boolean head) {
+    public RepositoryResponse getMetadataFromUrlHidden(RepositoryRuntime runtime, String path, String url, boolean head) {
       if (discoveryFailure != null) throw discoveryFailure;
       if (!path.startsWith("_nuget/index/") && resourceFailure != null) throw resourceFailure;
       repositories.add(runtime.id());
-      if (missingRepository != null && runtime.id() == missingRepository) throw new MavenExceptions.MavenNotFoundException(path);
+      if (missingRepository != null && runtime.id() == missingRepository) throw new RepositoryExceptions.NotFoundException(path);
       String data = path.startsWith("_nuget/index/") ? index == null
           ? "{\"resources\":[{\"@type\":\"PackageBaseAddress/3.0.0\",\"@id\":\"" + flat
               + "\"},{\"@type\":\"" + registrationType + "\",\"@id\":\"" + registration + "\"}]}" : index : metadata;
@@ -1092,21 +1092,21 @@ class NugetPackageResourcesTest {
     }
 
     @Override
-    public java.util.Optional<MavenResponse> getLegacyNugetAsset(RepositoryRuntime runtime, String path, boolean head) {
+    public java.util.Optional<RepositoryResponse> getLegacyNugetAsset(RepositoryRuntime runtime, String path, boolean head) {
       legacyPath = path;
       lastHead = head;
       return java.util.Optional.ofNullable(legacyResponse);
     }
 
     @Override
-    public MavenResponse getAssetFromUrl(
+    public RepositoryResponse getAssetFromUrl(
         RepositoryRuntime runtime, String path, String url, boolean head) {
       repositories.add(runtime.id());
       contentRequests++;
       return record(path, url, head, "package");
     }
 
-    private MavenResponse record(String path, String url, boolean head, String data) {
+    private RepositoryResponse record(String path, String url, boolean head, String data) {
       paths.add(path);
       urls.add(url);
       lastHead = head;
@@ -1120,8 +1120,8 @@ class NugetPackageResourcesTest {
           throw new AssertionError(e);
         }
       }
-      if (head) return MavenResponse.noBody(200, bytes.length, "application/json", null, null);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes) {
+      if (head) return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes) {
         @Override public void close() throws IOException { closed = true; super.close(); }
       }, bytes.length, "application/json", null, null);
     }

@@ -5,7 +5,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.catalog.CatalogCacheBroadcaster;
+import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
 import java.time.Instant;
 import java.util.Collections;

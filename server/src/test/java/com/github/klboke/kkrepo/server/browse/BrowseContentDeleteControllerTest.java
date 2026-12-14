@@ -39,9 +39,9 @@ import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmGroupPackumentCache;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupSimpleIndexCache;
 import com.github.klboke.kkrepo.server.r.RService;
@@ -105,7 +105,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.rService.delete(
         runtime, storagePath, "administrative delete by admin", false))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     BrowseContentDeleteController.BrowseDeleteResult result = fixture.controller.delete(
         repository.name(), browsePath, null, new MockHttpServletRequest());
@@ -151,7 +151,7 @@ class BrowseContentDeleteControllerTest {
 
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.rService.delete(eq(runtime), eq(path), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(404), MavenResponse.noBody(500), MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(404), RepositoryResponse.noBody(500), RepositoryResponse.noBody(204));
     assertStatus(HttpStatus.NOT_FOUND, () -> fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", component.id(), null, "cleanup-run:3"));
     assertStatus(HttpStatus.CONFLICT, () -> fixture.controller.deleteForCleanup(
@@ -170,7 +170,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.rRegistry.findPackageByPath(repository.id(), fallbackAsset.path()))
         .thenReturn(Optional.of(rPackage(repository.id(), fallbackAsset.path())));
     when(fixture.rService.delete(eq(runtime), eq(fallbackAsset.path()), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", fallback.id(), " ", "cleanup-run:6"));
 
@@ -203,7 +203,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.alpineService.delete(
         runtime, storagePath, "administrative delete by admin", false))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     BrowseContentDeleteController.BrowseDeleteResult result = fixture.controller.delete(
         repository.name(), browsePath, null, new MockHttpServletRequest());
@@ -239,7 +239,7 @@ class BrowseContentDeleteControllerTest {
 
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.alpineService.delete(eq(runtime), eq(path), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(404), MavenResponse.noBody(500));
+        .thenReturn(RepositoryResponse.noBody(404), RepositoryResponse.noBody(500));
     assertStatus(HttpStatus.NOT_FOUND, () -> fixture.controller.delete(
         repository.name(), path, null, new MockHttpServletRequest()));
     assertStatus(HttpStatus.CONFLICT, () -> fixture.controller.delete(
@@ -248,7 +248,7 @@ class BrowseContentDeleteControllerTest {
     fixture.controller.setAlpineDeleteSupport(
         fixture.runtimeRegistry, null, fixture.alpineService);
     when(fixture.alpineService.delete(eq(runtime), eq(path), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     assertEquals(1, fixture.controller.delete(
         repository.name(), path, null, new MockHttpServletRequest()).deletedAssets());
   }
@@ -271,7 +271,7 @@ class BrowseContentDeleteControllerTest {
         .thenReturn(Optional.of(alpinePackage(repository.id(), path)));
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.alpineService.delete(eq(runtime), any(), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", component.id(), null, "cleanup-run:1"));
@@ -323,7 +323,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.aptService.delete(
         runtime, storagePath, "administrative delete by admin", false))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     BrowseContentDeleteController.BrowseDeleteResult result = fixture.controller.delete(
         repository.name(), browsePath, null, new MockHttpServletRequest());
@@ -359,7 +359,7 @@ class BrowseContentDeleteControllerTest {
 
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.aptService.delete(eq(runtime), eq(path), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(404), MavenResponse.noBody(500));
+        .thenReturn(RepositoryResponse.noBody(404), RepositoryResponse.noBody(500));
     assertStatus(HttpStatus.NOT_FOUND, () -> fixture.controller.delete(
         repository.name(), path, null, new MockHttpServletRequest()));
     assertStatus(HttpStatus.CONFLICT, () -> fixture.controller.delete(
@@ -384,7 +384,7 @@ class BrowseContentDeleteControllerTest {
         .thenReturn(Optional.of(aptPackage(repository.id(), path)));
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.aptService.delete(eq(runtime), eq(path), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", component.id(), null, "cleanup-run:1"));
@@ -402,7 +402,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.aptRegistry.findPackageByPath(repository.id(), fallbackAsset.path()))
         .thenReturn(Optional.of(aptPackage(repository.id(), fallbackAsset.path())));
     when(fixture.aptService.delete(eq(runtime), eq(fallbackAsset.path()), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", fallback.id(), " ", "cleanup-run:2"));
 
@@ -445,7 +445,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.condaService.deleteAdministrative(
         runtime, path, "administrative delete by admin"))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
 
     BrowseContentDeleteController.BrowseDeleteResult result = fixture.controller.delete(
         repository.name(), path, null, new MockHttpServletRequest());
@@ -480,7 +480,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.condaService.deleteAdministrative(
         runtime, path, "administrative delete by admin"))
-        .thenReturn(MavenResponse.noBody(404), MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(404), RepositoryResponse.noBody(200));
     assertStatus(HttpStatus.NOT_FOUND, () -> fixture.controller.delete(
         repository.name(), path, null, new MockHttpServletRequest()));
     assertStatus(HttpStatus.CONFLICT, () -> fixture.controller.delete(
@@ -507,7 +507,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.assetDao.findAssetById(asset.id())).thenReturn(Optional.of(asset));
     when(fixture.runtimeRegistry.resolveById(repository.id())).thenReturn(Optional.of(runtime));
     when(fixture.condaService.deleteAdministrative(
-        eq(runtime), eq(canonicalPath), any())).thenReturn(MavenResponse.noBody(204));
+        eq(runtime), eq(canonicalPath), any())).thenReturn(RepositoryResponse.noBody(204));
 
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", component.id(), null, "cleanup-run:1"));
@@ -527,7 +527,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.componentDao.findById(fallback.id())).thenReturn(Optional.of(fallback));
     when(fixture.assetDao.listAssetsByComponent(fallback.id())).thenReturn(List.of(fallbackAsset));
     when(fixture.condaService.deleteAdministrative(
-        eq(runtime), eq(fallbackAsset.path()), any())).thenReturn(MavenResponse.noBody(204));
+        eq(runtime), eq(fallbackAsset.path()), any())).thenReturn(RepositoryResponse.noBody(204));
     assertEquals(1, fixture.controller.deleteForCleanup(
         repository.name(), "COMPONENT", fallback.id(), " ", "cleanup-run:3"));
   }
@@ -551,7 +551,7 @@ class BrowseContentDeleteControllerTest {
     when(fixture.repositoryDao.listMembers(nested.id())).thenReturn(List.of(hosted, group));
     when(fixture.runtimeRegistry.resolveById(hosted.id())).thenReturn(Optional.of(runtime));
     when(fixture.condaService.deleteAdministrative(
-        eq(runtime), eq(path), any())).thenReturn(MavenResponse.noBody(204));
+        eq(runtime), eq(path), any())).thenReturn(RepositoryResponse.noBody(204));
 
     BrowseContentDeleteController.BrowseDeleteResult result = fixture.controller.delete(
         group.name(), path, hosted.name(), new MockHttpServletRequest());

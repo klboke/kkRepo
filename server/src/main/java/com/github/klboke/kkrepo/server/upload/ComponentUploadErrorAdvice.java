@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.upload;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
 import com.github.klboke.kkrepo.server.composer.ComposerExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.npm.NpmExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.pub.PubExceptions;
@@ -50,21 +50,21 @@ public class ComponentUploadErrorAdvice {
     return body(HttpStatus.BAD_REQUEST, e.getMessage());
   }
 
-  @ExceptionHandler(MavenExceptions.MavenNotFoundException.class)
-  public ResponseEntity<Map<String, String>> mavenNotFound(MavenExceptions.MavenNotFoundException e) {
+  @ExceptionHandler(RepositoryExceptions.NotFoundException.class)
+  public ResponseEntity<Map<String, String>> mavenNotFound(RepositoryExceptions.NotFoundException e) {
     return body(HttpStatus.NOT_FOUND, e.getMessage());
   }
 
-  @ExceptionHandler({MavenExceptions.LayoutPolicyViolation.class,
-      MavenExceptions.VersionPolicyViolation.class,
-      MavenExceptions.WritePolicyDenied.class,
-      MavenExceptions.BadRequestException.class})
+  @ExceptionHandler({RepositoryExceptions.LayoutPolicyViolation.class,
+      RepositoryExceptions.VersionPolicyViolation.class,
+      RepositoryExceptions.WritePolicyDenied.class,
+      RepositoryExceptions.BadRequestException.class})
   public ResponseEntity<Map<String, String>> mavenBadRequest(RuntimeException e) {
     return body(HttpStatus.BAD_REQUEST, e.getMessage());
   }
 
-  @ExceptionHandler(MavenExceptions.MethodNotAllowed.class)
-  public ResponseEntity<Map<String, String>> mavenMethod(MavenExceptions.MethodNotAllowed e) {
+  @ExceptionHandler(RepositoryExceptions.MethodNotAllowed.class)
+  public ResponseEntity<Map<String, String>> mavenMethod(RepositoryExceptions.MethodNotAllowed e) {
     return body(HttpStatus.METHOD_NOT_ALLOWED, e.getMessage());
   }
 

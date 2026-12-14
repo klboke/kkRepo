@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.ansible;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.function.IntSupplier;

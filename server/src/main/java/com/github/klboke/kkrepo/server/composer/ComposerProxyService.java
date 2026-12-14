@@ -10,13 +10,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPackageName;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPaths;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.IOException;
 import java.net.URI;
@@ -64,7 +64,7 @@ public class ComposerProxyService {
     this.rawProxy = rawProxy;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       ComposerPath path,
       String baseUrl,
@@ -75,11 +75,11 @@ public class ComposerProxyService {
       case ROOT, PACKAGES -> document(runtime, ComposerPaths.PACKAGES, baseUrl, null, headOnly);
       case PACKAGE_METADATA -> packageDocument(runtime, path.packageName(), path.dev(), baseUrl)
           .map(value -> ComposerResponses.json(objectMapper, value.body(), value.lastModified(), headOnly))
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.rawPath()));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.rawPath()));
       case PROVIDERS -> document(runtime, ComposerPaths.provider(path.packageName()), baseUrl, null, headOnly);
       case PACKAGE_LIST -> document(runtime, "packages/list.json", baseUrl, filter, headOnly);
       case DIST -> dist(runtime, path, headOnly);
-      case UNKNOWN -> throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+      case UNKNOWN -> throw new RepositoryExceptions.NotFoundException(path.rawPath());
     };
   }
 
@@ -122,7 +122,7 @@ public class ComposerProxyService {
     return result;
   }
 
-  private MavenResponse document(
+  private RepositoryResponse document(
       RepositoryRuntime runtime,
       String localPath,
       String baseUrl,
@@ -131,14 +131,14 @@ public class ComposerProxyService {
     String remotePath = stripQuery(localPath);
     String cachePath = "packages/list.json".equals(remotePath) ? listCachePath(filter) : localPath;
     Optional<CachedJson> cached = loadOrFetch(runtime, cachePath, remotePath + queryFilter(filter));
-    if (cached.isEmpty()) throw new MavenExceptions.MavenNotFoundException(localPath);
+    if (cached.isEmpty()) throw new RepositoryExceptions.NotFoundException(localPath);
     Map<String, Object> body = localPath.startsWith(ComposerPaths.PACKAGES)
         ? rewritePackages(cached.get().body(), baseUrl)
         : cached.get().body();
     return ComposerResponses.json(objectMapper, body, cached.get().lastModified(), headOnly);
   }
 
-  private MavenResponse dist(RepositoryRuntime runtime, ComposerPath path, boolean headOnly) {
+  private RepositoryResponse dist(RepositoryRuntime runtime, ComposerPath path, boolean headOnly) {
     String publicPath = path.distPath();
     // A Nexus proxy-cache migration copies the public Composer dist path and blob, but Nexus
     // does not have kkrepo's private _composer/routes records. Serve an already cached dist
@@ -148,10 +148,10 @@ public class ComposerProxyService {
     }
     String routeKey = ComposerResponses.sha256(publicPath).substring(0, 40);
     Route route = readRoute(runtime, routeKey);
-    MavenResponse response = rawProxy.getAssetFromUrl(runtime, publicPath, route.remoteUrl(), headOnly);
+    RepositoryResponse response = rawProxy.getAssetFromUrl(runtime, publicPath, route.remoteUrl(), headOnly);
     if (route.shasum() != null && !route.shasum().isBlank()) {
       AssetRecord asset = assets.find(runtime, publicPath)
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(publicPath));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(publicPath));
       AssetBlobRecord blob = assets.blob(asset, publicPath);
       if (!route.shasum().equalsIgnoreCase(blob.sha1())) {
         if (response.hasBody()) {
@@ -161,7 +161,7 @@ public class ComposerProxyService {
           }
         }
         assets.delete(runtime, publicPath);
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Composer dist SHA-1 mismatch for " + route.packageName() + " " + route.version());
       }
     }
@@ -240,7 +240,7 @@ public class ComposerProxyService {
       Instant now) {
     proxyStateDao.recordFailure(runtime.id(), runtime.autoBlockOrDefault() ? 30 : 0, message, now);
     if (cached.isPresent()) return Optional.of(parseCached(runtime, path, cached.get()));
-    throw new MavenExceptions.BadUpstreamException(message);
+    throw new RepositoryExceptions.BadUpstreamException(message);
   }
 
   @SuppressWarnings("unchecked")
@@ -252,12 +252,12 @@ public class ComposerProxyService {
     Object packagesValue = body.get("packages");
     if (!(packagesValue instanceof Map<?, ?> packages) || packages.size() != 1
         || !packages.containsKey(requestedName)) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Composer metadata does not contain only requested package " + requestedName);
     }
     Object versionsValue = packages.get(requestedName);
     if (!(versionsValue instanceof List<?> versions)) {
-      throw new MavenExceptions.BadUpstreamException("Invalid Composer versions for " + requestedName);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid Composer versions for " + requestedName);
     }
     List<Map<String, Object>> rewritten = new ArrayList<>(versions.size());
     Map<String, byte[]> routes = new LinkedHashMap<>();
@@ -296,7 +296,7 @@ public class ComposerProxyService {
   private Map<String, Object> rewritePackages(Map<String, Object> body, String baseUrl) {
     String metadataUrl = string(body.get("metadata-url"));
     if (metadataUrl == null || !metadataUrl.contains("%package%")) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Composer proxy requires an upstream Composer v2 metadata-url");
     }
     Map<String, Object> result = new LinkedHashMap<>(body);
@@ -342,7 +342,7 @@ public class ComposerProxyService {
     try {
       return objectMapper.readValue(assets.readBytes(runtime, ROUTE_PREFIX + token + ".json"), Route.class);
     } catch (IOException e) {
-      throw new MavenExceptions.MavenNotFoundException("Unknown Composer dist route: " + token);
+      throw new RepositoryExceptions.NotFoundException("Unknown Composer dist route: " + token);
     }
   }
 
@@ -354,7 +354,7 @@ public class ComposerProxyService {
     try {
       return objectMapper.readValue(bytes, new TypeReference<>() {});
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid Composer JSON at " + path, e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid Composer JSON at " + path, e);
     }
   }
 
@@ -379,11 +379,11 @@ public class ComposerProxyService {
 
   private String metadataUrl(RepositoryRuntime runtime, String packageName, boolean dev) {
     CachedJson root = loadOrFetch(runtime, ComposerPaths.PACKAGES, ComposerPaths.PACKAGES)
-        .orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+        .orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
             "Composer proxy upstream has no packages.json"));
     String template = string(root.body().get("metadata-url"));
     if (template == null || !template.contains("%package%")) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Composer proxy requires an upstream Composer v2 metadata-url");
     }
     return resolveMetadataUrl(runtime, template, packageName, dev);
@@ -404,7 +404,7 @@ public class ComposerProxyService {
       }
       return resolved.toString();
     } catch (RuntimeException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid Composer metadata-url", e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid Composer metadata-url", e);
     }
   }
 
@@ -413,7 +413,7 @@ public class ComposerProxyService {
     if (candidate.isAbsolute()) {
       String scheme = candidate.getScheme();
       if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-        throw new MavenExceptions.BadUpstreamException("Unsupported Composer upstream URL");
+        throw new RepositoryExceptions.BadUpstreamException("Unsupported Composer upstream URL");
       }
       return candidate.toString();
     }
@@ -462,7 +462,7 @@ public class ComposerProxyService {
 
   private static void ensureProxy(RepositoryRuntime runtime) {
     if (runtime.format() != RepositoryFormat.COMPOSER || !runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on proxy Composer repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on proxy Composer repositories");
     }
   }
 

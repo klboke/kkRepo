@@ -1,7 +1,8 @@
 package com.github.klboke.kkrepo.server.proxy;
 
-import com.github.klboke.kkrepo.server.proxy.OutboundProxySettings.Command;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxySettings.View;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings.Command;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings.View;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;

@@ -16,14 +16,14 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.MinimumReleaseAge;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
@@ -148,9 +148,9 @@ public class GoProxyService {
     this.clock = clock;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     if (runtime.format() != RepositoryFormat.GO || !runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed("Go proxy requests require a go proxy repository");
+      throw new RepositoryExceptions.MethodNotAllowed("Go proxy requests require a go proxy repository");
     }
     GoPath path = parse(rawPath);
     if (path.path().endsWith(".zip")) com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path.path());
@@ -172,7 +172,7 @@ public class GoProxyService {
   }
 
   /** Cached/conditional upstream fetch with no release-age policy applied. */
-  private MavenResponse serve(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+  private RepositoryResponse serve(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
     Optional<CachedAssetMetadata> cached = lookupCached(runtime, path.path());
     Instant now = clock.instant();
     int ttl = path.metadata()
@@ -182,11 +182,11 @@ public class GoProxyService {
       return serveCached(cached.get(), headOnly, path);
     }
     if (negativeCache.isNotFoundCached(runtime, path.path())) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
     return fetchAndCache(runtime, path, cached, headOnly, now);
@@ -194,8 +194,8 @@ public class GoProxyService {
 
   // ---- minimum release age -------------------------------------------------------------------
 
-  private MavenResponse filteredList(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
-    MavenResponse raw = serve(runtime, path, false);
+  private RepositoryResponse filteredList(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+    RepositoryResponse raw = serve(runtime, path, false);
     byte[] body = readBounded(raw);
     List<String> kept = new ArrayList<>();
     for (Map.Entry<String, Instant> entry : publishTimes(runtime, path.module(), versions(body)).entrySet()) {
@@ -208,8 +208,8 @@ public class GoProxyService {
     return rebuild(raw, filtered.getBytes(StandardCharsets.UTF_8), headOnly);
   }
 
-  private MavenResponse filteredLatest(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
-    MavenResponse raw = serve(runtime, path, false);
+  private RepositoryResponse filteredLatest(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+    RepositoryResponse raw = serve(runtime, path, false);
     byte[] body = readBounded(raw);
     Instant upstreamTime = infoTime(body).orElse(null);
     int minutes = runtime.minimumReleaseAgeMinutesOrDefault();
@@ -227,13 +227,13 @@ public class GoProxyService {
       }
     }
     GoVersions.Candidate selected = GoVersions.latest(mature)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
     return GoResponses.info(JSON, selected.version(), selected.time(), raw.lastModified(), headOnly);
   }
 
   /** {@code .info} carries its own Time, so it is checked from the body before anything is returned. */
-  private MavenResponse checkedInfo(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
-    MavenResponse raw = serve(runtime, path, false);
+  private RepositoryResponse checkedInfo(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+    RepositoryResponse raw = serve(runtime, path, false);
     byte[] body = readBounded(raw);
     Instant published = infoTime(body).orElse(null);
     MinimumReleaseAge.require(
@@ -247,7 +247,7 @@ public class GoProxyService {
   /** Commit time (the GOPROXY {@code Time}) of a canonical version, read from the cached upstream {@code .info}. */
   private Optional<Instant> publishTime(RepositoryRuntime runtime, String module, String version) {
     if (version == null || !GoVersions.isCanonical(version)) {
-      throw new MavenExceptions.MavenNotFoundException(module + "@" + version);
+      throw new RepositoryExceptions.NotFoundException(module + "@" + version);
     }
     String key = publishKey(runtime, module, version);
     Instant known = publishTimes.getIfPresent(key);
@@ -288,7 +288,7 @@ public class GoProxyService {
           result.put(entry.getKey(), entry.getValue().get());
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          throw new MavenExceptions.BadUpstreamException("Interrupted while checking Go release ages");
+          throw new RepositoryExceptions.BadUpstreamException("Interrupted while checking Go release ages");
         } catch (ExecutionException e) {
           result.put(entry.getKey(), null);
         }
@@ -318,27 +318,27 @@ public class GoProxyService {
     }
   }
 
-  private static byte[] readBounded(MavenResponse response) {
+  private static byte[] readBounded(RepositoryResponse response) {
     try (InputStream body = response.body()) {
       if (body == null) {
         return new byte[0];
       }
       byte[] bytes = body.readNBytes(MAX_METADATA_BYTES + 1);
       if (bytes.length > MAX_METADATA_BYTES) {
-        throw new MavenExceptions.BadUpstreamException("Go metadata exceeds the release-age limit");
+        throw new RepositoryExceptions.BadUpstreamException("Go metadata exceeds the release-age limit");
       }
       return bytes;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Failed reading Go metadata: " + e.getMessage());
+      throw new RepositoryExceptions.BadUpstreamException("Failed reading Go metadata: " + e.getMessage());
     }
   }
 
-  private static MavenResponse rebuild(MavenResponse original, byte[] body, boolean headOnly) {
+  private static RepositoryResponse rebuild(RepositoryResponse original, byte[] body, boolean headOnly) {
     if (headOnly) {
-      return MavenResponse.noBody(
+      return RepositoryResponse.noBody(
           200, body.length, original.contentType(), original.etag(), original.lastModified());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(body), body.length, original.contentType(), original.etag(),
         original.lastModified());
   }
@@ -368,11 +368,11 @@ public class GoProxyService {
     try {
       return GoPath.parse(rawPath);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException(e.getMessage());
+      throw new RepositoryExceptions.NotFoundException(e.getMessage());
     }
   }
 
-  private MavenResponse fetchAndCache(
+  private RepositoryResponse fetchAndCache(
       RepositoryRuntime runtime,
       GoPath path,
       Optional<CachedAssetMetadata> cached,
@@ -413,21 +413,21 @@ public class GoProxyService {
             return serveCached(cached.get(), headOnly, path);
           }
           if (status == 404) negativeCache.rememberNotFound(runtime, path.path());
-          throw new MavenExceptions.MavenNotFoundException(path.path());
+          throw new RepositoryExceptions.NotFoundException(path.path());
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
       });
     } catch (Blocked blocked) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     } catch (IOException e) {
       return handleUpstreamFailure(runtime, path, cached, headOnly,
           "Upstream IO error: " + e.getMessage(), now);
     }
   }
 
-  private MavenResponse persistAndServe(
+  private RepositoryResponse persistAndServe(
       RepositoryRuntime runtime,
       GoPath path,
       HttpRemoteFetcher.Result result,
@@ -453,7 +453,7 @@ public class GoProxyService {
       String etag = stringAttr(stored.blob().attributes(), "remoteEtag");
       Instant lastModified = instantAttr(stored.blob().attributes(), "remoteLastModified");
       if (lastModified == null) lastModified = stored.asset().lastUpdatedAt();
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           stored.openBody(), stored.blob().size(), path.proxyContentType(), etag, lastModified);
     } catch (RuntimeException e) {
       stored.discardBody();
@@ -461,10 +461,10 @@ public class GoProxyService {
     }
   }
 
-  private MavenResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, GoPath path) {
+  private RepositoryResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, GoPath path) {
     AssetBlobRecord blob = snapshot.toBlobRecord();
     if (blob == null) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(
@@ -474,7 +474,7 @@ public class GoProxyService {
     return toResponse(storage, snapshot.lastUpdatedAt(), blob, headOnly, path);
   }
 
-  private MavenResponse toResponse(
+  private RepositoryResponse toResponse(
       BlobStorage storage,
       Instant assetLastUpdatedAt,
       AssetBlobRecord blob,
@@ -485,15 +485,15 @@ public class GoProxyService {
     if (lastModified == null) lastModified = assetLastUpdatedAt;
     String contentType = path.proxyContentType();
     if (headOnly) {
-      return MavenResponse.noBody(200, blob.size(), contentType, etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> storage.get(BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), contentType, etag, lastModified);
   }
 
-  private MavenResponse handleUpstreamFailure(
+  private RepositoryResponse handleUpstreamFailure(
       RepositoryRuntime runtime,
       GoPath path,
       Optional<CachedAssetMetadata> cached,
@@ -507,7 +507,7 @@ public class GoProxyService {
         : 0;
     proxyStateDao.recordFailure(runtime.id(), block, error, now);
     if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
-    throw new MavenExceptions.BadUpstreamException(error);
+    throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
   private boolean isFresh(CachedAssetMetadata snapshot, int ttlMinutes, Instant now) {

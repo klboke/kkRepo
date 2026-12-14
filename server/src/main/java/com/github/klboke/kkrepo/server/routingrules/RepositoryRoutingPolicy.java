@@ -26,7 +26,8 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftPackageName;
 import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeProjection;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +59,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @DependsOnDatabaseInitialization
-public class RepositoryRoutingPolicy {
+public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection {
   private static final Logger log = LoggerFactory.getLogger(RepositoryRoutingPolicy.class);
   private static final String CONTEXT = RepositoryRoutingPolicy.class.getName();
   private final RoutingRuleDao rules;
@@ -283,6 +284,7 @@ public class RepositoryRoutingPolicy {
   }
 
   /** Reapply the active request policy when a protocol reloads a durable group snapshot. */
+  @Override
   public RepositoryRuntime project(RepositoryRuntime runtime) {
     Context context = context();
     return context == null ? runtime : project(runtime, context);

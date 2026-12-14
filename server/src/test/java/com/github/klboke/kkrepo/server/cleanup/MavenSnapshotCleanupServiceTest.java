@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.core.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.*;

@@ -1,11 +1,13 @@
 package com.github.klboke.kkrepo.server.config;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.server.cleanup.*;
 import com.github.klboke.kkrepo.server.maven.*;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
 import java.io.ByteArrayInputStream;
@@ -96,7 +98,7 @@ final class MavenSnapshotCleanupSmokeChecks {
     for (int build : List.of(3, 4)) {
       for (String suffix : List.of(".jar", ".pom", ".jar.asc", ".jar.sha1")) {
         var path = otherMaven.parser().parsePath(root + "demo-1.0-20260101.120000-" + build + suffix);
-        assertThrows(MavenNotFoundException.class, () -> otherMaven.get(otherRuntime, path, false));
+        assertThrows(NotFoundException.class, () -> otherMaven.get(otherRuntime, path, false));
       }
     }
     assertEquals("overwritten-history", get(otherMaven, otherRuntime, root + "demo-1.0-20260101.120000-2.jar"));

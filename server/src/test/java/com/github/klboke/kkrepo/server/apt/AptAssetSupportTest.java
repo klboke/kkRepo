@@ -19,9 +19,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -65,7 +65,7 @@ class AptAssetSupportTest {
     support.storeGeneratedFile(runtime, ".apt/Packages", file, "text/plain", attributes);
     verify(hosted).putInternalUnindexedFile(
         runtime, ".apt/Packages", file, "text/plain", attributes, "apt-metadata", null);
-    MavenResponse response = MavenResponse.noBody(204);
+    RepositoryResponse response = RepositoryResponse.noBody(204);
     when(hosted.getInternal(runtime, asset.path(), true)).thenReturn(response);
     assertSame(response, support.serve(runtime, asset.path(), true));
     support.delete(runtime, asset.path());
@@ -76,7 +76,7 @@ class AptAssetSupportTest {
 
     assertThrows(IllegalStateException.class, () -> support.storePackage(
         runtime, "missing", "browse", file, attributes, null, null, component));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.requireAsset(runtime, "missing"));
   }
 

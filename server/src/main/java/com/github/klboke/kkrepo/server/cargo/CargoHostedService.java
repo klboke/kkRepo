@@ -13,9 +13,9 @@ import com.github.klboke.kkrepo.protocol.cargo.CargoVersions;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -55,7 +55,7 @@ public class CargoHostedService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       CargoPath path,
       String baseUrl,
@@ -72,7 +72,7 @@ public class CargoHostedService {
     };
   }
 
-  public MavenResponse publish(
+  public RepositoryResponse publish(
       RepositoryRuntime runtime,
       InputStream body,
       String createdBy,
@@ -134,7 +134,7 @@ public class CargoHostedService {
     }
   }
 
-  public MavenResponse yank(RepositoryRuntime runtime, String crateName, String version, boolean yanked) {
+  public RepositoryResponse yank(RepositoryRuntime runtime, String crateName, String version, boolean yanked) {
     ensureHosted(runtime);
     enforcePublishPolicy(runtime);
     ComponentRecord component = component(runtime, crateName, version)
@@ -147,7 +147,7 @@ public class CargoHostedService {
     return CargoResponses.json(objectMapper, Map.of("ok", true), 200, false);
   }
 
-  MavenResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
+  RepositoryResponse index(RepositoryRuntime runtime, String crateName, boolean headOnly) {
     String normalizedName = CargoCrateName.parse(crateName).lowerDashUnderscoreKey();
     List<ComponentRecord> components = componentDao.listByName(runtime.id(), normalizedName);
     if (components.isEmpty()) {
@@ -165,7 +165,7 @@ public class CargoHostedService {
     return CargoResponses.text(body.toString(), null, latestUpdatedAt(components), headOnly);
   }
 
-  MavenResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
+  RepositoryResponse search(RepositoryRuntime runtime, CargoSearchQuery query, boolean headOnly) {
     List<ComponentRecord> components = componentDao.searchComponentsByRepositoryIds(
         List.of(runtime.id()),
         RepositoryFormat.CARGO,
@@ -174,7 +174,7 @@ public class CargoHostedService {
     return CargoSearchResults.fromComponents(objectMapper, components, query, headOnly);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String crateName, String version, boolean headOnly) {
     ComponentRecord component = component(runtime, crateName, version)
         .orElseThrow(() -> new CargoExceptions.CargoNotFoundException(crateName + " " + version));
     String path = text(component.attributes(), "cratePath");
@@ -217,7 +217,7 @@ public class CargoHostedService {
         .orElse(null);
   }
 
-  private MavenResponse config(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
+  private RepositoryResponse config(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
     Map<String, Object> config = new LinkedHashMap<>();
     config.put("dl", baseUrl + "/crates");
     config.put("api", baseUrl + "/");

@@ -13,10 +13,10 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.IOException;
 import java.io.InputStream;
@@ -79,7 +79,7 @@ public class GoHostedService {
     this.downloadPolicy = downloadPolicy;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     ensureHosted(runtime);
     GoPath path = parse(rawPath);
     return switch (path.kind()) {
@@ -99,7 +99,7 @@ public class GoHostedService {
     String version = uploadVersion(rawUploadPath);
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy DENY forbids Go module upload");
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids Go module upload");
     }
 
     Path archive = null;
@@ -127,13 +127,13 @@ public class GoHostedService {
       return new Published(
           inspected.module(), version, stored.archive().asset().path(), publishedAt);
     } catch (IllegalArgumentException error) {
-      throw new MavenExceptions.LayoutPolicyViolation(error.getMessage());
+      throw new RepositoryExceptions.LayoutPolicyViolation(error.getMessage());
     } finally {
       TempBlobFiles.deleteQuietly(archive);
     }
   }
 
-  MavenResponse list(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+  RepositoryResponse list(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
     String body = String.join("\n", listVersions(runtime, path));
     // Nexus derives hosted lists from component rows and exposes no validators for them.
     return GoResponses.text(body, null, headOnly);
@@ -146,20 +146,20 @@ public class GoHostedService {
         .filter(GoVersions::isCanonical)
         .toList();
     if (candidates.isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
     // A module containing only pseudo-versions is still a successful, empty Go version list.
     return GoVersions.listVersions(candidates);
   }
 
-  MavenResponse latest(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+  RepositoryResponse latest(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
     List<ComponentRecord> components = components(runtime, path.module());
     GoVersions.Candidate latest = GoVersions.latest(components.stream()
             .filter(component -> component.version() != null)
             .map(component -> new GoVersions.Candidate(
                 component.version(), component.lastUpdatedAt()))
             .toList())
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
     // @latest reuses the selected .info bytes but is advertised as text/plain and exposes the
     // stored object's validators, unlike a direct .info response.
     return serveAsset(
@@ -169,11 +169,11 @@ public class GoHostedService {
         true).withContentType("text/plain");
   }
 
-  MavenResponse serveAsset(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
+  RepositoryResponse serveAsset(RepositoryRuntime runtime, GoPath path, boolean headOnly) {
     return serveAsset(runtime, path, headOnly, false);
   }
 
-  private MavenResponse serveAsset(
+  private RepositoryResponse serveAsset(
       RepositoryRuntime runtime,
       GoPath path,
       boolean headOnly,
@@ -183,9 +183,9 @@ public class GoHostedService {
             path.path(),
             () -> AssetMetadataCache.Loaded.from(
                 assetDao.findAssetByPath(runtime.id(), path.path()), assetDao))
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path()));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
     AssetBlobRecord blob = snapshot.toBlobRecord();
-    if (blob == null) throw new MavenExceptions.MavenNotFoundException(path.path());
+    if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
     if (downloadPolicy != null) {
       downloadPolicy.beforeReadFromRepository(snapshot.assetId(), blob.id(), snapshot.repositoryId());
     }
@@ -194,13 +194,13 @@ public class GoHostedService {
     String etag = exposeValidators && blob.sha256() != null ? blob.sha256() : null;
     Instant lastModified = exposeValidators ? snapshot.lastUpdatedAt() : null;
     if (headOnly) {
-      return MavenResponse.noBody(
+      return RepositoryResponse.noBody(
           200, blob.size(), path.contentType(), etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> storage.get(BlobReferenceCodec.reference(
                 blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.path())),
+            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), path.contentType(), etag, lastModified);
   }
 
@@ -215,7 +215,7 @@ public class GoHostedService {
   }
 
   private Path copyArchive(InputStream body) {
-    if (body == null) throw new MavenExceptions.LayoutPolicyViolation("Go module archive is required");
+    if (body == null) throw new RepositoryExceptions.LayoutPolicyViolation("Go module archive is required");
     Path temp = null;
     try {
       temp = Files.createTempFile("kkrepo-go-hosted-", ".zip");
@@ -226,17 +226,17 @@ public class GoHostedService {
           if (read == 0) continue;
           total += read;
           if (total > GoModuleArchiveInspector.MAX_COMPRESSED_BYTES) {
-            throw new MavenExceptions.LayoutPolicyViolation(
+            throw new RepositoryExceptions.LayoutPolicyViolation(
                 "Go module archive exceeds 500 MiB");
           }
           output.write(buffer, 0, read);
         }
       }
-      if (total == 0) throw new MavenExceptions.LayoutPolicyViolation("Go module archive is empty");
+      if (total == 0) throw new RepositoryExceptions.LayoutPolicyViolation("Go module archive is empty");
       return temp;
     } catch (IOException error) {
       TempBlobFiles.deleteQuietly(temp);
-      throw new MavenExceptions.BadRequestException("Unable to read Go module archive", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to read Go module archive", error);
     } catch (RuntimeException error) {
       TempBlobFiles.deleteQuietly(temp);
       throw error;
@@ -247,13 +247,13 @@ public class GoHostedService {
     String path = rawUploadPath == null ? "" : rawUploadPath.trim();
     while (path.startsWith("/")) path = path.substring(1);
     if (path.isBlank() || path.contains("/") || !path.endsWith(".zip")) {
-      throw new MavenExceptions.LayoutPolicyViolation(
+      throw new RepositoryExceptions.LayoutPolicyViolation(
           "Go hosted upload path must be <version>.zip");
     }
     try {
       return GoVersions.requireCanonical(path.substring(0, path.length() - ".zip".length()));
     } catch (IllegalArgumentException error) {
-      throw new MavenExceptions.LayoutPolicyViolation(error.getMessage());
+      throw new RepositoryExceptions.LayoutPolicyViolation(error.getMessage());
     }
   }
 
@@ -261,13 +261,13 @@ public class GoHostedService {
     try {
       return GoPath.parse(rawPath);
     } catch (IllegalArgumentException error) {
-      throw new MavenExceptions.MavenNotFoundException(error.getMessage());
+      throw new RepositoryExceptions.NotFoundException(error.getMessage());
     }
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {
     if (runtime.format() != RepositoryFormat.GO || !runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Operation is only valid on hosted Go repositories");
     }
   }

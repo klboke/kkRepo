@@ -10,8 +10,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrati
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.r.RPath;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.migration.MigrationSourceMetadata;
 import java.io.IOException;
 import java.io.InputStream;

@@ -1,8 +1,8 @@
 package com.github.klboke.kkrepo.server.raw;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -15,28 +15,28 @@ public class RawGroupService {
     this.proxy = proxy;
   }
 
-  public MavenResponse get(RepositoryRuntime group, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime group, String rawPath, boolean headOnly) {
     if (!group.isGroup()) {
       throw new IllegalStateException("RawGroupService.get called on non-group " + group.name());
     }
     if (group.members().isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath);
+      throw new RepositoryExceptions.NotFoundException(rawPath);
     }
     for (RepositoryRuntime member : group.members()) {
       try {
         return dispatch(member, rawPath, headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // try next member
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         // Nexus group repositories only return successful member responses; keep probing.
-      } catch (MavenExceptions.MethodNotAllowed ignored) {
+      } catch (RepositoryExceptions.MethodNotAllowed ignored) {
         // member cannot serve this read; skip
       }
     }
-    throw new MavenExceptions.MavenNotFoundException(rawPath);
+    throw new RepositoryExceptions.NotFoundException(rawPath);
   }
 
-  private MavenResponse dispatch(RepositoryRuntime member, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatch(RepositoryRuntime member, String rawPath, boolean headOnly) {
     return switch (member.type()) {
       case HOSTED -> hosted.get(member, rawPath, headOnly);
       case PROXY -> proxy.get(member, rawPath, headOnly);

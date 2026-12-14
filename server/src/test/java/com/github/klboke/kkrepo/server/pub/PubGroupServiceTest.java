@@ -8,8 +8,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -36,7 +36,7 @@ class PubGroupServiceTest {
             version("4.0.0-dev.1", "second-dev")))));
     PubGroupService service = new PubGroupService(hosted, null, MAPPER);
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.packageMetadata(groupRuntime(), "example_package", "https://repo.test/repository/pub-group", false);
 
     Map<String, Object> body = readJson(response);
@@ -58,7 +58,7 @@ class PubGroupServiceTest {
     RepositoryRuntime nested = groupRuntime("pub-nested", 13L, List.of(hostedMember("pub-b", 12L)));
     RepositoryRuntime root = groupRuntime("pub-root", 10L, List.of(hostedMember("pub-a", 11L), nested));
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.packageMetadata(root, "example_package", "https://repo.test/repository/pub-root", false);
 
     Map<String, Object> body = readJson(response);
@@ -77,7 +77,7 @@ class PubGroupServiceTest {
         "pub-b", metadata("example_package", List.of(version("1.0.0", "second")))));
     PubGroupService service = new PubGroupService(hosted, null, MAPPER);
 
-    MavenResponse response = service.versionJson(
+    RepositoryResponse response = service.versionJson(
         groupRuntime(), "example_package", "1.0.0", "https://repo.test/repository/pub-group", false);
 
     assertEquals(PubContentTypes.VERSION_JSON, response.contentType());
@@ -107,7 +107,7 @@ class PubGroupServiceTest {
         "pub-b", metadata("example_package", List.of(version("1.0.0", "second")))));
     PubGroupService service = new PubGroupService(hosted, null, MAPPER);
 
-    MavenResponse response = service.download(groupRuntime(), "example_package", "1.0.0", false);
+    RepositoryResponse response = service.download(groupRuntime(), "example_package", "1.0.0", false);
 
     assertEquals("pub-a:example_package:1.0.0", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
   }
@@ -118,7 +118,7 @@ class PubGroupServiceTest {
         "pub-a", metadata("example_package", List.of(version("1.0.0", "first")))));
     PubGroupService service = new PubGroupService(hosted, null, MAPPER);
 
-    MavenResponse response = service.download(
+    RepositoryResponse response = service.download(
         groupRuntime("pub-group", 10L, List.of(hostedMember("pub-a", 11L))),
         "example_package", "1.0.0", false);
 
@@ -134,7 +134,7 @@ class PubGroupServiceTest {
     RepositoryRuntime nested = groupRuntime("pub-nested", 13L, List.of(hostedMember("pub-b", 12L)));
     RepositoryRuntime root = groupRuntime("pub-root", 10L, List.of(nested));
 
-    MavenResponse response = service.download(root, "example_package", "2.0.0", false);
+    RepositoryResponse response = service.download(root, "example_package", "2.0.0", false);
 
     assertEquals("pub-b:example_package:2.0.0", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
   }
@@ -148,7 +148,7 @@ class PubGroupServiceTest {
     RepositoryRuntime nested = groupRuntime("pub-nested", 13L, List.of(hostedMember("pub-b", 12L)));
     RepositoryRuntime root = groupRuntime("pub-root", 10L, List.of(hostedMember("pub-a", 11L), nested));
 
-    MavenResponse response = service.get(root,
+    RepositoryResponse response = service.get(root,
         new PubPath(PubPath.Kind.PACKAGE_NAMES, "api/package-names", null, null, null),
         "https://repo.test/repository/pub-root",
         false);
@@ -181,7 +181,7 @@ class PubGroupServiceTest {
         "pubspec", Map.of("name", "example_package", "version", version, "source", source));
   }
 
-  private static Map<String, Object> readJson(MavenResponse response) throws IOException {
+  private static Map<String, Object> readJson(RepositoryResponse response) throws IOException {
     try (var body = response.body()) {
       return MAPPER.readValue(body, JSON_MAP);
     }
@@ -239,7 +239,7 @@ class PubGroupServiceTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
       if (path.kind() == PubPath.Kind.PACKAGE_NAMES) {
         Map<String, Object> body = metadataByRepository.get(runtime.name());
         List<String> packages = body == null ? List.of() : List.of(String.valueOf(body.get("name")));
@@ -249,7 +249,7 @@ class PubGroupServiceTest {
     }
 
     @Override
-    MavenResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
+    RepositoryResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
       packageMetadataCalls++;
       Map<String, Object> body = metadataByRepository.get(runtime.name());
       if (body == null) {
@@ -263,7 +263,7 @@ class PubGroupServiceTest {
     }
 
     @Override
-    MavenResponse versionJson(
+    RepositoryResponse versionJson(
         RepositoryRuntime runtime,
         String packageName,
         String version,
@@ -286,9 +286,9 @@ class PubGroupServiceTest {
     }
 
     @Override
-    MavenResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
+    RepositoryResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
       String body = runtime.name() + ":" + packageName + ":" + version;
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)),
           body.length(),
           "application/octet-stream",

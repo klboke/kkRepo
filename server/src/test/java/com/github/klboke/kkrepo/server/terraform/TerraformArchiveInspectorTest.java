@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.terraform;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -41,9 +41,9 @@ class TerraformArchiveInspectorTest {
   @Test
   void rejectsTraversalAndUnsupportedCompression() throws Exception {
     byte[] traversal = tarEntry("../escape.tf", "terraform {}".getBytes(), ".tar.gz");
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(traversal), "module.tar.gz", true, null));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(new byte[0]), "module.tar", true, null));
   }
 
@@ -51,7 +51,7 @@ class TerraformArchiveInspectorTest {
   void rejectsArchiveWithBombLikeExpansionRatio() throws Exception {
     byte[] zeros = new byte[2 * 1024 * 1024];
     byte[] archive = tar(zeros, ".tar.gz");
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(archive), "module.tar.gz", true, null));
   }
 
@@ -60,8 +60,8 @@ class TerraformArchiveInspectorTest {
     TerraformArchiveInspector constrained = new TerraformArchiveInspector(1024);
     byte[] archive = tar("terraform {}\n".getBytes(StandardCharsets.UTF_8), ".tar.xz");
 
-    MavenExceptions.BadRequestException error = assertThrows(
-        MavenExceptions.BadRequestException.class,
+    RepositoryExceptions.BadRequestException error = assertThrows(
+        RepositoryExceptions.BadRequestException.class,
         () -> constrained.bufferAndInspect(
             new ByteArrayInputStream(archive), "module.tar.xz", true, null));
 
@@ -114,28 +114,28 @@ class TerraformArchiveInspectorTest {
         "terraform-provider-fixture-extra", "binary".getBytes(StandardCharsets.UTF_8));
     byte[] traversal = zipEntry("../escape.tf", "terraform {}".getBytes(StandardCharsets.UTF_8));
 
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(noModule), "module.zip", true, null));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(
             new ByteArrayInputStream(wrongProvider), "provider.zip", false, "fixture"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(
             new ByteArrayInputStream(providerPrefixCollision), "provider.zip", false, "fixture"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(traversal), "module.zip", true, null));
   }
 
   @Test
   void rejectsDuplicateLinkAndDeviceEntries() throws Exception {
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(
             new ByteArrayInputStream(tarEntries(List.of(
                 entry("fixture/main.tf", "terraform {}".getBytes(StandardCharsets.UTF_8)),
                 entry("fixture/main.tf", "terraform {}".getBytes(StandardCharsets.UTF_8))), ".tar.gz")),
             "module.tar.gz", true, null));
     for (byte type : List.of(TarConstants.LF_SYMLINK, TarConstants.LF_FIFO)) {
-      assertThrows(MavenExceptions.BadRequestException.class,
+      assertThrows(RepositoryExceptions.BadRequestException.class,
           () -> inspector.bufferAndInspect(
               new ByteArrayInputStream(tarSpecialEntry("fixture/main.tf", type, ".tar.gz")),
               "module.tar.gz", true, null));
@@ -155,9 +155,9 @@ class TerraformArchiveInspectorTest {
         throw new IOException("broken stream");
       }
     };
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(unreadable, "module.zip", true, null));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.bufferAndInspect(new ByteArrayInputStream(new byte[0]), null, true, null));
   }
 

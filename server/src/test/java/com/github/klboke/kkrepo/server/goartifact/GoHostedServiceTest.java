@@ -21,10 +21,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -83,9 +83,9 @@ class GoHostedServiceTest {
   void rejectsDeniedOrInvalidUploadsBeforeBlobPublication() {
     Fixture fixture = fixture();
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> fixture.service.publish(
         runtime("DENY"), VERSION + ".zip", new ByteArrayInputStream(new byte[] {1}), "alice", "ip"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
         runtime("ALLOW"), MODULE + "/" + VERSION + ".zip",
         new ByteArrayInputStream(new byte[] {1}), "alice", "ip"));
 
@@ -102,7 +102,7 @@ class GoHostedServiceTest {
             "v1.3.0-0.20260101000000-abcdef123456",
             "not-a-version"));
 
-    MavenResponse response = fixture.service.get(runtime("ALLOW_ONCE"), MODULE + "/@v/list", false);
+    RepositoryResponse response = fixture.service.get(runtime("ALLOW_ONCE"), MODULE + "/@v/list", false);
 
     assertEquals("v1.2.0\nv1.10.0",
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -116,7 +116,7 @@ class GoHostedServiceTest {
     when(fixture.componentDao.listVersionsByName(10L, RepositoryFormat.GO, MODULE)).thenReturn(
         List.of("v0.0.0-20260101000000-abcdef123456"));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         runtime("ALLOW_ONCE"), MODULE + "/@v/list", false);
 
     assertEquals("", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -136,7 +136,7 @@ class GoHostedServiceTest {
     when(fixture.storage.get(any())).thenReturn(Optional.of(new ByteArrayInputStream(
         "{\"Version\":\"v1.2.3\"}".getBytes(StandardCharsets.UTF_8))));
 
-    MavenResponse response = fixture.service.get(runtime("ALLOW_ONCE"), MODULE + "/@latest", false);
+    RepositoryResponse response = fixture.service.get(runtime("ALLOW_ONCE"), MODULE + "/@latest", false);
 
     assertEquals("{\"Version\":\"v1.2.3\"}",
         new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -152,7 +152,7 @@ class GoHostedServiceTest {
     when(fixture.storage.get(any())).thenReturn(Optional.of(
         new ByteArrayInputStream("archive".getBytes(StandardCharsets.UTF_8))));
 
-    MavenResponse response = fixture.service.get(runtime("ALLOW_ONCE"), ZIP_PATH, false);
+    RepositoryResponse response = fixture.service.get(runtime("ALLOW_ONCE"), ZIP_PATH, false);
 
     verify(fixture.downloadPolicy).beforeReadFromRepository(1L, 2L, 10L);
     assertEquals("archive", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -163,18 +163,18 @@ class GoHostedServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime("ALLOW");
 
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
         runtime, "not-semver.zip", new ByteArrayInputStream(new byte[] {1}), "alice", "ip"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
         runtime, VERSION + ".zip", null, "alice", "ip"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
         runtime, VERSION + ".zip", new ByteArrayInputStream(new byte[0]), "alice", "ip"));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> fixture.service.publish(
         runtime, VERSION + ".zip", brokenInput(), "alice", "ip"));
 
     when(fixture.inspector.inspect(any(Path.class), eq(VERSION)))
         .thenThrow(new IllegalArgumentException("archive coordinate mismatch"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.publish(
         runtime, VERSION + ".zip", new ByteArrayInputStream(new byte[] {1}), "alice", "ip"));
     verifyNoInteractions(fixture.writer);
   }
@@ -185,11 +185,11 @@ class GoHostedServiceTest {
     when(fixture.componentDao.listVersionsByName(10L, RepositoryFormat.GO, MODULE))
         .thenReturn(List.of());
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime("ALLOW_ONCE"), MODULE + "/@v/list", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime("ALLOW_ONCE"), "not-a-module/@v/list", false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(runtime("ALLOW_ONCE", RepositoryType.PROXY, 7L), ZIP_PATH, false));
   }
 
@@ -216,7 +216,7 @@ class GoHostedServiceTest {
         fixture.cache,
         new ObjectMapper().findAndRegisterModules());
 
-    MavenResponse response = service.get(runtime("ALLOW_ONCE"), ZIP_PATH, true);
+    RepositoryResponse response = service.get(runtime("ALLOW_ONCE"), ZIP_PATH, true);
 
     assertNull(response.body());
     assertEquals(7L, response.contentLength());

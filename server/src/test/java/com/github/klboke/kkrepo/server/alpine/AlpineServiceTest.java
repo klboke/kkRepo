@@ -23,10 +23,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineMediaTypes;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -69,7 +69,7 @@ class AlpineServiceTest {
     when(repositorySettings.get(any())).thenReturn(settings);
     when(leases.acquire(anyString())).thenReturn(lease);
     when(leases.tryAcquire(anyString())).thenReturn(Optional.of(lease));
-    when(assets.serve(any(), anyString(), anyBoolean())).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(any(), anyString(), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
     when(assets.storePackage(any(), anyString(), anyString(), any(), any(), any(), any(), any()))
         .thenReturn(asset(10L, 20L, 30L, PACKAGE_PATH, RepositoryFormat.ALPINE, 1L));
     AlpineRegistryDao.SuiteState clean = suite(1L, NAMESPACE, 1L, 1L);
@@ -119,7 +119,7 @@ class AlpineServiceTest {
     when(registry.findPackage(
         hosted.id(), NAMESPACE, "main", "demo", "1.0-r0", "x86_64"))
         .thenReturn(Optional.of(conflicting));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "v3.20", "main", "x86_64", "demo-1.0-r0.apk",
         new ByteArrayInputStream(fixture.bytes()), "alice", null));
   }
@@ -127,68 +127,68 @@ class AlpineServiceTest {
   @Test
   void putValidatesPathsArchitectureNamespaceAndWritePolicy() throws Exception {
     AlpineTestPackage.Fixture fixture = AlpineTestPackage.apk("demo", "1.0-r0", "noarch");
-    MavenResponse response = service.put(
+    RepositoryResponse response = service.put(
         hosted, PACKAGE_PATH, new ByteArrayInputStream(fixture.bytes()),
         AlpineMediaTypes.APK_PACKAGE, "alice", null);
     assertEquals(200, response.status());
     assertEquals(PACKAGE_PATH, response.headers().get("Location"));
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         hosted, NAMESPACE + "/APKINDEX.tar.gz", new ByteArrayInputStream(fixture.bytes()),
         null, null, null));
-    assertThrows(MavenExceptions.BadRequestException.class, () -> service.put(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.put(
         hosted, NAMESPACE + "/Packages.adb", new ByteArrayInputStream(fixture.bytes()),
         null, null, null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         runtime(2L, RepositoryType.PROXY, "ALLOW", List.of()), PACKAGE_PATH,
         new ByteArrayInputStream(fixture.bytes()), null, null, null));
 
     AlpineTestPackage.Fixture wrongArch = AlpineTestPackage.apk("demo", "1.0-r0", "aarch64");
-    assertThrows(MavenExceptions.BadRequestException.class, () -> service.put(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.put(
         hosted, PACKAGE_PATH, new ByteArrayInputStream(wrongArch.bytes()), null, null, null));
 
     when(repositorySettings.get(hosted)).thenReturn(new AlpineRepositorySettings.Settings(
         List.of("edge"), List.of(), List.of(), true, true, true,
         "key.rsa.pub", "RSA", "", List.of()));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.put(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.put(
         hosted, PACKAGE_PATH, new ByteArrayInputStream(fixture.bytes()), null, null, null));
 
     RepositoryRuntime denied = runtime(3L, RepositoryType.HOSTED, "DENY", List.of());
     when(repositorySettings.get(denied)).thenReturn(settings);
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         denied, "v3.20", "main", "x86_64", "demo-1.0-r0.apk",
         new ByteArrayInputStream(fixture.bytes()), null, null));
   }
 
   @Test
   void servesHostedSnapshotsPackagesAndPublicKeyWithProtocolCacheSemantics() throws Exception {
-    MavenResponse packageResponse = service.get(hosted, PACKAGE_PATH, true);
+    RepositoryResponse packageResponse = service.get(hosted, PACKAGE_PATH, true);
     assertEquals("public, max-age=31536000, immutable",
         packageResponse.headers().get("Cache-Control"));
     verify(assets).serve(hosted, PACKAGE_PATH, true);
 
-    MavenResponse index = service.get(hosted, NAMESPACE + "/APKINDEX.tar.gz", false);
+    RepositoryResponse index = service.get(hosted, NAMESPACE + "/APKINDEX.tar.gz", false);
     assertEquals("public, max-age=0, must-revalidate", index.headers().get("Cache-Control"));
     verify(assets).serve(hosted, ".alpine/index", false);
 
     when(published.find(hosted.id(), "edge/main/x86_64"))
         .thenReturn(Optional.of(snapshot(hosted.id(), 1L, Map.of())));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "edge/main/x86_64/APKINDEX.tar.gz", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, NAMESPACE + "/Packages.adb", false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.get(null, PACKAGE_PATH, false));
 
     when(signing.active(hosted)).thenReturn(new AlpineSigningService.SigningMaterial(
         1, "fixture.rsa.pub", "fingerprint", "PUBLIC", null, null, AlpineSignature.Type.RSA));
-    MavenResponse head = service.publicKey(hosted, true);
+    RepositoryResponse head = service.publicKey(hosted, true);
     assertEquals(200, head.status());
     assertFalse(head.hasBody());
     assertEquals(6, head.contentLength());
-    MavenResponse body = service.publicKey(hosted, false);
+    RepositoryResponse body = service.publicKey(hosted, false);
     assertTrue(body.hasBody());
     assertEquals("PUBLIC", new String(body.body().readAllBytes(), StandardCharsets.US_ASCII));
     assertEquals("attachment; filename=\"fixture.rsa.pub\"",
@@ -200,8 +200,8 @@ class AlpineServiceTest {
     RepositoryRuntime proxyRuntime = runtime(2L, RepositoryType.PROXY, "ALLOW", List.of());
     AlpineRepositorySettings.Settings passthrough = settings(false, true);
     when(repositorySettings.get(proxyRuntime)).thenReturn(passthrough);
-    MavenResponse metadata = MavenResponse.noBody(200);
-    MavenResponse apk = MavenResponse.noBody(200);
+    RepositoryResponse metadata = RepositoryResponse.noBody(200);
+    RepositoryResponse apk = RepositoryResponse.noBody(200);
     when(proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), eq(NAMESPACE + "/APKINDEX.tar.gz"), anyString(), eq(false)))
         .thenReturn(metadata);
@@ -228,7 +228,7 @@ class AlpineServiceTest {
             1L, proxyRuntime.id(), PACKAGE_PATH, "a".repeat(64), 10L, 20L,
             AlpineRegistryDao.SOURCE_PROXY)));
 
-    MavenResponse response = service.get(proxyRuntime, PACKAGE_PATH, false);
+    RepositoryResponse response = service.get(proxyRuntime, PACKAGE_PATH, false);
     assertEquals("public, max-age=31536000, immutable",
         response.headers().get("Cache-Control"));
     verify(registry).ensureSuite(eq(proxyRuntime.id()), eq(NAMESPACE), any());
@@ -260,9 +260,9 @@ class AlpineServiceTest {
     verify(assets).retirePackageProjection(10L);
     verify(assets, never()).delete(hosted, PACKAGE_PATH);
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.delete(hosted, NAMESPACE + "/APKINDEX.tar.gz", "manual", false));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.delete(runtime(3L, RepositoryType.HOSTED, "DENY", List.of()),
             PACKAGE_PATH, "manual", true));
 
@@ -301,7 +301,7 @@ class AlpineServiceTest {
     verify(registry, times(2)).markSuiteDirty(eq(hosted.id()), eq(NAMESPACE), any());
 
     service.rebuild(hosted, "  " + NAMESPACE + "  ");
-    assertThrows(MavenExceptions.BadRequestException.class, () -> service.rebuild(hosted, "bad"));
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.rebuild(hosted, "bad"));
     AlpineService.Status status = service.status(hosted);
     assertEquals(1, status.namespaces().size());
     assertEquals("failed", status.namespaces().getFirst().lastError());
@@ -390,7 +390,7 @@ class AlpineServiceTest {
     when(registry.findGroupBinding(group.id(), NAMESPACE, 2L, PACKAGE_PATH))
         .thenReturn(Optional.of(bindings.getValue().getFirst()));
     when(runtimes.resolveById(member.id())).thenReturn(Optional.of(member));
-    MavenResponse response = service.get(group, PACKAGE_PATH, false);
+    RepositoryResponse response = service.get(group, PACKAGE_PATH, false);
     assertEquals(member.name(), response.headers().get("X-kkRepo-Source-Repository"));
     verify(assets).serve(member, PACKAGE_PATH, false);
   }
@@ -528,9 +528,9 @@ class AlpineServiceTest {
     when(runtimes.resolveById(proxyMember.id())).thenReturn(Optional.of(proxyMember));
     when(projection.getVerifiedGroupPackage(
         proxyMember, PACKAGE_PATH, binding.identity(), binding.size(), false))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
-    MavenResponse response = service.get(group, PACKAGE_PATH, false);
+    RepositoryResponse response = service.get(group, PACKAGE_PATH, false);
 
     assertEquals(200, response.status());
     assertEquals(proxyMember.name(), response.headers().get("X-kkRepo-Source-Repository"));
@@ -569,7 +569,7 @@ class AlpineServiceTest {
     when(registry.findPackage(
         hosted.id(), NAMESPACE, "main", "demo", "1.0-r0", "x86_64"))
         .thenReturn(Optional.of(moved));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "v3.20", "main", "x86_64", "demo-1.0-r0.apk",
         new ByteArrayInputStream(fixture.bytes()), "alice", null));
 
@@ -577,7 +577,7 @@ class AlpineServiceTest {
         hosted.id(), NAMESPACE, "main", "demo", "1.0-r0", "x86_64"))
         .thenReturn(Optional.empty());
     when(registry.findPackageByPath(hosted.id(), PACKAGE_PATH)).thenReturn(Optional.of(moved));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "v3.20", "main", "x86_64", "demo-1.0-r0.apk",
         new ByteArrayInputStream(fixture.bytes()), "alice", null));
   }
@@ -585,7 +585,7 @@ class AlpineServiceTest {
   @Test
   void deleteFailsWhenProjectionIsMissingOrConcurrentDeletionWins() {
     when(registry.findPackageByPath(hosted.id(), PACKAGE_PATH)).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.delete(hosted, PACKAGE_PATH, "manual", false));
 
     AlpineRegistryDao.PackageRecord row = packageRecord(
@@ -595,7 +595,7 @@ class AlpineServiceTest {
     when(registry.deletePackage(
         eq(hosted.id()), eq(NAMESPACE), eq("main"), eq("demo"), eq("1.0-r0"),
         eq("x86_64"), eq("manual"), any(Instant.class))).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.delete(hosted, PACKAGE_PATH, "manual", false));
   }
 
@@ -606,7 +606,7 @@ class AlpineServiceTest {
     when(projection.refreshDue(eq(proxyRuntime), eq(settings), eq(NAMESPACE), any()))
         .thenReturn(false);
     when(registry.findPackageByPath(proxyRuntime.id(), PACKAGE_PATH)).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(proxyRuntime, PACKAGE_PATH, false));
   }
 
@@ -627,7 +627,7 @@ class AlpineServiceTest {
 
     when(registry.findGroupBinding(group.id(), NAMESPACE, 2L, PACKAGE_PATH))
         .thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group, PACKAGE_PATH, false));
 
     AlpineRegistryDao.GroupBinding binding = new AlpineRegistryDao.GroupBinding(
@@ -636,14 +636,14 @@ class AlpineServiceTest {
     when(registry.findGroupBinding(group.id(), NAMESPACE, 2L, PACKAGE_PATH))
         .thenReturn(Optional.of(binding));
     when(runtimes.resolveById(proxyMember.id())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group, PACKAGE_PATH, false));
 
     when(runtimes.resolveById(proxyMember.id())).thenReturn(Optional.of(proxyMember));
     when(proxy.getPinnedAssetFromUrlUnindexed(
         eq(proxyMember), eq(PACKAGE_PATH), anyString(), eq(false)))
-        .thenReturn(MavenResponse.noBody(200));
-    MavenResponse response = service.get(group, PACKAGE_PATH, false);
+        .thenReturn(RepositoryResponse.noBody(200));
+    RepositoryResponse response = service.get(group, PACKAGE_PATH, false);
     assertEquals(proxyMember.name(), response.headers().get("X-kkRepo-Source-Repository"));
   }
 
@@ -662,7 +662,7 @@ class AlpineServiceTest {
 
     assertFalse(service.publishPendingIfAvailable(hosted, NAMESPACE));
     verify(registry, times(4)).publishSnapshot(any(), eq("owner"), eq(7L));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.rebuild(hosted, NAMESPACE));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.rebuild(hosted, NAMESPACE));
   }
 
   @Test
@@ -697,7 +697,7 @@ class AlpineServiceTest {
     when(published.find(hosted.id(), NAMESPACE)).thenAnswer(ignored ->
         snapshotReads.incrementAndGet() >= 3 ? Optional.of(ready) : Optional.empty());
 
-    MavenResponse response = service.get(hosted, NAMESPACE + "/APKINDEX.tar.gz", false);
+    RepositoryResponse response = service.get(hosted, NAMESPACE + "/APKINDEX.tar.gz", false);
 
     assertEquals(200, response.status());
     verify(registry).markSuiteDirty(eq(hosted.id()), eq(NAMESPACE), any());
@@ -716,7 +716,7 @@ class AlpineServiceTest {
     when(published.find(group.id(), NAMESPACE)).thenAnswer(ignored ->
         snapshotReads.incrementAndGet() >= 2 ? Optional.of(ready) : Optional.empty());
 
-    MavenResponse response = service.get(group, NAMESPACE + "/APKINDEX.tar.gz", false);
+    RepositoryResponse response = service.get(group, NAMESPACE + "/APKINDEX.tar.gz", false);
 
     assertEquals(200, response.status());
     verify(registry).ensureSuite(eq(group.id()), eq(NAMESPACE), any());

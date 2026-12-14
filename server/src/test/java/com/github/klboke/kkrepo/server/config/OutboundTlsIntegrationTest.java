@@ -4,9 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
-import com.github.klboke.kkrepo.server.proxy.OutboundProxyConfig;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.support.FakeHttpProxyServer;
 import com.github.klboke.kkrepo.storage.s3.OssClientFactory;
 import com.github.klboke.kkrepo.storage.s3.OssNativeBlobStorage;

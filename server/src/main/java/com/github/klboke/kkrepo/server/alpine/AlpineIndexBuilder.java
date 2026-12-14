@@ -5,7 +5,7 @@ import com.github.klboke.kkrepo.protocol.alpine.AlpineIndexRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineMediaTypes;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineVersions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;

@@ -20,8 +20,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.conan.ConanReference;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -125,7 +125,7 @@ class ConanAssetSupportTest {
 
   @Test
   void servesReadsFindsAndOpensStagedAssets() {
-    MavenResponse response = MavenResponse.ok(
+    RepositoryResponse response = RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1, 2, 3}), 3,
         "application/octet-stream", null, Instant.EPOCH);
     when(hosted.getInternal(runtime, "path", false)).thenReturn(response);
@@ -145,14 +145,14 @@ class ConanAssetSupportTest {
 
   @Test
   void rejectsOversizedAndUnreadableStagedMetadata() {
-    MavenResponse declaredTooLarge = MavenResponse.ok(
+    RepositoryResponse declaredTooLarge = RepositoryResponse.ok(
         InputStream.nullInputStream(), 4, "text/plain", null, null);
     when(hosted.getInternal(runtime, "large", false)).thenReturn(declaredTooLarge);
     assertThrows(
         ConanExceptions.ContentTooLarge.class,
         () -> support.readStaged(runtime, "large", 3));
 
-    when(hosted.getInternal(runtime, "streamed", false)).thenReturn(MavenResponse.ok(
+    when(hosted.getInternal(runtime, "streamed", false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1, 2, 3, 4}), 0, "text/plain", null, null));
     assertThrows(
         ConanExceptions.ContentTooLarge.class,
@@ -165,7 +165,7 @@ class ConanAssetSupportTest {
       }
     };
     when(hosted.getInternal(runtime, "broken", false)).thenReturn(
-        MavenResponse.ok(broken, 0, "text/plain", null, null));
+        RepositoryResponse.ok(broken, 0, "text/plain", null, null));
     assertThrows(
         ConanExceptions.BadRequest.class,
         () -> support.readStaged(runtime, "broken", 3));
@@ -174,15 +174,15 @@ class ConanAssetSupportTest {
   @Test
   void readsManifestWithConfiguredInclusiveByteLimitAndReportsKnownOrObservedSize() {
     var limits = new com.github.klboke.kkrepo.protocol.conan.ConanManifestLimits(100, 3);
-    when(hosted.getInternal(runtime, "manifest", false)).thenAnswer(ignored -> MavenResponse.ok(
+    when(hosted.getInternal(runtime, "manifest", false)).thenAnswer(ignored -> RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1, 2, 3}), 3, "text/plain", null, null));
     assertArrayEquals(new byte[] {1, 2, 3}, support.readManifest(runtime, "manifest", limits));
-    when(hosted.getInternal(runtime, "manifest", false)).thenReturn(MavenResponse.ok(
+    when(hosted.getInternal(runtime, "manifest", false)).thenReturn(RepositoryResponse.ok(
         InputStream.nullInputStream(), 10, "text/plain", null, null));
     assertEquals("Conan manifest size limit exceeded: limit=3 bytes, observed=10 bytes",
         assertThrows(ConanExceptions.ContentTooLarge.class,
             () -> support.readManifest(runtime, "manifest", limits)).getMessage());
-    when(hosted.getInternal(runtime, "manifest", false)).thenReturn(MavenResponse.ok(
+    when(hosted.getInternal(runtime, "manifest", false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[10]), -1, "text/plain", null, null));
     assertEquals("Conan manifest size limit exceeded: limit=3 bytes, observed=4 bytes",
         assertThrows(ConanExceptions.ContentTooLarge.class,

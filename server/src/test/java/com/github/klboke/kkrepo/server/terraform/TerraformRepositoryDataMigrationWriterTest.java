@@ -20,9 +20,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -121,7 +121,7 @@ class TerraformRepositoryDataMigrationWriterTest {
         .thenReturn(Optional.empty(), Optional.of(stored));
     when(fixture.assets().blob(stored)).thenReturn(blob(302, content.length, "module-new"));
     when(fixture.service().putForMigration(any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
 
     CloseTrackingInputStream body = new CloseTrackingInputStream(content);
     TerraformRepositoryDataMigrationWriter.MigratedAsset migrated = fixture.writer().write(
@@ -152,7 +152,7 @@ class TerraformRepositoryDataMigrationWriterTest {
         fixture.runtime().id(), "kkrepo", "fixture", "1.2.3")).thenReturn(List.of());
     when(fixture.assets().blob(stored)).thenReturn(blob(402, content.length, "provider-new"));
     when(fixture.service().putForMigration(any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
 
     fixture.writer().write(
         fixture.repository(), source, new ByteArrayInputStream(content), " ", true);
@@ -180,7 +180,7 @@ class TerraformRepositoryDataMigrationWriterTest {
         .thenReturn(Optional.empty(), Optional.of(stored));
     when(fixture.assets().blob(stored)).thenReturn(blob(502, content.length, "provider-cache"));
     when(fixture.service().restoreProxyCacheForMigration(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
 
     TerraformRepositoryDataMigrationWriter.MigratedAsset migrated = fixture.writer().write(
         fixture.repository(), source, new ByteArrayInputStream(content), null, true);
@@ -209,7 +209,7 @@ class TerraformRepositoryDataMigrationWriterTest {
         .thenReturn(Optional.empty(), Optional.of(stored));
     when(fixture.assets().blob(stored)).thenReturn(blob(602, content.length, "module-cache"));
     when(fixture.service().restoreProxyCacheForMigration(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
 
     fixture.writer().write(
         fixture.repository(), source, new ByteArrayInputStream(content), "application/zip", true);
@@ -256,7 +256,7 @@ class TerraformRepositoryDataMigrationWriterTest {
         .putForMigration(any(), any(), any(), any(), any(), any(), any());
 
     when(fixture.service().putForMigration(any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     assertThrows(IllegalStateException.class,
         () -> fixture.writer().write(fixture.repository(), source(modulePath, 6L, null, null, null),
             new ByteArrayInputStream(content), null, false));

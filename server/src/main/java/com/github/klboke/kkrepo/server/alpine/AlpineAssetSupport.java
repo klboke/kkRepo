@@ -6,9 +6,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
@@ -93,7 +93,7 @@ final class AlpineAssetSupport {
         null);
   }
 
-  MavenResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
+  RepositoryResponse serve(RepositoryRuntime runtime, String path, boolean headOnly) {
     return hosted.getInternal(runtime, path, headOnly);
   }
 
@@ -103,7 +103,7 @@ final class AlpineAssetSupport {
 
   AssetRecord requireAsset(RepositoryRuntime runtime, String path) {
     return assets.findAssetByPath(runtime.id(), path)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
   }
 
   Optional<AssetRecord> findAsset(RepositoryRuntime runtime, String path) {

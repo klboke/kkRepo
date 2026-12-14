@@ -18,11 +18,11 @@ import com.github.klboke.kkrepo.protocol.huggingface.HuggingFaceHeaders;
 import com.github.klboke.kkrepo.protocol.huggingface.HuggingFaceJsonTransformer;
 import com.github.klboke.kkrepo.protocol.huggingface.HuggingFacePath;
 import com.github.klboke.kkrepo.protocol.huggingface.HuggingFacePathParser;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProtocolCache;
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -102,7 +102,7 @@ public class HuggingFaceService {
     this.maxFileBytes = Math.max(1L, maxFileBytes);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -114,16 +114,16 @@ public class HuggingFaceService {
       case MODEL_INFO, REVISION_INFO, TREE, REFS -> metadata(
           runtime, path, normalizeQuery(path, rawQuery), null, repositoryBase, headOnly, false);
       case RESOLVE -> resolve(runtime, path, repositoryBase, headOnly);
-      case ROOT -> MavenResponse.noBody(404);
-      case PATHS_INFO -> throw new MavenExceptions.MethodNotAllowed(
+      case ROOT -> RepositoryResponse.noBody(404);
+      case PATHS_INFO -> throw new RepositoryExceptions.MethodNotAllowed(
           "Hugging Face paths-info requires POST");
-      case XET_TOKEN -> throw new MavenExceptions.MavenNotFoundException(
+      case XET_TOKEN -> throw new RepositoryExceptions.NotFoundException(
           "Client-side Xet token routes are not exposed");
-      case UNSUPPORTED -> throw new MavenExceptions.MavenNotFoundException(rawPath);
+      case UNSUPPORTED -> throw new RepositoryExceptions.NotFoundException(rawPath);
     };
   }
 
-  public MavenResponse post(
+  public RepositoryResponse post(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -133,7 +133,7 @@ public class HuggingFaceService {
     requireProxy(runtime);
     HuggingFacePath path = pathParser.parse(rawPath);
     if (path.kind() != HuggingFacePath.Kind.PATHS_INFO) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "POST is only supported for Hugging Face paths-info");
     }
     validatePathsInfoBody(body);
@@ -141,7 +141,7 @@ public class HuggingFaceService {
         runtime, path, normalizeQuery(path, rawQuery), body, repositoryBase, headOnly, false);
   }
 
-  private MavenResponse metadata(
+  private RepositoryResponse metadata(
       RepositoryRuntime runtime,
       HuggingFacePath path,
       String query,
@@ -216,15 +216,15 @@ public class HuggingFaceService {
       ApiCacheEntry entry = existing.filter(value ->
           value.transformVersion() == HuggingFaceJsonTransformer.SCHEMA_VERSION
               && cache.find(runtime, derivedPath).isPresent())
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.rawPath()));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.rawPath()));
       return metadataResponse(cache.serve(runtime, derivedPath, headOnly, "inline"), entry, path, null);
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Hugging Face metadata fetch failed: " + safeMessage(error));
     }
   }
 
-  private MavenResponse resolve(
+  private RepositoryResponse resolve(
       RepositoryRuntime runtime,
       HuggingFacePath requestPath,
       String repositoryBase,
@@ -256,7 +256,7 @@ public class HuggingFaceService {
     if (HuggingFaceRegistryDao.FILE_FAILED.equals(file.state())
         && !isDeterministicUpstreamFailure(file.failureCode())
         && file.nextAttemptAt() != null && file.nextAttemptAt().isAfter(Instant.now())) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Hugging Face upstream fetch is temporarily backed off after "
               + firstNonBlank(file.failureCode(), "a prior failure"));
     }
@@ -276,7 +276,7 @@ public class HuggingFaceService {
     if (acquired.isEmpty()) {
       ModelFile completed = registry.findFile(
               runtime.id(), requestPath.repoId(), binding.commit(), requestPath.filePath())
-          .orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+          .orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
               "Hugging Face fetch winner completed without publishing file state"));
       readyFiles.put(fileKey, completed);
       rememberProjection(runtime, requestPath, completed, binding);
@@ -294,14 +294,14 @@ public class HuggingFaceService {
           rememberProjection(runtime, requestPath, completed, binding);
           return fileResponse(runtime, canonicalPath, completed, binding.commit(), headOnly);
         }
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Hugging Face file state changed while acquiring fetch ownership");
       }
-      MavenResponse populated = populateFile(
+      RepositoryResponse populated = populateFile(
           runtime, requestPath, binding, revision, file, fileKey, canonicalPath, lease, headOnly);
       return populated;
     } catch (Blocked blocked) {
-      throw new MavenExceptions.MavenNotFoundException(requestPath.rawPath());
+      throw new RepositoryExceptions.NotFoundException(requestPath.rawPath());
     } catch (RuntimeException error) {
       registry.markFileFailed(
           file.id(), acquired.orElseThrow().fencingToken(), failureCode(error),
@@ -310,7 +310,7 @@ public class HuggingFaceService {
     }
   }
 
-  private MavenResponse populateFile(
+  private RepositoryResponse populateFile(
       RepositoryRuntime runtime,
       HuggingFacePath requested,
       RevisionBinding binding,
@@ -336,7 +336,7 @@ public class HuggingFaceService {
       }
       String responseCommit = clean(result.header(HuggingFaceHeaders.REPO_COMMIT));
       if (responseCommit != null && !responseCommit.equalsIgnoreCase(binding.commit())) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Hugging Face resolve commit did not match the pinned revision");
       }
       Long linkedSize = firstNonNull(
@@ -348,7 +348,7 @@ public class HuggingFaceService {
           file.gitOid(), file.lfsSha256(), linkedSize, xetHash,
           result.header(HuggingFaceHeaders.LINKED_ETAG), result.etag());
       if (identity.expectedSize() != null && identity.expectedSize() > maxFileBytes) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Hugging Face model file exceeds the configured size limit");
       }
       Instant metadataUpdatedAt = Instant.now();
@@ -365,7 +365,7 @@ public class HuggingFaceService {
           enriched.id(), lease.fencingToken(), enriched.gitOid(), enriched.lfsSha256(),
           enriched.xetHash(), enriched.expectedSize(), enriched.contentType(), enriched.fileKind(),
           metadataUpdatedAt)) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Hugging Face fetch lease was superseded before content download");
       }
       lease.assertHeld();
@@ -400,7 +400,7 @@ public class HuggingFaceService {
         if (!registry.markFileReady(
             enriched.id(), lease.fencingToken(), stored.assetId(), component.id(), stored.sha256(),
             stored.contentType(), publishedAt)) {
-          throw new MavenExceptions.BadUpstreamException(
+          throw new RepositoryExceptions.BadUpstreamException(
               "Hugging Face fetch lease was superseded before publication");
         }
         ModelFile ready = new ModelFile(
@@ -411,7 +411,7 @@ public class HuggingFaceService {
             HuggingFaceRegistryDao.FILE_READY, lease.fencingToken(), null, null, publishedAt);
         readyFiles.put(fileKey, ready);
         rememberProjection(runtime, requested, ready, binding);
-        MavenResponse response = cache.serveStored(runtime, stored, headOnly, "attachment");
+        RepositoryResponse response = cache.serveStored(runtime, stored, headOnly, "attachment");
         return decorateFileResponse(response, ready, binding.commit());
       } catch (RuntimeException error) {
         stored.discardBody();
@@ -420,7 +420,7 @@ public class HuggingFaceService {
     } catch (Blocked blocked) {
       throw blocked;
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Hugging Face model file fetch failed: " + safeMessage(error));
     }
   }
@@ -441,7 +441,7 @@ public class HuggingFaceService {
         "api/models/" + path.repoId() + "/revision/" + encodeRevision(path.revision()));
     metadata(runtime, revisionInfo, "", null, repositoryBase, true, true);
     RevisionRef resolved = registry.findRef(runtime.id(), path.repoId(), path.revision())
-        .orElseThrow(() -> new MavenExceptions.BadUpstreamException(
+        .orElseThrow(() -> new RepositoryExceptions.BadUpstreamException(
             "Hugging Face revision response did not contain a commit hash"));
     return new RevisionBinding(resolved.commitHash(), resolved.generation());
   }
@@ -516,7 +516,7 @@ public class HuggingFaceService {
     int processed = 0;
     for (JsonNode entry : entries) {
       if (++processed > 250_000) {
-        throw new MavenExceptions.BadUpstreamException("Hugging Face tree exceeds entry limit");
+        throw new RepositoryExceptions.BadUpstreamException("Hugging Face tree exceeds entry limit");
       }
       if (!"file".equalsIgnoreCase(text(entry, "type"))) continue;
       String filePath = text(entry, "path");
@@ -611,7 +611,7 @@ public class HuggingFaceService {
         && file.assetId() != null && cache.find(runtime, canonicalPath).isPresent();
   }
 
-  private MavenResponse fileResponse(
+  private RepositoryResponse fileResponse(
       RepositoryRuntime runtime,
       String canonicalPath,
       ModelFile file,
@@ -621,8 +621,8 @@ public class HuggingFaceService {
         cache.serve(runtime, canonicalPath, headOnly, "attachment"), file, commit);
   }
 
-  private MavenResponse decorateFileResponse(
-      MavenResponse response, ModelFile file, String commit) {
+  private RepositoryResponse decorateFileResponse(
+      RepositoryResponse response, ModelFile file, String commit) {
     response = response.withContentType(
         contentTypeFor(file.path(), response.contentType(), file.contentType()));
     response.withHeader(HttpHeaders.ACCEPT_RANGES, "bytes")
@@ -652,8 +652,8 @@ public class HuggingFaceService {
         Instant.now()));
   }
 
-  private MavenResponse metadataResponse(
-      MavenResponse response,
+  private RepositoryResponse metadataResponse(
+      RepositoryResponse response,
       ApiCacheEntry entry,
       HuggingFacePath path,
       HttpRemoteFetcher.Result upstream) {
@@ -676,16 +676,16 @@ public class HuggingFaceService {
         existing.transformVersion(), metadataExpiry(runtime, now), now));
   }
 
-  private MavenResponse upstreamError(
+  private RepositoryResponse upstreamError(
       int status,
       byte[] bytes,
       String contentType,
       boolean headOnly,
       HttpRemoteFetcher.Result upstream) {
     byte[] safe = bytes == null || bytes.length > MAX_ERROR_BYTES ? new byte[0] : bytes;
-    MavenResponse response = headOnly || safe.length == 0
-        ? MavenResponse.noBody(status, safe.length, jsonContentType(contentType), null, null)
-        : MavenResponse.ok(
+    RepositoryResponse response = headOnly || safe.length == 0
+        ? RepositoryResponse.noBody(status, safe.length, jsonContentType(contentType), null, null)
+        : RepositoryResponse.ok(
             new ByteArrayInputStream(safe), safe.length, jsonContentType(contentType), null, null)
             .withStatus(status);
     copySafeUpstreamHeaders(response, upstream);
@@ -696,7 +696,7 @@ public class HuggingFaceService {
   }
 
   private static void copySafeUpstreamHeaders(
-      MavenResponse response, HttpRemoteFetcher.Result upstream) {
+      RepositoryResponse response, HttpRemoteFetcher.Result upstream) {
     if (upstream == null) return;
     upstream.headers().forEach((name, value) -> {
       if (HuggingFaceHeaders.passthrough(name) && value != null) response.withHeader(name, value);
@@ -707,7 +707,7 @@ public class HuggingFaceService {
     if (rawQuery == null || rawQuery.isBlank()) return "";
     if (rawQuery.length() > 8_192 || rawQuery.indexOf('#') >= 0
         || rawQuery.chars().anyMatch(character -> character < 0x20 || character == 0x7f)) {
-      throw new MavenExceptions.MavenNotFoundException("Invalid Hugging Face query");
+      throw new RepositoryExceptions.NotFoundException("Invalid Hugging Face query");
     }
     Set<String> allowed = switch (path.kind()) {
       case MODEL_INFO, REVISION_INFO -> MODEL_QUERY;
@@ -716,7 +716,7 @@ public class HuggingFaceService {
       default -> Set.of();
     };
     String[] pairs = rawQuery.split("&", -1);
-    if (pairs.length > 16) throw new MavenExceptions.MavenNotFoundException("Too many query parameters");
+    if (pairs.length > 16) throw new RepositoryExceptions.NotFoundException("Too many query parameters");
     for (String pair : pairs) {
       if (pair.isBlank()) continue;
       int equals = pair.indexOf('=');
@@ -725,10 +725,10 @@ public class HuggingFaceService {
       try {
         name = URLDecoder.decode(rawName, StandardCharsets.UTF_8);
       } catch (RuntimeException error) {
-        throw new MavenExceptions.MavenNotFoundException("Invalid Hugging Face query encoding");
+        throw new RepositoryExceptions.NotFoundException("Invalid Hugging Face query encoding");
       }
       if (!allowed.contains(name)) {
-        throw new MavenExceptions.MavenNotFoundException(
+        throw new RepositoryExceptions.NotFoundException(
             "Unsupported Hugging Face query parameter: " + name);
       }
     }
@@ -737,24 +737,24 @@ public class HuggingFaceService {
 
   private void validatePathsInfoBody(byte[] body) {
     if (body == null || body.length == 0 || body.length > MAX_PATHS_INFO_BYTES) {
-      throw new MavenExceptions.MavenNotFoundException("Invalid Hugging Face paths-info body");
+      throw new RepositoryExceptions.NotFoundException("Invalid Hugging Face paths-info body");
     }
     try {
       JsonNode json = objectMapper.readTree(body);
       JsonNode paths = json == null ? null : json.path("paths");
       if (paths == null || !paths.isArray() || paths.isEmpty()
           || paths.size() > MAX_PATHS_INFO_PATHS) {
-        throw new MavenExceptions.MavenNotFoundException(
+        throw new RepositoryExceptions.NotFoundException(
             "Hugging Face paths-info requires 1 to " + MAX_PATHS_INFO_PATHS + " paths");
       }
       for (JsonNode path : paths) {
         if (!path.isTextual() || !validFilePath("model", "0".repeat(40), path.textValue())) {
-          throw new MavenExceptions.MavenNotFoundException(
+          throw new RepositoryExceptions.NotFoundException(
               "Hugging Face paths-info contains an invalid path");
         }
       }
     } catch (IOException error) {
-      throw new MavenExceptions.MavenNotFoundException("Invalid Hugging Face paths-info JSON");
+      throw new RepositoryExceptions.NotFoundException("Invalid Hugging Face paths-info JSON");
     }
   }
 
@@ -928,7 +928,7 @@ public class HuggingFaceService {
 
   private static String failureCode(Throwable error) {
     if (error instanceof IllegalArgumentException) return "IDENTITY_MISMATCH";
-    if (error instanceof MavenExceptions.BadUpstreamException) return "UPSTREAM_FAILURE";
+    if (error instanceof RepositoryExceptions.BadUpstreamException) return "UPSTREAM_FAILURE";
     return "FETCH_FAILURE";
   }
 
@@ -950,7 +950,7 @@ public class HuggingFaceService {
 
   private static void requireProxy(RepositoryRuntime runtime) {
     if (runtime == null || runtime.format() != RepositoryFormat.HUGGINGFACE || !runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Hugging Face Models is available only as a proxy repository");
     }
   }

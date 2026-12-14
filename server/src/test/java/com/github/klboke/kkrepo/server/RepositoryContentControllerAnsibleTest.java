@@ -17,9 +17,9 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -46,13 +46,13 @@ class RepositoryContentControllerAnsibleTest {
     when(ansible.get(
         eq(runtime), eq("api/v3/collections/acme/tools/"), eq("view=full"),
         eq("https://repo.example/repository/ansible"), eq(true), eq("anonymous")))
-        .thenReturn(MavenResponse.noBody(
+        .thenReturn(RepositoryResponse.noBody(
             200, 42L, "application/json", "metadata", Instant.EPOCH));
     byte[] archive = "archive".getBytes(StandardCharsets.UTF_8);
     when(ansible.get(
         eq(runtime), eq("api/v3/plugin/ansible/content/published/collections/artifacts/" + FILENAME),
         eq(null), eq("https://repo.example/repository/ansible"), eq(false), eq("anonymous")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(archive), archive.length,
             "application/octet-stream", SHA256, Instant.EPOCH));
     RepositoryProtocolController controller = controller(
@@ -84,7 +84,7 @@ class RepositoryContentControllerAnsibleTest {
     AnsibleGalaxyService ansible = mock(AnsibleGalaxyService.class);
     String path = "api/v3/plugin/ansible/content/published/collections/artifacts/" + FILENAME;
     when(ansible.putArtifact(eq(runtime), eq(path), any(), eq("anonymous"), eq("192.0.2.10")))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     RepositoryProtocolController controller = controller(
         runtimes, ansible, new AnsibleGalaxyMultipartReader(1024, 1024));
     MockHttpServletRequest put = request("PUT", "/repository/ansible/" + path);
@@ -113,7 +113,7 @@ class RepositoryContentControllerAnsibleTest {
         eq(runtime), eq("api/v3/artifacts/collections/"), eq(null),
         eq("https://repo.example/repository/ansible"), any(),
         eq(FILENAME), eq(SHA256), eq("anonymous"), eq("192.0.2.20"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(responseBody), responseBody.length,
             "application/json", null, null).withStatus(202));
     RepositoryProtocolController controller = controller(

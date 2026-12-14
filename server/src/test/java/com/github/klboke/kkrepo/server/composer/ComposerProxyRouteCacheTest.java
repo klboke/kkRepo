@@ -25,10 +25,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -47,18 +47,18 @@ class ComposerProxyRouteCacheTest {
     Fixture f = new Fixture();
     f.metadata(java.util.stream.IntStream.range(0, 600)
         .mapToObj(i -> version("1.0." + i, "https://dist.test/" + i + ".zip")).toList());
-    MavenResponse first = f.get(f.replica(), false);
+    RepositoryResponse first = f.get(f.replica(), false);
     byte[] expected = first.body().readAllBytes();
     assertEquals(600, f.writes.size());
     f.writes.clear();
     f.batchSizes.clear();
 
     ComposerProxyService second = f.replica();
-    MavenResponse warm = f.get(second, false);
+    RepositoryResponse warm = f.get(second, false);
     assertArrayEquals(expected, warm.body().readAllBytes());
     assertEquals(first.etag(), warm.etag());
     assertEquals(first.lastModified(), warm.lastModified());
-    MavenResponse head = f.get(second, true);
+    RepositoryResponse head = f.get(second, true);
     assertEquals(first.etag(), head.etag());
     assertEquals(first.lastModified(), head.lastModified());
     assertTrue(f.writes.isEmpty(), "cached GET/HEAD must not create writes or cache invalidations");
@@ -214,7 +214,7 @@ class ComposerProxyRouteCacheTest {
           mock(ProxyStateDao.class), mock(RawProxyService.class));
     }
 
-    MavenResponse get(ComposerProxyService service, boolean head) {
+    RepositoryResponse get(ComposerProxyService service, boolean head) {
       return service.get(runtime, new ComposerPathParser().parse("p2/company/example.json"),
           "https://repo.test/repository/composer-proxy", null, head);
     }

@@ -22,11 +22,11 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -149,14 +149,14 @@ class AnsibleGalaxyServiceTest {
         .thenReturn(Optional.of(SHA_A));
     when(registry.findVersionById(version.id())).thenReturn(Optional.of(version));
     when(assets.serve(first.id(), version.artifactAssetId(), false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1, 2, 3}),
             3,
             "application/octet-stream",
             SHA_A,
             Instant.now()));
 
-    MavenResponse artifact = service.get(
+    RepositoryResponse artifact = service.get(
         group,
         "api/v3/plugin/ansible/content/published/collections/artifacts/"
             + version.artifactFilename(),
@@ -251,7 +251,7 @@ class AnsibleGalaxyServiceTest {
         .thenReturn(Optional.of(onlineVersion));
     when(registry.bindGroupSourceIfCurrent(any())).thenReturn(true);
     when(assets.serve(online.id(), onlineVersion.artifactAssetId(), false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1}), 1L,
             "application/octet-stream", onlineVersion.artifactSha256(), Instant.EPOCH));
 
@@ -365,7 +365,7 @@ class AnsibleGalaxyServiceTest {
     when(registry.bindGroupSourceIfCurrent(any())).thenReturn(true);
     AnsibleGalaxyService resilient = withFailingProxy(proxy);
 
-    MavenResponse response = resilient.get(
+    RepositoryResponse response = resilient.get(
         group, "api/v3/collections/acme/tools/versions/1.2.3/",
         null, BASE, false, "alice");
 
@@ -397,11 +397,11 @@ class AnsibleGalaxyServiceTest {
         hosted.id(), hostedVersion.artifactFilename())).thenReturn(Optional.of(hostedVersion));
     when(registry.bindGroupSourceIfCurrent(any())).thenReturn(true);
     when(assets.serve(hosted.id(), hostedVersion.artifactAssetId(), false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1}), 1L,
             "application/octet-stream", hostedVersion.artifactSha256(), Instant.EPOCH));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         group,
         "api/v3/plugin/ansible/content/published/collections/artifacts/"
             + hostedVersion.artifactFilename(),
@@ -657,13 +657,13 @@ class AnsibleGalaxyServiceTest {
         proxy.id(), "acme-tools-1.2.3.tar.gz")).thenReturn(Optional.of(exact));
     when(registry.bindGroupSourceIfCurrent(any())).thenReturn(true);
     when(assets.serve(proxy.id(), stored.artifactAssetId(), false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1}), 1L,
             "application/octet-stream", stored.artifactSha256(), now));
     AnsibleGalaxyService bound = spy(service);
     doReturn(stored).when(bound).materializeProxy(proxy, exact);
 
-    MavenResponse response = bound.get(
+    RepositoryResponse response = bound.get(
         group,
         "api/v3/plugin/ansible/content/published/collections/artifacts/"
             + "acme-tools-1.2.3.tar.gz",
@@ -801,7 +801,7 @@ class AnsibleGalaxyServiceTest {
     assertTrue(mapper.writeValueAsBytes(projected).length < 2048);
   }
 
-  private Map<String, Object> json(MavenResponse response) throws Exception {
+  private Map<String, Object> json(RepositoryResponse response) throws Exception {
     try (var body = response.body()) {
       return mapper.readValue(body, new TypeReference<>() { });
     }

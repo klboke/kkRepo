@@ -11,9 +11,9 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -53,11 +53,11 @@ public class NpmGroupService {
     this.writer = writer;
   }
 
-  public MavenResponse get(RepositoryRuntime group, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime group, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
     return get(group, path, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime group,
       NpmPath path,
       String repositoryBaseUrl,
@@ -78,7 +78,7 @@ public class NpmGroupService {
     };
   }
 
-  private MavenResponse getMergedPackageRoot(
+  private RepositoryResponse getMergedPackageRoot(
       RepositoryRuntime group,
       NpmPackageId packageId,
       String repositoryBaseUrl,
@@ -188,7 +188,7 @@ public class NpmGroupService {
     Instant minimumReleaseAgeValidUntil = null;
     for (RepositoryRuntime member : group.members()) {
       try {
-        MavenResponse response = dispatch(member,
+        RepositoryResponse response = dispatch(member,
             new NpmPath(NpmPath.Kind.PACKAGE_ROOT, packageId.id(), packageId, null, null, null, null),
             // Cache a neutral projection. External context paths may themselves contain /-/;
             // only the final response writer should introduce the request's base URL.
@@ -225,33 +225,33 @@ public class NpmGroupService {
         merged, NpmResponseSupport.write(mapper, merged), minimumReleaseAgeValidUntil);
   }
 
-  private static MavenResponse packageRootResponse(
+  private static RepositoryResponse packageRootResponse(
       byte[] bytes,
       Instant lastModified,
       boolean headOnly,
       Instant minimumReleaseAgeValidUntil) {
-    MavenResponse response = headOnly
-        ? MavenResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified)
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    RepositoryResponse response = headOnly
+        ? RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified)
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
             NpmResponseSupport.JSON, null, lastModified);
     return response.withInternalAttribute(
         NpmProxyService.POLICY_VALID_UNTIL_CONTEXT, minimumReleaseAgeValidUntil);
   }
 
-  private MavenResponse getMergedDistTags(RepositoryRuntime group, NpmPackageId packageId, boolean headOnly) {
+  private RepositoryResponse getMergedDistTags(RepositoryRuntime group, NpmPackageId packageId, boolean headOnly) {
     Instant now = Instant.now();
     var packageRoot = loadCachedPackageRoot(group, packageId, NpmPackumentVariant.FULL, now,
         in -> mapper.readValue(in, MAP_TYPE))
         .orElseGet(() -> buildPackageRoot(group, packageId, NpmPackumentVariant.FULL, now));
     byte[] bytes = NpmResponseSupport.write(mapper, NpmMetadata.distTags(packageRoot.value()));
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, packageRoot.lastModified());
+      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, packageRoot.lastModified());
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         NpmResponseSupport.JSON, null, packageRoot.lastModified());
   }
 
-  private MavenResponse firstWin(
+  private RepositoryResponse firstWin(
       RepositoryRuntime group,
       NpmPath path,
       String repositoryBaseUrl,
@@ -281,7 +281,7 @@ public class NpmGroupService {
     }
     for (RepositoryRuntime member : group.members()) {
       try {
-        MavenResponse response = dispatch(member, path, repositoryBaseUrl, headOnly);
+        RepositoryResponse response = dispatch(member, path, repositoryBaseUrl, headOnly);
         if (groupMemberAssetCache != null) {
           groupMemberAssetCache.put(group, cachePath, cacheType, member.id());
         }
@@ -324,7 +324,7 @@ public class NpmGroupService {
     return path.rawPath();
   }
 
-  private MavenResponse dispatch(
+  private RepositoryResponse dispatch(
       RepositoryRuntime member,
       NpmPath path,
       String repositoryBaseUrl,
@@ -332,7 +332,7 @@ public class NpmGroupService {
     return dispatch(member, path, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  private MavenResponse dispatch(
+  private RepositoryResponse dispatch(
       RepositoryRuntime member,
       NpmPath path,
       String repositoryBaseUrl,

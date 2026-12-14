@@ -12,9 +12,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.MavenErrorAdvice;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmTokenService;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
@@ -71,7 +71,7 @@ class RepositoryContentControllerNpmAuditTest {
     repositories.repository(repository("npm-example", RepositoryFormat.NPM, RepositoryType.HOSTED));
     MockMvc mvc = MockMvcBuilders
         .standaloneSetup(controller(repositories))
-        .setControllerAdvice(new MavenErrorAdvice(), new NpmErrorAdvice())
+        .setControllerAdvice(new RepositoryErrorAdvice(), new NpmErrorAdvice())
         .build();
 
     mvc.perform(post("/repository/npm-example/-/v1/login")
@@ -93,7 +93,7 @@ class RepositoryContentControllerNpmAuditTest {
     byte[] logoutJson = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
     NpmTokenService tokenService = mock(NpmTokenService.class);
     when(tokenService.logout(any()))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(logoutJson), logoutJson.length, "application/json", null, null));
     RepositoryProtocolController controller = controller(repositories, tokenService);
     MockHttpServletRequest request = new MockHttpServletRequest(
@@ -114,7 +114,7 @@ class RepositoryContentControllerNpmAuditTest {
         .getBytes(StandardCharsets.UTF_8);
     NpmTokenService tokenService = mock(NpmTokenService.class);
     when(tokenService.login(any()))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(tokenJson), tokenJson.length, "application/json", null, null)
             .withStatus(201));
     RepositoryProtocolController controller = controller(repositories, tokenService);

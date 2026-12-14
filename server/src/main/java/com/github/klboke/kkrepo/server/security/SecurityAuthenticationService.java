@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
@@ -9,8 +11,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityUserRecord;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory.ProxiedResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory.ProxiedResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.io.Serializable;

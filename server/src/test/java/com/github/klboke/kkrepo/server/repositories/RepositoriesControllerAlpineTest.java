@@ -14,9 +14,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AlpineSettings;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
@@ -84,7 +84,7 @@ class RepositoriesControllerAlpineTest {
     Fixture fixture = fixture(view(RepositoryFormat.ALPINE, RepositoryType.GROUP));
     byte[] key = "public-key".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     when(fixture.alpine.publicKey(fixture.runtime, false)).thenReturn(
-        MavenResponse.ok(new ByteArrayInputStream(key), key.length,
+        RepositoryResponse.ok(new ByteArrayInputStream(key), key.length,
             "application/x-pem-file", "etag", null)
             .withHeader("Content-Disposition", "attachment; filename=fixture.rsa.pub"));
 
@@ -102,7 +102,7 @@ class RepositoriesControllerAlpineTest {
       }
     };
     when(fixture.alpine.publicKey(fixture.runtime, false)).thenReturn(
-        MavenResponse.ok(broken, 1, "application/x-pem-file", "etag", null));
+        RepositoryResponse.ok(broken, 1, "application/x-pem-file", "etag", null));
     assertStatus(HttpStatus.INTERNAL_SERVER_ERROR,
         () -> fixture.controller.alpinePublicKey("alpine", request()));
   }

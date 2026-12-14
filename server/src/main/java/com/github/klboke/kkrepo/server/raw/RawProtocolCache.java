@@ -6,9 +6,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -46,7 +46,7 @@ public final class RawProtocolCache {
             assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  public MavenResponse serve(
+  public RepositoryResponse serve(
       RepositoryRuntime runtime, String path, boolean headOnly, String contentDisposition) {
     CachedAssetMetadata cached = find(runtime, path)
         .orElseThrow(() -> new IllegalStateException("Published protocol asset is missing: " + path));
@@ -89,7 +89,7 @@ public final class RawProtocolCache {
    * immediate object-store read and metadata-cache miss while preserving the normal download
    * policy check; subsequent requests use {@link #serve} and the durable blob binding.
    */
-  public MavenResponse serveStored(
+  public RepositoryResponse serveStored(
       RepositoryRuntime runtime,
       StoredAsset stored,
       boolean headOnly,
@@ -111,11 +111,11 @@ public final class RawProtocolCache {
     }
     if (headOnly) {
       stored.discardBody();
-      return MavenResponse.noBody(
+      return RepositoryResponse.noBody(
           200, stored.size(), stored.contentType(), snapshot.blob().sha1(),
           snapshot.lastUpdatedAt());
     }
-    MavenResponse response = MavenResponse.ok(
+    RepositoryResponse response = RepositoryResponse.ok(
         TempBlobFiles.openDeleteOnClose(stored.responseFile()), stored.size(),
         stored.contentType(), snapshot.blob().sha1(), snapshot.lastUpdatedAt());
     String disposition = contentDisposition == null || contentDisposition.isBlank()

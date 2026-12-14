@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.composer;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -15,7 +15,7 @@ final class ComposerResponses {
   private ComposerResponses() {
   }
 
-  static MavenResponse json(ObjectMapper mapper, Object value, Instant lastModified, boolean headOnly) {
+  static RepositoryResponse json(ObjectMapper mapper, Object value, Instant lastModified, boolean headOnly) {
     byte[] bytes;
     try {
       bytes = mapper.writeValueAsBytes(value);
@@ -24,9 +24,9 @@ final class ComposerResponses {
     }
     String etag = sha256(bytes);
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, JSON, etag, lastModified);
+      return RepositoryResponse.noBody(200, bytes.length, JSON, etag, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, JSON, etag, lastModified);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, JSON, etag, lastModified);
   }
 
   static String sha256(byte[] value) {

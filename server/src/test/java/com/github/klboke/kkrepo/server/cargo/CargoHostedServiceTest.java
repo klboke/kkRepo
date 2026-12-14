@@ -13,8 +13,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -30,7 +30,7 @@ class CargoHostedServiceTest {
     ObjectMapper mapper = new ObjectMapper();
     CargoHostedService service = new CargoHostedService(null, null, null, null, null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(false),
         new CargoPath(CargoPath.Kind.CONFIG, "config.json", null, null),
         "http://localhost/repository/cargo-hosted",
@@ -56,7 +56,7 @@ class CargoHostedServiceTest {
         .thenReturn(List.of(demo));
     CargoHostedService service = new CargoHostedService(null, componentDao, null, null, null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(false),
         new CargoPath(CargoPath.Kind.SEARCH, "api/v1/crates", null, null),
         "http://localhost/repository/cargo-hosted",
@@ -87,7 +87,7 @@ class CargoHostedServiceTest {
             component("itoa", "1.0.15", "second")));
     CargoHostedService service = new CargoHostedService(null, componentDao, null, null, null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(false),
         new CargoPath(CargoPath.Kind.SEARCH, "api/v1/crates", null, null),
         "http://localhost/repository/cargo-hosted",

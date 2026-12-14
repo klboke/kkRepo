@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.r;
 
 import com.github.klboke.kkrepo.protocol.r.RPackageMetadata;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -87,7 +87,7 @@ final class RSourcePackageInspector {
       return new InspectedPackage(
           file, filename, metadata, blob.md5(), blob.sha1(), blob.sha256(), blob.size(),
           projection.entryCount(), projection.expandedBytes());
-    } catch (MavenExceptions.BadRequestException error) {
+    } catch (RepositoryExceptions.BadRequestException error) {
       delete(file);
       throw error;
     } catch (IOException | IllegalArgumentException error) {
@@ -301,7 +301,7 @@ final class RSourcePackageInspector {
     } catch (InterruptedException error) {
       Thread.currentThread().interrupt();
     }
-    throw new MavenExceptions.WritePolicyDenied(
+    throw new RepositoryExceptions.WritePolicyDenied(
         "R package inspection capacity is busy; retry the request");
   }
 
@@ -326,12 +326,12 @@ final class RSourcePackageInspector {
     }
   }
 
-  private static MavenExceptions.BadRequestException bad(String message) {
-    return new MavenExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static MavenExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   record InspectedPackage(

@@ -6,10 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.klboke.kkrepo.core.http.UriPathDecoder;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -45,7 +45,7 @@ final class NugetUpstreamResources {
   private NugetUpstreamResources() {
   }
 
-  static MavenResponse get(
+  static RepositoryResponse get(
       RawProxyService proxy, ObjectMapper mapper, RepositoryRuntime runtime,
       String path, boolean headOnly) {
     int separator = path.indexOf('?');
@@ -66,19 +66,19 @@ final class NugetUpstreamResources {
     return path.startsWith(FLAT) || registrationPrefix(path) != null;
   }
 
-  static MavenResponse getPackage(
+  static RepositoryResponse getPackage(
       RawProxyService proxy, ObjectMapper mapper, RepositoryRuntime runtime,
       String path, String repositoryBaseUrl, Long groupId, boolean headOnly) {
     return getPackage(proxy, mapper, runtime, path, repositoryBaseUrl, groupId, headOnly, null);
   }
 
-  static MavenResponse getPackage(
+  static RepositoryResponse getPackage(
       RawProxyService proxy, ObjectMapper mapper, RepositoryRuntime runtime,
       String path, String repositoryBaseUrl, Long groupId, boolean headOnly, String sourceToken) {
     JsonNode resources;
     try {
       resources = resources(proxy, mapper, runtime);
-    } catch (MavenExceptions.BadUpstreamException failure) {
+    } catch (RepositoryExceptions.BadUpstreamException failure) {
       if (sourceToken != null || path.contains("?")) throw failure;
       String canonical = path.split("\\?", 2)[0];
       if (canonical.startsWith(FLAT)
@@ -96,7 +96,7 @@ final class NugetUpstreamResources {
       if (assetPath.endsWith("/index.json")) {
         try {
           return proxy.getMetadataFromUrlHidden(runtime, cacheKey("versions", remoteUrl), remoteUrl, headOnly);
-        } catch (MavenExceptions.BadUpstreamException failure) {
+        } catch (RepositoryExceptions.BadUpstreamException failure) {
           // Before discovery, version indexes lived at their canonical visible path.
           // Only an outage can use that unverified entry; 404/410 remain authoritative.
           // Legacy bytes cannot establish the identity of a query-selected representation.
@@ -123,10 +123,10 @@ final class NugetUpstreamResources {
     rewriteLinks(document, endpoint, flatEndpoint, base, registrationPrefix, groupId, runtime);
     try {
       byte[] bytes = mapper.writeValueAsBytes(document);
-      return headOnly ? MavenResponse.noBody(200, bytes.length, "application/json", null, null)
-          : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return headOnly ? RepositoryResponse.noBody(200, bytes.length, "application/json", null, null)
+          : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration");
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration");
     }
   }
 
@@ -147,7 +147,7 @@ final class NugetUpstreamResources {
     }
   }
 
-  static final class RegistrationLimitException extends MavenExceptions.BadUpstreamException {
+  static final class RegistrationLimitException extends RepositoryExceptions.BadUpstreamException {
     RegistrationLimitException() { super("NuGet group registration exceeds metadata limits"); }
   }
 
@@ -162,7 +162,7 @@ final class NugetUpstreamResources {
     String flat = resourceUrl(resources, "PackageBaseAddress", List.of("/3.0.0"));
     JsonNode index = registrationDocument(proxy, mapper, runtime, appendPath(endpoint, indexPath.substring(prefix.length())), endpoint, flat, "index");
     budget.consume(index);
-    if (!index.path("items").isArray()) throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration index");
+    if (!index.path("items").isArray()) throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration index");
     List<JsonNode> leaves = new ArrayList<>();
     Set<String> pages = new HashSet<>();
     String base = repositoryBaseUrl.endsWith("/") ? repositoryBaseUrl : repositoryBaseUrl + "/";
@@ -178,7 +178,7 @@ final class NugetUpstreamResources {
         document = registrationDocument(proxy, mapper, runtime, url, endpoint, flat, "page");
         budget.consume(document);
       }
-      if (!document.path("items").isArray()) throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration page");
+      if (!document.path("items").isArray()) throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration page");
       for (JsonNode leaf : document.path("items")) {
         JsonNode rewritten = leaf.deepCopy();
         rewriteLinks(rewritten, endpoint, flat, base, prefix, groupId, runtime);
@@ -192,7 +192,7 @@ final class NugetUpstreamResources {
   private static JsonNode registrationDocument(
       RawProxyService proxy, ObjectMapper mapper, RepositoryRuntime runtime,
       String url, String registration, String flat, String kind) {
-    MavenResponse response = proxy.getMetadataFromUrlHidden(runtime,
+    RepositoryResponse response = proxy.getMetadataFromUrlHidden(runtime,
         cacheKey("registration", url + "\n" + registration + "\n" + flat), url, false,
         "nuget-registration-" + kind + "-v3", body -> {
           ValidatedJson validated = validatedJson(mapper, body, MAX_REGISTRATION_BYTES, "registration");
@@ -268,7 +268,7 @@ final class NugetUpstreamResources {
   }
 
   private static void invalidRegistration() {
-    throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration structure");
+    throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration structure");
   }
 
   static String registrationPrefix(String path) {
@@ -309,12 +309,12 @@ final class NugetUpstreamResources {
       try {
         decoded = UriPathDecoder.decodeComponent(segment);
       } catch (IllegalArgumentException invalid) {
-        throw new MavenExceptions.MavenNotFoundException("Invalid NuGet resource path");
+        throw new RepositoryExceptions.NotFoundException("Invalid NuGet resource path");
       }
       if (Arrays.stream(decoded.replace('\\', '/').split("/", -1))
           .anyMatch(part -> part.equals(".") || part.equals(".."))
           || decoded.chars().anyMatch(ch -> ch < 0x20 || ch == 0x7f)) {
-        throw new MavenExceptions.MavenNotFoundException("Invalid NuGet resource path");
+        throw new RepositoryExceptions.NotFoundException("Invalid NuGet resource path");
       }
     }
     // The NuGet servlet boundary supplies a raw path. Preserve valid escapes instead
@@ -354,11 +354,11 @@ final class NugetUpstreamResources {
     try {
       link = URI.create(value);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration link");
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration link");
     }
     if (link.getHost() == null || !hostIdentity(source).equals(hostIdentity(link))
         || !source.getScheme().equalsIgnoreCase(link.getScheme()) || effectivePort(source) != effectivePort(link)) return value;
-    if (link.getRawUserInfo() != null) throw new MavenExceptions.BadUpstreamException("Invalid NuGet registration link");
+    if (link.getRawUserInfo() != null) throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration link");
     String root = normalizedPath(source);
     if (!root.endsWith("/")) root += "/";
     String linkPath = normalizedPath(link);
@@ -472,7 +472,7 @@ final class NugetUpstreamResources {
     if (owned == null || query.isEmpty()) return;
     var keys = Arrays.stream(owned.split("&", -1)).map(NugetUpstreamResources::queryName).collect(Collectors.toSet());
     if (Arrays.stream(query.split("&", -1)).map(NugetUpstreamResources::queryName).anyMatch(keys::contains)) {
-      throw new MavenExceptions.BadRequestException("NuGet request cannot override resource query parameters");
+      throw new RepositoryExceptions.BadRequestException("NuGet request cannot override resource query parameters");
     }
   }
 
@@ -480,14 +480,14 @@ final class NugetUpstreamResources {
     try {
       return URLDecoder.decode(pair.split("=", 2)[0], StandardCharsets.UTF_8);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet resource query");
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet resource query");
     }
   }
 
-  private static JsonNode readJson(ObjectMapper mapper, MavenResponse response, int maxBytes, String kind) {
+  private static JsonNode readJson(ObjectMapper mapper, RepositoryResponse response, int maxBytes, String kind) {
     try (InputStream body = response.body()) {
       if (response.status() != 200 || body == null) {
-        throw new MavenExceptions.BadUpstreamException("NuGet " + kind + " is unavailable");
+        throw new RepositoryExceptions.BadUpstreamException("NuGet " + kind + " is unavailable");
       }
       // Registration 3.4/3.6 resources may always be gzipped. The durable raw cache
       // preserves the bytes, so inspect the signature even on a cache hit.
@@ -499,16 +499,16 @@ final class NugetUpstreamResources {
           && signature[1] == (byte) 0x8b ? new GZIPInputStream(checked) : checked) {
         bytes = decoded.readNBytes(maxBytes + 1);
       }
-      if (bytes.length > maxBytes) throw new MavenExceptions.BadUpstreamException("NuGet " + kind + " is too large");
+      if (bytes.length > maxBytes) throw new RepositoryExceptions.BadUpstreamException("NuGet " + kind + " is too large");
       JsonNode document = mapper.readTree(bytes);
-      if (document == null || !document.isObject()) throw new MavenExceptions.BadUpstreamException("Invalid NuGet " + kind);
+      if (document == null || !document.isObject()) throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet " + kind);
       return document;
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet " + kind);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet " + kind);
     }
   }
 
-  private static final class InvalidServiceIndex extends MavenExceptions.BadUpstreamException {
+  private static final class InvalidServiceIndex extends RepositoryExceptions.BadUpstreamException {
     InvalidServiceIndex() { super("Invalid NuGet service index"); }
   }
 
@@ -516,13 +516,13 @@ final class NugetUpstreamResources {
 
   private static ValidatedJson validatedJson(ObjectMapper mapper, InputStream body, int limit, String kind) {
     try (body) {
-      if (body == null) throw new MavenExceptions.BadUpstreamException("Invalid NuGet " + kind);
+      if (body == null) throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet " + kind);
       byte[] bytes = body.readNBytes(limit + 1);
-      if (bytes.length > limit) throw new MavenExceptions.BadUpstreamException("NuGet " + kind + " is too large");
-      return new ValidatedJson(readJson(mapper, MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+      if (bytes.length > limit) throw new RepositoryExceptions.BadUpstreamException("NuGet " + kind + " is too large");
+      return new ValidatedJson(readJson(mapper, RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
           "application/json", null, null), limit, kind), bytes);
     } catch (IOException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid NuGet " + kind);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet " + kind);
     }
   }
 
@@ -531,10 +531,10 @@ final class NugetUpstreamResources {
       ValidatedJson validated = validatedJson(mapper, body, MAX_INDEX_BYTES, "service index");
       if (!validated.document().path("resources").isArray()) throw new InvalidServiceIndex();
       return new ByteArrayInputStream(validated.bytes());
-    } catch (MavenExceptions.BadUpstreamException invalid) {
+    } catch (RepositoryExceptions.BadUpstreamException invalid) {
       // A repository root may legitimately serve HTML. This is a discovery miss,
       // not a broken resource: do not auto-block before trying its index.json.
-      if (rootFallback) throw new MavenExceptions.MavenNotFoundException("No service index at repository root");
+      if (rootFallback) throw new RepositoryExceptions.NotFoundException("No service index at repository root");
       throw new InvalidServiceIndex();
     }
   }
@@ -557,21 +557,21 @@ final class NugetUpstreamResources {
         return resources(proxy, mapper, runtime, fallback, false);
       }
     }
-    MavenResponse response;
+    RepositoryResponse response;
     try {
       response = proxy.getMetadataFromUrlHidden(runtime, cacheKey("index", indexUrl), indexUrl, false,
           "nuget-service-index-v1", body -> validateServiceIndex(mapper, body, rootFallback));
-    } catch (MavenExceptions.MavenNotFoundException | InvalidServiceIndex failure) {
+    } catch (RepositoryExceptions.NotFoundException | InvalidServiceIndex failure) {
       if (!rootFallback) throw failure;
       return resources(proxy, mapper, runtime, repositoryRootIndexUrl(indexUrl), false);
     }
     try {
       JsonNode index = readJson(mapper, response, MAX_INDEX_BYTES, "service index");
       if (!index.path("resources").isArray()) {
-        throw new MavenExceptions.BadUpstreamException("NuGet service index has no resources array");
+        throw new RepositoryExceptions.BadUpstreamException("NuGet service index has no resources array");
       }
       return index.path("resources");
-    } catch (MavenExceptions.BadUpstreamException failure) {
+    } catch (RepositoryExceptions.BadUpstreamException failure) {
       // Try the configured URL verbatim first, including extensionless service indexes.
       // Retain legacy repository-root configuration only after a 404 or non-index body;
       // authentication, policy and transport failures from the fetcher are not retried here.
@@ -588,7 +588,7 @@ final class NugetUpstreamResources {
         }
       }
     }
-    throw new MavenExceptions.BadUpstreamException("NuGet upstream does not advertise " + type);
+    throw new RepositoryExceptions.BadUpstreamException("NuGet upstream does not advertise " + type);
   }
 
   private static boolean hasResourceType(JsonNode value, String expected) {
@@ -618,7 +618,7 @@ final class NugetUpstreamResources {
     } catch (IllegalArgumentException ignored) {
       // Do not include upstream URLs in errors: they may contain credentials in query strings.
     }
-    throw new MavenExceptions.BadUpstreamException("Invalid NuGet resource URL");
+    throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet resource URL");
   }
 
   private static String cacheKey(String kind, String url) {

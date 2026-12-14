@@ -11,9 +11,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -234,7 +234,7 @@ class RubygemsServiceTest {
         new FakeAssetDao(List.of(gemAsset(1L, "gems/demo-1.2.0.gem", metadata))),
         indexRebuildDao);
 
-    MavenResponse response = service.push(hosted(),
+    RepositoryResponse response = service.push(hosted(),
         new ByteArrayInputStream(gemPackage("""
             --- !ruby/object:Gem::Specification
             name: demo
@@ -336,19 +336,19 @@ class RubygemsServiceTest {
     byte[] expected = "upstream quick spec".getBytes(StandardCharsets.UTF_8);
     RepositoryRuntime remote = proxy();
     org.mockito.Mockito.when(proxy.getAssetFromUrl(remote, path,
-        "https://rubygems.org/" + path, false)).thenReturn(MavenResponse.ok(new ByteArrayInputStream(expected), expected.length,
+        "https://rubygems.org/" + path, false)).thenReturn(RepositoryResponse.ok(new ByteArrayInputStream(expected), expected.length,
             "application/octet-stream", null, null));
     org.mockito.Mockito.when(proxy.getAssetFromUrl(remote, path,
-        "https://rubygems.org/" + path, true)).thenReturn(MavenResponse.noBody(200, expected.length, "application/octet-stream", null, null));
+        "https://rubygems.org/" + path, true)).thenReturn(RepositoryResponse.noBody(200, expected.length, "application/octet-stream", null, null));
     // A stale hosted quick spec must not shadow the proxy after its gem was deleted.
     RubygemsService service = new RubygemsService(new FakeRawHostedService(200), proxy,
         null, new FakeAssetDao(List.of()));
     RepositoryRuntime nested = runtime(3L, RepositoryType.GROUP, null, List.of(hosted(), remote));
     RepositoryRuntime group = runtime(4L, RepositoryType.GROUP, null, List.of(nested));
-    MavenResponse response = service.get(group, path, false);
+    RepositoryResponse response = service.get(group, path, false);
     assertEquals(200, response.status());
     org.junit.jupiter.api.Assertions.assertArrayEquals(expected, bytes(response));
-    MavenResponse head = service.get(group, path, true);
+    RepositoryResponse head = service.get(group, path, true);
     assertEquals(200, head.status());
     assertEquals(expected.length, head.contentLength());
     org.mockito.Mockito.verify(proxy).getAssetFromUrl(remote, path, "https://rubygems.org/" + path, false);
@@ -447,7 +447,7 @@ class RubygemsServiceTest {
     RecordingIndexRebuildDao indexRebuildDao = new RecordingIndexRebuildDao();
     RubygemsService service = new RubygemsService(hosted, null, null, new FakeAssetDao(List.of()), indexRebuildDao);
 
-    MavenResponse response = service.delete(hosted(), "api/v1/gems/yank?gem_name=demo&version=1.2.0");
+    RepositoryResponse response = service.delete(hosted(), "api/v1/gems/yank?gem_name=demo&version=1.2.0");
 
     assertEquals(204, response.status());
     assertEquals("gems/demo-1.2.0.gem", hosted.deletedPaths.get(0));
@@ -459,17 +459,17 @@ class RubygemsServiceTest {
     assertFalse(hosted.generatedPaths.contains("names"));
     assertEquals(List.of("1:" + RepositoryIndexRebuildDao.RUBYGEMS_METADATA + ":"),
         indexRebuildDao.enqueues);
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.delete(hosted(), "api/v1/gems/yank?gem_name=demo"));
   }
 
   @Test
   void proxyReadPropagatesBadUpstream() {
     FakeRawProxyService proxy = new FakeRawProxyService(
-        new MavenExceptions.BadUpstreamException("upstream timeout"));
+        new RepositoryExceptions.BadUpstreamException("upstream timeout"));
     RubygemsService service = new RubygemsService(null, proxy, null, null);
 
-    MavenExceptions.BadUpstreamException error = assertThrows(MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxy(), "api/v1/dependencies?gems=rack", false));
 
     assertEquals("upstream timeout", error.getMessage());
@@ -507,11 +507,11 @@ class RubygemsServiceTest {
         RubygemsService.remoteUrlForPath(proxy(), "api/v1/dependencies?gems=rack"));
   }
 
-  private static String body(MavenResponse response) throws Exception {
+  private static String body(RepositoryResponse response) throws Exception {
     return new String(bytes(response), StandardCharsets.UTF_8);
   }
 
-  private static byte[] bytes(MavenResponse response) throws Exception {
+  private static byte[] bytes(RepositoryResponse response) throws Exception {
     try (InputStream body = response.body()) {
       return body.readAllBytes();
     }
@@ -759,35 +759,35 @@ class RubygemsServiceTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
-      throw new MavenExceptions.MavenNotFoundException(rawPath);
+    public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+      throw new RepositoryExceptions.NotFoundException(rawPath);
     }
 
     @Override
-    public MavenResponse putWithAttributes(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse putWithAttributes(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, Map<String, ?> blobAttributes, String createdBy, String createdByIp) {
       putPath = rawPath;
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }
 
     @Override
-    public MavenResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, String createdBy, String createdByIp) {
       try {
         generatedPath = rawPath;
         generatedBytes = body.readAllBytes();
         generatedPaths.add(rawPath);
-        return MavenResponse.created();
+        return RepositoryResponse.created();
       } catch (Exception e) {
         throw new IllegalStateException(e);
       }
     }
 
     @Override
-    public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+    public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
       deletedPath = rawPath;
       deletedPaths.add(rawPath);
-      return MavenResponse.noBody(deleteStatus);
+      return RepositoryResponse.noBody(deleteStatus);
     }
   }
 
@@ -814,7 +814,7 @@ class RubygemsServiceTest {
     }
 
     @Override
-    public MavenResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
+    public RepositoryResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
       lastRemoteUrl = remoteUrl;
       throw failure;
     }

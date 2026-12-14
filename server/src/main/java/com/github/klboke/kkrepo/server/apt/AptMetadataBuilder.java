@@ -6,7 +6,7 @@ import com.github.klboke.kkrepo.protocol.apt.AptMediaTypes;
 import com.github.klboke.kkrepo.protocol.apt.AptPackageControl;
 import com.github.klboke.kkrepo.protocol.apt.AptRelease;
 import com.github.klboke.kkrepo.protocol.apt.DebianVersions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.IOException;

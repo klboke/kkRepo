@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.nuget;
 
 import com.github.klboke.kkrepo.core.security.EncryptionSecrets;
 import com.github.klboke.kkrepo.core.security.SecretCipher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -35,13 +35,13 @@ final class NugetResourceLinkToken {
           Base64.getUrlDecoder().decode(parts[2]))) throw new IllegalArgumentException();
       return memberId;
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException("Invalid NuGet resource source");
+      throw new RepositoryExceptions.NotFoundException("Invalid NuGet resource source");
     }
   }
 
   static void requireResource(String token, String resourceIdentity) {
     if (token != null && !token.split("\\.", -1)[1].equals(resourceIdentity)) {
-      throw new MavenExceptions.MavenNotFoundException("NuGet resource source changed");
+      throw new RepositoryExceptions.NotFoundException("NuGet resource source changed");
     }
   }
 
@@ -65,7 +65,7 @@ final class NugetResourceLinkToken {
       return null;
     }
     String binding = queryBinding(repositoryId, resourceIdentity, publicPath) + "\n";
-    if (!payload.startsWith(binding)) throw new MavenExceptions.MavenNotFoundException("NuGet resource query changed");
+    if (!payload.startsWith(binding)) throw new RepositoryExceptions.NotFoundException("NuGet resource query changed");
     return payload.substring(binding.length());
   }
 

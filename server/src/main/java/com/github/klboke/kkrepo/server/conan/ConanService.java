@@ -16,12 +16,12 @@ import com.github.klboke.kkrepo.protocol.conan.ConanPath;
 import com.github.klboke.kkrepo.protocol.conan.ConanPathParser;
 import com.github.klboke.kkrepo.protocol.conan.ConanReference;
 import com.github.klboke.kkrepo.protocol.conan.ConanRequestTarget;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -94,7 +94,7 @@ public class ConanService {
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -114,7 +114,7 @@ public class ConanService {
     }
     ConanPath path = target.path();
     return switch (path.kind()) {
-      case PING -> MavenResponse.noBody(200)
+      case PING -> RepositoryResponse.noBody(200)
           .withHeader(ConanMediaTypes.CAPABILITIES_HEADER, ConanMediaTypes.CAPABILITIES);
       case AUTHENTICATE -> plain(
           auth.issue(runtime.id(), subject), headOnly, ConanMediaTypes.TEXT);
@@ -129,7 +129,7 @@ public class ConanService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -144,7 +144,7 @@ public class ConanService {
         checksumDeploy, subject, ip, false, Instant.now());
   }
 
-  private MavenResponse put0(
+  private RepositoryResponse put0(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -206,7 +206,7 @@ public class ConanService {
       tryCommitSession(
           runtime, path.reference(), session.id(), actor.userId(), ip, manifestRequest,
           publishedAt);
-      return MavenResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     } catch (RuntimeException failure) {
       Optional<AssetRecord> current = staged == null
           ? Optional.empty() : assets.find(runtime, staged.path());
@@ -225,7 +225,7 @@ public class ConanService {
   }
 
   /** Internal publication entry used by the permission-checked Components upload adapter. */
-  public MavenResponse putInternal(
+  public RepositoryResponse putInternal(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -248,7 +248,7 @@ public class ConanService {
   }
 
   /** Replays one verified Nexus file into a durable manifest-gated migration session. */
-  public MavenResponse putMigration(
+  public RepositoryResponse putMigration(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -273,7 +273,7 @@ public class ConanService {
         publishedAt == null ? Instant.now() : publishedAt);
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     requireRuntime(runtime);
     if (!runtime.isHosted()) {
       throw new ConanExceptions.MethodNotAllowed("Conan delete requires a hosted repository");
@@ -308,7 +308,7 @@ public class ConanService {
       return result;
     });
     if (!deleted.deleted()) throw new ConanExceptions.NotFound("Conan coordinate was not found");
-    return MavenResponse.noBody(200);
+    return RepositoryResponse.noBody(200);
   }
 
   /** Cleanup adapter: removes one complete Conan recipe component and all RREV/PREV files. */
@@ -333,7 +333,7 @@ public class ConanService {
     return deleted.assetIds().size();
   }
 
-  private MavenResponse getHosted(
+  private RepositoryResponse getHosted(
       RepositoryRuntime runtime, ConanRequestTarget target, boolean headOnly) {
     ConanPath path = target.path();
     return switch (path.kind()) {
@@ -357,7 +357,7 @@ public class ConanService {
     };
   }
 
-  private MavenResponse getProxy(
+  private RepositoryResponse getProxy(
       RepositoryRuntime runtime,
       ConanRequestTarget target,
       String rawPath,
@@ -369,9 +369,9 @@ public class ConanService {
     ConanRemoteClient.Discovery discovery;
     try {
       discovery = remote.discovery(runtime, rawPath, rawQuery);
-    } catch (MavenExceptions.MavenNotFoundException missing) {
+    } catch (RepositoryExceptions.NotFoundException missing) {
       throw new ConanExceptions.NotFound(target.path().rawPath());
-    } catch (MavenExceptions.BadUpstreamException upstream) {
+    } catch (RepositoryExceptions.BadUpstreamException upstream) {
       throw new ConanExceptions.BadUpstream(upstream.getMessage(), upstream);
     }
     projectDiscovery(runtime, target.path(), discovery.bytes());
@@ -381,7 +381,7 @@ public class ConanService {
         discovery.lastModified());
   }
 
-  private MavenResponse getGroup(
+  private RepositoryResponse getGroup(
       RepositoryRuntime runtime,
       ConanRequestTarget target,
       String rawPath,
@@ -404,7 +404,7 @@ public class ConanService {
     throw new ConanExceptions.NotFound("Unsupported Conan group resource: " + kind);
   }
 
-  private MavenResponse recipeRevisions(
+  private RepositoryResponse recipeRevisions(
       long repositoryId, ConanReference reference, boolean headOnly) {
     ConanRegistryDao.Recipe recipe = recipe(repositoryId, reference);
     List<Map<String, Object>> revisions = registry.listRecipeRevisions(
@@ -418,7 +418,7 @@ public class ConanService {
         "revisions", revisions), headOnly, recipe.updatedAt());
   }
 
-  private MavenResponse recipeLatest(
+  private RepositoryResponse recipeLatest(
       long repositoryId, ConanReference reference, boolean headOnly) {
     ConanRegistryDao.Recipe recipe = recipe(repositoryId, reference);
     ConanRegistryDao.RecipeRevision revision = registry.findLatestRecipeRevision(recipe.id())
@@ -427,7 +427,7 @@ public class ConanService {
         revision.publishedAt());
   }
 
-  private MavenResponse packageRevisions(
+  private RepositoryResponse packageRevisions(
       long repositoryId, ConanReference reference, boolean headOnly) {
     ResolvedOwner owner = resolvePackage(repositoryId, reference, false);
     List<Map<String, Object>> revisions = registry.listPackageRevisions(
@@ -441,7 +441,7 @@ public class ConanService {
         "revisions", revisions), headOnly, owner.recipeRevision().publishedAt());
   }
 
-  private MavenResponse packageLatest(
+  private RepositoryResponse packageLatest(
       long repositoryId, ConanReference reference, boolean headOnly) {
     ResolvedOwner owner = resolvePackage(repositoryId, reference, false);
     ConanRegistryDao.PackageRevision revision = registry.findLatestPackageRevision(
@@ -451,7 +451,7 @@ public class ConanService {
         revision.publishedAt());
   }
 
-  private MavenResponse fileList(
+  private RepositoryResponse fileList(
       long repositoryId, ConanReference reference, boolean headOnly) {
     ResolvedOwner owner = resolveOwner(repositoryId, reference)
         .orElseThrow(() -> new ConanExceptions.NotFound(ownerCoordinate(reference)));
@@ -463,7 +463,7 @@ public class ConanService {
     return json(Map.of("files", files), headOnly, owner.publishedAt());
   }
 
-  private MavenResponse file(
+  private RepositoryResponse file(
       RepositoryRuntime runtime, ConanReference reference, String path, boolean headOnly) {
     ResolvedOwner owner = resolveOwner(runtime.id(), reference)
         .orElseThrow(() -> new ConanExceptions.NotFound(ownerCoordinate(reference)));
@@ -474,7 +474,7 @@ public class ConanService {
     return assets.serve(runtime, reference, file.path(), headOnly);
   }
 
-  private MavenResponse packageSearch(
+  private RepositoryResponse packageSearch(
       long repositoryId, ConanReference reference, boolean listOnly, boolean headOnly) {
     ConanRegistryDao.Recipe recipe = recipe(repositoryId, reference);
     ConanRegistryDao.RecipeRevision revision = reference.recipeRevision() == null
@@ -489,7 +489,7 @@ public class ConanService {
     return json(result, headOnly, revision.publishedAt());
   }
 
-  private MavenResponse putMetadata(
+  private RepositoryResponse putMetadata(
       RepositoryRuntime runtime,
       ConanReference reference,
       String path,
@@ -516,7 +516,7 @@ public class ConanService {
           return null;
         });
       }
-      return MavenResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     } finally {
       assets.discard(runtime, staged);
     }
@@ -685,7 +685,7 @@ public class ConanService {
         continue;
       }
       String prefix = file.path().startsWith("conan_sources.") ? "export_source/" : "";
-      MavenResponse response = assets.openStaged(
+      RepositoryResponse response = assets.openStaged(
           runtime,
           com.github.klboke.kkrepo.protocol.conan.ConanPaths.stagingPath(
               file.sessionId(), file.path()));
@@ -716,7 +716,7 @@ public class ConanService {
     entries.put(path, checksum.toLowerCase(Locale.ROOT));
   }
 
-  private MavenResponse proxyFile(
+  private RepositoryResponse proxyFile(
       RepositoryRuntime runtime, ConanPath path, String rawPath, boolean headOnly) {
     Optional<ResolvedOwner> owner = resolveOwner(runtime.id(), path.reference());
     if (owner.isPresent()) {
@@ -835,7 +835,7 @@ public class ConanService {
         publishedAt == null ? Instant.now() : publishedAt, List.of()));
   }
 
-  private MavenResponse groupBound(
+  private RepositoryResponse groupBound(
       RepositoryRuntime group,
       ConanRequestTarget target,
       String rawPath,
@@ -862,7 +862,7 @@ public class ConanService {
     for (RepositoryRuntime member : group.members()) {
       if (!eligibleMember(member)) continue;
       try {
-        MavenResponse response = get(member, rawPath, rawQuery, headOnly, subject);
+        RepositoryResponse response = get(member, rawPath, rawQuery, headOnly, subject);
         ResolvedOwner owner = resolveOwner(member.id(), reference)
             .orElseThrow(() -> new ConanExceptions.NotFound(coordinate));
         long memberRevision = registry.currentRepositoryRevision(member.id());
@@ -874,14 +874,14 @@ public class ConanService {
           throw new ConanExceptions.Busy("Conan group membership changed during resolution");
         }
         return response;
-      } catch (ConanExceptions.NotFound | MavenExceptions.MavenNotFoundException notFound) {
+      } catch (ConanExceptions.NotFound | RepositoryExceptions.NotFoundException notFound) {
         missing = new ConanExceptions.NotFound(coordinate);
       }
     }
     throw missing == null ? new ConanExceptions.NotFound(coordinate) : missing;
   }
 
-  private MavenResponse firstMember(
+  private RepositoryResponse firstMember(
       RepositoryRuntime group,
       String rawPath,
       String rawQuery,
@@ -891,13 +891,13 @@ public class ConanService {
       if (!eligibleMember(member)) continue;
       try {
         return get(member, rawPath, rawQuery, headOnly, subject);
-      } catch (ConanExceptions.NotFound | MavenExceptions.MavenNotFoundException ignored) {
+      } catch (ConanExceptions.NotFound | RepositoryExceptions.NotFoundException ignored) {
       }
     }
     throw new ConanExceptions.NotFound(rawPath);
   }
 
-  private MavenResponse mergeMembers(
+  private RepositoryResponse mergeMembers(
       RepositoryRuntime group,
       ConanRequestTarget target,
       String rawPath,
@@ -913,7 +913,7 @@ public class ConanService {
     for (RepositoryRuntime member : group.members()) {
       if (!eligibleMember(member)) continue;
       try {
-        MavenResponse response = get(member, rawPath, rawQuery, false, subject);
+        RepositoryResponse response = get(member, rawPath, rawQuery, false, subject);
         JsonNode root = readJsonResponse(response);
         if (arrayField == null) {
           root.fields().forEachRemaining(entry -> values.putIfAbsent(entry.getKey(), entry.getValue()));
@@ -923,7 +923,7 @@ public class ConanService {
             values.putIfAbsent(key, item);
           }
         }
-      } catch (ConanExceptions.NotFound | MavenExceptions.MavenNotFoundException ignored) {
+      } catch (ConanExceptions.NotFound | RepositoryExceptions.NotFoundException ignored) {
       }
     }
     Object result;
@@ -938,7 +938,7 @@ public class ConanService {
     return json(result, headOnly, null);
   }
 
-  private JsonNode readJsonResponse(MavenResponse response) {
+  private JsonNode readJsonResponse(RepositoryResponse response) {
     try (InputStream body = response.body()) {
       if (body == null || response.contentLength() > MAX_DISCOVERY_BYTES) {
         throw new ConanExceptions.BadUpstream("Conan member response is too large");
@@ -1011,7 +1011,7 @@ public class ConanService {
   private void inspectArchive(
       RepositoryRuntime runtime, ConanAssetSupport.Staged staged, String path) {
     if (!archives.archive(path)) return;
-    MavenResponse response = assets.openStaged(runtime, staged.path());
+    RepositoryResponse response = assets.openStaged(runtime, staged.path());
     try (InputStream body = response.body()) {
       archives.inspect(body, staged.blob().size(), path);
     } catch (IOException failure) {
@@ -1019,7 +1019,7 @@ public class ConanService {
     }
   }
 
-  private MavenResponse json(Object value, boolean headOnly, Instant modified) {
+  private RepositoryResponse json(Object value, boolean headOnly, Instant modified) {
     try {
       return bytes(mapper.writeValueAsBytes(value), headOnly, ConanMediaTypes.JSON, modified);
     } catch (IOException impossible) {
@@ -1027,16 +1027,16 @@ public class ConanService {
     }
   }
 
-  private MavenResponse plain(String value, boolean headOnly, String contentType) {
+  private RepositoryResponse plain(String value, boolean headOnly, String contentType) {
     return bytes(value.getBytes(StandardCharsets.UTF_8), headOnly, contentType, null);
   }
 
-  private static MavenResponse bytes(
+  private static RepositoryResponse bytes(
       byte[] bytes, boolean headOnly, String contentType, Instant modified) {
     String etag = sha1(bytes);
     return headOnly
-        ? MavenResponse.noBody(200, bytes.length, contentType, etag, modified)
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, etag, modified);
+        ? RepositoryResponse.noBody(200, bytes.length, contentType, etag, modified)
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, etag, modified);
   }
 
   private static Map<String, Object> revision(String value, Instant time) {

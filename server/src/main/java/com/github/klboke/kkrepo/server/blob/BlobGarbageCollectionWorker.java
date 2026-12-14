@@ -7,8 +7,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.BlobReconcileWindo
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MaintenanceCursorDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import io.micrometer.core.instrument.Timer;
 import java.time.Instant;
 import java.util.List;

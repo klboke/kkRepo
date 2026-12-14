@@ -18,7 +18,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +64,7 @@ class ComposerComponentWriterTest {
     ComposerComponentWriter writer = new ComposerComponentWriter(
         components, assets, mock(BrowseNodeDao.class), mock(AssetMetadataCache.class));
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> writer.bindHostedArchive(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> writer.bindHostedArchive(
         ComposerHostedServiceTest.runtime("hosted", RepositoryType.HOSTED, List.of()),
         stagingAsset(), "company/example", "1.0.0", Map.of(), DIST_PATH, "admin", "127.0.0.1"));
 

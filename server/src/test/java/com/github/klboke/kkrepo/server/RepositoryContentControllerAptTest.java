@@ -18,10 +18,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.apt.AptService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiResponse;
@@ -58,16 +58,16 @@ class RepositoryContentControllerAptTest {
     AptService apt = mock(AptService.class);
     byte[] archive = "deb".getBytes(StandardCharsets.UTF_8);
     when(apt.get(runtime, "pool/d/demo/demo_1_amd64.deb", false)).thenReturn(
-        MavenResponse.ok(new ByteArrayInputStream(archive), archive.length,
+        RepositoryResponse.ok(new ByteArrayInputStream(archive), archive.length,
             "application/vnd.debian.binary-package", "package", Instant.EPOCH));
     when(apt.get(runtime, "dists/stable/Release", true)).thenReturn(
-        MavenResponse.noBody(200, 42, "text/plain", "release", Instant.EPOCH));
+        RepositoryResponse.noBody(200, 42, "text/plain", "release", Instant.EPOCH));
     when(apt.put(eq(runtime), eq("pool/d/demo/demo_1_amd64.deb"), any(),
         eq("application/vnd.debian.binary-package"), eq("anonymous"), eq("192.0.2.10")))
-        .thenReturn(MavenResponse.created().withHeader(
+        .thenReturn(RepositoryResponse.created().withHeader(
             HttpHeaders.LOCATION, "pool/d/demo/demo_1_amd64.deb"));
     when(apt.delete(runtime, "pool/d/demo/demo_1_amd64.deb",
-        "repository-content-delete", true)).thenReturn(MavenResponse.noBody(204));
+        "repository-content-delete", true)).thenReturn(RepositoryResponse.noBody(204));
     RepositoryProtocolController controller = controller(runtimes, apt, null);
 
     MockHttpServletRequest get = request(
@@ -150,18 +150,18 @@ class RepositoryContentControllerAptTest {
         runtimes(aptRuntime(RepositoryType.HOSTED)), apt, null);
     MockHttpServletRequest path = request("POST", "/repository/apt/not-root");
     path.setContentType("multipart/form-data; boundary=x");
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> hosted.post("apt", path));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> hosted.post("apt", path));
 
     MockHttpServletRequest plain = request("POST", "/repository/apt/");
     plain.setContentType("application/octet-stream");
-    assertThrows(MavenExceptions.BadRequestException.class, () -> hosted.post("apt", plain));
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> hosted.post("apt", plain));
 
     MockHttpServletRequest missing = multipartRequest();
-    assertThrows(MavenExceptions.BadRequestException.class, () -> hosted.post("apt", missing));
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> hosted.post("apt", missing));
 
     RepositoryProtocolController proxy = controller(
         runtimes(aptRuntime(RepositoryType.PROXY)), apt, null);
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> proxy.post("apt", multipartRequest()));
 
     RepositoryProtocolController unavailable = controller(
@@ -184,7 +184,7 @@ class RepositoryContentControllerAptTest {
       }
     };
     invalidParts.setContentType("multipart/form-data; boundary=x");
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> controller.post("apt", invalidParts));
 
     Part broken = mock(Part.class);
@@ -194,7 +194,7 @@ class RepositoryContentControllerAptTest {
     when(broken.getInputStream()).thenThrow(new IOException("broken body"));
     MockHttpServletRequest brokenBody = multipartRequest();
     brokenBody.addPart(broken);
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> controller.post("apt", brokenBody));
   }
 

@@ -18,11 +18,11 @@ import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyRequestTarget;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyVersions;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -157,7 +157,7 @@ public class AnsibleGalaxyService {
         upstreamRetrySleeper);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -191,7 +191,7 @@ public class AnsibleGalaxyService {
   }
 
   /** Standard ansible-galaxy multipart publication. */
-  public MavenResponse publish(
+  public RepositoryResponse publish(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -258,7 +258,7 @@ public class AnsibleGalaxyService {
   }
 
   /** Nexus-compatible raw PUT to the long collection artifact path. */
-  public MavenResponse putArtifact(
+  public RepositoryResponse putArtifact(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream artifact,
@@ -275,7 +275,7 @@ public class AnsibleGalaxyService {
     try {
       validateUploadIdentity(inspected, filename, null);
       persistCollection(runtime, inspected, "HOSTED", Map.of(), actor, ip, false);
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     } finally {
       AnsibleCollectionArchiveInspector.delete(inspected.file());
     }
@@ -342,7 +342,7 @@ public class AnsibleGalaxyService {
     }
   }
 
-  private MavenResponse collectionResponse(
+  private RepositoryResponse collectionResponse(
       RepositoryRuntime runtime,
       String namespace,
       String name,
@@ -369,7 +369,7 @@ public class AnsibleGalaxyService {
     return jsonResponse(body, 200, headOnly, detail.updatedAt());
   }
 
-  private MavenResponse versionListResponse(
+  private RepositoryResponse versionListResponse(
       RepositoryRuntime runtime,
       String namespace,
       String name,
@@ -408,7 +408,7 @@ public class AnsibleGalaxyService {
     return path + "?limit=" + limit + "&offset=" + offset;
   }
 
-  private MavenResponse versionDetailResponse(
+  private RepositoryResponse versionDetailResponse(
       RepositoryRuntime runtime,
       String namespace,
       String name,
@@ -421,7 +421,7 @@ public class AnsibleGalaxyService {
         200, headOnly, resolved.updatedAt());
   }
 
-  private MavenResponse taskResponse(
+  private RepositoryResponse taskResponse(
       RepositoryRuntime runtime, String taskId, String requester, boolean headOnly) {
     AnsibleGalaxyRegistryDao.ImportTask task = registry.findTask(taskId)
         .filter(value -> value.repositoryId() == runtime.id())
@@ -445,7 +445,7 @@ public class AnsibleGalaxyService {
         .withHeader("Cache-Control", "no-store");
   }
 
-  private MavenResponse artifactResponse(
+  private RepositoryResponse artifactResponse(
       RepositoryRuntime runtime, String filename, boolean headOnly) {
     AnsibleGalaxyRegistryDao.ArtifactRef artifact =
         resolveArtifact(runtime, filename, new HashSet<>());
@@ -1780,7 +1780,7 @@ public class AnsibleGalaxyService {
     return body;
   }
 
-  MavenResponse jsonResponse(
+  RepositoryResponse jsonResponse(
       Object value, int status, boolean headOnly, Instant lastModified) {
     byte[] bytes;
     try {
@@ -1790,9 +1790,9 @@ public class AnsibleGalaxyService {
     }
     String etag = HexFormat.of().formatHex(sha256().digest(bytes));
     if (headOnly) {
-      return MavenResponse.noBody(status, bytes.length, "application/json", etag, lastModified);
+      return RepositoryResponse.noBody(status, bytes.length, "application/json", etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, lastModified)
         .withStatus(status);
   }

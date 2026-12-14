@@ -11,10 +11,10 @@ import com.github.klboke.kkrepo.protocol.helm.HelmChartPackageParser;
 import com.github.klboke.kkrepo.protocol.helm.HelmIndex;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,7 +64,7 @@ public class HelmHostedService {
     this.assetMetadataCache = assetMetadataCache;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     ensureHosted(runtime);
     String path = normalizePath(rawPath);
     HelmAssetKind kind = readableKind(path);
@@ -78,17 +78,17 @@ public class HelmHostedService {
     CachedAssetMetadata snapshot = assetMetadataCache.find(
         runtime.id(), path,
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao))
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     return reader.serveSnapshot(snapshot, headOnly, path);
   }
 
-  public MavenResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
+  public RepositoryResponse put(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, String createdBy, String createdByIp) {
     ensureHosted(runtime);
     String path = normalizePath(rawPath);
     HelmAssetKind kind = knownKind(path);
     if (kind == null || kind == HelmAssetKind.INDEX) {
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     }
     enforceWritePolicy(runtime, path);
     BlobStorage storage = blobStorage(runtime);
@@ -107,25 +107,25 @@ public class HelmHostedService {
           createdBy,
           createdByIp);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.LayoutPolicyViolation(e.getMessage());
+      throw new RepositoryExceptions.LayoutPolicyViolation(e.getMessage());
     }
     if (kind == HelmAssetKind.PACKAGE) {
       enqueueIndex(runtime);
     }
-    return MavenResponse.noBody(200);
+    return RepositoryResponse.noBody(200);
   }
 
-  public MavenResponse push(RepositoryRuntime runtime, MultipartFile chart, String createdBy, String createdByIp)
+  public RepositoryResponse push(RepositoryRuntime runtime, MultipartFile chart, String createdBy, String createdByIp)
       throws IOException {
     ensureHosted(runtime);
     if (chart == null || chart.isEmpty()) {
-      throw new MavenExceptions.LayoutPolicyViolation("Helm chart multipart field is required");
+      throw new RepositoryExceptions.LayoutPolicyViolation("Helm chart multipart field is required");
     }
     HelmChartMetadata metadata;
     try (InputStream input = chart.getInputStream()) {
       metadata = chartParser.parse(input);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.LayoutPolicyViolation(e.getMessage());
+      throw new RepositoryExceptions.LayoutPolicyViolation(e.getMessage());
     }
     validateChartPathSegment("name", metadata.name());
     validateChartPathSegment("version", metadata.version());
@@ -133,7 +133,7 @@ public class HelmHostedService {
     validateChartVersion(metadata.version());
     String path = metadata.name() + "-" + metadata.version() + HelmAssetKind.PACKAGE.extension();
     if (assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
-      throw new MavenExceptions.WritePolicyDenied("Asset already exists: " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Asset already exists: " + path);
     }
     enforceWritePolicy(runtime, path);
     BlobStorage storage = blobStorage(runtime);
@@ -153,30 +153,30 @@ public class HelmHostedService {
           createdByIp);
     }
     enqueueIndex(runtime);
-    return MavenResponse.created();
+    return RepositoryResponse.created();
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     return transactionRetry == null ? deleteInTransaction(runtime, rawPath)
         : transactionRetry.executeIfNoTransaction("helm-hosted-delete", () -> deleteInTransaction(runtime, rawPath));
   }
 
-  private MavenResponse deleteInTransaction(RepositoryRuntime runtime, String rawPath) {
+  private RepositoryResponse deleteInTransaction(RepositoryRuntime runtime, String rawPath) {
     ensureHosted(runtime);
     String path = normalizePath(rawPath);
     HelmAssetKind kind = knownKind(path);
     if (kind != HelmAssetKind.PACKAGE) {
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     }
     BlobStorage storage = blobStorage(runtime);
     int deleted = writer.deleteAsset(runtime, storage, path);
     if (deleted == 0) {
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     }
     if (kind == HelmAssetKind.PACKAGE) {
       enqueueIndex(runtime);
     }
-    return MavenResponse.noBody(200);
+    return RepositoryResponse.noBody(200);
   }
 
   public void rebuildIndex(RepositoryRuntime runtime, BlobStorage storage, long blobStoreId,
@@ -269,16 +269,16 @@ public class HelmHostedService {
   private void enforceWritePolicy(RepositoryRuntime runtime, String path) {
     String policy = runtime.writePolicy() == null ? "ALLOW" : runtime.writePolicy();
     if ("DENY".equals(policy)) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
     }
     if ("ALLOW_ONCE".equals(policy) && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
     }
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {
     if (!runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted Helm repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted Helm repositories");
     }
   }
 
@@ -298,27 +298,27 @@ public class HelmHostedService {
     String path = rawPath == null ? "" : rawPath.trim();
     while (path.startsWith("/")) path = path.substring(1);
     if (path.isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException("Missing Helm path");
+      throw new RepositoryExceptions.NotFoundException("Missing Helm path");
     }
     return path;
   }
 
   private static void validateChartPathSegment(String field, String value) {
     if (!HelmIndex.isSafeChartPathSegment(value)) {
-      throw new MavenExceptions.LayoutPolicyViolation("Invalid Helm chart " + field + ": " + value);
+      throw new RepositoryExceptions.LayoutPolicyViolation("Invalid Helm chart " + field + ": " + value);
     }
   }
 
   private static void validateChartVersion(String version) {
     if (!HelmIndex.isValidChartVersion(version)) {
-      throw new MavenExceptions.LayoutPolicyViolation(
+      throw new RepositoryExceptions.LayoutPolicyViolation(
           "Invalid Helm chart version: expected a Helm-compatible semantic version");
     }
   }
 
   private static void validateChartApiVersion(String apiVersion) {
     if (!HelmIndex.isValidChartApiVersion(apiVersion)) {
-      throw new MavenExceptions.LayoutPolicyViolation(
+      throw new RepositoryExceptions.LayoutPolicyViolation(
           "Invalid Helm chart apiVersion: expected v1 or v2");
     }
   }
@@ -327,7 +327,7 @@ public class HelmHostedService {
     try {
       return HelmAssetKind.fromPath(path);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
   }
 

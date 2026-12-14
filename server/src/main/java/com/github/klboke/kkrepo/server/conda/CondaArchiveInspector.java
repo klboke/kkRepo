@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.conda.CondaPackageIdentifiers;
 import com.github.klboke.kkrepo.protocol.conda.CondaPathParser;
 import com.github.klboke.kkrepo.protocol.conda.CondaVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.luben.zstd.ZstdInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
@@ -105,7 +105,7 @@ final class CondaArchiveInspector {
           digests.size());
       file = null;
       return result;
-    } catch (MavenExceptions.BadRequestException e) {
+    } catch (RepositoryExceptions.BadRequestException e) {
       delete(file);
       throw e;
     } catch (IOException | RuntimeException e) {
@@ -119,11 +119,11 @@ final class CondaArchiveInspector {
   private boolean acquirePermit() {
     try {
       if (permits.tryAcquire(permitWaitMillis, TimeUnit.MILLISECONDS)) return true;
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Conda archive inspection capacity is busy; retry the request");
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Interrupted while waiting for Conda archive inspection capacity");
     }
   }
@@ -283,7 +283,7 @@ final class CondaArchiveInspector {
           || number.doubleValue() != 2.0d) {
         throw bad("Conda v2 metadata.json has an unsupported format version");
       }
-    } catch (MavenExceptions.BadRequestException e) {
+    } catch (RepositoryExceptions.BadRequestException e) {
       throw e;
     } catch (IOException | RuntimeException e) {
       throw bad("Conda v2 metadata.json is invalid", e);
@@ -479,12 +479,12 @@ final class CondaArchiveInspector {
     }
   }
 
-  private static MavenExceptions.BadRequestException bad(String message) {
-    return new MavenExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static MavenExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   record InspectedPackage(

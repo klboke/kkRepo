@@ -16,7 +16,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineIndexRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineMediaTypes;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;

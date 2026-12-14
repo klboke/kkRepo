@@ -5,9 +5,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.InputStream;
@@ -130,7 +130,7 @@ final class AnsibleGalaxyAssetSupport {
     return assets.findAssetByPath(runtime.id(), path);
   }
 
-  MavenResponse serve(long repositoryId, long assetId, boolean headOnly) {
+  RepositoryResponse serve(long repositoryId, long assetId, boolean headOnly) {
     AssetDao.AssetWithBlob stored = assets.findAssetWithBlobById(assetId)
         .filter(value -> value.asset().repositoryId() == repositoryId)
         .orElseThrow(() -> new AnsibleGalaxyExceptions.NotFound(
@@ -147,10 +147,10 @@ final class AnsibleGalaxyAssetSupport {
     var reference = BlobReferenceCodec.reference(
         blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
     if (headOnly) {
-      return MavenResponse.noBody(
+      return RepositoryResponse.noBody(
           200, blob.size(), "application/octet-stream", blob.sha256(), asset.lastUpdatedAt());
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         () -> storage.get(reference).orElseThrow(() ->
             new AnsibleGalaxyExceptions.NotFound("Ansible collection blob is missing")),
         blob.size(),

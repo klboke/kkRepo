@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.cache.SharedCache;
-import com.github.klboke.kkrepo.server.metrics.KkRepoMetrics;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;

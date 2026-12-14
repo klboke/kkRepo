@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
@@ -100,7 +100,7 @@ class TerraformPublishLeaseManagerTest {
 
   private static void assertLeaseEventuallyRejected(
       TerraformPublishLeaseManager.Lease lease, Duration timeout) {
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> {
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> {
       long deadline = System.nanoTime() + timeout.toNanos();
       do {
         lease.assertHeld();

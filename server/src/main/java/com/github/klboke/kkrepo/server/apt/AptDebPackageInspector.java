@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.apt;
 
 import com.github.klboke.kkrepo.protocol.apt.AptPackageControl;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.luben.zstd.ZstdInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -89,7 +89,7 @@ final class AptDebPackageInspector {
       return new InspectedPackage(
           file, effectiveFilename, control, digests.md5(), digests.sha1(), digests.sha256(),
           digests.size());
-    } catch (MavenExceptions.BadRequestException error) {
+    } catch (RepositoryExceptions.BadRequestException error) {
       delete(file);
       throw error;
     } catch (IOException | RuntimeException error) {
@@ -103,11 +103,11 @@ final class AptDebPackageInspector {
   private boolean acquirePermit() {
     try {
       if (permits.tryAcquire(permitWaitMillis, TimeUnit.MILLISECONDS)) return true;
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "APT archive inspection capacity is busy; retry the request");
     } catch (InterruptedException error) {
       Thread.currentThread().interrupt();
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Interrupted while waiting for APT archive inspection capacity");
     }
   }
@@ -347,12 +347,12 @@ final class AptDebPackageInspector {
     }
   }
 
-  private static MavenExceptions.BadRequestException bad(String message) {
-    return new MavenExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static MavenExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   record InspectedPackage(

@@ -17,10 +17,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Part;
@@ -106,16 +106,16 @@ class RepositoryContentControllerAlpineTest {
     AlpineService alpine = mock(AlpineService.class);
     byte[] archive = "apk".getBytes(StandardCharsets.UTF_8);
     when(alpine.get(runtime, "v3.23/main/x86_64/demo-1-r0.apk", false)).thenReturn(
-        MavenResponse.ok(new ByteArrayInputStream(archive), archive.length,
+        RepositoryResponse.ok(new ByteArrayInputStream(archive), archive.length,
             "application/vnd.alpine.apk", "package", Instant.EPOCH));
     when(alpine.get(runtime, "v3.23/main/x86_64/APKINDEX.tar.gz", true)).thenReturn(
-        MavenResponse.noBody(200, 42, "application/vnd.alpine.apk-index", "index", Instant.EPOCH));
+        RepositoryResponse.noBody(200, 42, "application/vnd.alpine.apk-index", "index", Instant.EPOCH));
     when(alpine.put(eq(runtime), eq("v3.23/main/x86_64/demo-1-r0.apk"), any(),
         eq("application/vnd.alpine.apk"), eq("anonymous"), eq("192.0.2.10")))
-        .thenReturn(MavenResponse.noBody(200).withHeader(
+        .thenReturn(RepositoryResponse.noBody(200).withHeader(
             HttpHeaders.LOCATION, "v3.23/main/x86_64/demo-1-r0.apk"));
     when(alpine.delete(runtime, "v3.23/main/x86_64/demo-1-r0.apk",
-        "repository-content-delete", true)).thenReturn(MavenResponse.noBody(204));
+        "repository-content-delete", true)).thenReturn(RepositoryResponse.noBody(204));
     RepositoryProtocolController controller = controller(runtimes(runtime), alpine);
 
     MockHttpServletRequest get = request(
@@ -191,19 +191,19 @@ class RepositoryContentControllerAlpineTest {
         runtimes(runtime(RepositoryType.HOSTED)), alpine);
     MockHttpServletRequest path = request("POST", "/repository/alpine/not-root");
     path.setContentType("multipart/form-data; boundary=x");
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> hosted.post("alpine", path));
 
     MockHttpServletRequest plain = request("POST", "/repository/alpine/");
     plain.setContentType("application/octet-stream");
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> hosted.post("alpine", plain));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> hosted.post("alpine", multipartRequest()));
 
     RepositoryProtocolController proxy = controller(
         runtimes(runtime(RepositoryType.PROXY)), alpine);
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> proxy.post("alpine", multipartRequest()));
 
     RepositoryProtocolController unavailable = controller(
@@ -226,7 +226,7 @@ class RepositoryContentControllerAlpineTest {
       }
     };
     invalidParts.setContentType("multipart/form-data; boundary=x");
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> controller.post("alpine", invalidParts));
 
     Part broken = mock(Part.class);
@@ -236,7 +236,7 @@ class RepositoryContentControllerAlpineTest {
     when(broken.getInputStream()).thenThrow(new IOException("broken body"));
     MockHttpServletRequest brokenBody = multipartRequest();
     brokenBody.addPart(broken);
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> controller.post("alpine", brokenBody));
   }
 

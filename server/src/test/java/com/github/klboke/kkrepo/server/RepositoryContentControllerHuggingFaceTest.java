@@ -15,10 +15,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -105,7 +105,7 @@ class RepositoryContentControllerHuggingFaceTest {
             eq("https://repo.example/repository/hf"),
             eq(requestBody),
             eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(responseBody), responseBody.length,
             MediaType.APPLICATION_JSON_VALUE, "paths-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -139,7 +139,7 @@ class RepositoryContentControllerHuggingFaceTest {
             eq("download=true"),
             eq("https://repo.example/repository/hf"),
             eq(true)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[0]), 123L,
             MediaType.APPLICATION_OCTET_STREAM_VALUE, "config-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -164,14 +164,14 @@ class RepositoryContentControllerHuggingFaceTest {
     when(huggingFace.get(
             eq(runtime), eq("api/models/org/model"), eq(null),
             eq("https://repo.example/repository/hf"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(metadata), metadata.length,
             MediaType.APPLICATION_JSON_VALUE, "model-etag", null));
     byte[] artifact = "weights".getBytes(StandardCharsets.UTF_8);
     when(huggingFace.get(
             eq(runtime), eq("org/model/resolve/main/model.safetensors"), eq(null),
             eq("https://repo.example/repository/hf"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(artifact), artifact.length,
             MediaType.APPLICATION_OCTET_STREAM_VALUE, "file-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -208,7 +208,7 @@ class RepositoryContentControllerHuggingFaceTest {
     }
 
     assertThrows(
-        MavenExceptions.BadRequestException.class,
+        RepositoryExceptions.BadRequestException.class,
         () -> controller.post("hf", request));
   }
 

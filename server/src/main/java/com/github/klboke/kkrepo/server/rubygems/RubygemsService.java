@@ -6,9 +6,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
@@ -80,7 +80,7 @@ public class RubygemsService {
     this(hosted, proxy, group, assetDao, null);
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     String fullPath = normalize(rawPath);
     String path = pathOnly(fullPath);
     if (runtime.type() == RepositoryType.PROXY) {
@@ -109,7 +109,7 @@ public class RubygemsService {
     };
   }
 
-  public MavenResponse put(
+  public RepositoryResponse put(
       RepositoryRuntime runtime,
       String rawPath,
       InputStream body,
@@ -118,12 +118,12 @@ public class RubygemsService {
       String createdByIp) {
     String path = pathOnly(normalize(rawPath));
     if (!path.isEmpty() && !path.equals("api/v1/gems")) {
-      throw new MavenExceptions.MethodNotAllowed("RubyGems push requires POST /api/v1/gems");
+      throw new RepositoryExceptions.MethodNotAllowed("RubyGems push requires POST /api/v1/gems");
     }
     return push(runtime, body, contentType, createdBy, createdByIp);
   }
 
-  public MavenResponse push(
+  public RepositoryResponse push(
       RepositoryRuntime runtime,
       InputStream body,
       String contentType,
@@ -152,7 +152,7 @@ public class RubygemsService {
         attrs.put("rubygems.dependencies", dependenciesAttr(metadata.dependencies()));
       }
       try (InputStream storedBody = Files.newInputStream(temp)) {
-        MavenResponse response = hosted.putWithAttributes(runtime, gemPath, storedBody,
+        RepositoryResponse response = hosted.putWithAttributes(runtime, gemPath, storedBody,
             blankToDefault(contentType, GEM_CONTENT_TYPE), attrs, createdBy, createdByIp);
         refreshGeneratedMetadataAfterGemChange(runtime, metadata);
         return response;
@@ -170,30 +170,30 @@ public class RubygemsService {
     }
   }
 
-  public MavenResponse delete(RepositoryRuntime runtime, String rawPath) {
+  public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
     ensureHosted(runtime);
     String path = normalize(rawPath);
     if (path.startsWith("api/v1/gems/yank")) {
       GemIdentity identity = yankIdentity(path);
       if (identity == null) {
-        throw new MavenExceptions.MethodNotAllowed("RubyGems yank requires gem_name and version");
+        throw new RepositoryExceptions.MethodNotAllowed("RubyGems yank requires gem_name and version");
       }
-      MavenResponse response = hosted.delete(runtime, gemPath(identity.name(), identity.version(), identity.platform()));
+      RepositoryResponse response = hosted.delete(runtime, gemPath(identity.name(), identity.version(), identity.platform()));
       refreshGeneratedMetadataAfterDelete(runtime, response, identity);
       return response;
     }
     GemIdentity identity = path.endsWith(".gem")
         ? gemFromPath(path).map(gem -> new GemIdentity(gem.name(), gem.version(), gem.platform())).orElse(null)
         : null;
-    MavenResponse response = hosted.delete(runtime, path);
+    RepositoryResponse response = hosted.delete(runtime, path);
     refreshGeneratedMetadataAfterDelete(runtime, response, identity);
     return response;
   }
 
-  private MavenResponse specs(RepositoryRuntime runtime, SpecMode mode, boolean headOnly) {
+  private RepositoryResponse specs(RepositoryRuntime runtime, SpecMode mode, boolean headOnly) {
     if (runtime.isHosted()) {
       String path = specsPath(mode);
-      Optional<MavenResponse> stored = storedGenerated(runtime, path, headOnly);
+      Optional<RepositoryResponse> stored = storedGenerated(runtime, path, headOnly);
       if (stored.isPresent()) return stored.get();
     }
     List<GemMetadata> gems = gems(runtime);
@@ -216,9 +216,9 @@ public class RubygemsService {
     return bytes(response, GEM_CONTENT_TYPE, headOnly);
   }
 
-  private MavenResponse compactVersions(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse compactVersions(RepositoryRuntime runtime, boolean headOnly) {
     if (runtime.isHosted()) {
-      Optional<MavenResponse> stored = storedGenerated(runtime, VERSIONS_PATH, headOnly);
+      Optional<RepositoryResponse> stored = storedGenerated(runtime, VERSIONS_PATH, headOnly);
       if (stored.isPresent()) return stored.get();
     }
     byte[] response = compactVersionsBody(gemsByName(runtime)).getBytes(StandardCharsets.UTF_8);
@@ -246,9 +246,9 @@ public class RubygemsService {
     return body.toString();
   }
 
-  private MavenResponse compactNames(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse compactNames(RepositoryRuntime runtime, boolean headOnly) {
     if (runtime.isHosted()) {
-      Optional<MavenResponse> stored = storedGenerated(runtime, NAMES_PATH, headOnly);
+      Optional<RepositoryResponse> stored = storedGenerated(runtime, NAMES_PATH, headOnly);
       if (stored.isPresent()) return stored.get();
     }
     StringBuilder body = new StringBuilder();
@@ -260,11 +260,11 @@ public class RubygemsService {
     return bytes(response, TEXT_CONTENT_TYPE, headOnly);
   }
 
-  private MavenResponse compactInfo(RepositoryRuntime runtime, String name, boolean headOnly) {
+  private RepositoryResponse compactInfo(RepositoryRuntime runtime, String name, boolean headOnly) {
     String decoded = UriPathDecoder.decodeSegment(name);
     String path = infoPath(decoded);
     if (runtime.isHosted()) {
-      Optional<MavenResponse> stored = storedGenerated(runtime, path, headOnly);
+      Optional<RepositoryResponse> stored = storedGenerated(runtime, path, headOnly);
       if (stored.isPresent()) return stored.get();
     }
     List<GemMetadata> gems = gemsByExactName(runtime, decoded);
@@ -297,7 +297,7 @@ public class RubygemsService {
     return body.toString();
   }
 
-  private MavenResponse dependencyApi(RepositoryRuntime runtime, String fullPath, boolean headOnly) {
+  private RepositoryResponse dependencyApi(RepositoryRuntime runtime, String fullPath, boolean headOnly) {
     Set<String> requested = requestedGemNames(fullPath);
     List<GemMetadata> gems = requested.isEmpty()
         ? gems(runtime)
@@ -315,27 +315,27 @@ public class RubygemsService {
     return bytes(marshal.toByteArray(), "application/octet-stream", headOnly);
   }
 
-  private MavenResponse quickMarshal(RepositoryRuntime runtime, String path, boolean headOnly) {
+  private RepositoryResponse quickMarshal(RepositoryRuntime runtime, String path, boolean headOnly) {
     if (runtime.type() == RepositoryType.GROUP) {
       // A proxy can serve the quick spec before the gem itself has ever been cached.
       for (RepositoryRuntime member : runtime.members()) {
         try {
-          MavenResponse response = get(member, path, headOnly);
+          RepositoryResponse response = get(member, path, headOnly);
           if (response.status() != 404) return response;
           response.closeBodyIfOpen();
-        } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException
-            | MavenExceptions.MethodNotAllowed ignored) {
+        } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException
+            | RepositoryExceptions.MethodNotAllowed ignored) {
           // Follow the same member fallback policy as raw group reads.
         }
       }
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     }
     String filename = path.substring("quick/Marshal.4.8/".length(),
         path.length() - ".gemspec.rz".length());
     Optional<GemMetadata> existing = gemForFullName(runtime, filename);
-    if (existing.isEmpty()) return MavenResponse.noBody(404);
+    if (existing.isEmpty()) return RepositoryResponse.noBody(404);
     if (runtime.isHosted()) {
-      Optional<MavenResponse> stored = storedGenerated(runtime, path, headOnly);
+      Optional<RepositoryResponse> stored = storedGenerated(runtime, path, headOnly);
       if (stored.isPresent()) return stored.get();
     }
     GemMetadata gem = existing.orElseThrow();
@@ -356,7 +356,7 @@ public class RubygemsService {
         .filter(gem -> fullName(gem).equals(fullName));
   }
 
-  private MavenResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     // .gem bodies remain on RawAssetReader, which enforces ArtifactDownloadPolicy before blob IO.
     return switch (runtime.type()) {
       case HOSTED -> hosted.get(runtime, rawPath, headOnly);
@@ -365,17 +365,17 @@ public class RubygemsService {
     };
   }
 
-  private MavenResponse proxyGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse proxyGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     return proxy.getAssetFromUrl(runtime, rawPath, remoteUrlForPath(runtime, rawPath), headOnly);
   }
 
-  private Optional<MavenResponse> storedGenerated(RepositoryRuntime runtime, String path, boolean headOnly) {
+  private Optional<RepositoryResponse> storedGenerated(RepositoryRuntime runtime, String path, boolean headOnly) {
     if (hosted == null || runtime == null || !runtime.isHosted()) {
       return Optional.empty();
     }
     try {
       return Optional.of(hosted.get(runtime, path, headOnly));
-    } catch (MavenExceptions.MavenNotFoundException ignored) {
+    } catch (RepositoryExceptions.NotFoundException ignored) {
       return Optional.empty();
     }
   }
@@ -401,12 +401,12 @@ public class RubygemsService {
   /** Repairs derived metadata after the management adapter removes an exact package identity. */
   public void refreshMetadataAfterAdministrativeDelete(RepositoryRuntime runtime, String path) {
     gemFromPath(path).ifPresent(gem -> refreshGeneratedMetadataAfterDelete(
-        runtime, MavenResponse.noBody(204), new GemIdentity(gem.name(), gem.version(), gem.platform())));
+        runtime, RepositoryResponse.noBody(204), new GemIdentity(gem.name(), gem.version(), gem.platform())));
   }
 
   private void refreshGeneratedMetadataAfterDelete(
       RepositoryRuntime runtime,
-      MavenResponse response,
+      RepositoryResponse response,
       GemIdentity identity) {
     if (response == null || response.status() != 204
         || hosted == null || assetDao == null || runtime == null || !runtime.isHosted()) {
@@ -467,7 +467,7 @@ public class RubygemsService {
         for (RepositoryRuntime member : runtime.members()) {
           try {
             merged.addAll(gems(member));
-          } catch (MavenExceptions.MavenNotFoundException ignored) {
+          } catch (RepositoryExceptions.NotFoundException ignored) {
             // skip empty member
           }
         }
@@ -676,7 +676,7 @@ public class RubygemsService {
         }
       }
     }
-    throw new MavenExceptions.MethodNotAllowed("RubyGems package is missing metadata.gz");
+    throw new RepositoryExceptions.MethodNotAllowed("RubyGems package is missing metadata.gz");
   }
 
   static GemMetadata parseMetadataYaml(String yaml) {
@@ -774,7 +774,7 @@ public class RubygemsService {
     }
     if (dependencyName != null) dependencies.add(new GemDependency(dependencyName, dependencyRequirements));
     if (name == null || version == null) {
-      throw new MavenExceptions.MethodNotAllowed("Invalid RubyGems metadata");
+      throw new RepositoryExceptions.MethodNotAllowed("Invalid RubyGems metadata");
     }
     if (platform == null || platform.isBlank() || "ruby".equalsIgnoreCase(platform)) {
       platform = "ruby";
@@ -1025,14 +1025,14 @@ public class RubygemsService {
     }
   }
 
-  private static MavenResponse bytes(byte[] value, String contentType, boolean headOnly) {
+  private static RepositoryResponse bytes(byte[] value, String contentType, boolean headOnly) {
     if (headOnly) {
-      return MavenResponse.noBody(200, value.length, contentType, null, null);
+      return RepositoryResponse.noBody(200, value.length, contentType, null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(value), value.length, contentType, null, null);
+    return RepositoryResponse.ok(new ByteArrayInputStream(value), value.length, contentType, null, null);
   }
 
-  private static MavenResponse text(String value, boolean headOnly) {
+  private static RepositoryResponse text(String value, boolean headOnly) {
     return bytes(value.getBytes(StandardCharsets.UTF_8), TEXT_CONTENT_TYPE, headOnly);
   }
 
@@ -1299,7 +1299,7 @@ public class RubygemsService {
 
   private static void ensureHosted(RepositoryRuntime runtime) {
     if (runtime.type() != RepositoryType.HOSTED) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted RubyGems repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted RubyGems repositories");
     }
   }
 

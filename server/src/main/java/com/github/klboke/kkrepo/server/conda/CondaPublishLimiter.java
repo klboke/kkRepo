@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.conda;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -31,13 +31,13 @@ final class CondaPublishLimiter {
     try {
       acquired = permits.tryAcquire(waitMillis, TimeUnit.MILLISECONDS);
       if (!acquired) {
-        throw new MavenExceptions.WritePolicyDenied(
+        throw new RepositoryExceptions.WritePolicyDenied(
             "Conda publication capacity is busy; retry the request");
       }
       return action.get();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Interrupted while waiting for Conda publication capacity");
     } finally {
       if (acquired) permits.release();

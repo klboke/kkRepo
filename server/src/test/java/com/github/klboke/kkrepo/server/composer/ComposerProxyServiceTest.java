@@ -16,12 +16,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -48,7 +48,7 @@ class ComposerProxyServiceTest {
     when(fetcher.fetchWithBodyRetry(any(), anyString(), any())).thenThrow(new Blocked());
 
     assertEquals(200, service.get(runtime, path, "https://kkrepo.test/repository/composer-proxy", null, true).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtime, path, "https://kkrepo.test/repository/composer-proxy", null, true));
     verify(state, org.mockito.Mockito.never()).recordSuccess(
         org.mockito.ArgumentMatchers.eq(runtime.id()), any());
@@ -70,11 +70,11 @@ class ComposerProxyServiceTest {
         "composer-proxy", RepositoryType.PROXY, List.of());
     String path = "symfony/polyfill-php84/v1.38.1/symfony-polyfill-php84-v1.38.1.zip";
     AssetRecord asset = mock(AssetRecord.class);
-    MavenResponse expected = MavenResponse.noBody(200, 123, "application/zip", "sha1", null);
+    RepositoryResponse expected = RepositoryResponse.noBody(200, 123, "application/zip", "sha1", null);
     when(assets.find(runtime, path)).thenReturn(Optional.of(asset));
     when(assets.serve(runtime, path, false)).thenReturn(expected);
 
-    MavenResponse actual = service.get(
+    RepositoryResponse actual = service.get(
         runtime, new ComposerPathParser().parse(path), "http://localhost/repository/composer-proxy", null, false);
 
     assertSame(expected, actual);

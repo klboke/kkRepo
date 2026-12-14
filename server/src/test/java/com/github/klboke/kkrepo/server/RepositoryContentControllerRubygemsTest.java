@@ -9,9 +9,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
@@ -218,16 +218,16 @@ class RepositoryContentControllerRubygemsTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
       getCalls++;
       this.rawPath = rawPath;
       this.headOnly = headOnly;
       byte[] bytes = "ruby specs".getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
-        return MavenResponse.noBody(
+        return RepositoryResponse.noBody(
             200, bytes.length, MediaType.APPLICATION_OCTET_STREAM_VALUE, null, null);
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream(bytes),
           bytes.length,
           MediaType.APPLICATION_OCTET_STREAM_VALUE,

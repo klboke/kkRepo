@@ -11,9 +11,9 @@ import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPaths;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -55,7 +55,7 @@ public class ComposerHostedService {
     this.componentWriter = componentWriter;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       ComposerPath path,
       String baseUrl,
@@ -67,11 +67,11 @@ public class ComposerHostedService {
       case PACKAGE_METADATA -> packageDocument(runtime, path.packageName(), path.dev(), baseUrl)
           .map(document -> ComposerResponses.json(
               objectMapper, document.body(), document.lastModified(), headOnly))
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.rawPath()));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.rawPath()));
       case PROVIDERS -> providers(runtime, path.packageName(), headOnly);
       case PACKAGE_LIST -> packageList(runtime, filter, headOnly);
       case DIST -> assets.serve(runtime, path.distPath(), headOnly);
-      case UNKNOWN -> throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+      case UNKNOWN -> throw new RepositoryExceptions.NotFoundException(path.rawPath());
     };
   }
 
@@ -93,7 +93,7 @@ public class ComposerHostedService {
       ComposerArchiveInspector.Inspected inspected = archiveInspector.inspect(
           temp, safeFileName, nameOverride, versionOverride);
       if (componentDao.findByNameAndVersion(runtime.id(), inspected.name(), inspected.version()).isPresent()) {
-        throw new MavenExceptions.WritePolicyDenied(
+        throw new RepositoryExceptions.WritePolicyDenied(
             "Composer package version already exists: " + inspected.name() + " " + inspected.version());
       }
       String archiveType = distType(safeFileName);
@@ -138,7 +138,7 @@ public class ComposerHostedService {
   private void enforceWritePolicy(RepositoryRuntime runtime, String path) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (!policy.checkCreateAllowed()) {
-      throw new MavenExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
+      throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
     }
   }
 
@@ -192,7 +192,7 @@ public class ComposerHostedService {
     return providers;
   }
 
-  private MavenResponse packages(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
+  private RepositoryResponse packages(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("packages", List.of());
     body.put("metadata-url", baseUrl + "/p2/%package%.json");
@@ -201,14 +201,14 @@ public class ComposerHostedService {
     return ComposerResponses.json(objectMapper, body, latestUpdate(runtime), headOnly);
   }
 
-  private MavenResponse packageList(RepositoryRuntime runtime, String filter, boolean headOnly) {
+  private RepositoryResponse packageList(RepositoryRuntime runtime, String filter, boolean headOnly) {
     List<String> names = packageNames(runtime).stream()
         .filter(name -> globMatches(name, filter))
         .toList();
     return ComposerResponses.json(objectMapper, Map.of("packageNames", names), latestUpdate(runtime), headOnly);
   }
 
-  private MavenResponse providers(RepositoryRuntime runtime, String virtualPackage, boolean headOnly) {
+  private RepositoryResponse providers(RepositoryRuntime runtime, String virtualPackage, boolean headOnly) {
     List<Map<String, Object>> providers = providerNames(runtime, virtualPackage).stream()
         .map(name -> Map.<String, Object>of("name", name))
         .toList();
@@ -291,7 +291,7 @@ public class ComposerHostedService {
 
   private static void ensureHosted(RepositoryRuntime runtime) {
     if (runtime.format() != RepositoryFormat.COMPOSER || !runtime.isHosted()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on hosted Composer repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on hosted Composer repositories");
     }
   }
 

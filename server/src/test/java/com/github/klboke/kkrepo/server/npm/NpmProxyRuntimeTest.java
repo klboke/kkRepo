@@ -31,12 +31,12 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMinimumReleaseAge;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.IOException;
@@ -66,7 +66,7 @@ class NpmProxyRuntimeTest {
     var tarball = snapshot(TARBALL_PATH, Instant.EPOCH, "tarball", Map.of());
     when(fixture.cache.find(eq(runtime.id()), eq("demo"), any())).thenReturn(Optional.of(packageRoot));
     when(fixture.cache.find(eq(runtime.id()), eq(TARBALL_PATH), any())).thenReturn(Optional.of(tarball));
-    var cached = MavenResponse.noBody(200);
+    var cached = RepositoryResponse.noBody(200);
     when(fixture.hosted.getPackage(runtime, PACKAGE, "base", true, NpmPackumentVariant.FULL)).thenReturn(cached);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, true)).thenReturn(cached);
     when(fixture.fetcher.fetchWithBodyRetry(any(), anyString(), any())).thenThrow(new Blocked());
@@ -103,8 +103,8 @@ class NpmProxyRuntimeTest {
     when(fixture.cache.find(eq(10L), anyString(), any()))
         .thenAnswer(invocation -> Optional.of(
             invocation.getArgument(1).equals("demo") ? packageRoot : tarball));
-    MavenResponse packageResponse = MavenResponse.noBody(200);
-    MavenResponse tarballResponse = MavenResponse.noBody(200);
+    RepositoryResponse packageResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse tarballResponse = RepositoryResponse.noBody(200);
     when(fixture.hosted.getPackage(
         runtime, PACKAGE, "http://localhost/repository/npm", true, NpmPackumentVariant.FULL))
         .thenReturn(packageResponse);
@@ -136,7 +136,7 @@ class NpmProxyRuntimeTest {
         eq("proxy"), isNull(), eq(Map.of("remoteEtag", "root"))))
         .thenReturn(stored("demo", "package-root", "application/json"));
 
-    MavenResponse response = fixture.service.getPackage(
+    RepositoryResponse response = fixture.service.getPackage(
         runtime, PACKAGE, "http://localhost/repository/npm", false,
         NpmPackumentVariant.INSTALL_V1);
     String json = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
@@ -171,7 +171,7 @@ class NpmProxyRuntimeTest {
         .thenAnswer(invocation -> stored(
             "demo", "package-root", "application/json", invocation.getArgument(7)));
 
-    MavenResponse response = fixture.service.getPackage(runtime, PACKAGE, "base", false);
+    RepositoryResponse response = fixture.service.getPackage(runtime, PACKAGE, "base", false);
     Map<?, ?> body = new ObjectMapper().readValue(response.body(), Map.class);
     Map<?, ?> versions = (Map<?, ?>) body.get("versions");
     Map<?, ?> tags = (Map<?, ?>) body.get("dist-tags");
@@ -237,7 +237,7 @@ class NpmProxyRuntimeTest {
             0, "1.0.0", Instant.parse("2026-07-19T10:00:00Z"), null, TARBALL)));
     when(fixture.releaseIndexDao.findTarballPolicy(1L, 2L, TARBALL, null, null))
         .thenReturn(Optional.empty(), Optional.of(indexed), Optional.of(indexed));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, false)).thenReturn(expected);
 
     assertSame(expected, fixture.service.getTarball(runtime, PACKAGE, TARBALL, false));
@@ -269,7 +269,7 @@ class NpmProxyRuntimeTest {
                 1, "1.1.0", Instant.parse("2026-07-19T11:30:01Z"), null, TARBALL)));
     when(fixture.releaseIndexDao.findTarballPolicy(1L, 2L, TARBALL, null, null))
         .thenReturn(Optional.of(indexed));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, false)).thenReturn(expected);
 
     assertSame(expected, fixture.service.getTarball(runtime, PACKAGE, TARBALL, false));
@@ -300,7 +300,7 @@ class NpmProxyRuntimeTest {
          }}
         """, Map.class);
     when(fixture.hosted.packageRoot(packageSnapshot)).thenReturn(Optional.of(root));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, false)).thenReturn(expected);
 
     assertSame(expected, fixture.service.getTarball(runtime, PACKAGE, TARBALL, false));
@@ -331,7 +331,7 @@ class NpmProxyRuntimeTest {
         Instant.parse("2026-07-19T11:00:00Z")))
         .thenReturn(Optional.of(new NpmReleaseIndexDao.TarballPolicy(
             status, false, releases)));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, false)).thenReturn(expected);
 
     assertSame(expected, fixture.service.getTarball(runtime, PACKAGE, TARBALL, false));
@@ -367,9 +367,9 @@ class NpmProxyRuntimeTest {
     when(fixture.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(packageSnapshot));
     when(fixture.hosted.packageRoot(packageSnapshot)).thenReturn(Optional.of(raw));
 
-    MavenResponse response = fixture.service.getDistTags(runtime, PACKAGE, false);
+    RepositoryResponse response = fixture.service.getDistTags(runtime, PACKAGE, false);
     Map<?, ?> tags = new ObjectMapper().readValue(response.body(), Map.class);
-    MavenResponse repeated = fixture.service.getDistTags(runtime, PACKAGE, false);
+    RepositoryResponse repeated = fixture.service.getDistTags(runtime, PACKAGE, false);
 
     assertEquals("1.0.0", tags.get("latest"));
     assertEquals(tags, new ObjectMapper().readValue(repeated.body(), Map.class));
@@ -390,8 +390,8 @@ class NpmProxyRuntimeTest {
     when(fixture.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(packageSnapshot));
     when(fixture.hosted.packageRoot(packageSnapshot)).thenReturn(Optional.of(raw));
 
-    MavenResponse first = fixture.service.getPackage(runtime, PACKAGE, "base", false);
-    MavenResponse second = fixture.service.getPackage(runtime, PACKAGE, "base", false);
+    RepositoryResponse first = fixture.service.getPackage(runtime, PACKAGE, "base", false);
+    RepositoryResponse second = fixture.service.getPackage(runtime, PACKAGE, "base", false);
 
     assertTrue(((Map<?, ?>) new ObjectMapper().readValue(first.body(), Map.class)
         .get("versions")).isEmpty());
@@ -421,7 +421,7 @@ class NpmProxyRuntimeTest {
           503, Map.of(), new ByteArrayInputStream(new byte[0])));
     }
 
-    MavenResponse response = fixture.service.getPackage(runtime, PACKAGE, "base", false);
+    RepositoryResponse response = fixture.service.getPackage(runtime, PACKAGE, "base", false);
     Map<?, ?> body = new ObjectMapper().readValue(response.body(), Map.class);
 
     assertTrue(((Map<?, ?>) body.get("versions")).isEmpty(),
@@ -447,7 +447,7 @@ class NpmProxyRuntimeTest {
             sourceHash("https://registry.npmjs.org/" + TARBALL_PATH))), eq(false)))
         .thenReturn(stored(TARBALL_PATH, "tarball", "application/octet-stream"));
 
-    MavenResponse response = fixture.service.getTarball(runtime, PACKAGE, TARBALL, true);
+    RepositoryResponse response = fixture.service.getTarball(runtime, PACKAGE, TARBALL, true);
 
     assertEquals(200, response.status());
     assertEquals(7L, response.contentLength());
@@ -461,7 +461,7 @@ class NpmProxyRuntimeTest {
     CachedAssetMetadata stale = snapshot(
         "demo", Instant.EPOCH, "package-root",
         Map.of("remoteEtag", "etag", "remoteLastModified", "invalid"));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(stale));
     when(fixture.hosted.getPackage(
         runtime, PACKAGE, "base", true, NpmPackumentVariant.FULL)).thenReturn(expected);
@@ -549,9 +549,9 @@ class NpmProxyRuntimeTest {
     CachedAssetMetadata tarball = snapshot(TARBALL_PATH, Instant.now(), "tarball", Map.of());
     when(fixture.cache.find(eq(10L), anyString(), any())).thenAnswer(invocation ->
         Optional.of(TARBALL_PATH.equals(invocation.getArgument(1)) ? tarball : packageRoot));
-    MavenResponse packageResponse = MavenResponse.noBody(200);
-    MavenResponse tarballResponse = MavenResponse.noBody(200);
-    MavenResponse tagsResponse = MavenResponse.noBody(200);
+    RepositoryResponse packageResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse tarballResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse tagsResponse = RepositoryResponse.noBody(200);
     when(fixture.hosted.getPackage(
         runtime, PACKAGE, "base", false, NpmPackumentVariant.FULL)).thenReturn(packageResponse);
     when(fixture.hosted.getPackage(
@@ -780,7 +780,7 @@ class NpmProxyRuntimeTest {
       when(fixture.cache.find(eq(10L), eq(TARBALL_PATH), any())).thenReturn(Optional.of(snapshot(
           TARBALL_PATH, Instant.EPOCH, "tarball", Map.of("remoteEtag", "old-etag",
               "remoteLastModified", Instant.EPOCH.toString(), "npmTarballSourceUrlHash", sourceHash(original)))));
-      MavenResponse cached = MavenResponse.noBody(200);
+      RepositoryResponse cached = RepositoryResponse.noBody(200);
       when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, true)).thenReturn(cached);
       doAnswer(invocation -> {
         HttpRemoteFetcher.Request request = invocation.getArgument(0);
@@ -939,8 +939,8 @@ class NpmProxyRuntimeTest {
     when(blockedCached.cache.find(eq(10L), anyString(), any())).thenAnswer(invocation ->
         Optional.of(TARBALL_PATH.equals(invocation.getArgument(1)) ? staleTarball : stalePackage));
     when(blockedCached.proxyStateDao.isBlocked(eq(10L), any())).thenReturn(true);
-    MavenResponse packageResponse = MavenResponse.noBody(200);
-    MavenResponse tarballResponse = MavenResponse.noBody(200);
+    RepositoryResponse packageResponse = RepositoryResponse.noBody(200);
+    RepositoryResponse tarballResponse = RepositoryResponse.noBody(200);
     when(blockedCached.hosted.getPackage(
         runtime, PACKAGE, "base", false, NpmPackumentVariant.FULL)).thenReturn(packageResponse);
     when(blockedCached.hosted.getTarball(runtime, PACKAGE, TARBALL, false))
@@ -963,9 +963,9 @@ class NpmProxyRuntimeTest {
     when(fixture.hosted.packageRoot(snapshot)).thenReturn(Optional.of(packument(
         "1.0.0", "2026-07-19T11:30:00Z")));
 
-    MavenResponse packageHead = fixture.service.getPackage(
+    RepositoryResponse packageHead = fixture.service.getPackage(
         policyRuntime, PACKAGE, "base", true);
-    MavenResponse tagsHead = fixture.service.getDistTags(policyRuntime, PACKAGE, true);
+    RepositoryResponse tagsHead = fixture.service.getDistTags(policyRuntime, PACKAGE, true);
 
     assertEquals(200, packageHead.status());
     assertEquals(null, packageHead.body());
@@ -1117,7 +1117,7 @@ class NpmProxyRuntimeTest {
     when(fixture.hosted.packageRoot(metadata)).thenReturn(Optional.of(root));
     assertThrows(NpmExceptions.ReleaseAgeDenied.class,
         () -> fixture.service.getTarball(runtime, pkg, "@abc/pkg.tgz", false));
-    MavenResponse old = MavenResponse.noBody(200);
+    RepositoryResponse old = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, pkg, "pkg.tgz", false)).thenReturn(old);
     assertSame(old, fixture.service.getTarball(runtime, pkg, "pkg.tgz", false));
     verify(fixture.hosted, never()).getTarball(runtime, pkg, "@abc/pkg.tgz", false);
@@ -1146,7 +1146,7 @@ class NpmProxyRuntimeTest {
           "time", Map.of("1.0.0", now.minusSeconds(7200).toString()))));
       when(fixture.releaseIndexDao.findSnapshot(1L, 2L))
           .thenReturn(Optional.of(new NpmReleaseIndexDao.Snapshot(status, List.of(release))));
-      MavenResponse expected = MavenResponse.noBody(200);
+      RepositoryResponse expected = RepositoryResponse.noBody(200);
       when(fixture.hosted.getTarball(runtime, pkg, name, false)).thenReturn(expected);
       assertSame(expected, fixture.service.getTarball(runtime, pkg, name, false));
       verify(fixture.releaseIndexDao, org.mockito.Mockito.times(legacy ? 2 : 1))
@@ -1170,7 +1170,7 @@ class NpmProxyRuntimeTest {
         .thenReturn(Optional.of(new NpmReleaseIndexDao.TarballPolicy(status, false, List.of())));
     when(fixture.releaseIndexDao.findSnapshot(1L, 2L)).thenReturn(Optional.of(new NpmReleaseIndexDao.Snapshot(
         status, List.of(new NpmReleaseIndexDao.Release(0, "1.0.0", now.minusSeconds(7200), null, "signed/" + TARBALL)))));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.hosted.getTarball(runtime, PACKAGE, TARBALL, false)).thenReturn(expected);
     assertSame(expected, fixture.service.getTarball(runtime, PACKAGE, TARBALL, false));
     verify(fixture.fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());

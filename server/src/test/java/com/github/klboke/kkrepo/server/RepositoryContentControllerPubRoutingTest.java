@@ -13,9 +13,9 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
@@ -133,7 +133,7 @@ class RepositoryContentControllerPubRoutingTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
       if (path.kind() != PubPath.Kind.ARCHIVE && path.kind() != PubPath.Kind.VERSION_JSON) {
         throw new AssertionError("Expected Pub archive or version.json path but got " + path.kind());
       }
@@ -143,11 +143,11 @@ class RepositoryContentControllerPubRoutingTest {
       seen.add(path.rawPath() + ":" + path.packageName() + ":" + path.version());
       if (path.kind() == PubPath.Kind.VERSION_JSON) {
         byte[] bytes = "{\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8);
-        return MavenResponse.ok(() -> new ByteArrayInputStream(bytes), bytes.length,
+        return RepositoryResponse.ok(() -> new ByteArrayInputStream(bytes), bytes.length,
             "application/json", null, null);
       }
       byte[] bytes = "pub archive".getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(() -> new ByteArrayInputStream(bytes), bytes.length,
+      return RepositoryResponse.ok(() -> new ByteArrayInputStream(bytes), bytes.length,
           "application/octet-stream", null, null);
     }
   }

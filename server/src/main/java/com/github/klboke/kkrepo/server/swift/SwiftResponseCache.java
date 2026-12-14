@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.swift;
 
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -112,10 +112,10 @@ final class SwiftResponseCache {
       headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
 
-    MavenResponse response(boolean headOnly) {
-      MavenResponse response = headOnly
-          ? MavenResponse.noBody(200, body.length, SwiftMediaTypes.JSON, etag, null)
-          : MavenResponse.ok(
+    RepositoryResponse response(boolean headOnly) {
+      RepositoryResponse response = headOnly
+          ? RepositoryResponse.noBody(200, body.length, SwiftMediaTypes.JSON, etag, null)
+          : RepositoryResponse.ok(
               new ByteArrayInputStream(body), body.length, SwiftMediaTypes.JSON, etag, null);
       headers.forEach(response::withHeader);
       return response;

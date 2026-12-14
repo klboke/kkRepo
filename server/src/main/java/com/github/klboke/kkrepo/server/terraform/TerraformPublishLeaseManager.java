@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.terraform;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -39,8 +39,8 @@ final class TerraformPublishLeaseManager {
     throw unavailable(key);
   }
 
-  private static MavenExceptions.WritePolicyDenied unavailable(String key) {
-    return new MavenExceptions.WritePolicyDenied(
+  private static RepositoryExceptions.WritePolicyDenied unavailable(String key) {
+    return new RepositoryExceptions.WritePolicyDenied(
         "Terraform publication lease is busy; retry the request: " + key);
   }
 

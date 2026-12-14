@@ -28,12 +28,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -85,10 +85,10 @@ class TerraformServiceTest {
             "application/json"));
     when(fetcher.fetchWithBodyRetry(any(), eq(download.rawPath()), any())).thenThrow(new Blocked());
 
-    MavenResponse response = service.get(runtime, download, BASE, false);
+    RepositoryResponse response = service.get(runtime, download, BASE, false);
     assertEquals(204, response.status());
     assertEquals(BASE + "/" + localArchive, response.headers().get("X-Terraform-Get"));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(runtime, download, BASE, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(runtime, download, BASE, false));
   }
 
   @BeforeEach
@@ -128,13 +128,13 @@ class TerraformServiceTest {
     when(assets.list(hosted, "v1/modules/acme/network/aws/2.0.0/"))
         .thenReturn(List.of(versionTwo));
 
-    MavenResponse versions = service.get(
+    RepositoryResponse versions = service.get(
         hosted, paths.parse("v1/modules/acme/network/aws/versions"), BASE, false);
     Map<String, Object> versionsJson = json(versions);
     assertTrue(versionsJson.toString().contains("2.0.0"));
     assertTrue(versionsJson.toString().indexOf("2.0.0") < versionsJson.toString().indexOf("1.0.0"));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         hosted, paths.parse("v1/modules/acme/network/aws/2.0.0/download"), BASE,
         "dXNlcjpwYXNz", false);
     assertEquals(204, download.status());
@@ -142,9 +142,9 @@ class TerraformServiceTest {
         BASE + "/v1/modules/dXNlcjpwYXNz/acme/network/aws/2.0.0/network.zip",
         download.headers().get("X-Terraform-Get"));
 
-    when(assets.serve(hosted, versionTwo.path(), false)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(hosted, versionTwo.path(), false)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.get(hosted, paths.parse(versionTwo.path()), BASE, false).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, paths.parse("unrelated/path"), BASE, false));
 
     Path buffered = Files.createTempFile("terraform-module-service-test", ".zip");
@@ -154,7 +154,7 @@ class TerraformServiceTest {
     when(assets.find(hosted, "v1/modules/acme/network/aws/3.0.0/new.zip"))
         .thenReturn(Optional.empty(), Optional.of(asset(3, hosted, 13L,
             "v1/modules/acme/network/aws/3.0.0/new.zip")));
-    MavenResponse published = service.put(
+    RepositoryResponse published = service.put(
         hosted,
         paths.parse("v1/modules/acme/network/aws/3.0.0/new.zip"),
         new ByteArrayInputStream("module".getBytes(StandardCharsets.UTF_8)),
@@ -167,11 +167,11 @@ class TerraformServiceTest {
         eq(hosted), eq("v1/modules/acme/network/aws/3.0.0/new.zip"),
         any(), eq("application/octet-stream"), any(), eq("alice"), eq("127.0.0.1"), any());
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.put(runtime(2, "denied", RepositoryType.HOSTED, null, List.of(), "DENY"),
             paths.parse("v1/modules/acme/network/aws/3.0.0/new.zip"),
             new ByteArrayInputStream(new byte[0]), null, null, "alice", null));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.put(hosted,
             paths.parse("v1/modules/acme/network/aws/1.0.0/alternate.zip"),
             new ByteArrayInputStream(new byte[0]), null, null, "alice", null));
@@ -180,15 +180,15 @@ class TerraformServiceTest {
     when(assets.list(allow, "v1/modules/acme/network/aws/1.0.0/"))
         .thenReturn(List.of(asset(
             4, allow, 14L, "v1/modules/acme/network/aws/1.0.0/network.zip")));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.put(allow,
             paths.parse("v1/modules/acme/network/aws/1.0.0/alternate.zip"),
             new ByteArrayInputStream(new byte[0]), null, null, "alice", null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.put(runtime(3, "proxy", RepositoryType.PROXY, "https://registry.example", List.of()),
             paths.parse("v1/modules/acme/network/aws/3.0.0/new.zip"),
             new ByteArrayInputStream(new byte[0]), null, null, "alice", null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.put(hosted, paths.parse("v1/modules/acme/network/aws/versions"),
             new ByteArrayInputStream(new byte[0]), null, null, "alice", null));
   }
@@ -198,10 +198,10 @@ class TerraformServiceTest {
     RepositoryRuntime hosted = runtime(
         86, "terraform-hosted", RepositoryType.HOSTED, null, List.of());
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(
             hosted, paths.parse("v1/modules/missing/network/aws/versions"), BASE, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(
             hosted, paths.parse("v1/providers/missing/cloud/versions"), BASE, false));
   }
@@ -220,7 +220,7 @@ class TerraformServiceTest {
         .thenReturn(buffered);
     when(registry.tryAcquirePublishLease(anyString(), anyString(), any())).thenReturn(true);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.put(hosted, upload, new ByteArrayInputStream(new byte[0]),
             null, null, "alice", null));
 
@@ -243,7 +243,7 @@ class TerraformServiceTest {
         .thenReturn(buffered);
     when(registry.tryAcquirePublishLease(anyString(), anyString(), any())).thenReturn(true);
 
-    MavenResponse response = service.putForMigration(
+    RepositoryResponse response = service.putForMigration(
         denied, upload, new ByteArrayInputStream(new byte[0]),
         "application/zip", null, "nexus-migration", null);
 
@@ -334,11 +334,11 @@ class TerraformServiceTest {
     RepositoryRuntime proxyRuntime = runtime(
         10, "terraform-proxy", RepositoryType.PROXY, "https://registry.terraform.io/", List.of());
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.restoreProxyCacheForMigration(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.restoreProxyCacheForMigration(
         hosted,
         paths.parse("v1/modules/acme/network/aws/1.0.0/module.zip"),
         new ByteArrayInputStream(new byte[0]), null, "nexus-migration", null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.restoreProxyCacheForMigration(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.restoreProxyCacheForMigration(
         proxyRuntime,
         paths.parse("v1/providers/hashicorp/null/versions"),
         new ByteArrayInputStream(new byte[0]), null, "nexus-migration", null));
@@ -412,11 +412,11 @@ class TerraformServiceTest {
     assertFalse(service.get(
         hosted, paths.parse("v1/providers/acme/cloud/1.2.3/download/linux/amd64"), BASE,
         null, true).hasBody());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted,
             paths.parse("v1/providers/acme/cloud/1.2.3/download/darwin/arm64"), BASE, false));
 
-    when(assets.serve(eq(hosted), anyString(), anyBoolean())).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(eq(hosted), anyString(), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.get(hosted, paths.parse(archivePath), BASE, false).status());
     String nexusArchivePath = "v1/providers/acme/cloud/1.2.3/download/linux/amd64/"
         + "terraform-provider-cloud_1.2.3_linux_amd64.zip";
@@ -431,19 +431,19 @@ class TerraformServiceTest {
     assertEquals(200, service.get(hosted, paths.parse(nexusSignaturePath), BASE, false).status());
     verify(assets).serve(hosted, sumsPath, false);
     verify(assets, times(2)).serve(hosted, signaturePath, false);
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted,
             paths.parse("v1/providers/acme/cloud/1.2.3/download/darwin/arm64/SHA256SUMS"),
             BASE, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, paths.parse(oldSumsPath), BASE, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, paths.parse(oldSumsPath.replace("metadata-r1", "metadata-r3")),
             BASE, false));
 
     when(registry.listProviderPlatforms(hosted.id(), "acme", "cloud", "9.9.9"))
         .thenReturn(List.of());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted,
             paths.parse("v1/providers/acme/cloud/9.9.9/package/linux/missing.zip"), BASE, false));
   }
@@ -471,7 +471,7 @@ class TerraformServiceTest {
         new TerraformSigningService.SigningMaterial(4, "AABBCCDDEEFF0011", "public", "private", "pass"));
     when(signing.sign(any(), any())).thenReturn("signature".getBytes(StandardCharsets.UTF_8));
 
-    MavenResponse response = service.putForMigration(
+    RepositoryResponse response = service.putForMigration(
         hosted, upload, new ByteArrayInputStream("provider".getBytes(StandardCharsets.UTF_8)),
         "application/zip", "attachment; filename=\"" + filename + "\"", "alice", "127.0.0.1");
     assertEquals(201, response.status());
@@ -491,10 +491,10 @@ class TerraformServiceTest {
         eq("alice"), eq("127.0.0.1"));
     verify(assets, atLeastOnce()).storeBytes(eq(hosted), anyString(), any(), anyString(), any());
 
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> service.putForMigration(hosted, upload, new ByteArrayInputStream(new byte[0]), null,
             "attachment; filename=\"wrong.zip\"", "alice", null));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> service.putForMigration(hosted, upload, new ByteArrayInputStream(new byte[0]), null,
             "attachment; filename=\"terraform-provider-cloud_1.2.3_linux_amd64%2Fevil.zip\"",
             "alice", null));
@@ -507,7 +507,7 @@ class TerraformServiceTest {
     TerraformPath upload = paths.parse("v1/providers/acme/cloud/1.2.3/download/linux/amd64");
     String filename = "terraform-provider-cloud_1.2.3_linux_amd64.zip";
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.put(
             denied, upload, new ByteArrayInputStream(new byte[0]), "application/zip",
             "attachment; filename=\"" + filename + "\"", "alice", "127.0.0.1"));
@@ -545,7 +545,7 @@ class TerraformServiceTest {
             2, "AABBCCDDEEFF0011", "public", "private", "pass"));
     when(signing.sign(any(), any())).thenReturn("signature".getBytes(StandardCharsets.UTF_8));
 
-    MavenResponse response = service.put(
+    RepositoryResponse response = service.put(
         allow, upload, new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)),
         "application/zip", "attachment; filename=\"" + filename + "\"", "6.0", "alice", null);
 
@@ -574,11 +574,11 @@ class TerraformServiceTest {
   void validatesAndCanonicalizesExplicitProviderProtocols() {
     assertEquals("5.0", TerraformService.normalizeProviderProtocols(null));
     assertEquals("5.0,6.0", TerraformService.normalizeProviderProtocols(" 6.0, 5.0 "));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.normalizeProviderProtocols("4.0"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.normalizeProviderProtocols("5.0,5.1"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> TerraformService.normalizeProviderProtocols("six"));
   }
 
@@ -602,8 +602,8 @@ class TerraformServiceTest {
     when(assets.find(hosted, existingPath))
         .thenReturn(Optional.of(asset(61, hosted, 62L, existingPath)));
 
-    MavenExceptions.BadRequestException thrown = assertThrows(
-        MavenExceptions.BadRequestException.class,
+    RepositoryExceptions.BadRequestException thrown = assertThrows(
+        RepositoryExceptions.BadRequestException.class,
         () -> service.put(
             hosted, upload, new ByteArrayInputStream(new byte[0]), "application/zip",
             "attachment; filename=\"" + filename + "\"", "6.0", "alice", null));
@@ -631,7 +631,7 @@ class TerraformServiceTest {
     when(inspector.bufferAndInspect(any(), eq(filename), eq(false), eq("cloud")))
         .thenReturn(buffered);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.put(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.put(
         allowOnce, upload, new ByteArrayInputStream(new byte[0]), "application/zip",
         "attachment; filename=\"" + filename + "\"", "alice", null));
 
@@ -663,7 +663,7 @@ class TerraformServiceTest {
     providerArm64.put("arch", "arm64");
     byte[] sums = (checksum + "  " + filename + "\n").getBytes(StandardCharsets.UTF_8);
     byte[] signature = "sig".getBytes(StandardCharsets.UTF_8);
-    org.mockito.stubbing.Answer<MavenResponse> metadataAnswer = invocation -> {
+    org.mockito.stubbing.Answer<RepositoryResponse> metadataAnswer = invocation -> {
           String local = invocation.getArgument(1);
           String remote = invocation.getArgument(2);
           if (local.startsWith(".terraform/upstream/discovery-")) {
@@ -695,8 +695,8 @@ class TerraformServiceTest {
     when(proxy.getPinnedAssetFromUrlWithComponent(
         eq(proxyRuntime), anyString(), anyString(), any(), anyBoolean()))
         .thenReturn(
-            MavenResponse.noBody(200),
-            MavenResponse.ok(checksumFailedBody, 7, "application/zip", null, null));
+            RepositoryResponse.noBody(200),
+            RepositoryResponse.ok(checksumFailedBody, 7, "application/zip", null, null));
 
     Map<String, Object> versions = json(service.get(
         proxyRuntime, paths.parse("v1/providers/acme/cloud/versions"), BASE, false));
@@ -765,7 +765,7 @@ class TerraformServiceTest {
         service.get(proxyRuntime, paths.parse(localArchive), BASE, false).status());
 
     when(assets.blob(archive)).thenReturn(blob(42, "different", 7));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime, paths.parse(localArchive), BASE, false));
     verify(checksumFailedBody).close();
     verify(assets).delete(proxyRuntime, localArchive);
@@ -787,11 +787,11 @@ class TerraformServiceTest {
         asset(43, proxyRuntime, 44L, moduleArchive)));
     when(assets.find(proxyRuntime, providerArchive)).thenReturn(Optional.of(
         asset(45, proxyRuntime, 46L, providerArchive)));
-    when(assets.serve(proxyRuntime, moduleArchive, false)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(proxyRuntime, moduleArchive, false)).thenReturn(RepositoryResponse.noBody(200));
 
     assertEquals(200,
         service.get(proxyRuntime, paths.parse(moduleArchive), BASE, false).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(proxyRuntime, paths.parse(providerArchive), BASE, false));
 
     verify(assets, never()).serve(proxyRuntime, providerArchive, false);
@@ -808,7 +808,7 @@ class TerraformServiceTest {
     respond(fetcher, new HttpRemoteFetcher.Result(
         204, Map.of("X-Terraform-Get", source), new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         proxyRuntime, paths.parse("v1/modules/acme/network/aws/1.2.3/download"), BASE, false);
 
     assertEquals(204, download.status());
@@ -827,7 +827,7 @@ class TerraformServiceTest {
     respond(fetcher, new HttpRemoteFetcher.Result(
         204, Map.of("X-Terraform-Get", source), new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         proxyRuntime, paths.parse("v1/modules/acme/network/aws/1.2.3/download"), BASE, false);
 
     assertEquals(204, download.status());
@@ -846,7 +846,7 @@ class TerraformServiceTest {
         204, Map.of("X-Terraform-Get", "/api/repos/foo//*?archive=tar.gz"),
         new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         proxyRuntime, paths.parse("v1/modules/acme/network/aws/1.2.3/download"), BASE, false);
 
     assertEquals(204, download.status());
@@ -866,7 +866,7 @@ class TerraformServiceTest {
         204, Map.of("X-Terraform-Get", "../packages/network.zip"),
         new ByteArrayInputStream(new byte[0])));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         proxyRuntime, paths.parse("v1/modules/acme/network/aws/1.2.3/download"), BASE, false);
 
     assertEquals(204, download.status());
@@ -899,7 +899,7 @@ class TerraformServiceTest {
     when(assets.bytes(proxyRuntime, cachePath)).thenReturn(
         mapper.writeValueAsBytes(Map.of("localPath", localArchive)));
 
-    MavenResponse response = service.get(proxyRuntime, download, BASE, false);
+    RepositoryResponse response = service.get(proxyRuntime, download, BASE, false);
 
     assertEquals(204, response.status());
     assertEquals(BASE + "/" + localArchive, response.headers().get("X-Terraform-Get"));
@@ -919,9 +919,9 @@ class TerraformServiceTest {
     when(assets.bytes(proxyRuntime, cachePath)).thenReturn(
         mapper.writeValueAsBytes(Map.of("localPath", localArchive)));
     when(proxy.getMetadataFromUrlUnindexed(eq(proxyRuntime), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new MavenExceptions.BadUpstreamException("registry unavailable"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("registry unavailable"));
 
-    MavenResponse response = service.get(proxyRuntime, download, BASE, false);
+    RepositoryResponse response = service.get(proxyRuntime, download, BASE, false);
 
     assertEquals(204, response.status());
     assertEquals(BASE + "/" + localArchive, response.headers().get("X-Terraform-Get"));
@@ -938,10 +938,10 @@ class TerraformServiceTest {
     when(assets.list(proxyRuntime, "v1/modules/acme/network/aws/1.2.3/"))
         .thenReturn(List.of(migrated));
     when(assets.find(proxyRuntime, localArchive)).thenReturn(Optional.of(migrated));
-    when(assets.serve(proxyRuntime, localArchive, false)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(proxyRuntime, localArchive, false)).thenReturn(RepositoryResponse.noBody(200));
 
-    MavenResponse metadata = service.get(proxyRuntime, download, BASE, false);
-    MavenResponse archive = service.get(proxyRuntime, paths.parse(localArchive), BASE, false);
+    RepositoryResponse metadata = service.get(proxyRuntime, download, BASE, false);
+    RepositoryResponse archive = service.get(proxyRuntime, paths.parse(localArchive), BASE, false);
 
     assertEquals(BASE + "/" + localArchive, metadata.headers().get("X-Terraform-Get"));
     assertEquals(200, archive.status());
@@ -966,7 +966,7 @@ class TerraformServiceTest {
     assertTrue(merged.toString().contains("1.0.0"));
     assertTrue(merged.toString().contains("2.0.0"));
 
-    MavenResponse download = service.get(
+    RepositoryResponse download = service.get(
         group, paths.parse("v1/modules/acme/network/aws/1.0.0/download"), BASE, false);
     assertEquals(204, download.status());
     ArgumentCaptor<TerraformRegistryDao.SourceBinding> binding =
@@ -982,9 +982,9 @@ class TerraformServiceTest {
             group.id(), binding.getValue().bindingKey(), first.id(), 0,
             Instant.now().plusSeconds(60), Instant.now())));
     when(runtimes.resolveById(first.id())).thenReturn(Optional.of(first));
-    when(assets.serve(first, one.path(), false)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(first, one.path(), false)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.get(group, paths.parse(one.path()), BASE, false).status());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group, paths.parse(one.path()), BASE, true));
   }
 
@@ -999,7 +999,7 @@ class TerraformServiceTest {
             Instant.now().plusSeconds(60), Instant.now())));
     when(runtimes.resolveById(denied.id())).thenThrow(
         new com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy.Blocked());
-    when(assets.serve(allowed, archive, false)).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(allowed, archive, false)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.get(group, paths.parse(archive), BASE, false).status());
     verify(runtimes, never()).resolveById(denied.id());
     verify(assets).serve(allowed, archive, false);
@@ -1014,10 +1014,10 @@ class TerraformServiceTest {
     RepositoryRuntime group = runtime(
         89, "terraform-group", RepositoryType.GROUP, null, List.of(first, second));
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(
             group, paths.parse("v1/modules/missing/network/aws/versions"), BASE, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(
             group, paths.parse("v1/providers/missing/cloud/versions"), BASE, false));
   }
@@ -1078,7 +1078,7 @@ class TerraformServiceTest {
           return response(mapper.writeValueAsBytes(Map.of("filename", "provider.zip")),
               "application/json");
         });
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime,
             paths.parse("v1/providers/acme/cloud/1.2.3/download/linux/amd64"), BASE, false));
     verify(signatureVerifier, never()).verify(any(), any(), any());
@@ -1099,8 +1099,8 @@ class TerraformServiceTest {
               "application/json");
         });
 
-    MavenExceptions.BadUpstreamException thrown = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException thrown = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(proxyRuntime,
             paths.parse("v1/providers/acme/cloud/1.2.3/download/linux/amd64"), BASE, false));
 
@@ -1125,11 +1125,11 @@ class TerraformServiceTest {
             return response(mapper.writeValueAsBytes(Map.of("providers.v1", "/v1/providers/")),
                 "application/json");
           }
-          throw new MavenExceptions.BadUpstreamException("registry unavailable");
+          throw new RepositoryExceptions.BadUpstreamException("registry unavailable");
         });
 
-    MavenExceptions.BadUpstreamException thrown = assertThrows(
-        MavenExceptions.BadUpstreamException.class,
+    RepositoryExceptions.BadUpstreamException thrown = assertThrows(
+        RepositoryExceptions.BadUpstreamException.class,
         () -> service.get(
             group, paths.parse("v1/providers/acme/cloud/versions"), BASE, false));
 
@@ -1145,7 +1145,7 @@ class TerraformServiceTest {
     RepositoryRuntime group = runtime(
         78, "terraform-group", RepositoryType.GROUP, null, List.of(missing, healthy));
     when(proxy.getMetadataFromUrlUnindexed(eq(missing), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("package not found"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("package not found"));
     when(assets.list(healthy, "v1/modules/acme/network/aws/"))
         .thenReturn(List.of(asset(
             77, healthy, 67L, "v1/modules/acme/network/aws/1.2.3/network.zip")));
@@ -1174,7 +1174,7 @@ class TerraformServiceTest {
             return response(mapper.writeValueAsBytes(Map.of("modules.v1", "/v1/modules/")),
                 "application/json");
           }
-          throw new MavenExceptions.BadUpstreamException("registry unavailable");
+          throw new RepositoryExceptions.BadUpstreamException("registry unavailable");
         });
 
     Map<String, Object> merged = json(service.get(
@@ -1264,7 +1264,7 @@ class TerraformServiceTest {
             + "acme/network/aws/versions"));
   }
 
-  private Map<String, Object> json(MavenResponse response) throws Exception {
+  private Map<String, Object> json(RepositoryResponse response) throws Exception {
     try (var body = response.body()) {
       return mapper.readValue(body, new TypeReference<>() {});
     }
@@ -1278,8 +1278,8 @@ class TerraformServiceTest {
     }
   }
 
-  private static MavenResponse response(byte[] body, String contentType) {
-    return MavenResponse.ok(new ByteArrayInputStream(body), body.length, contentType, null, null);
+  private static RepositoryResponse response(byte[] body, String contentType) {
+    return RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, contentType, null, null);
   }
 
   private static void respond(HttpRemoteFetcher fetcher, HttpRemoteFetcher.Result result)

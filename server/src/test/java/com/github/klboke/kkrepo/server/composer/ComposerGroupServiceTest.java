@@ -11,8 +11,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +39,7 @@ class ComposerGroupServiceTest {
         .thenReturn(Optional.of(document));
     when(hosted.packageDocument(member, "company/example", true, memberBase(member)))
         .thenReturn(Optional.empty());
-    MavenResponse expected = MavenResponse.noBody(200, 0, "application/zip", null, null);
+    RepositoryResponse expected = RepositoryResponse.noBody(200, 0, "application/zip", null, null);
     when(hosted.get(
         member,
         new ComposerPathParser().parse(path),
@@ -47,7 +47,7 @@ class ComposerGroupServiceTest {
         null,
         false)).thenReturn(expected);
 
-    MavenResponse actual = group.get(
+    RepositoryResponse actual = group.get(
         runtime,
         new ComposerPathParser().parse(
             "company/example/1.2.3/company-example-1.2.3%2Bbuild.zip"),

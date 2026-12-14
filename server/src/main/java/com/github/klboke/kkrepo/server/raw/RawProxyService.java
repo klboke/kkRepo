@@ -8,14 +8,14 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,7 +64,7 @@ public class RawProxyService {
     this.assetMetadataCache = assetMetadataCache;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     ensureProxy(runtime);
     if (RawHostedService.isDirectoryRequest(rawPath)) {
       return getIndex(runtime, rawPath, headOnly);
@@ -73,7 +73,7 @@ public class RawProxyService {
     return getAsset(runtime, path, headOnly);
   }
 
-  private MavenResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     String base = RawHostedService.normalizeDirectoryPath(rawPath);
     String directoryPath = base.isEmpty() ? "." : base + "/.";
     try {
@@ -81,28 +81,28 @@ public class RawProxyService {
       // Use the normal durable asset pipeline so cache TTL, validators, deletion,
       // download policy and shared invalidation continue to work across replicas.
       return getAsset(runtime, directoryPath, base.isEmpty() ? "" : base + "/", headOnly);
-    } catch (MavenExceptions.MavenNotFoundException ignored) {
+    } catch (RepositoryExceptions.NotFoundException ignored) {
       // Nexus tries explicit index files only after the directory URL is not found.
     }
-    MavenExceptions.BadUpstreamException lastUpstream = null;
+    RepositoryExceptions.BadUpstreamException lastUpstream = null;
     for (String candidate : RawHostedService.indexCandidates(base)) {
       try {
         return getAsset(runtime, candidate, headOnly);
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Try index.htm after index.html, then report the Nexus raw browse-style 404.
-      } catch (MavenExceptions.BadUpstreamException e) {
+      } catch (RepositoryExceptions.BadUpstreamException e) {
         lastUpstream = e;
       }
     }
     if (lastUpstream != null) throw lastUpstream;
-    throw new MavenExceptions.MavenNotFoundException("You can't browse this way");
+    throw new RepositoryExceptions.NotFoundException("You can't browse this way");
   }
 
-  public MavenResponse getAsset(RepositoryRuntime runtime, String path, boolean headOnly) {
+  public RepositoryResponse getAsset(RepositoryRuntime runtime, String path, boolean headOnly) {
     return getAsset(runtime, path, path, headOnly);
   }
 
-  public MavenResponse getAsset(RepositoryRuntime runtime, String path, String remotePath, boolean headOnly) {
+  public RepositoryResponse getAsset(RepositoryRuntime runtime, String path, String remotePath, boolean headOnly) {
     String remoteUrl = buildRemoteUrl(runtime.proxyRemoteUrl(), remotePath);
     if (progressiveArtifact(runtime, path)) {
       com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.enableRanges(runtime, path);
@@ -116,26 +116,26 @@ public class RawProxyService {
       return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
     }
     if (negativeCache.isNotFoundCached(runtime, negativeCachePath(runtime, path, sourceFingerprint))) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) {
         return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
       }
-      throw new MavenExceptions.BadUpstreamException("Upstream temporarily blocked");
+      throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked");
     }
     return fetchAndCache(
         runtime, path, remoteUrl, sourceFingerprint, cached, headOnly, now);
   }
 
-  public MavenResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
+  public RepositoryResponse getAssetFromUrl(RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.contentMaxAgeMinutesOrDefault(),
         HttpRemoteFetcher.TimeoutProfile.CONTENT, ComponentBinding.perAsset(), headOnly);
   }
 
   /** Offline upgrade fallback before any service index was cached; still applies download policy. */
-  public Optional<MavenResponse> getLegacyNugetAsset(RepositoryRuntime runtime, String path, boolean headOnly) {
+  public Optional<RepositoryResponse> getLegacyNugetAsset(RepositoryRuntime runtime, String path, boolean headOnly) {
     if (runtime.format() != RepositoryFormat.NUGET) return Optional.empty();
     return lookupCached(runtime, path)
         .filter(cached -> cached.blob() != null && isLegacyNugetSource(runtime,
@@ -143,7 +143,7 @@ public class RawProxyService {
         .map(cached -> reader.serveSnapshot(cached, headOnly, path, runtime.rawContentDispositionOrDefault()));
   }
 
-  public MavenResponse getAssetFromUrlWithComponent(
+  public RepositoryResponse getAssetFromUrlWithComponent(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -158,7 +158,7 @@ public class RawProxyService {
    * Serves content pinned by a metadata response for the lifetime of that metadata snapshot.
    * The content still uses the large-body timeout profile when it eventually needs refreshing.
    */
-  public MavenResponse getPinnedAssetFromUrl(
+  public RepositoryResponse getPinnedAssetFromUrl(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
@@ -171,14 +171,14 @@ public class RawProxyService {
    * <p>Formats whose exact component identity comes from a large remote index can return the
    * bytes first and attach the component projection after that index has been processed.
    */
-  public MavenResponse getPinnedAssetFromUrlUnindexed(
+  public RepositoryResponse getPinnedAssetFromUrlUnindexed(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
         HttpRemoteFetcher.TimeoutProfile.CONTENT, ComponentBinding.none(), "", headOnly);
   }
 
-  public MavenResponse getPinnedAssetFromUrlWithComponent(
+  public RepositoryResponse getPinnedAssetFromUrlWithComponent(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -194,7 +194,7 @@ public class RawProxyService {
    * logical path for Browse. The two paths intentionally differ for formats such as Conda whose
    * Nexus component tree is richer than the client-facing download layout.
    */
-  public MavenResponse getPinnedAssetFromUrlWithComponentAtBrowsePath(
+  public RepositoryResponse getPinnedAssetFromUrlWithComponentAtBrowsePath(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -207,14 +207,14 @@ public class RawProxyService {
         browsePath, headOnly);
   }
 
-  public MavenResponse getMetadataFromUrl(
+  public RepositoryResponse getMetadataFromUrl(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
         HttpRemoteFetcher.TimeoutProfile.METADATA, ComponentBinding.perAsset(), headOnly);
   }
 
-  public MavenResponse getMetadataFromUrlUnindexed(
+  public RepositoryResponse getMetadataFromUrlUnindexed(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
@@ -222,7 +222,7 @@ public class RawProxyService {
   }
 
   /** Caches protocol discovery state without creating a component or Browse node. */
-  public MavenResponse getMetadataFromUrlHidden(
+  public RepositoryResponse getMetadataFromUrlHidden(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
     return getAssetFromUrl(
         runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
@@ -230,7 +230,7 @@ public class RawProxyService {
   }
 
   /** Validates bounded protocol metadata before publishing it to the durable cache. */
-  public MavenResponse getMetadataFromUrlHidden(
+  public RepositoryResponse getMetadataFromUrlHidden(
       RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly,
       String validationId, UnaryOperator<InputStream> validator) {
     return getAssetFromUrl(runtime, path, remoteUrl, runtime.metadataMaxAgeMinutesOrDefault(),
@@ -250,7 +250,7 @@ public class RawProxyService {
         && fingerprint.equals(stringAttr(snapshot.blob().attributes(), REMOTE_SOURCE_FINGERPRINT))).isPresent();
   }
 
-  public MavenResponse getMetadataFromUrlWithComponent(
+  public RepositoryResponse getMetadataFromUrlWithComponent(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -261,7 +261,7 @@ public class RawProxyService {
         HttpRemoteFetcher.TimeoutProfile.METADATA, ComponentBinding.explicit(component), headOnly);
   }
 
-  private MavenResponse getAssetFromUrl(
+  private RepositoryResponse getAssetFromUrl(
       RepositoryRuntime runtime, String path, String remoteUrl, int maxAgeMinutes,
       HttpRemoteFetcher.TimeoutProfile timeoutProfile,
       ComponentBinding componentBinding,
@@ -270,7 +270,7 @@ public class RawProxyService {
         runtime, path, remoteUrl, maxAgeMinutes, timeoutProfile, componentBinding, path, headOnly);
   }
 
-  private MavenResponse getAssetFromUrl(
+  private RepositoryResponse getAssetFromUrl(
       RepositoryRuntime runtime, String path, String remoteUrl, int maxAgeMinutes,
       HttpRemoteFetcher.TimeoutProfile timeoutProfile,
       ComponentBinding componentBinding,
@@ -289,13 +289,13 @@ public class RawProxyService {
       return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
     }
     if (negativeCache.isNotFoundCached(runtime, negativeCachePath(runtime, path, sourceFingerprint))) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
     if (proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) {
         return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
       }
-      throw new MavenExceptions.BadUpstreamException("Upstream temporarily blocked");
+      throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked");
     }
     return fetchAndCacheUrl(
         runtime, path, remoteUrl, sourceFingerprint, cached, headOnly, now, timeoutProfile,
@@ -311,7 +311,7 @@ public class RawProxyService {
     try (InputStream body = reader.serveSnapshot(snapshot, false, path, runtime.rawContentDispositionOrDefault()).body();
          InputStream checked = validation.validator().apply(body)) {
       return true;
-    } catch (MavenExceptions.BadUpstreamException | MavenExceptions.MavenNotFoundException | IOException invalid) {
+    } catch (RepositoryExceptions.BadUpstreamException | RepositoryExceptions.NotFoundException | IOException invalid) {
       return false;
     }
   }
@@ -322,7 +322,7 @@ public class RawProxyService {
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  private MavenResponse fetchAndCache(
+  private RepositoryResponse fetchAndCache(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -346,7 +346,7 @@ public class RawProxyService {
         ComponentBinding.perAsset(), path);
   }
 
-  private MavenResponse fetchAndCacheUrl(
+  private RepositoryResponse fetchAndCacheUrl(
       RepositoryRuntime runtime,
       String path,
       String remoteUrl,
@@ -385,7 +385,7 @@ public class RawProxyService {
         .withRepositoryForContent(runtime);
   }
 
-  private MavenResponse fetchAndCache(
+  private RepositoryResponse fetchAndCache(
       RepositoryRuntime runtime,
       String path,
       String sourceFingerprint,
@@ -396,7 +396,7 @@ public class RawProxyService {
       ComponentBinding componentBinding,
       String browsePath) {
     try {
-      MavenResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
+      RepositoryResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchMaven(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && componentBinding.validation() == null
               && req.timeoutProfile() == HttpRemoteFetcher.TimeoutProfile.CONTENT
@@ -415,7 +415,7 @@ public class RawProxyService {
           RawAssetWriter.Stored stored;
           try {
             stored = persist(runtime, path, result, sourceFingerprint, componentBinding, browsePath);
-          } catch (MavenExceptions.BadUpstreamException invalid) {
+          } catch (RepositoryExceptions.BadUpstreamException invalid) {
             if (componentBinding.validation() != null) {
               return handleUpstreamFailure(runtime, path, cached, headOnly,
                   "Invalid upstream metadata", now);
@@ -430,7 +430,7 @@ public class RawProxyService {
             }
             reader.beforeRead(
                 stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
-            return MavenResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+            return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
                 stored.blob().sha1(), stored.asset().lastUpdatedAt())
                 .withHeader("Content-Disposition",
                     runtime.rawContentDispositionOrDefault().toLowerCase(Locale.ROOT));
@@ -448,7 +448,7 @@ public class RawProxyService {
             return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
           }
           if (status == 404) negativeCache.rememberNotFound(runtime, negativeCachePath(runtime, path, sourceFingerprint));
-          throw new MavenExceptions.MavenNotFoundException(path);
+          throw new RepositoryExceptions.NotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
             "Upstream returned " + status, now);
@@ -458,7 +458,7 @@ public class RawProxyService {
       }
       return response;
     } catch (Blocked blocked) {
-      return reader.serveSnapshot(cached.orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path)),
+      return reader.serveSnapshot(cached.orElseThrow(() -> new RepositoryExceptions.NotFoundException(path)),
           headOnly, path, runtime.rawContentDispositionOrDefault());
     } catch (IOException e) {
       // Transport exception messages can contain signed upstream URLs. Keep their
@@ -516,7 +516,7 @@ public class RawProxyService {
     };
   }
 
-  private MavenResponse handleUpstreamFailure(
+  private RepositoryResponse handleUpstreamFailure(
       RepositoryRuntime runtime,
       String path,
       Optional<CachedAssetMetadata> cached,
@@ -526,7 +526,7 @@ public class RawProxyService {
     // Conan's bounded credential refresh owns an uncached 401; do not open the repository
     // circuit breaker before that expected authentication retry can run.
     if (runtime.format() == RepositoryFormat.CONAN && cached.isEmpty() && "Upstream returned 401".equals(error)) {
-      throw new MavenExceptions.UpstreamUnauthorizedException();
+      throw new RepositoryExceptions.UpstreamUnauthorizedException();
     }
     int failCount = proxyStateDao.loadState(runtime.id())
         .map(ProxyStateDao.ProxyRemoteState::failCount).orElse(0);
@@ -537,7 +537,7 @@ public class RawProxyService {
     if (cached.isPresent()) {
       return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
     }
-    throw new MavenExceptions.BadUpstreamException(error);
+    throw new RepositoryExceptions.BadUpstreamException(error);
   }
 
   private boolean isFresh(CachedAssetMetadata snapshot, int ttlMinutes, Instant now) {
@@ -610,7 +610,7 @@ public class RawProxyService {
 
   private void ensureProxy(RepositoryRuntime runtime) {
     if (!runtime.isProxy()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on proxy raw repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on proxy raw repositories");
     }
   }
 

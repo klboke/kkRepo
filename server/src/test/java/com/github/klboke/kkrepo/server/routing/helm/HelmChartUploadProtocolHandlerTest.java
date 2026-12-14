@@ -10,9 +10,9 @@ import static org.mockito.Mockito.when;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -30,7 +30,7 @@ class HelmChartUploadProtocolHandlerTest {
     MockHttpServletRequest servletRequest = new MockHttpServletRequest();
     servletRequest.setRemoteAddr("192.0.2.10");
     when(helm.push(runtime, chart, "anonymous", "192.0.2.10"))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     HelmChartUploadProtocolHandler handler = new HelmChartUploadProtocolHandler(helm);
 
     ResponseEntity<?> response = handler.handle(new RepositoryProtocolRequest(
@@ -52,7 +52,7 @@ class HelmChartUploadProtocolHandlerTest {
     HelmHostedService helm = mock(HelmHostedService.class);
     HelmChartUploadProtocolHandler handler = new HelmChartUploadProtocolHandler(helm);
 
-    assertThrows(MavenExceptions.BadRequestException.class, () -> handler.handle(
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> handler.handle(
         new RepositoryProtocolRequest(
             runtime(),
             "repo",

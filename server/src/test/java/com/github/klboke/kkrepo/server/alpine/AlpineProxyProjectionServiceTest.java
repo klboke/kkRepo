@@ -21,9 +21,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineChecksums;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -63,9 +63,9 @@ class AlpineProxyProjectionServiceTest {
   void setUp() {
     service = new AlpineProxyProjectionService(registry, proxy, assets, inspector, components);
     when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     AtomicLong ids = new AtomicLong(10);
     when(registry.savePackage(any())).thenAnswer(invocation -> {
       AlpineRegistryDao.PackageRecord row = invocation.getArgument(0);
@@ -207,7 +207,7 @@ class AlpineProxyProjectionServiceTest {
     when(assets.serve(runtime, PACKAGE_PATH, false))
         .thenReturn(response(apk.bytes()), response(apk.bytes()));
 
-    MavenResponse response = service.getVerifiedGroupPackage(
+    RepositoryResponse response = service.getVerifiedGroupPackage(
         runtime, PACKAGE_PATH, expected.identity(), expected.size(), false);
 
     assertEquals(apk.bytes().length, response.contentLength());
@@ -215,7 +215,7 @@ class AlpineProxyProjectionServiceTest {
         eq(runtime), eq(PACKAGE_PATH), anyString(), eq(true));
     verify(assets).bindProxyPackage(
         eq(runtime), eq(PACKAGE_PATH), any(), eq(PACKAGE_PATH), any());
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.getVerifiedGroupPackage(
             runtime, PACKAGE_PATH, "Q1different", expected.size(), false));
   }
@@ -245,7 +245,7 @@ class AlpineProxyProjectionServiceTest {
     AlpineTestPackage.Fixture apk = AlpineTestPackage.apk("demo", "1.0-r0", "x86_64");
     byte[] unsigned = indexArchive(indexRecord(apk));
     when(assets.serve(runtime, INDEX_PATH, false)).thenReturn(response(unsigned));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.refreshForResign(runtime, settings(true, true, List.of()), NAMESPACE));
 
     AlpineRegistryDao.PackageRecord wrong = expected(apk, null, null);
@@ -317,13 +317,13 @@ class AlpineProxyProjectionServiceTest {
         true, true, List.of("filename=fixture.rsa.pub\n" + publicPem(key)));
     when(assets.serve(runtime, INDEX_PATH, false)).thenAnswer(ignored -> response(signed));
     when(assets.serve(runtime, PACKAGE_PATH, false)).thenReturn(response(new byte[] {1, 2, 3}));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.refreshForResign(runtime, trusted, NAMESPACE));
 
     InputStreamWithFailingClose failingClose = new InputStreamWithFailingClose(apk.bytes());
-    when(assets.serve(runtime, PACKAGE_PATH, false)).thenReturn(MavenResponse.ok(
+    when(assets.serve(runtime, PACKAGE_PATH, false)).thenReturn(RepositoryResponse.ok(
         failingClose, apk.bytes().length, "application/octet-stream", null, null));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.refreshForResign(runtime, trusted, NAMESPACE));
     assertTrue(failingClose.closeAttempted);
   }
@@ -337,7 +337,7 @@ class AlpineProxyProjectionServiceTest {
     byte[] hugeUnsigned = indexArchive(huge);
     when(assets.serve(runtime, INDEX_PATH, false)).thenReturn(response(AlpineTestPackage.concatenate(
         signatureArchive(".SIGN.RSA256.fixture.rsa.pub", sign(hugeUnsigned, key)), hugeUnsigned)));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.refreshForResign(runtime, trusted, NAMESPACE));
 
     String overflow = indexRecord("one", "1-r0", Long.toString(Long.MAX_VALUE))
@@ -346,7 +346,7 @@ class AlpineProxyProjectionServiceTest {
     when(assets.serve(runtime, INDEX_PATH, false)).thenReturn(response(AlpineTestPackage.concatenate(
         signatureArchive(".SIGN.RSA256.fixture.rsa.pub", sign(overflowUnsigned, key)),
         overflowUnsigned)));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.refreshForResign(runtime, trusted, NAMESPACE));
     verify(proxy, never()).getPinnedAssetFromUrlUnindexed(
         any(), anyString(), anyString(), anyBoolean());
@@ -396,8 +396,8 @@ class AlpineProxyProjectionServiceTest {
         Instant.EPOCH, Map.of());
   }
 
-  private static MavenResponse response(byte[] bytes) {
-    return MavenResponse.ok(
+  private static RepositoryResponse response(byte[] bytes) {
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null, null);
   }
 

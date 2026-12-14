@@ -9,9 +9,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
@@ -84,14 +84,14 @@ class ComposerRepositoryControllerPathTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         ComposerPath path,
         String baseUrl,
         String filter,
         boolean headOnly) {
       requestedPath = path;
-      return MavenResponse.noBody(200, 0, "application/zip", null, null);
+      return RepositoryResponse.noBody(200, 0, "application/zip", null, null);
     }
   }
 

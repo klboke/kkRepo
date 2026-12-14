@@ -14,7 +14,7 @@ import static org.mockito.Mockito.timeout;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Instant;
 import java.time.Duration;
 import java.util.Optional;
@@ -33,7 +33,7 @@ class AptLeaseManagerTest {
     lease.close();
     lease.close();
     verify(registry, times(1)).releaseLease("suite:1", lease.owner(), 9L);
-    assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
   }
 
   @Test
@@ -57,8 +57,8 @@ class AptLeaseManagerTest {
     AptRegistryDao lost = availableRegistry();
     when(lost.renewLease(anyString(), anyString(), anyLong(), any(), any())).thenReturn(false);
     try (FencedLeaseManager.Lease lease = new AptLeaseManager(lost).acquire("lost")) {
-      assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
-      assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
     }
 
     AptRegistryDao busy = mock(AptRegistryDao.class);
@@ -66,7 +66,7 @@ class AptLeaseManagerTest {
         .thenReturn(Optional.empty());
     Thread.currentThread().interrupt();
     try {
-      assertThrows(MavenExceptions.WritePolicyDenied.class,
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
           () -> new AptLeaseManager(busy).acquire("busy"));
       assertTrue(Thread.currentThread().isInterrupted());
     } finally {
@@ -81,7 +81,7 @@ class AptLeaseManagerTest {
         .thenReturn(Optional.empty());
     AptLeaseManager fast = new AptLeaseManager(
         busy, Duration.ofMillis(60), Duration.ofMillis(5));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> fast.acquire("busy"));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> fast.acquire("busy"));
     verify(busy, org.mockito.Mockito.atLeastOnce())
         .tryAcquireLease(anyString(), anyString(), any(), any());
 
@@ -100,7 +100,7 @@ class AptLeaseManagerTest {
     try (FencedLeaseManager.Lease lease = new AptLeaseManager(
         rejected, Duration.ofMillis(45), Duration.ofMillis(10)).acquire("rejected")) {
       verify(rejected, timeout(500)).renewLease(anyString(), anyString(), anyLong(), any(), any());
-      assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
     }
 
     AptRegistryDao failing = availableRegistry();
@@ -111,7 +111,7 @@ class AptLeaseManagerTest {
       verify(failing, timeout(500).atLeast(2))
           .renewLease(anyString(), anyString(), anyLong(), any(), any());
       Thread.sleep(40);
-      assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
     }
   }
 

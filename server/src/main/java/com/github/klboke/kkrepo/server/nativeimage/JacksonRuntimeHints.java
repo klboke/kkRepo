@@ -26,7 +26,7 @@ public final class JacksonRuntimeHints implements RuntimeHintsRegistrar {
           "com.github.klboke.kkrepo.server.swift.SwiftResponseCache$Snapshot",
           "com.github.klboke.kkrepo.server.terraform.TerraformMetadataCache$ProviderSnapshot",
           "com.github.klboke.kkrepo.server.terraform.TerraformMetadataCache$GroupSnapshot",
-          "com.github.klboke.kkrepo.server.maven.RepositoryRuntime",
+          "com.github.klboke.kkrepo.server.runtime.RepositoryRuntime",
           "com.github.klboke.kkrepo.server.composer.ComposerProxyService$Route",
           "com.github.klboke.kkrepo.protocol.swift.SwiftPublishResponse",
           "com.github.klboke.kkrepo.protocol.swift.SwiftIdentifiers",

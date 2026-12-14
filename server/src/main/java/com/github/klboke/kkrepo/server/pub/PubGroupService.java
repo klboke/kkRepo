@@ -6,8 +6,8 @@ import com.github.klboke.kkrepo.protocol.pub.PubPackageName;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
 import com.github.klboke.kkrepo.protocol.pub.PubPaths;
 import com.github.klboke.kkrepo.protocol.pub.PubVersions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,7 +32,7 @@ public class PubGroupService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
     ensureGroup(runtime);
     return switch (path.kind()) {
       case PACKAGE_METADATA -> packageMetadata(runtime, path.packageName(), baseUrl, headOnly);
@@ -46,13 +46,13 @@ public class PubGroupService {
     };
   }
 
-  MavenResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
+  RepositoryResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
     String normalized = PubPackageName.require(packageName);
     MergedMetadata merged = merge(runtime, normalized, baseUrl, new HashSet<>());
     return PubResponses.json(objectMapper, merged.body(), 200, null, merged.lastModified(), headOnly);
   }
 
-  MavenResponse versionMetadata(
+  RepositoryResponse versionMetadata(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -68,11 +68,11 @@ public class PubGroupService {
     throw new PubExceptions.PubNotFoundException(packageName + " " + safeVersion);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
     return download(runtime, packageName, version, headOnly, new HashSet<>());
   }
 
-  MavenResponse versionJson(
+  RepositoryResponse versionJson(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -81,7 +81,7 @@ public class PubGroupService {
     return versionJson(runtime, packageName, version, baseUrl, headOnly, new HashSet<>());
   }
 
-  private MavenResponse versionJson(
+  private RepositoryResponse versionJson(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -123,7 +123,7 @@ public class PubGroupService {
     throw new PubExceptions.PubNotFoundException(PubPaths.versionJsonPath(packageName, version));
   }
 
-  private MavenResponse download(
+  private RepositoryResponse download(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -221,7 +221,7 @@ public class PubGroupService {
     if (member.isGroup()) {
       return merge(member, packageName, baseUrl, resolvingGroups);
     }
-    MavenResponse response = switch (member.type()) {
+    RepositoryResponse response = switch (member.type()) {
       case HOSTED -> hosted.packageMetadata(member, packageName, baseUrl, false);
       case PROXY -> proxy.packageMetadata(member, packageName, baseUrl, false);
       case GROUP -> throw new IllegalStateException("Unexpected Pub group metadata branch");
@@ -229,7 +229,7 @@ public class PubGroupService {
     return new MergedMetadata(readJson(response), response.lastModified());
   }
 
-  private MavenResponse packageNames(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse packageNames(RepositoryRuntime runtime, boolean headOnly) {
     return PubResponses.json(objectMapper,
         Map.of("packages", packageNames(runtime, new HashSet<>())),
         200,
@@ -263,7 +263,7 @@ public class PubGroupService {
     return List.copyOf(packages);
   }
 
-  private MavenResponse packageNamesResponse(RepositoryRuntime member) {
+  private RepositoryResponse packageNamesResponse(RepositoryRuntime member) {
     PubPath path = new PubPath(PubPath.Kind.PACKAGE_NAMES, "api/package-names", null, null, null);
     return switch (member.type()) {
       case HOSTED -> hosted.get(member, path, member.name(), false);
@@ -272,7 +272,7 @@ public class PubGroupService {
     };
   }
 
-  private List<String> packageNamesFrom(MavenResponse response) {
+  private List<String> packageNamesFrom(RepositoryResponse response) {
     Map<String, Object> body = readJson(response);
     Object value = body.get("packages");
     if (!(value instanceof List<?> list)) {
@@ -285,7 +285,7 @@ public class PubGroupService {
   }
 
   @SuppressWarnings("unchecked")
-  private Map<String, Object> readJson(MavenResponse response) {
+  private Map<String, Object> readJson(RepositoryResponse response) {
     try (var body = response.body()) {
       return objectMapper.readValue(body, PubProxyService.JSON_MAP);
     } catch (IOException e) {

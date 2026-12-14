@@ -12,6 +12,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -37,7 +41,7 @@ class MavenHostedServiceTest {
         "com/acme/demo/1.0-SNAPSHOT/demo-1.0-20260713.123456-1.jar");
     when(fixture.assetDao.findAssetByPath(10L, path.path())).thenReturn(Optional.empty());
 
-    MavenResponse response = fixture.service.put(
+    RepositoryResponse response = fixture.service.put(
         runtime(RepositoryType.HOSTED, "ALLOW", 7L),
         path,
         body("jar"),
@@ -114,7 +118,7 @@ class MavenHostedServiceTest {
     when(fixture.assetDao.findAssetByPath(10L, path.path()))
         .thenReturn(Optional.of(mock(AssetRecord.class)));
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () ->
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () ->
         fixture.service.put(
             runtime(RepositoryType.HOSTED, "ALLOW_ONCE", 7L),
             path,
@@ -122,7 +126,7 @@ class MavenHostedServiceTest {
             "application/java-archive",
             "alice",
             null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () ->
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () ->
         fixture.service.put(
             runtime(RepositoryType.PROXY, "ALLOW", 7L),
             path,

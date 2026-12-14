@@ -27,12 +27,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import java.io.IOException;
 import java.io.InputStream;
@@ -84,7 +84,7 @@ class CargoProxyServiceTest {
         """;
     when(reader.readText(index, indexPath)).thenReturn(sparseIndex);
     byte[] indexBytes = sparseIndex.getBytes(StandardCharsets.UTF_8);
-    when(reader.serveSnapshot(index, false, indexPath)).thenReturn(MavenResponse.ok(
+    when(reader.serveSnapshot(index, false, indexPath)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(indexBytes), indexBytes.length, "text/plain", null, null));
     assertEquals(200, service.search(runtime, query, true).status());
     assertThrows(CargoExceptions.CargoNotFoundException.class,
@@ -153,7 +153,7 @@ class CargoProxyServiceTest {
     CargoProxyService service = new CargoProxyService(
         null, null, null, null, null, null, null, null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(),
         new CargoPath(CargoPath.Kind.CONFIG, "config.json", null, null),
         "http://localhost/repository/cargo-proxy",
@@ -174,7 +174,7 @@ class CargoProxyServiceTest {
     CargoProxyService service = new CargoProxyService(
         null, null, null, null, null, null, null, null, null, mapper);
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(true),
         new CargoPath(CargoPath.Kind.CONFIG, "config.json", null, null),
         "http://localhost/repository/cargo-proxy",
@@ -213,7 +213,7 @@ class CargoProxyServiceTest {
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0),
         new ObjectMapper());
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime(),
         new CargoPath(CargoPath.Kind.SEARCH, "api/v1/crates", null, null),
         "http://localhost/repository/cargo-proxy",
@@ -242,7 +242,7 @@ class CargoProxyServiceTest {
     CargoAssetReader reader = mock(CargoAssetReader.class);
     when(reader.exists(any(CachedAssetMetadata.class))).thenReturn(true);
     when(reader.serveSnapshot(any(CachedAssetMetadata.class), eq(false), eq(path)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("cached crate".getBytes(StandardCharsets.UTF_8)),
             12,
             "application/x-tar",
@@ -260,7 +260,7 @@ class CargoProxyServiceTest {
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0),
         new ObjectMapper());
 
-    MavenResponse response = service.download(runtimeWithCredentials(), "itoa", "1.0.15", false);
+    RepositoryResponse response = service.download(runtimeWithCredentials(), "itoa", "1.0.15", false);
 
     assertEquals("cached crate", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     assertEquals(0, fetcher.calls);
@@ -377,7 +377,7 @@ class CargoProxyServiceTest {
         new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0),
         new ObjectMapper());
 
-    MavenResponse response = service.search(runtime(), new CargoSearchQuery("itoa", 10, 1), false);
+    RepositoryResponse response = service.search(runtime(), new CargoSearchQuery("itoa", 10, 1), false);
 
     assertEquals("{\"crates\":[],\"meta\":{\"total\":0}}", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
     verify(writer, never()).writeMetadata(any(), any(), anyLong(), anyString(), any(), anyString(), anyString(), any(), any(), eq(false));

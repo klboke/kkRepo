@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.rubygems.RubygemsIndexMarshal;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,7 +62,7 @@ class RubygemsGroupIndexTest {
     String info = text(index().get("info/demo", false));
     assertEquals("---\n1.0.0 private:~> 1|checksum:first\n2.0.0 |checksum:third\n", info);
     assertEquals("---\ndemo 1.0.0,2.0.0 " + md5(info) + "\n", text(index().get("versions", false)));
-    MavenResponse head = index().get("info/demo", true);
+    RepositoryResponse head = index().get("info/demo", true);
     assertFalse(head.hasBody());
     assertEquals(info.getBytes(StandardCharsets.UTF_8).length, head.contentLength());
     assertEquals('"' + md5(info) + '"', head.etag());
@@ -292,7 +292,7 @@ class RubygemsGroupIndexTest {
     List<RubygemsIndexMarshal.Spec> expected = new ArrayList<>();
     for (int i = 0; i < 300; i++) expected.add(new RubygemsIndexMarshal.Spec("gem" + "a".repeat(130), "1.0." + i, "ruby"));
     byte[] bytes = RubygemsIndexMarshal.specs(expected);
-    assertEquals(expected, specs(MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null, null)));
+    assertEquals(expected, specs(RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null, null)));
   }
 
   @Test
@@ -314,7 +314,7 @@ class RubygemsGroupIndexTest {
         new RubygemsIndexMarshal.Spec("a", "1", "ruby"), new RubygemsIndexMarshal.Spec("b", "1", "ruby"))));
     responses.put("2/specs.4.8.gz", RubygemsIndexMarshal.specs(List.of(
         new RubygemsIndexMarshal.Spec("c", "1", "ruby"), new RubygemsIndexMarshal.Spec("d", "1", "ruby"))));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> index(3, 1024).get("specs.4.8.gz", false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index(3, 1024).get("specs.4.8.gz", false));
     // The failed request must release its capacity slot for subsequent requests.
     assertEquals(4, specs(index().get("specs.4.8.gz", false)).size());
   }
@@ -335,7 +335,7 @@ class RubygemsGroupIndexTest {
     assertEquals(1, specs(index(10, 200).get("specs.4.8.gz", false)).size());
     responses.put("2/specs.4.8.gz", RubygemsIndexMarshal.specs(List.of(
         new RubygemsIndexMarshal.Spec("b".repeat(100), "1", "ruby"))));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> index(10, 200).get("specs.4.8.gz", false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index(10, 200).get("specs.4.8.gz", false));
   }
 
   @Test
@@ -350,7 +350,7 @@ class RubygemsGroupIndexTest {
     responses.put("2/api/v1/dependencies?gems=demo", RubygemsIndexMarshal.dependencies(
         List.of(dependency("demo", "2", "b", ">= 0"))));
     for (String path : List.of("names", "versions", "info/demo", "api/v1/dependencies?gems=demo")) {
-      assertThrows(MavenExceptions.BadUpstreamException.class, () -> index(1, 1024).get(path, false), path);
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index(1, 1024).get(path, false), path);
     }
   }
 
@@ -368,7 +368,7 @@ class RubygemsGroupIndexTest {
     put(hosted, "info/demo", "---\n1 |checksum:a\n");
     put(proxy, "info/demo", "---\n2 |checksum:b\n");
     // Initial rows fit; replacing demo's version list with "1,2" crosses the byte budget.
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> index(10, 316).get("versions", false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index(10, 316).get("versions", false));
   }
 
   @Test
@@ -376,10 +376,10 @@ class RubygemsGroupIndexTest {
     byte[] body = RubygemsIndexMarshal.dependencies(
         List.of(dependency("demo", "1", "dependency".repeat(50), ">= 0")));
     boolean[] closed = {false};
-    var index = new RubygemsGroupIndex(group, (member, path) -> MavenResponse.ok(new ByteArrayInputStream(body) {
+    var index = new RubygemsGroupIndex(group, (member, path) -> RepositoryResponse.ok(new ByteArrayInputStream(body) {
       @Override public void close() { closed[0] = true; }
     }, body.length, "application/octet-stream", null, null), 10, 200);
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> index.get("api/v1/dependencies?gems=demo", false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index.get("api/v1/dependencies?gems=demo", false));
     assertTrue(closed[0]);
   }
 
@@ -410,7 +410,7 @@ class RubygemsGroupIndexTest {
         "api/v1/dependencies", "api/v1/dependencies?gems=demo")) {
       Thread.currentThread().interrupt();
       try {
-        MavenResponse response = index().get(path, false);
+        RepositoryResponse response = index().get(path, false);
         assertEquals(503, response.status(), path);
         assertEquals("1", response.headers().get("Retry-After"));
         assertTrue(Thread.currentThread().isInterrupted());
@@ -426,8 +426,8 @@ class RubygemsGroupIndexTest {
     var release = new CountDownLatch(1);
     var secondStarted = new CountDownLatch(1);
     var calls = new AtomicInteger();
-    var first = new AtomicReference<MavenResponse>();
-    var second = new AtomicReference<MavenResponse>();
+    var first = new AtomicReference<RepositoryResponse>();
+    var second = new AtomicReference<RepositoryResponse>();
     var failure = new AtomicReference<Throwable>();
     byte[] body = RubygemsIndexMarshal.dependencies(List.of(dependency("demo", "1", "rack", ">= 0")));
     var single = runtime(4, RepositoryType.GROUP, List.of(hosted));
@@ -437,7 +437,7 @@ class RubygemsGroupIndexTest {
         try { if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Fixture timed out"); }
         catch (InterruptedException e) { throw new IllegalStateException(e); }
       }
-      return MavenResponse.ok(new ByteArrayInputStream(body), body.length, "application/octet-stream", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, "application/octet-stream", null, null);
     });
     Thread owner = Thread.startVirtualThread(() -> {
       try { first.set(index.get("api/v1/dependencies", false)); }
@@ -474,7 +474,7 @@ class RubygemsGroupIndexTest {
   @Test
   void closesRejectedAndConsumedMemberBodies() {
     boolean[] closed = {false};
-    var index = new RubygemsGroupIndex(group, (member, path) -> MavenResponse.ok(new ByteArrayInputStream(new byte[0]) {
+    var index = new RubygemsGroupIndex(group, (member, path) -> RepositoryResponse.ok(new ByteArrayInputStream(new byte[0]) {
       @Override public void close() { closed[0] = true; }
     }, 0, "text/plain", null, null).withStatus(404));
     assertEquals(404, index.get("versions", false).status());
@@ -485,7 +485,7 @@ class RubygemsGroupIndexTest {
   void malformedUpstreamFailsWithGatewayErrorInsteadOfReturningCorruptIndex() {
     put(hosted, "versions", "---\n");
     put(proxy, "versions", "---\nbad\n");
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> index().get("versions", false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> index().get("versions", false));
   }
 
   private RubygemsGroupIndex index() {
@@ -495,8 +495,8 @@ class RubygemsGroupIndexTest {
     return new RubygemsGroupIndex(group, (member, path) -> {
       String key = member.id() + "/" + path; requests.add(key);
       byte[] bytes = responses.get(key);
-      return bytes == null ? MavenResponse.noBody(404)
-          : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null, null);
+      return bytes == null ? RepositoryResponse.noBody(404)
+          : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", null, null);
     }, maxRows, maxBytes);
   }
   private void put(RepositoryRuntime member, String path, String body) {
@@ -505,10 +505,10 @@ class RubygemsGroupIndexTest {
   private String textFor(RepositoryRuntime member, String path) {
     return new String(responses.get(member.id() + "/" + path), StandardCharsets.UTF_8);
   }
-  private static String text(MavenResponse response) throws IOException {
+  private static String text(RepositoryResponse response) throws IOException {
     try (InputStream body = response.body()) { return new String(body.readAllBytes(), StandardCharsets.UTF_8); }
   }
-  private static List<RubygemsIndexMarshal.Spec> specs(MavenResponse response) throws IOException {
+  private static List<RubygemsIndexMarshal.Spec> specs(RepositoryResponse response) throws IOException {
     List<RubygemsIndexMarshal.Spec> rows = new ArrayList<>();
     try (InputStream raw = response.body(); InputStream input = new GZIPInputStream(raw)) {
       RubygemsIndexMarshal.readSpecs(input, rows::add);

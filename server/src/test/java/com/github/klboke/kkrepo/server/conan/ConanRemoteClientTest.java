@@ -15,10 +15,10 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -39,7 +39,7 @@ class ConanRemoteClientTest {
   void blockedTokenExchangeDoesNotPreventUsingCachedDiscovery() throws Exception {
     when(fetcher.fetch(any())).thenThrow(new Blocked());
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
+        .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
             2, "application/json", null, Instant.EPOCH));
     assertEquals(2, client.discovery(
         runtime("robot", "secret", null), "v2/conans/search", null).bytes().length);
@@ -50,7 +50,7 @@ class ConanRemoteClientTest {
   void returnsBoundedDiscoveryMetadataWithoutCredentials() {
     Instant modified = Instant.parse("2026-01-02T03:04:05Z");
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{\"ok\":true}".getBytes(StandardCharsets.UTF_8)),
             11, "application/json", "etag", modified));
 
@@ -74,9 +74,9 @@ class ConanRemoteClientTest {
     var authentication = requests.getAllValues().get(0);
     var content = requests.getAllValues().get(1);
     assertTrue(authentication.url().endsWith("v2/users/authenticate"));
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.ALLOWLIST, authentication.redirectPolicy());
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.ALLOWLIST, authentication.redirectPolicy());
     assertEquals(java.util.Set.of("cdn.example", "*.downloads.example"), authentication.allowedUnsignedRedirectHosts());
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.PUBLIC_HTTPS, content.redirectPolicy());
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS, content.redirectPolicy());
     assertEquals(authentication.allowedUnsignedRedirectHosts(), content.allowedUnsignedRedirectHosts());
     assertEquals("Bearer upstream-token", content.authorizationHeader());
   }
@@ -85,13 +85,13 @@ class ConanRemoteClientTest {
   void discoveryDoesNotInheritTheStandaloneContentStar() throws Exception {
     when(fetcher.fetch(any())).thenReturn(result(200, "upstream-token"));
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
+        .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
             2, "application/json", null, Instant.EPOCH));
     client.discovery(publicContentRuntime(), "v2/conans/search", null);
     var copied = ArgumentCaptor.forClass(RepositoryRuntime.class);
     verify(proxy).getMetadataFromUrlHidden(copied.capture(), anyString(), anyString(), anyBoolean());
     assertEquals(java.util.Set.of("cdn.example", "*.downloads.example"), copied.getValue().allowedRedirectHosts());
-    assertEquals(com.github.klboke.kkrepo.server.security.ProxyRedirectPolicy.ALLOWLIST, copied.getValue().contentRedirectPolicy());
+    assertEquals(com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.ALLOWLIST, copied.getValue().contentRedirectPolicy());
     assertEquals("upstream-token", copied.getValue().proxyRemoteBearerToken());
   }
 
@@ -106,7 +106,7 @@ class ConanRemoteClientTest {
   void exchangesAndCachesBearerTokenForBasicUpstreams() throws Exception {
     when(fetcher.fetch(any())).thenReturn(result(200, "upstream-token"));
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
             2, "application/json", null, Instant.EPOCH));
     RepositoryRuntime runtime = runtime("robot", "secret", null);
@@ -128,8 +128,8 @@ class ConanRemoteClientTest {
     when(fetcher.fetch(any()))
         .thenReturn(result(200, "token-one"), result(200, "token-two"));
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenThrow(new com.github.klboke.kkrepo.server.maven.MavenExceptions.UpstreamUnauthorizedException())
-        .thenReturn(MavenResponse.ok(
+        .thenThrow(new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.UpstreamUnauthorizedException())
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)),
             2, "application/json", null, Instant.EPOCH));
 
@@ -148,7 +148,7 @@ class ConanRemoteClientTest {
     assertSame(unexpected, assertThrows(IllegalStateException.class,
         () -> client.discovery(runtime("robot", "secret", null), "v2/conans/search", null)));
     verify(proxy).getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean());
-    var denied = new com.github.klboke.kkrepo.server.maven.MavenExceptions.UpstreamUnauthorizedException();
+    var denied = new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.UpstreamUnauthorizedException();
     when(fetcher.fetch(any())).thenAnswer(call -> result(200, "token"));
     org.mockito.Mockito.doThrow(denied).doThrow(unexpected).when(proxy)
         .getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean());
@@ -159,10 +159,10 @@ class ConanRemoteClientTest {
 
   @Test
   void repeatedAuthenticationRejectionCannotReplaceTheOriginalWithSelfSuppression() throws Exception {
-    var denied = new com.github.klboke.kkrepo.server.maven.MavenExceptions.UpstreamUnauthorizedException();
+    var denied = new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.UpstreamUnauthorizedException();
     when(fetcher.fetch(any())).thenAnswer(call -> result(200, "token"));
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean())).thenThrow(denied);
-    assertSame(denied, assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.UpstreamUnauthorizedException.class,
+    assertSame(denied, assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.UpstreamUnauthorizedException.class,
         () -> client.discovery(runtime("robot", "secret", null), "v2/conans/search", null)));
     assertEquals(0, denied.getSuppressed().length);
     verify(proxy, times(2)).getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean());
@@ -190,14 +190,14 @@ class ConanRemoteClientTest {
   @Test
   void validatesDiscoveryAndAuthenticationResponses() throws Exception {
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(InputStream.nullInputStream(), 33L * 1024 * 1024,
+        .thenReturn(RepositoryResponse.ok(InputStream.nullInputStream(), 33L * 1024 * 1024,
             "application/json", null, null));
     assertThrows(
         ConanExceptions.BadUpstream.class,
         () -> client.discovery(runtime(null, null, null), "search", null));
 
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             boundedStream(32L * 1024 * 1024 + 1), 0, "application/json", null, null));
     assertThrows(
         ConanExceptions.BadUpstream.class,
@@ -210,7 +210,7 @@ class ConanRemoteClientTest {
       }
     };
     when(proxy.getMetadataFromUrlHidden(any(), anyString(), anyString(), anyBoolean()))
-        .thenReturn(MavenResponse.ok(brokenDiscovery, 0, "application/json", null, null));
+        .thenReturn(RepositoryResponse.ok(brokenDiscovery, 0, "application/json", null, null));
     assertThrows(
         ConanExceptions.BadUpstream.class,
         () -> client.discovery(runtime(null, null, null), "broken", null));

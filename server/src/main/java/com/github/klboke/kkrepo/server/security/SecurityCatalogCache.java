@@ -7,7 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeReco
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRepositoryTargetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRoleRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityUserRecord;
-import com.github.klboke.kkrepo.server.catalog.CatalogCacheBroadcaster;
+import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
 import java.time.Instant;
 import java.util.ArrayDeque;

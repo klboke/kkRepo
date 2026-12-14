@@ -4,7 +4,7 @@ import com.github.klboke.kkrepo.protocol.alpine.AlpineChecksums;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePackageInfo;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -121,7 +121,7 @@ final class AlpinePackageInspector {
           List.copyOf(signatures),
           members.get(controlIndex),
           members.getLast());
-    } catch (MavenExceptions.BadRequestException error) {
+    } catch (RepositoryExceptions.BadRequestException error) {
       delete(file);
       throw error;
     } catch (IOException | RuntimeException error) {
@@ -243,11 +243,11 @@ final class AlpinePackageInspector {
   private boolean acquirePermit() {
     try {
       if (permits.tryAcquire(permitWaitMillis, TimeUnit.MILLISECONDS)) return true;
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "APK archive inspection capacity is busy; retry the request");
     } catch (InterruptedException error) {
       Thread.currentThread().interrupt();
-      throw new MavenExceptions.WritePolicyDenied(
+      throw new RepositoryExceptions.WritePolicyDenied(
           "Interrupted while waiting for APK inspection capacity");
     }
   }
@@ -386,12 +386,12 @@ final class AlpinePackageInspector {
     }
   }
 
-  private static MavenExceptions.BadRequestException bad(String message) {
-    return new MavenExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static MavenExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new MavenExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   record InspectedPackage(

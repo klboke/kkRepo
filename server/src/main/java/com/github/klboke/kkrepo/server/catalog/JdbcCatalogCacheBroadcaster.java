@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.catalog;
 
+import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
 import com.github.klboke.kkrepo.server.cache.VersionWatermark;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
 import java.time.Duration;

@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
@@ -100,7 +104,7 @@ class MavenGroupServiceTest {
   void headMissStaysNotFoundWhenLaterProxyIsUnavailable() {
     MavenGroupService service = service();
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(), markerJar(), true));
   }
 
@@ -108,7 +112,7 @@ class MavenGroupServiceTest {
   void getMissStaysNotFoundWhenLaterProxyIsUnavailable() {
     MavenGroupService service = service();
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group(), markerJar(), false));
   }
 
@@ -116,7 +120,7 @@ class MavenGroupServiceTest {
   void getMissesWhenOnlyGroupMemberHasBadUpstream() {
     MavenGroupService service = service();
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(failingOnlyGroup(), markerJar(), false));
   }
 
@@ -125,7 +129,7 @@ class MavenGroupServiceTest {
     MavenGroupService service = new MavenGroupService(new MissingHostedService(), new SuccessfulProxyService(),
         null, null, null, null);
 
-    MavenResponse response = service.get(group(), gradleModuleMetadata(), false);
+    RepositoryResponse response = service.get(group(), gradleModuleMetadata(), false);
 
     assertEquals(200, response.status());
     assertEquals("module-ok", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -143,7 +147,7 @@ class MavenGroupServiceTest {
     nestedMembers.add(root);
     nestedMembers.add(proxy());
 
-    MavenResponse response = service.get(root, markerJar(), false);
+    RepositoryResponse response = service.get(root, markerJar(), false);
 
     assertEquals(200, response.status());
     assertEquals("module-ok", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -163,7 +167,7 @@ class MavenGroupServiceTest {
         null,
         cache);
 
-    MavenResponse response = service.get(group(), path, false);
+    RepositoryResponse response = service.get(group(), path, false);
 
     assertEquals(200, response.status());
     assertEquals("cached-group", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -194,7 +198,7 @@ class MavenGroupServiceTest {
         null,
         policy);
 
-    MavenResponse response = service.get(group(), path, true);
+    RepositoryResponse response = service.get(group(), path, true);
 
     assertEquals(200, response.status());
     assertEquals(101L, policy.assetId);
@@ -235,7 +239,7 @@ class MavenGroupServiceTest {
         null,
         policy);
 
-    MavenResponse response = service.get(outer, path, true);
+    RepositoryResponse response = service.get(outer, path, true);
 
     assertEquals(200, response.status());
     assertEquals(101L, policy.assetId);
@@ -284,7 +288,7 @@ class MavenGroupServiceTest {
         null,
         cache);
 
-    MavenResponse response = service.get(group(1L, "maven-public", List.of(proxy(1, 1440))), path, false);
+    RepositoryResponse response = service.get(group(1L, "maven-public", List.of(proxy(1, 1440))), path, false);
 
     assertEquals(200, response.status());
     assertEquals("module-ok", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -305,7 +309,7 @@ class MavenGroupServiceTest {
         writer,
         cache);
 
-    MavenResponse response = service.get(group(), path, true);
+    RepositoryResponse response = service.get(group(), path, true);
 
     assertEquals(200, response.status());
     assertEquals("maven-public:" + path.path() + ":3", writer.reference);
@@ -590,8 +594,8 @@ class MavenGroupServiceTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
-      throw new MavenExceptions.MavenNotFoundException(path.path());
+    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+      throw new RepositoryExceptions.NotFoundException(path.path());
     }
   }
 
@@ -601,8 +605,8 @@ class MavenGroupServiceTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
-      throw new MavenExceptions.BadUpstreamException("Upstream timed out");
+    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+      throw new RepositoryExceptions.BadUpstreamException("Upstream timed out");
     }
   }
 
@@ -612,11 +616,11 @@ class MavenGroupServiceTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
       if (headOnly) {
-        return MavenResponse.noBody(200, 9, "application/octet-stream", "etag", Instant.EPOCH);
+        return RepositoryResponse.noBody(200, 9, "application/octet-stream", "etag", Instant.EPOCH);
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream("module-ok".getBytes(StandardCharsets.UTF_8)),
           9,
           "application/octet-stream",

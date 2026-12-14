@@ -35,10 +35,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import jakarta.servlet.http.Part;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -105,7 +105,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(group.id())).thenReturn(Optional.of(group));
     when(fixture.runtimes.resolveById(allowed.id())).thenReturn(Optional.of(allowed));
 
-    MavenResponse response = fixture.service.get(group, "Acme/Demo/1.2.3", null,
+    RepositoryResponse response = fixture.service.get(group, "Acme/Demo/1.2.3", null,
         "https://repo.example/repository/swift-group/", SwiftMediaTypes.VENDOR_JSON, false);
     assertEquals(200, response.status());
     String body = responseBody(response);
@@ -124,7 +124,7 @@ class SwiftServiceTest {
         new SwiftRegistryDao.Tombstone(
             1L, "acme", "demo", "9.9.9", "administratively deleted", 3L, Instant.EPOCH)));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime,
         "Acme/Demo",
         null,
@@ -148,7 +148,7 @@ class SwiftServiceTest {
     assertTrue(body.contains("administratively deleted"));
     assertTrue(body.contains("https://repo.example/repository/swift/Acme/Demo/2.0.0-beta.1"));
 
-    MavenResponse alias = fixture.service.get(
+    RepositoryResponse alias = fixture.service.get(
         fixture.runtime,
         "Acme/Demo.json",
         null,
@@ -170,7 +170,7 @@ class SwiftServiceTest {
             1L, 1L, 1L, "acme", "demo",
             "https://github.com/acme/demo", "https://github.com/Acme/Demo")));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime,
         "Acme/Demo",
         null,
@@ -201,7 +201,7 @@ class SwiftServiceTest {
             proxy.id(), "tags:apple/swift-nio", 429, Instant.now().plusSeconds(30),
             Instant.now().plusSeconds(30), Instant.now())));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         proxy,
         "apple/swift-nio",
         null,
@@ -219,7 +219,7 @@ class SwiftServiceTest {
     when(fixture.registry.listReleases(1L, "acme", "demo")).thenReturn(List.of(
         release(1L, "1.0.0", SwiftRegistryDao.RELEASE_READY)));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime,
         "Acme/Demo",
         null,
@@ -245,11 +245,11 @@ class SwiftServiceTest {
     when(fixture.registry.currentRepositoryRevision(group.id())).thenReturn(10L, 11L, 11L);
     when(fixture.registry.currentRepositoryRevision(member.id())).thenReturn(3L, 3L, 4L);
 
-    MavenResponse initial = fixture.service.get(
+    RepositoryResponse initial = fixture.service.get(
         group, "Acme/Demo", null, "https://repo.example/repository/swift/", null, false);
-    MavenResponse groupChanged = fixture.service.get(
+    RepositoryResponse groupChanged = fixture.service.get(
         group, "Acme/Demo", null, "https://repo.example/repository/swift/", null, false);
-    MavenResponse memberChanged = fixture.service.get(
+    RepositoryResponse memberChanged = fixture.service.get(
         group, "Acme/Demo", null, "https://repo.example/repository/swift/", null, false);
 
     String body = responseBody(initial);
@@ -276,9 +276,9 @@ class SwiftServiceTest {
     when(fixture.registry.currentRepositoryRevision(firstMember.id())).thenReturn(4L);
     when(fixture.registry.currentRepositoryRevision(secondMember.id())).thenReturn(6L);
 
-    MavenResponse first = fixture.service.get(
+    RepositoryResponse first = fixture.service.get(
         firstPriority, "Acme/Demo", null, "https://repo.example/repository/swift/", null, false);
-    MavenResponse second = fixture.service.get(
+    RepositoryResponse second = fixture.service.get(
         secondPriority, "Acme/Demo", null, "https://repo.example/repository/swift/", null, false);
 
     assertEquals(responseBody(first), responseBody(second));
@@ -303,7 +303,7 @@ class SwiftServiceTest {
         release(33L, secondMember.id(), "1.2.3", SwiftRegistryDao.RELEASE_READY)));
     when(fixture.registry.currentRepositoryRevision(group.id())).thenReturn(7L);
 
-    MavenResponse list = fixture.service.get(
+    RepositoryResponse list = fixture.service.get(
         group,
         "Acme/Demo",
         null,
@@ -370,10 +370,10 @@ class SwiftServiceTest {
     when(fixture.registry.listReleases(hosted.id(), "acme", "demo")).thenReturn(List.of(
         release(33L, hosted.id(), "1.2.3", SwiftRegistryDao.RELEASE_READY)));
 
-    MavenResponse first = fixture.service.get(
+    RepositoryResponse first = fixture.service.get(
         group, "Acme/Demo", null,
         "https://repo.example/repository/swift-group/", SwiftMediaTypes.VENDOR_JSON, false);
-    MavenResponse second = fixture.service.get(
+    RepositoryResponse second = fixture.service.get(
         group, "Acme/Demo", null,
         "https://repo.example/repository/swift-group/", SwiftMediaTypes.VENDOR_JSON, false);
 
@@ -428,7 +428,7 @@ class SwiftServiceTest {
       when(fixture.registry.listReleases(hosted.id(), "acme", "demo")).thenReturn(List.of(
           release(33L, hosted.id(), "1.2.3", SwiftRegistryDao.RELEASE_READY)));
 
-      MavenResponse response = fixture.service.get(
+      RepositoryResponse response = fixture.service.get(
           group,
           "Acme/Demo",
           null,
@@ -471,14 +471,14 @@ class SwiftServiceTest {
     when(fixture.registry.findReleaseById(hostedRelease.id()))
         .thenReturn(Optional.of(hostedRelease));
     when(fixture.assets.serve(hosted.id(), hostedRelease.archiveAssetId(), false))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[] {1, 2, 3}),
             3L,
             SwiftMediaTypes.ARCHIVE,
             hostedRelease.archiveSha256(),
             Instant.EPOCH));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         group,
         "Acme/Demo/1.2.3.zip",
         null,
@@ -593,7 +593,7 @@ class SwiftServiceTest {
     when(fixture.registry.listReleases(currentMember.id(), "acme", "demo")).thenReturn(List.of(
         release(33L, currentMember.id(), "2.0.0", SwiftRegistryDao.RELEASE_READY)));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         staleGroup,
         "Acme/Demo",
         null,
@@ -631,7 +631,7 @@ class SwiftServiceTest {
         .thenReturn(List.of(new SwiftRegistryDao.PackageIdentity(
             "visible", "Visible", "package", "Package")));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         staleGroup,
         "identifiers",
         "url=https%3A%2F%2Fgithub.com%2Facme%2Fdemo.git",
@@ -661,7 +661,7 @@ class SwiftServiceTest {
     RepositoryRuntime proxy = proxy(4L, "swift-proxy");
     String query = "url=ssh%3A%2F%2Fgit%40github.com%3A22%2FAcme%2FDemo.git";
 
-    MavenResponse direct = fixture.service.get(
+    RepositoryResponse direct = fixture.service.get(
         proxy,
         "identifiers",
         query,
@@ -674,7 +674,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(group.id())).thenReturn(Optional.of(group));
     when(fixture.accessDecisions.decide(eq(subject), any(RepositoryPermission.class)))
         .thenReturn(AccessDecision.allow());
-    MavenResponse aggregated = fixture.service.get(
+    RepositoryResponse aggregated = fixture.service.get(
         group,
         "identifiers",
         query,
@@ -701,7 +701,7 @@ class SwiftServiceTest {
     when(fixture.registry.listReleases(1L, "acme", "demo")).thenReturn(List.of(release));
     when(fixture.assets.bytes(1L, 12L)).thenReturn(signature);
 
-    MavenResponse metadata = fixture.service.get(
+    RepositoryResponse metadata = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3",
         null,
@@ -723,7 +723,7 @@ class SwiftServiceTest {
     assertFalse(metadataJson.contains("2026-07-16T00:00:00.123Z"));
     verify(fixture.registry, never()).listRepositoryUrls(1L);
 
-    MavenResponse metadataAlias = fixture.service.get(
+    RepositoryResponse metadataAlias = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3.json",
         null,
@@ -734,13 +734,13 @@ class SwiftServiceTest {
     assertEquals(metadataJson, responseBody(metadataAlias));
 
     byte[] archiveBytes = new byte[] {1, 2, 3};
-    when(fixture.assets.serve(1L, 10L, false)).thenReturn(MavenResponse.ok(
+    when(fixture.assets.serve(1L, 10L, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(archiveBytes),
         archiveBytes.length,
         SwiftMediaTypes.ARCHIVE,
         "archive-etag",
         Instant.EPOCH));
-    MavenResponse archive = fixture.service.get(
+    RepositoryResponse archive = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3.zip",
         null,
@@ -764,7 +764,7 @@ class SwiftServiceTest {
     SwiftRegistryDao.Release release = signedRelease(1L, "1.2.3", 12L);
     when(fixture.registry.findRelease(1L, "acme", "demo", "1.2.3"))
         .thenReturn(Optional.of(release));
-    when(fixture.assets.serve(1L, 10L, false)).thenReturn(MavenResponse.ok(
+    when(fixture.assets.serve(1L, 10L, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(new byte[] {1}),
         1,
         SwiftMediaTypes.ARCHIVE,
@@ -794,7 +794,7 @@ class SwiftServiceTest {
     when(fixture.registry.findRelease(1L, "acme", "demo", version))
         .thenReturn(Optional.of(release(1L, version, SwiftRegistryDao.RELEASE_READY)));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/" + version,
         null,
@@ -819,7 +819,7 @@ class SwiftServiceTest {
         .thenReturn(Optional.of(
             release(2L, archiveVersion, SwiftRegistryDao.RELEASE_READY)));
     byte[] archiveBytes = new byte[] {4, 5, 6};
-    when(fixture.assets.serve(1L, 10L, false)).thenReturn(MavenResponse.ok(
+    when(fixture.assets.serve(1L, 10L, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(archiveBytes),
         archiveBytes.length,
         SwiftMediaTypes.ARCHIVE,
@@ -827,14 +827,14 @@ class SwiftServiceTest {
         Instant.EPOCH));
 
     String path = "Acme/Demo/" + metadataVersion;
-    MavenResponse metadata = fixture.service.get(
+    RepositoryResponse metadata = fixture.service.get(
         fixture.runtime,
         path,
         null,
         "https://repo.example/repository/swift/",
         SwiftMediaTypes.VENDOR_JSON,
         false);
-    MavenResponse archive = fixture.service.get(
+    RepositoryResponse archive = fixture.service.get(
         fixture.runtime,
         path,
         null,
@@ -887,7 +887,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(currentMember.id()))
         .thenReturn(Optional.of(currentMember));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         staleGroup,
         "Acme/Demo/1.2.3",
         null,
@@ -928,7 +928,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(2L)).thenReturn(Optional.of(group));
     when(fixture.runtimes.resolveById(member.id())).thenReturn(Optional.of(member));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         group,
         "Acme/Demo/1.2.3",
         null,
@@ -974,7 +974,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(canonicalMember.id()))
         .thenReturn(Optional.of(canonicalMember));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         group,
         "Acme/Demo/1.2.3",
         null,
@@ -1013,7 +1013,7 @@ class SwiftServiceTest {
     when(fixture.runtimes.resolveById(staleGroup.id()))
         .thenReturn(Optional.of(currentGroup));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         staleGroup,
         "Acme/Demo/2.0.0",
         null,
@@ -1057,7 +1057,7 @@ class SwiftServiceTest {
         "https://repo.example/repository/swift-proxy/",
         SwiftMediaTypes.VENDOR_JSON,
         false));
-    MavenResponse tombstonedList = fixture.service.get(
+    RepositoryResponse tombstonedList = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
@@ -1082,7 +1082,7 @@ class SwiftServiceTest {
             "v1.2.3", "a".repeat(40), "github-zipball-v1", null, "DISCOVERED",
             null, null, 3L, 1L, Instant.now())));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
@@ -1123,14 +1123,14 @@ class SwiftServiceTest {
     when(fixture.registry.replaceProxySources(
         eq(proxy.id()), eq("acme"), eq("demo"), any())).thenReturn(List.of(refreshed));
 
-    MavenResponse first = fixture.service.get(
+    RepositoryResponse first = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
         "https://repo.example/repository/swift-proxy/",
         SwiftMediaTypes.VENDOR_JSON,
         false);
-    MavenResponse second = fixture.service.get(
+    RepositoryResponse second = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
@@ -1138,7 +1138,7 @@ class SwiftServiceTest {
         SwiftMediaTypes.VENDOR_JSON,
         false);
 
-    for (MavenResponse response : List.of(first, second)) {
+    for (RepositoryResponse response : List.of(first, second)) {
       String body = responseBody(response);
       assertFalse(body.contains("1.0.0"), body);
       assertTrue(body.contains("2.0.0"), body);
@@ -1170,7 +1170,7 @@ class SwiftServiceTest {
     when(fixture.registry.replaceProxySources(
         eq(proxy.id()), eq("acme"), eq("demo"), any())).thenReturn(List.of(pinned));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
@@ -1211,7 +1211,7 @@ class SwiftServiceTest {
     when(fixture.registry.replaceProxySources(
         eq(proxy.id()), eq("acme"), eq("demo"), any())).thenReturn(bound);
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         proxy,
         "Acme/Demo",
         null,
@@ -1259,7 +1259,7 @@ class SwiftServiceTest {
         .thenReturn(List.of(), List.of(first, requested));
     when(fixture.registry.findReleaseById(77L)).thenReturn(Optional.of(materialized));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         proxy,
         "Acme/Demo/2.0.0",
         null,
@@ -1332,14 +1332,14 @@ class SwiftServiceTest {
     when(fixture.registry.findManifest(1L, "")).thenReturn(Optional.of(defaultManifest));
     when(fixture.registry.findManifest(1L, "5.8")).thenReturn(Optional.empty());
     when(fixture.registry.listManifests(1L)).thenReturn(List.of(defaultManifest, versionedManifest));
-    when(fixture.assets.serve(1L, 20L, false)).thenReturn(MavenResponse.ok(
+    when(fixture.assets.serve(1L, 20L, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream("// swift-tools-version:5.7\n".getBytes(StandardCharsets.UTF_8)),
         27L,
         SwiftMediaTypes.MANIFEST,
         "manifest-etag",
         Instant.EPOCH));
 
-    MavenResponse exact = fixture.service.get(
+    RepositoryResponse exact = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3/Package.swift",
         null,
@@ -1356,7 +1356,7 @@ class SwiftServiceTest {
     assertTrue(exact.headers().get("Link").contains("swift-tools-version=\"5.9.1\""));
     verify(fixture.assets, never()).bytes(1L, 21L);
 
-    MavenResponse fallback = fixture.service.get(
+    RepositoryResponse fallback = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3/Package.swift",
         "swift-version=5.8",
@@ -1379,14 +1379,14 @@ class SwiftServiceTest {
         .thenReturn(Optional.of(release));
     when(fixture.registry.findManifest(1L, "")).thenReturn(Optional.of(defaultManifest));
     when(fixture.registry.listManifests(1L)).thenReturn(List.of(defaultManifest));
-    when(fixture.assets.serve(1L, 20L, false)).thenReturn(MavenResponse.ok(
+    when(fixture.assets.serve(1L, 20L, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream("// swift-tools-version:5.7\n".getBytes(StandardCharsets.UTF_8)),
         27L,
         SwiftMediaTypes.MANIFEST,
         "manifest-etag",
         Instant.EPOCH));
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         fixture.runtime,
         "Acme/Demo/1.2.3/Package.swift",
         null,
@@ -1466,7 +1466,7 @@ class SwiftServiceTest {
             + "\"ssh://git@github.com/Org/Repo.git\","
             + "\"https://github.com:8443/Org/Repo.git\"]}")
             .getBytes(StandardCharsets.UTF_8));
-    MavenResponse response;
+    RepositoryResponse response;
     if (componentUpload) {
       var request = new MockHttpServletRequest();
       new RepositoryUrlPrefix("/r")
@@ -2019,7 +2019,7 @@ class SwiftServiceTest {
     return part;
   }
 
-  private static String responseBody(MavenResponse response) throws Exception {
+  private static String responseBody(RepositoryResponse response) throws Exception {
     try (InputStream input = response.body()) {
       return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     }

@@ -34,11 +34,11 @@ import com.github.klboke.kkrepo.protocol.conan.ConanManifest;
 import com.github.klboke.kkrepo.protocol.conan.ConanManifestLimits;
 import com.github.klboke.kkrepo.protocol.conan.ConanMediaTypes;
 import com.github.klboke.kkrepo.protocol.conan.ConanReference;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -87,7 +87,7 @@ class ConanServiceTest {
     Fixture fixture = new Fixture();
     RepositoryRuntime hosted = runtime(1L, RepositoryType.HOSTED, List.of());
 
-    MavenResponse ping = fixture.service.get(hosted, "v1/ping", null, false, null);
+    RepositoryResponse ping = fixture.service.get(hosted, "v1/ping", null, false, null);
     assertEquals(200, ping.status());
     assertTrue(ping.headers().get("X-Conan-Server-Capabilities").contains("revisions"));
 
@@ -130,7 +130,7 @@ class ConanServiceTest {
         hosted, ROOT + "/latest", null, false, null)).path("revision").asText());
     assertTrue(json(fixture.service.get(
         hosted, RREV + "/files", null, false, null)).path("files").has("conanfile.py"));
-    MavenResponse recipeFile = fixture.service.get(
+    RepositoryResponse recipeFile = fixture.service.get(
         hosted, RREV + "/files/conanfile.py", null, false, null);
     assertEquals("stored", text(recipeFile));
 
@@ -172,7 +172,7 @@ class ConanServiceTest {
     RepositoryRuntime hosted = runtime(1L, RepositoryType.HOSTED, List.of());
 
     fixture.configureIncompleteUpload(hosted, "conanfile.py");
-    MavenResponse staged = fixture.service.put(
+    RepositoryResponse staged = fixture.service.put(
         hosted, RREV + "/files/conanfile.py", InputStream.nullInputStream(), 0,
         "text/x-python", SHA1, false, ALICE, "127.0.0.1");
     assertEquals(200, staged.status());
@@ -181,7 +181,7 @@ class ConanServiceTest {
     reset(fixture.registry, fixture.assets, fixture.archives, fixture.components);
     fixture.configureDefaults();
     fixture.configureCompleteRecipeUpload(hosted);
-    MavenResponse committed = fixture.service.put(
+    RepositoryResponse committed = fixture.service.put(
         hosted, RREV + "/files/" + ConanManifest.FILE_NAME,
         InputStream.nullInputStream(), 0, null, SHA1, false, ALICE, "127.0.0.1");
 
@@ -335,7 +335,7 @@ class ConanServiceTest {
             null,
             PUBLISHED));
 
-    MavenResponse latest = fixture.service.get(
+    RepositoryResponse latest = fixture.service.get(
         proxy, ROOT + "/latest", null, false, null);
     assertEquals("remote-rrev", json(latest).path("revision").asText());
     ArgumentCaptor<ConanRegistryDao.RevisionCommit> discovered =
@@ -345,11 +345,11 @@ class ConanServiceTest {
     assertEquals(ConanRegistryDao.STATUS_DISCOVERED, discovered.getValue().status());
 
     when(fixture.remote.discovery(eq(proxy), anyString(), any()))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing"));
     assertThrows(ConanExceptions.NotFound.class, () -> fixture.service.get(
         proxy, ROOT + "/latest", null, false, null));
     when(fixture.remote.discovery(eq(proxy), anyString(), any()))
-        .thenThrow(new MavenExceptions.BadUpstreamException("broken"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("broken"));
     assertThrows(ConanExceptions.BadUpstream.class, () -> fixture.service.get(
         proxy, ROOT + "/latest", null, false, null));
   }
@@ -476,7 +476,7 @@ class ConanServiceTest {
     when(archive.assets.find(hosted, archiveStage.path()))
         .thenReturn(Optional.of(archiveStage.asset()));
     when(archive.archives.archive("conanfile.py")).thenReturn(true);
-    when(archive.assets.openStaged(hosted, archiveStage.path())).thenReturn(MavenResponse.ok(
+    when(archive.assets.openStaged(hosted, archiveStage.path())).thenReturn(RepositoryResponse.ok(
         InputStream.nullInputStream(), 0, "application/octet-stream", null, PUBLISHED));
     doThrow(new ConanExceptions.ContentTooLarge("archive limit"))
         .when(archive.archives).inspect(any(), anyLong(), eq("conanfile.py"));
@@ -819,7 +819,7 @@ class ConanServiceTest {
     when(fallback.assets.serve(any(), any(), anyString(), anyBoolean())).thenAnswer(invocation -> {
       RepositoryRuntime member = invocation.getArgument(0);
       if (member.id() == first.id()) throw new ConanExceptions.NotFound("first");
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream("second".getBytes(StandardCharsets.UTF_8)),
           6, "application/octet-stream", null, PUBLISHED);
     });
@@ -852,13 +852,13 @@ class ConanServiceTest {
   @Test
   void boundsGroupJsonResponsesAndMapsReadFailures() throws Exception {
     Fixture fixture = new Fixture();
-    Method read = ConanService.class.getDeclaredMethod("readJsonResponse", MavenResponse.class);
+    Method read = ConanService.class.getDeclaredMethod("readJsonResponse", RepositoryResponse.class);
     read.setAccessible(true);
 
     assertInvocationCause(ConanExceptions.BadUpstream.class,
-        () -> read.invoke(fixture.service, MavenResponse.noBody(200)));
+        () -> read.invoke(fixture.service, RepositoryResponse.noBody(200)));
     assertInvocationCause(ConanExceptions.BadUpstream.class,
-        () -> read.invoke(fixture.service, MavenResponse.ok(
+        () -> read.invoke(fixture.service, RepositoryResponse.ok(
             InputStream.nullInputStream(), 32L * 1024 * 1024 + 1,
             ConanMediaTypes.JSON, null, PUBLISHED)));
     InputStream oversized = new InputStream() {
@@ -880,7 +880,7 @@ class ConanServiceTest {
       }
     };
     assertInvocationCause(ConanExceptions.BadUpstream.class,
-        () -> read.invoke(fixture.service, MavenResponse.ok(
+        () -> read.invoke(fixture.service, RepositoryResponse.ok(
             oversized, 0, ConanMediaTypes.JSON, null, PUBLISHED)));
     InputStream broken = new InputStream() {
       @Override
@@ -889,7 +889,7 @@ class ConanServiceTest {
       }
     };
     assertInvocationCause(ConanExceptions.BadUpstream.class,
-        () -> read.invoke(fixture.service, MavenResponse.ok(
+        () -> read.invoke(fixture.service, RepositoryResponse.ok(
             broken, 1, ConanMediaTypes.JSON, null, PUBLISHED)));
   }
 
@@ -912,7 +912,7 @@ class ConanServiceTest {
       }
     };
     when(closeFailure.assets.openStaged(hosted, "staging-conan_export.tgz"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             closesBadly, 0, "application/gzip", null, PUBLISHED));
     assertThrows(ConanExceptions.BadRequest.class, () -> closeFailure.service.put(
         hosted, RREV + "/files/conan_export.tgz", InputStream.nullInputStream(), 0,
@@ -940,7 +940,7 @@ class ConanServiceTest {
     };
     when(manifestCloseFailure.assets.openStaged(
         hosted, ".conan/staging/88/conan_package.tgz"))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             manifestArchive, 3, "application/gzip", null, PUBLISHED));
     assertThrows(ConanExceptions.BadRequest.class, () -> manifestCloseFailure.service.put(
         hosted, PREV + "/files/" + ConanManifest.FILE_NAME,
@@ -952,7 +952,7 @@ class ConanServiceTest {
     Method bytes = ConanService.class.getDeclaredMethod(
         "bytes", byte[].class, boolean.class, String.class, Instant.class);
     bytes.setAccessible(true);
-    MavenResponse response = (MavenResponse) bytes.invoke(
+    RepositoryResponse response = (RepositoryResponse) bytes.invoke(
         null, "payload".getBytes(StandardCharsets.UTF_8), true, ConanMediaTypes.JSON, PUBLISHED);
 
     assertEquals(200, response.status());
@@ -1042,13 +1042,13 @@ class ConanServiceTest {
         PUBLISHED, PUBLISHED, Map.of());
   }
 
-  private static String text(MavenResponse response) throws IOException {
+  private static String text(RepositoryResponse response) throws IOException {
     try (InputStream body = response.body()) {
       return body == null ? "" : new String(body.readAllBytes(), StandardCharsets.UTF_8);
     }
   }
 
-  private static JsonNode json(MavenResponse response) throws IOException {
+  private static JsonNode json(RepositoryResponse response) throws IOException {
     return new ObjectMapper().readTree(text(response));
   }
 
@@ -1114,7 +1114,7 @@ class ConanServiceTest {
       when(components.component(any(), any(), any())).thenAnswer(invocation ->
           component(((RepositoryRuntime) invocation.getArgument(0)).id()));
       when(assets.serve(any(), any(), anyString(), anyBoolean())).thenAnswer(invocation ->
-          MavenResponse.ok(
+          RepositoryResponse.ok(
               new ByteArrayInputStream("stored".getBytes(StandardCharsets.UTF_8)),
               6, "application/octet-stream", null, PUBLISHED));
       when(archives.archive(anyString())).thenReturn(false);
@@ -1218,7 +1218,7 @@ class ConanServiceTest {
       when(archives.archive("conan_package.tgz")).thenReturn(true);
       when(archives.packageArchive("conan_package.tgz")).thenReturn(true);
       when(assets.openStaged(runtime, ".conan/staging/88/conan_package.tgz"))
-          .thenAnswer(ignored -> MavenResponse.ok(
+          .thenAnswer(ignored -> RepositoryResponse.ok(
               new ByteArrayInputStream(new byte[] {1, 2, 3}), 3,
               "application/gzip", null, PUBLISHED));
       when(archives.manifestEntries(

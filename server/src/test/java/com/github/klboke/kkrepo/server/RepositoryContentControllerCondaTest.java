@@ -11,9 +11,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.conda.CondaService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -38,18 +38,18 @@ class RepositoryContentControllerCondaTest {
     when(runtimes.resolve("conda")).thenReturn(Optional.of(runtime));
     byte[] metadata = "{\"packages\":{}}".getBytes(StandardCharsets.UTF_8);
     when(conda.get(runtime, "main/linux-64/repodata.json", false)).thenReturn(
-        MavenResponse.ok(
+        RepositoryResponse.ok(
             new ByteArrayInputStream(metadata), metadata.length, "application/json",
             "metadata-etag", Instant.EPOCH));
     when(conda.get(runtime, "main/linux-64/repodata.json", true)).thenReturn(
-        MavenResponse.noBody(
+        RepositoryResponse.noBody(
             200, metadata.length, "application/json", "metadata-etag", Instant.EPOCH));
     when(conda.put(
         eq(runtime), eq("main/linux-64/demo-1.0-0.conda"), any(InputStream.class),
         eq("application/vnd.conda.package.v2"), any(), eq("127.0.0.1")))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     when(conda.delete(runtime, "main/linux-64/demo-1.0-0.conda"))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     RepositoryProtocolController controller = controller(runtimes, conda);
 
     MockHttpServletRequest get = new MockHttpServletRequest(
@@ -90,7 +90,7 @@ class RepositoryContentControllerCondaTest {
     InputStream body = mock(InputStream.class);
     when(runtimes.resolve("conda")).thenReturn(Optional.of(runtime));
     when(conda.get(runtime, "main/linux-64/repodata.json", false)).thenReturn(
-        MavenResponse.ok(body, 42, "application/json", "metadata-etag", Instant.EPOCH));
+        RepositoryResponse.ok(body, 42, "application/json", "metadata-etag", Instant.EPOCH));
     RepositoryProtocolController controller = controller(runtimes, conda);
     MockHttpServletRequest request = new MockHttpServletRequest(
         "GET", "/repository/conda/main/linux-64/repodata.json");

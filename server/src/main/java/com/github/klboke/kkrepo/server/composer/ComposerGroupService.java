@@ -6,9 +6,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPackageName;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -36,7 +36,7 @@ public class ComposerGroupService {
     this.proxy = proxy;
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       ComposerPath path,
       String baseUrl,
@@ -47,11 +47,11 @@ public class ComposerGroupService {
       case ROOT, PACKAGES -> packages(runtime, baseUrl, headOnly);
       case PACKAGE_METADATA -> packageDocument(runtime, path.packageName(), path.dev(), baseUrl)
           .map(value -> ComposerResponses.json(objectMapper, value.body(), value.lastModified(), headOnly))
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path.rawPath()));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.rawPath()));
       case PROVIDERS -> providers(runtime, path.packageName(), headOnly);
       case PACKAGE_LIST -> packageList(runtime, filter, headOnly);
       case DIST -> dist(runtime, path, headOnly);
-      case UNKNOWN -> throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+      case UNKNOWN -> throw new RepositoryExceptions.NotFoundException(path.rawPath());
     };
   }
 
@@ -81,7 +81,7 @@ public class ComposerGroupService {
     return names.stream().sorted().toList();
   }
 
-  private MavenResponse packages(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
+  private RepositoryResponse packages(RepositoryRuntime runtime, String baseUrl, boolean headOnly) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("packages", List.of());
     body.put("metadata-url", baseUrl + "/p2/%package%.json");
@@ -90,7 +90,7 @@ public class ComposerGroupService {
     return ComposerResponses.json(objectMapper, body, latestMemberUpdate(runtime), headOnly);
   }
 
-  private MavenResponse packageList(
+  private RepositoryResponse packageList(
       RepositoryRuntime runtime,
       String filter,
       boolean headOnly) {
@@ -99,7 +99,7 @@ public class ComposerGroupService {
         objectMapper, Map.of("packageNames", names), latestMemberUpdate(runtime), headOnly);
   }
 
-  private MavenResponse providers(
+  private RepositoryResponse providers(
       RepositoryRuntime runtime,
       String virtualPackage,
       boolean headOnly) {
@@ -115,7 +115,7 @@ public class ComposerGroupService {
         latestMemberUpdate(runtime), headOnly);
   }
 
-  private MavenResponse dist(RepositoryRuntime group, ComposerPath path, boolean headOnly) {
+  private RepositoryResponse dist(RepositoryRuntime group, ComposerPath path, boolean headOnly) {
     String requestedPath = path.distPath();
     for (RepositoryRuntime member : group.members()) {
       Optional<ComposerHostedService.PackageDocument> stable = memberDocument(member, path.packageName(), false);
@@ -123,12 +123,12 @@ public class ComposerGroupService {
       if (stable.isEmpty() && dev.isEmpty()) continue;
       Optional<String> sourcePath = matchingDistPath(stable, dev, member.name(), requestedPath);
       if (sourcePath.isEmpty()) {
-        throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+        throw new RepositoryExceptions.NotFoundException(path.rawPath());
       }
       ComposerPath memberPath = parser.parse(sourcePath.get());
       return dispatchGet(member, memberPath, memberBase(member), null, headOnly);
     }
-    throw new MavenExceptions.MavenNotFoundException(path.rawPath());
+    throw new RepositoryExceptions.NotFoundException(path.rawPath());
   }
 
   private Optional<String> matchingDistPath(
@@ -175,7 +175,7 @@ public class ComposerGroupService {
         case PROXY -> proxy.packageDocument(member, name, dev, memberBase(member));
         case GROUP -> packageDocument(member, name, dev, memberBase(member));
       };
-    } catch (MavenExceptions.MavenNotFoundException ignored) {
+    } catch (RepositoryExceptions.NotFoundException ignored) {
       return Optional.empty();
     }
   }
@@ -187,7 +187,7 @@ public class ComposerGroupService {
         case PROXY -> proxy.packageNames(member);
         case GROUP -> packageNames(member);
       };
-    } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException ignored) {
+    } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException ignored) {
       return List.of();
     }
   }
@@ -209,12 +209,12 @@ public class ComposerGroupService {
           yield List.copyOf(values.values());
         }
       };
-    } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException ignored) {
+    } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException ignored) {
       return List.of();
     }
   }
 
-  private MavenResponse dispatchGet(
+  private RepositoryResponse dispatchGet(
       RepositoryRuntime runtime,
       ComposerPath path,
       String baseUrl,
@@ -272,7 +272,7 @@ public class ComposerGroupService {
       }
       return sourcePath;
     } catch (RuntimeException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid member Composer dist URL", e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid member Composer dist URL", e);
     }
   }
 
@@ -309,7 +309,7 @@ public class ComposerGroupService {
 
   private static void ensureGroup(RepositoryRuntime runtime) {
     if (runtime.format() != RepositoryFormat.COMPOSER || !runtime.isGroup()) {
-      throw new MavenExceptions.MethodNotAllowed("Operation is only valid on group Composer repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("Operation is only valid on group Composer repositories");
     }
   }
 

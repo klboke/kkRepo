@@ -9,8 +9,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
@@ -109,7 +109,7 @@ class RepositoryContentControllerNugetTest {
 
   private static RepositoryProtocolController controller(FakeRepositoryDao repositories, NugetService nuget) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry(repositories, 0),
+        new com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry(repositories, 0),
         null, null, null,
         null, null,
         null, null,
@@ -174,7 +174,7 @@ class RepositoryContentControllerNugetTest {
     }
 
     @Override
-    public MavenResponse putPackage(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse putPackage(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, String createdBy, String createdByIp) {
       this.rawPath = rawPath;
       try {
@@ -182,7 +182,7 @@ class RepositoryContentControllerNugetTest {
       } catch (Exception e) {
         throw new IllegalStateException(e);
       }
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }
   }
 }

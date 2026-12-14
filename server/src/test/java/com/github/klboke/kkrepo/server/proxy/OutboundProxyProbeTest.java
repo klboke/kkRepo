@@ -6,11 +6,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.proxy.OutboundProxyProbe.Result;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory.ProxiedResponse;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy.ResolvedHttpTarget;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory.ProxiedResponse;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy.ResolvedHttpTarget;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.util.List;

@@ -1,9 +1,9 @@
 package com.github.klboke.kkrepo.server.rubygems;
 
 import com.github.klboke.kkrepo.protocol.rubygems.RubygemsIndexMarshal;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,17 +35,17 @@ final class RubygemsGroupIndex {
   // or a distributed lock: every replica independently derives responses from shared members.
   private static final ReentrantLock LARGE_INDEX_SLOT = new ReentrantLock(true);
   private final RepositoryRuntime group;
-  private final BiFunction<RepositoryRuntime, String, MavenResponse> get;
+  private final BiFunction<RepositoryRuntime, String, RepositoryResponse> get;
   private final int maxRows;
   private final long maxBytes;
 
   RubygemsGroupIndex(RepositoryRuntime group,
-      BiFunction<RepositoryRuntime, String, MavenResponse> get) {
+      BiFunction<RepositoryRuntime, String, RepositoryResponse> get) {
     this(group, get, RubygemsIndexMarshal.MAX_ROWS, RubygemsIndexMarshal.MAX_EXPANDED_BYTES);
   }
 
   RubygemsGroupIndex(RepositoryRuntime group,
-      BiFunction<RepositoryRuntime, String, MavenResponse> get, int maxRows, long maxBytes) {
+      BiFunction<RepositoryRuntime, String, RepositoryResponse> get, int maxRows, long maxBytes) {
     this.group = group;
     this.get = get;
     this.maxRows = maxRows;
@@ -63,11 +63,11 @@ final class RubygemsGroupIndex {
         || path.equals("prerelease_specs.4.8.gz");
   }
 
-  MavenResponse get(String path, boolean headOnly) {
+  RepositoryResponse get(String path, boolean headOnly) {
     boolean acquired = false;
     try {
       acquired = LARGE_INDEX_SLOT.tryLock(30, TimeUnit.SECONDS);
-      if (!acquired) return MavenResponse.noBody(503).withHeader("Retry-After", "1");
+      if (!acquired) return RepositoryResponse.noBody(503).withHeader("Retry-After", "1");
       byte[] body;
       String contentType;
       if (isSpecs(path)) {
@@ -82,17 +82,17 @@ final class RubygemsGroupIndex {
         };
         contentType = "text/plain";
       }
-      if (body == null) return MavenResponse.noBody(404);
+      if (body == null) return RepositoryResponse.noBody(404);
       String etag = '"' + md5(body) + '"';
-      return headOnly ? MavenResponse.noBody(200, body.length, contentType, etag, null)
-          : MavenResponse.ok(new ByteArrayInputStream(body), body.length, contentType, etag, null);
+      return headOnly ? RepositoryResponse.noBody(200, body.length, contentType, etag, null)
+          : RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, contentType, etag, null);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return MavenResponse.noBody(503).withHeader("Retry-After", "1");
+      return RepositoryResponse.noBody(503).withHeader("Retry-After", "1");
     } catch (InconsistentSnapshotException e) {
-      return MavenResponse.noBody(404);
+      return RepositoryResponse.noBody(404);
     } catch (IOException | IllegalArgumentException e) {
-      throw new MavenExceptions.BadUpstreamException("Invalid RubyGems group index: " + path, e);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid RubyGems group index: " + path, e);
     } finally {
       if (acquired) LARGE_INDEX_SLOT.unlock();
     }
@@ -103,7 +103,7 @@ final class RubygemsGroupIndex {
     var budget = budget(false);
     boolean found = false;
     for (RepositoryRuntime member : group.members()) {
-      MavenResponse response = member(member, path);
+      RepositoryResponse response = member(member, path);
       if (response == null) continue;
       found = true;
       try (InputStream body = response.body(); InputStream gzip = new GZIPInputStream(body)) {
@@ -135,7 +135,7 @@ final class RubygemsGroupIndex {
     var budget = budget(false);
     boolean found = false;
     for (RepositoryRuntime member : group.members()) {
-      MavenResponse response = member(member, path);
+      RepositoryResponse response = member(member, path);
       // Returning partial dependency data makes Bundler incorrectly conclude a gem is absent.
       // A member without this optional API requires the client to use the complete legacy index.
       if (response == null) return null;
@@ -349,7 +349,7 @@ final class RubygemsGroupIndex {
   }
 
   private byte[] text(RepositoryRuntime member, String path) throws IOException {
-    MavenResponse response = member(member, path);
+    RepositoryResponse response = member(member, path);
     if (response == null) return null;
     try (InputStream body = response.body()) {
       byte[] bytes = body.readNBytes(MAX_TEXT_BYTES + 1);
@@ -358,13 +358,13 @@ final class RubygemsGroupIndex {
     }
   }
 
-  private MavenResponse member(RepositoryRuntime member, String path) {
+  private RepositoryResponse member(RepositoryRuntime member, String path) {
     try {
-      MavenResponse response = get.apply(member, path);
+      RepositoryResponse response = get.apply(member, path);
       if (response.status() == 200 && response.hasBody()) return response;
       response.closeBodyIfOpen();
-    } catch (MavenExceptions.MavenNotFoundException | MavenExceptions.BadUpstreamException
-        | MavenExceptions.MethodNotAllowed ignored) {
+    } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException
+        | RepositoryExceptions.MethodNotAllowed ignored) {
       // Match raw group fallback for missing, offline or unavailable members.
     }
     return null;

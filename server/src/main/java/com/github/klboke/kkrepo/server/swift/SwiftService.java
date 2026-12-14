@@ -28,9 +28,9 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftRequestTarget;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.protocol.swift.SwiftVersions;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import jakarta.servlet.http.Part;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -196,7 +196,7 @@ public class SwiftService {
         null);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -213,7 +213,7 @@ public class SwiftService {
         null);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -251,7 +251,7 @@ public class SwiftService {
     };
   }
 
-  public MavenResponse publish(
+  public RepositoryResponse publish(
       RepositoryRuntime runtime,
       String rawPath,
       String rawQuery,
@@ -370,11 +370,11 @@ public class SwiftService {
     return path;
   }
 
-  public MavenResponse login(RepositoryRuntime runtime) {
+  public RepositoryResponse login(RepositoryRuntime runtime) {
     if (runtime == null || !runtime.online()) {
       throw new SwiftExceptions.NotFound("Swift repository is offline");
     }
-    return MavenResponse.noBody(200)
+    return RepositoryResponse.noBody(200)
         .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION)
         .withHeader("Cache-Control", "no-store");
   }
@@ -383,7 +383,7 @@ public class SwiftService {
    * Admin/UI upload entry point. It deliberately reuses the exact immutable publish validation and
    * persistence path used by SwiftPM instead of writing a ZIP as an untyped Raw asset.
    */
-  public MavenResponse publishUpload(
+  public RepositoryResponse publishUpload(
       RepositoryRuntime runtime,
       String scope,
       String name,
@@ -555,7 +555,7 @@ public class SwiftService {
     }
   }
 
-  private MavenResponse releaseList(
+  private RepositoryResponse releaseList(
       RepositoryRuntime runtime, SwiftPath request, String baseUrl, boolean headOnly) {
     RepositoryRuntime snapshot = currentGroupSnapshot(runtime);
     String scopeLc = SwiftScope.key(request.scope());
@@ -591,7 +591,7 @@ public class SwiftService {
         version -> releaseUrl(baseUrl, request.scope(), request.name(), version));
     String revisionState = releaseListRevisionState(snapshot);
     byte[] responseBytes = jsonBytes(body);
-    MavenResponse response = json(responseBytes, 200, headOnly, revisionState)
+    RepositoryResponse response = json(responseBytes, 200, headOnly, revisionState)
         .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION);
     List<SwiftLink> links = new ArrayList<>();
     if (!versions.isEmpty()) {
@@ -657,7 +657,7 @@ public class SwiftService {
     }
   }
 
-  private MavenResponse releaseMetadata(
+  private RepositoryResponse releaseMetadata(
       RepositoryRuntime runtime, SwiftPath request, String baseUrl, boolean headOnly) {
     int maxAgeMinutes = runtime.effectiveMetadataMaxAgeMinutesOrDefault();
     String cacheIdentity = "release-metadata\0" + runtime.id() + "\0"
@@ -684,7 +684,7 @@ public class SwiftService {
         metadata,
         release.publishedAt());
     byte[] responseBytes = jsonBytes(body);
-    MavenResponse response = json(responseBytes, 200, headOnly, null)
+    RepositoryResponse response = json(responseBytes, 200, headOnly, null)
         .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION);
     // Group runtimes supplied by request routing are recoverable node-local cache entries. Resolve
     // current membership again before calculating navigation links so a cross-replica member
@@ -704,7 +704,7 @@ public class SwiftService {
     return response;
   }
 
-  private MavenResponse manifest(
+  private RepositoryResponse manifest(
       RepositoryRuntime runtime,
       SwiftPath request,
       String requestedToolsVersion,
@@ -715,13 +715,13 @@ public class SwiftService {
     String lookup = requestedToolsVersion == null ? "" : requestedToolsVersion;
     Optional<SwiftRegistryDao.Manifest> selected = registry.findManifest(release.id(), lookup);
     if (selected.isEmpty() && requestedToolsVersion != null) {
-      return MavenResponse.noBody(303)
+      return RepositoryResponse.noBody(303)
           .withHeader("Location", releaseUrl(baseUrl, release) + "/Package.swift")
           .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION);
     }
     SwiftRegistryDao.Manifest manifest = selected
         .orElseThrow(() -> new SwiftExceptions.NotFound("Swift package manifest was not found"));
-    MavenResponse response = assets.serve(release.repositoryId(), manifest.assetId(), headOnly)
+    RepositoryResponse response = assets.serve(release.repositoryId(), manifest.assetId(), headOnly)
         .withHeader("Content-Disposition", "attachment; filename=\"" + manifest.filename() + "\"")
         .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION);
     List<SwiftLink> links = new ArrayList<>();
@@ -743,7 +743,7 @@ public class SwiftService {
     return response;
   }
 
-  private MavenResponse archive(
+  private RepositoryResponse archive(
       RepositoryRuntime runtime, SwiftPath request, boolean headOnly) {
     ResolvedRelease resolved = resolveRelease(runtime, request, new LinkedHashSet<>());
     SwiftRegistryDao.Release release = resolved.release();
@@ -754,7 +754,7 @@ public class SwiftService {
             SwiftPublishLimits.MAX_SOURCE_ARCHIVE_SIGNATURE_BYTES,
             "Stored source-archive-signature")
         : null;
-    MavenResponse response = assets.serve(release.repositoryId(), release.archiveAssetId(), headOnly)
+    RepositoryResponse response = assets.serve(release.repositoryId(), release.archiveAssetId(), headOnly)
         .withHeader("Accept-Ranges", "bytes")
         .withHeader("Content-Version", SwiftMediaTypes.CONTENT_VERSION)
         .withHeader("Digest", "sha-256=" + base64Sha256(release.archiveSha256()))
@@ -771,7 +771,7 @@ public class SwiftService {
     return response;
   }
 
-  private MavenResponse identifiers(
+  private RepositoryResponse identifiers(
       RepositoryRuntime runtime,
       String repositoryUrl,
       boolean headOnly,
@@ -1598,7 +1598,7 @@ public class SwiftService {
   }
 
   private void addReleaseLinks(
-      MavenResponse response,
+      RepositoryResponse response,
       RepositoryRuntime requestedRuntime,
       SwiftRegistryDao.Release release,
       String baseUrl) {
@@ -1883,21 +1883,21 @@ public class SwiftService {
             : "Unsupported media type for Swift Registry resource");
   }
 
-  private MavenResponse json(Object value, int status, boolean headOnly) {
+  private RepositoryResponse json(Object value, int status, boolean headOnly) {
     return json(value, status, headOnly, null);
   }
 
-  private MavenResponse json(
+  private RepositoryResponse json(
       Object value, int status, boolean headOnly, String validatorState) {
     return json(jsonBytes(value), status, headOnly, validatorState);
   }
 
-  private MavenResponse json(
+  private RepositoryResponse json(
       byte[] bytes, int status, boolean headOnly, String validatorState) {
     String etag = sha256Hex(bytes, validatorState);
     return headOnly
-        ? MavenResponse.noBody(status, bytes.length, SwiftMediaTypes.JSON, etag, null)
-        : MavenResponse.ok(
+        ? RepositoryResponse.noBody(status, bytes.length, SwiftMediaTypes.JSON, etag, null)
+        : RepositoryResponse.ok(
             new ByteArrayInputStream(bytes), bytes.length, SwiftMediaTypes.JSON, etag, null)
             .withStatus(status);
   }

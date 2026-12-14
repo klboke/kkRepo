@@ -8,10 +8,10 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -57,7 +57,7 @@ public class HelmGroupService {
     this.reader = reader;
   }
 
-  public MavenResponse get(RepositoryRuntime group, String rawPath, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime group, String rawPath, boolean headOnly) {
     ensureGroup(group);
     group = resolveFreshGroupRuntime(group);
     ensureGroup(group);
@@ -79,7 +79,7 @@ public class HelmGroupService {
       Set<Long> resolvingGroups,
       String releasePath) {
     if (!resolvingGroups.add(group.id())) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Cyclic Helm group repository membership: " + group.name());
     }
     try {
@@ -88,7 +88,7 @@ public class HelmGroupService {
         Optional<CachedAssetMetadata> cached = indexCache.findFresh(group, now);
         if (cached.isPresent()) {
           CachedAssetMetadata snapshot = cached.orElseThrow();
-          MavenResponse cachedResponse = reader.serveSnapshot(
+          RepositoryResponse cachedResponse = reader.serveSnapshot(
               snapshot, false, HelmHostedService.INDEX_PATH);
           try {
             // Group metadata is reconstructable. Open and validate the cached blob before
@@ -250,16 +250,16 @@ public class HelmGroupService {
     if (indexCache == null) return group;
     try {
       return indexCache.resolveFreshRuntime(group).orElseThrow(() -> staleRuntime(group));
-    } catch (MavenExceptions.BadUpstreamException e) {
+    } catch (RepositoryExceptions.BadUpstreamException e) {
       throw e;
     } catch (RuntimeException e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Failed loading durable Helm group runtime for " + group.name(), e);
     }
   }
 
-  private static MavenExceptions.BadUpstreamException staleRuntime(RepositoryRuntime group) {
-    return new MavenExceptions.BadUpstreamException(
+  private static RepositoryExceptions.BadUpstreamException staleRuntime(RepositoryRuntime group) {
+    return new RepositoryExceptions.BadUpstreamException(
         "Helm group runtime does not match durable configuration: " + group.name());
   }
 
@@ -278,7 +278,7 @@ public class HelmGroupService {
     int total = 0;
     for (RepositoryRuntime member : group.members()) {
       if (!eligible(member)) continue;
-      MavenResponse response;
+      RepositoryResponse response;
       Instant memberFreshUntil = null;
       try {
         if (member.isGroup()) {
@@ -303,13 +303,13 @@ public class HelmGroupService {
             }
           }
         }
-      } catch (MavenExceptions.MavenNotFoundException ignored) {
+      } catch (RepositoryExceptions.NotFoundException ignored) {
         // Proxy 404s are negative-cached for a much shorter interval than a durable group index.
         // Serve the healthy subset, but do not publish it as complete under the group watermark.
         complete = false;
         continue;
-      } catch (MavenExceptions.BadUpstreamException
-          | MavenExceptions.MethodNotAllowed ignored) {
+      } catch (RepositoryExceptions.BadUpstreamException
+          | RepositoryExceptions.MethodNotAllowed ignored) {
         complete = false;
         continue;
       } catch (RuntimeException e) {
@@ -347,7 +347,7 @@ public class HelmGroupService {
     return new MemberIndexes(indexes, complete, freshUntil);
   }
 
-  private static Instant indexFreshUntil(MavenResponse response) {
+  private static Instant indexFreshUntil(RepositoryResponse response) {
     Object raw = response.internalAttribute(HelmProxyService.INDEX_FRESH_UNTIL_ATTRIBUTE);
     if (raw instanceof Instant instant) return instant;
     if (raw == null) return null;
@@ -363,14 +363,14 @@ public class HelmGroupService {
     return current == null || candidate.isBefore(current) ? candidate : current;
   }
 
-  private MavenResponse getAsset(
+  private RepositoryResponse getAsset(
       RepositoryRuntime group,
       String path,
       HelmAssetKind kind,
       boolean headOnly,
       Set<Long> resolvingGroups) {
     if (!resolvingGroups.add(group.id())) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Cyclic Helm group repository membership: " + group.name());
     }
     // Chart archives and their provenance siblings share the content winner token. The Helm
@@ -394,16 +394,16 @@ public class HelmGroupService {
         if (cachedMember != null) {
           try {
             if (memberAdvertises(cachedMember, release, path)) {
-              MavenResponse response =
+              RepositoryResponse response =
                   dispatchAsset(cachedMember, path, kind, false, resolvingGroups);
               if (matchesAdvertisedDigest(cachedMember, kind, release, response)) {
                 return materializeCandidateBody(cachedMember, path, response, headOnly);
               }
               response.closeBodyIfOpen();
             }
-          } catch (MavenExceptions.MavenNotFoundException
-              | MavenExceptions.BadUpstreamException
-              | MavenExceptions.MethodNotAllowed ignored) {
+          } catch (RepositoryExceptions.NotFoundException
+              | RepositoryExceptions.BadUpstreamException
+              | RepositoryExceptions.MethodNotAllowed ignored) {
             // Re-resolve against the authoritative merged-index release below.
           }
           memberAssetCache.evict(group, path, cacheType);
@@ -415,7 +415,7 @@ public class HelmGroupService {
         if (cachedMemberId.isPresent() && member.id() == cachedMemberId.orElseThrow()) continue;
         if (!memberAdvertises(member, release, path)) continue;
         try {
-          MavenResponse response = dispatchAsset(member, path, kind, false, resolvingGroups);
+          RepositoryResponse response = dispatchAsset(member, path, kind, false, resolvingGroups);
           if (!matchesAdvertisedDigest(member, kind, release, response)) {
             response.closeBodyIfOpen();
             continue;
@@ -430,25 +430,25 @@ public class HelmGroupService {
             }
           }
           return response;
-        } catch (MavenExceptions.MavenNotFoundException
-            | MavenExceptions.BadUpstreamException
-            | MavenExceptions.MethodNotAllowed ignored) {
+        } catch (RepositoryExceptions.NotFoundException
+            | RepositoryExceptions.BadUpstreamException
+            | RepositoryExceptions.MethodNotAllowed ignored) {
           // Continue in configured member order until one member serves the path.
         }
       }
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     } finally {
       resolvingGroups.remove(group.id());
     }
   }
 
-  private static MavenResponse materializeCandidateBody(
-      RepositoryRuntime member, String path, MavenResponse response, boolean headOnly) {
+  private static RepositoryResponse materializeCandidateBody(
+      RepositoryRuntime member, String path, RepositoryResponse response, boolean headOnly) {
     try {
-      MavenResponse materialized = response.materializeBody();
+      RepositoryResponse materialized = response.materializeBody();
       if (!headOnly) return materialized;
       materialized.closeBodyIfOpen();
-      MavenResponse head = MavenResponse.noBody(
+      RepositoryResponse head = RepositoryResponse.noBody(
           materialized.status(),
           materialized.contentLength(),
           materialized.contentType(),
@@ -458,7 +458,7 @@ public class HelmGroupService {
       return head;
     } catch (RuntimeException e) {
       response.closeBodyIfOpen();
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Failed opening Helm group member asset " + member.name() + "/" + path,
           e);
     }
@@ -499,12 +499,12 @@ public class HelmGroupService {
     try {
       index = getIndex(group, false, new HashSet<>(), path);
       HelmIndex.Release release = index.release()
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(path));
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
       return new ReleaseSelection(release, index.complete());
-    } catch (MavenExceptions.MavenNotFoundException e) {
+    } catch (RepositoryExceptions.NotFoundException e) {
       throw e;
     } catch (RuntimeException e) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid Helm group index for " + group.name(), e);
     } finally {
       if (index != null) index.response().closeBodyIfOpen();
@@ -520,9 +520,9 @@ public class HelmGroupService {
         return nested.release()
             .map(candidate -> HelmIndex.sameRelease(candidate, release))
             .orElse(false);
-      } catch (MavenExceptions.MavenNotFoundException
-          | MavenExceptions.BadUpstreamException
-          | MavenExceptions.MethodNotAllowed ignored) {
+      } catch (RepositoryExceptions.NotFoundException
+          | RepositoryExceptions.BadUpstreamException
+          | RepositoryExceptions.MethodNotAllowed ignored) {
         return false;
       } catch (RuntimeException ignored) {
         return false;
@@ -531,15 +531,15 @@ public class HelmGroupService {
       }
     }
     try {
-      MavenResponse response = member.isHosted()
+      RepositoryResponse response = member.isHosted()
           ? hosted.get(member, HelmHostedService.INDEX_PATH, false)
           : proxy.getIndexForGroup(member, false);
       byte[] body = readBounded(response, MAX_AGGREGATED_INDEX_BYTES);
       return HelmIndex.parseValidatedIndex(body).containsRelease(release, path);
     } catch (IOException
-        | MavenExceptions.MavenNotFoundException
-        | MavenExceptions.BadUpstreamException
-        | MavenExceptions.MethodNotAllowed ignored) {
+        | RepositoryExceptions.NotFoundException
+        | RepositoryExceptions.BadUpstreamException
+        | RepositoryExceptions.MethodNotAllowed ignored) {
       return false;
     } catch (RuntimeException ignored) {
       // A malformed member index cannot be trusted to serve the release selected by the group.
@@ -547,7 +547,7 @@ public class HelmGroupService {
     }
   }
 
-  private MavenResponse dispatchAsset(
+  private RepositoryResponse dispatchAsset(
       RepositoryRuntime member,
       String path,
       HelmAssetKind kind,
@@ -564,7 +564,7 @@ public class HelmGroupService {
       RepositoryRuntime member,
       HelmAssetKind kind,
       HelmIndex.Release release,
-      MavenResponse response) {
+      RepositoryResponse response) {
     // Hosted repositories and nested groups are authoritative for the digest they advertise. A
     // nested group independently reloads its own index while resolving, so the outer boundary must
     // verify the returned bytes again in case the nested winner changed after the outer merge.
@@ -586,7 +586,7 @@ public class HelmGroupService {
     return value.regionMatches(true, 0, "sha256:", 0, 7) ? value.substring(7) : value;
   }
 
-  static byte[] readBounded(MavenResponse response, int remaining) throws IOException {
+  static byte[] readBounded(RepositoryResponse response, int remaining) throws IOException {
     if (remaining < 0) throw metadataLimitExceeded();
     try (InputStream body = response.body()) {
       if (body == null) return new byte[0];
@@ -604,12 +604,12 @@ public class HelmGroupService {
     return new MetadataLimitExceeded();
   }
 
-  private static MavenResponse indexResponse(
+  private static RepositoryResponse indexResponse(
       byte[] body, boolean headOnly, String etag, Instant lastModified) {
     if (headOnly) {
-      return MavenResponse.noBody(200, body.length, HelmIndex.CONTENT_TYPE, etag, lastModified);
+      return RepositoryResponse.noBody(200, body.length, HelmIndex.CONTENT_TYPE, etag, lastModified);
     }
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(body), body.length, HelmIndex.CONTENT_TYPE, etag, lastModified);
   }
 
@@ -632,13 +632,13 @@ public class HelmGroupService {
     try {
       return HelmAssetKind.fromPath(path);
     } catch (IllegalArgumentException e) {
-      throw new MavenExceptions.MavenNotFoundException(path);
+      throw new RepositoryExceptions.NotFoundException(path);
     }
   }
 
   private static void ensureGroup(RepositoryRuntime runtime) {
     if (runtime.format() != RepositoryFormat.HELM || !runtime.isGroup()) {
-      throw new MavenExceptions.MethodNotAllowed(
+      throw new RepositoryExceptions.MethodNotAllowed(
           "Operation is only valid on Helm group repositories");
     }
   }
@@ -659,7 +659,7 @@ public class HelmGroupService {
   }
 
   private record IndexResult(
-      MavenResponse response,
+      RepositoryResponse response,
       boolean complete,
       Instant freshUntil,
       Optional<HelmIndex.Release> release) {
@@ -683,7 +683,7 @@ public class HelmGroupService {
   }
 
   private static final class MetadataLimitExceeded
-      extends MavenExceptions.BadUpstreamException {
+      extends RepositoryExceptions.BadUpstreamException {
     private MetadataLimitExceeded() {
       super("Helm group index exceeds the 64 MiB aggregation limit");
     }

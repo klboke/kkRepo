@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -18,7 +19,7 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void singleRangeReturnsPartialContent() throws IOException {
-    MavenResponse response = support.apply("GET", "bytes=2-4", null, response("abcdef"));
+    RepositoryResponse response = support.apply("GET", "bytes=2-4", null, response("abcdef"));
 
     assertEquals(206, response.status());
     assertEquals(3, response.contentLength());
@@ -28,7 +29,7 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void suffixRangeLargerThanPayloadIsUnsatisfiableLikeNexus() {
-    MavenResponse response = support.apply("GET", "bytes=-10", null, response("abcdef"));
+    RepositoryResponse response = support.apply("GET", "bytes=-10", null, response("abcdef"));
 
     assertEquals(416, response.status());
     assertEquals("bytes */6", response.headers().get(HttpHeaders.CONTENT_RANGE));
@@ -37,8 +38,8 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void malformedAndMultipleRangesFallBackToWholeResponse() throws IOException {
-    MavenResponse malformed = support.apply("GET", "bytes=abc", null, response("abcdef"));
-    MavenResponse multiple = support.apply("GET", "bytes=0-1,3-4", null, response("abcdef"));
+    RepositoryResponse malformed = support.apply("GET", "bytes=abc", null, response("abcdef"));
+    RepositoryResponse multiple = support.apply("GET", "bytes=0-1,3-4", null, response("abcdef"));
 
     assertEquals(200, malformed.status());
     assertEquals("abcdef", body(malformed));
@@ -48,8 +49,8 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void ifRangeMismatchFallsBackToWholeResponse() throws IOException {
-    MavenResponse mismatch = support.apply("GET", "bytes=0-1", "\"other\"", response("abcdef"));
-    MavenResponse match = support.apply("GET", "bytes=0-1", "\"sha1\"", response("abcdef"));
+    RepositoryResponse mismatch = support.apply("GET", "bytes=0-1", "\"other\"", response("abcdef"));
+    RepositoryResponse match = support.apply("GET", "bytes=0-1", "\"sha1\"", response("abcdef"));
 
     assertEquals(200, mismatch.status());
     assertEquals("abcdef", body(mismatch));
@@ -59,7 +60,7 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void ifRangeMismatchIgnoresUnsatisfiableRangeAndReturnsWholeResponse() throws IOException {
-    MavenResponse response = support.apply("GET", "bytes=10-", "\"other\"", response("abcdef"));
+    RepositoryResponse response = support.apply("GET", "bytes=10-", "\"other\"", response("abcdef"));
 
     assertEquals(200, response.status());
     assertEquals("abcdef", body(response));
@@ -67,7 +68,7 @@ class MavenPartialFetchSupportTest {
 
   @Test
   void rangeDoesNotApplyToHead() throws IOException {
-    MavenResponse response = support.apply("HEAD", "bytes=0-1", null, response("abcdef"));
+    RepositoryResponse response = support.apply("HEAD", "bytes=0-1", null, response("abcdef"));
 
     assertEquals(200, response.status());
     assertEquals("abcdef", body(response));
@@ -76,14 +77,14 @@ class MavenPartialFetchSupportTest {
   @Test
   void rangeReaderBodyOpensDirectRangeAndClosesOriginalBody() throws IOException {
     DirectRangeBody body = new DirectRangeBody("abcdef");
-    MavenResponse response = MavenResponse.ok(
+    RepositoryResponse response = RepositoryResponse.ok(
         body,
         6,
         "application/octet-stream",
         "sha1",
         Instant.parse("2026-05-28T00:00:00Z"));
 
-    MavenResponse partial = support.apply("GET", "bytes=2-4", null, response);
+    RepositoryResponse partial = support.apply("GET", "bytes=2-4", null, response);
 
     assertEquals(206, partial.status());
     assertEquals("cde", body(partial));
@@ -91,9 +92,9 @@ class MavenPartialFetchSupportTest {
     assertEquals(1, body.openRangeCalls);
   }
 
-  private static MavenResponse response(String body) {
+  private static RepositoryResponse response(String body) {
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    return MavenResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(bytes),
         bytes.length,
         "application/octet-stream",
@@ -101,7 +102,7 @@ class MavenPartialFetchSupportTest {
         Instant.parse("2026-05-28T00:00:00Z"));
   }
 
-  private static String body(MavenResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     return new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
   }
 

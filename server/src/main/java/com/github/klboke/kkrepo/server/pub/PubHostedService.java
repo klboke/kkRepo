@@ -18,9 +18,9 @@ import com.github.klboke.kkrepo.protocol.pub.PubVersions;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import jakarta.servlet.http.Part;
 import java.io.IOException;
 import java.io.InputStream;
@@ -68,7 +68,7 @@ public class PubHostedService {
     this.objectMapper = objectMapper;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, PubPath path, String baseUrl, boolean headOnly) {
     ensureHosted(runtime);
     return switch (path.kind()) {
       case PACKAGE_METADATA -> packageMetadata(runtime, path.packageName(), baseUrl, headOnly);
@@ -83,7 +83,7 @@ public class PubHostedService {
   }
 
   @Transactional
-  public MavenResponse initPublish(
+  public RepositoryResponse initPublish(
       RepositoryRuntime runtime,
       String baseUrl,
       String principalUserId,
@@ -124,7 +124,7 @@ public class PubHostedService {
     return PubResponses.json(objectMapper, body, 200, headOnly);
   }
 
-  public MavenResponse upload(
+  public RepositoryResponse upload(
       RepositoryRuntime runtime,
       String sessionId,
       Map<String, String> fields,
@@ -155,7 +155,7 @@ public class PubHostedService {
   }
 
   @Transactional
-  MavenResponse markUploaded(
+  RepositoryResponse markUploaded(
       RepositoryRuntime runtime,
       String sessionId,
       PubAssetWriter.StagedArchive staged,
@@ -176,12 +176,12 @@ public class PubHostedService {
         staged.metadata().packageName(),
         staged.metadata().version(),
         staged.metadata().pubspec());
-    return MavenResponse.noBody(204)
+    return RepositoryResponse.noBody(204)
         .withHeader("Location", baseUrl + "/api/packages/versions/finalize/" + sessionId);
   }
 
   @Transactional
-  public MavenResponse finalizeUpload(
+  public RepositoryResponse finalizeUpload(
       RepositoryRuntime runtime,
       String sessionId,
       String principalUserId,
@@ -259,7 +259,7 @@ public class PubHostedService {
     }
   }
 
-  MavenResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
+  RepositoryResponse packageMetadata(RepositoryRuntime runtime, String packageName, String baseUrl, boolean headOnly) {
     String normalized = PubPackageName.require(packageName);
     List<ComponentRecord> components = componentDao.listByName(runtime.id(), normalized);
     if (components.isEmpty()) {
@@ -269,7 +269,7 @@ public class PubHostedService {
         200, null, latestUpdatedAt(components), headOnly);
   }
 
-  MavenResponse versionMetadata(
+  RepositoryResponse versionMetadata(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -283,7 +283,7 @@ public class PubHostedService {
         200, null, component.lastUpdatedAt(), headOnly);
   }
 
-  MavenResponse versionJson(
+  RepositoryResponse versionJson(
       RepositoryRuntime runtime,
       String packageName,
       String version,
@@ -297,7 +297,7 @@ public class PubHostedService {
         200, null, component.lastUpdatedAt(), PubContentTypes.VERSION_JSON, headOnly);
   }
 
-  MavenResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
+  RepositoryResponse download(RepositoryRuntime runtime, String packageName, String version, boolean headOnly) {
     String path = PubPaths.archivePath(packageName, version);
     CachedAssetMetadata snapshot = lookupCached(runtime, path)
         .orElseThrow(() -> new PubExceptions.PubNotFoundException(path));
@@ -339,7 +339,7 @@ public class PubHostedService {
     return entry;
   }
 
-  private MavenResponse packageNames(RepositoryRuntime runtime, boolean headOnly) {
+  private RepositoryResponse packageNames(RepositoryRuntime runtime, boolean headOnly) {
     Map<String, Object> body = Map.of(
         "packages", componentDao.listDistinctNamesByRepositoryId(runtime.id()));
     return PubResponses.json(objectMapper, body, 200, headOnly);
@@ -351,7 +351,7 @@ public class PubHostedService {
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  private MavenResponse publishSuccess(boolean headOnly) {
+  private RepositoryResponse publishSuccess(boolean headOnly) {
     return PubResponses.json(objectMapper,
         Map.of("success", Map.of("message", "Successfully uploaded package.")),
         200,

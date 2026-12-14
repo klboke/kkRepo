@@ -5,8 +5,8 @@ import com.github.klboke.kkrepo.server.security.ClientAddress;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -42,10 +42,10 @@ public class HelmChartUploadProtocolHandler implements RepositoryProtocolHandler
   @Override
   public ResponseEntity<?> handle(RepositoryProtocolRequest request) throws IOException {
     if (request.multipartFile() == null) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Helm chart upload requires multipart field 'chart'");
     }
-    MavenResponse response = helm.push(
+    RepositoryResponse response = helm.push(
         request.runtime(),
         request.multipartFile(),
         "anonymous",

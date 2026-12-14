@@ -9,10 +9,10 @@ import com.github.klboke.kkrepo.protocol.apt.AptPackageControl;
 import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
 import com.github.klboke.kkrepo.protocol.apt.AptRelease;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -98,7 +98,7 @@ final class AptProxyProjectionService {
           release, distribution, settings.component(), architecture);
       if (indexPath == null) {
         if ("all".equals(architecture)) continue;
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Upstream APT Release does not publish Packages for "
                 + settings.component() + "/" + architecture);
       }
@@ -108,7 +108,7 @@ final class AptProxyProjectionService {
       }
     }
     if (projected.size() > MAX_RESIGN_PACKAGES) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "APT re-sign projection exceeds package limit: " + projected.size());
     }
     long totalBytes = 0;
@@ -116,11 +116,11 @@ final class AptProxyProjectionService {
       try {
         totalBytes = Math.addExact(totalBytes, row.size());
       } catch (ArithmeticException overflow) {
-        throw new MavenExceptions.BadUpstreamException("APT re-sign package size overflow");
+        throw new RepositoryExceptions.BadUpstreamException("APT re-sign package size overflow");
       }
     }
     if (totalBytes > MAX_RESIGN_PACKAGE_BYTES) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "APT re-sign projection exceeds cached byte limit: " + totalBytes);
     }
 
@@ -170,7 +170,7 @@ final class AptProxyProjectionService {
   private AptRegistryDao.ProxyDistribution refreshRelease(
       RepositoryRuntime runtime, String distribution) {
     String path = "dists/" + distribution + "/Release";
-    MavenResponse response = proxy.getMetadataFromUrlUnindexed(
+    RepositoryResponse response = proxy.getMetadataFromUrlUnindexed(
         runtime,
         path,
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), path),
@@ -183,7 +183,7 @@ final class AptProxyProjectionService {
       release = AptRelease.parse(new String(
           releaseBytes, java.nio.charset.StandardCharsets.UTF_8));
     } catch (RuntimeException invalid) {
-      throw new MavenExceptions.BadUpstreamException("Invalid upstream APT Release", invalid);
+      throw new RepositoryExceptions.BadUpstreamException("Invalid upstream APT Release", invalid);
     }
     LinkedHashMap<String, AptRegistryDao.ProxyIndex> indices = new LinkedHashMap<>();
     String prefix = "dists/" + distribution + "/";
@@ -192,7 +192,7 @@ final class AptProxyProjectionService {
       String fullPath = prefix + checksum.path();
       AptPath parsed = paths.parse(fullPath);
       if (parsed.kind() == AptPath.Kind.UNKNOWN || parsed.kind() == AptPath.Kind.ROOT) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "Unsafe upstream APT Release target: " + checksum.path());
       }
       indices.put(fullPath, new AptRegistryDao.ProxyIndex(checksum.digest(), checksum.size()));
@@ -210,7 +210,7 @@ final class AptProxyProjectionService {
     AptRegistryDao.ProxyIndex expected = release.indices().get(path.normalized());
     if (expected == null) {
       if (requireReleaseEntry) {
-        throw new MavenExceptions.BadUpstreamException(
+        throw new RepositoryExceptions.BadUpstreamException(
             "APT Packages index is not covered by upstream Release: " + path.normalized());
       }
       return;
@@ -226,10 +226,10 @@ final class AptProxyProjectionService {
       AptPath indexPath) {
     AptRegistryDao.ProxyIndex expected = release.indices().get(indexPath.normalized());
     if (expected == null) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "APT Packages index is not covered by upstream Release: " + indexPath.normalized());
     }
-    MavenResponse fetched = proxy.getMetadataFromUrlUnindexed(
+    RepositoryResponse fetched = proxy.getMetadataFromUrlUnindexed(
         runtime,
         indexPath.normalized(),
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), indexPath.normalized()),
@@ -237,7 +237,7 @@ final class AptProxyProjectionService {
     fetched.closeBodyIfOpen();
     verifyBlob("Packages index", assets.requireBlob(runtime, indexPath.normalized()), expected);
 
-    MavenResponse cached = assets.serve(runtime, indexPath.normalized(), false);
+    RepositoryResponse cached = assets.serve(runtime, indexPath.normalized(), false);
     ArrayList<AptRegistryDao.PackageRecord> records = new ArrayList<>();
     try (InputStream encoded = cached.body(); InputStream decoded = decompress(
         encoded, indexPath.compression())) {
@@ -249,7 +249,7 @@ final class AptProxyProjectionService {
           AptDeb822.DEFAULT_MAX_LINE_LENGTH,
           stanza -> records.add(packageRecord(runtime, indexPath, stanza)));
     } catch (IOException | RuntimeException invalid) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Invalid upstream APT Packages index: " + indexPath.normalized(), invalid);
     }
     return List.copyOf(records);
@@ -362,7 +362,7 @@ final class AptProxyProjectionService {
 
   private void fetchPackage(
       RepositoryRuntime runtime, String localPath, String upstreamPath) {
-    MavenResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+    RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
         runtime,
         localPath,
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), upstreamPath),
@@ -409,7 +409,7 @@ final class AptProxyProjectionService {
     if (actual.size() != expected.size()
         || actual.sha256() == null
         || !actual.sha256().equalsIgnoreCase(expected.sha256())) {
-      throw new MavenExceptions.BadUpstreamException(
+      throw new RepositoryExceptions.BadUpstreamException(
           "Upstream APT " + label + " checksum or size mismatch");
     }
   }
@@ -425,7 +425,7 @@ final class AptProxyProjectionService {
     };
   }
 
-  private static byte[] readBounded(MavenResponse response, int maxBytes) {
+  private static byte[] readBounded(RepositoryResponse response, int maxBytes) {
     try (InputStream input = response.body(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
       byte[] buffer = new byte[8192];
       int total = 0;
@@ -433,13 +433,13 @@ final class AptProxyProjectionService {
       while ((read = input.read(buffer)) >= 0) {
         total += read;
         if (total > maxBytes) {
-          throw new MavenExceptions.BadUpstreamException("Upstream APT Release exceeds limit");
+          throw new RepositoryExceptions.BadUpstreamException("Upstream APT Release exceeds limit");
         }
         output.write(buffer, 0, read);
       }
       return output.toByteArray();
     } catch (IOException error) {
-      throw new MavenExceptions.BadUpstreamException("Unable to read upstream APT Release", error);
+      throw new RepositoryExceptions.BadUpstreamException("Unable to read upstream APT Release", error);
     }
   }
 

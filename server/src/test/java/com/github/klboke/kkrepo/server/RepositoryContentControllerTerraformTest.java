@@ -10,9 +10,9 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import java.io.InputStream;
@@ -55,7 +55,7 @@ class RepositoryContentControllerTerraformTest {
             eq("6.0"),
             any(),
             eq("127.0.0.1")))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     RepositoryProtocolController controller = controller(runtimes, terraform);
     MockHttpServletRequest request = new MockHttpServletRequest(
         "PUT", "/repository/terraform/v1/providers/acme/cloud/1.2.3/download/linux/amd64");

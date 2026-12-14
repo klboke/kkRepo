@@ -20,12 +20,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -57,7 +57,7 @@ class GoProxyServiceReleaseAgeTest {
     // v1.3.0 has no .info upstream, so its publish time is unknown and it must stay hidden.
     fixture.upstreamMissing(MODULE + "/@v/v1.3.0.info");
 
-    MavenResponse response = fixture.service.get(runtime(FORTY_EIGHT_HOURS), LIST, false);
+    RepositoryResponse response = fixture.service.get(runtime(FORTY_EIGHT_HOURS), LIST, false);
 
     assertEquals("v1.0.0\nv1.1.0\n", body(response));
   }
@@ -111,7 +111,7 @@ class GoProxyServiceReleaseAgeTest {
     fixture.info("v1.0.0", NOW.minus(Duration.ofHours(1)));
 
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime(FORTY_EIGHT_HOURS), LATEST, false));
   }
 
@@ -142,7 +142,7 @@ class GoProxyServiceReleaseAgeTest {
     fixture.info("v1.1.0", NOW.minus(Duration.ofHours(49)));
     fixture.cached(MODULE + "/@v/v1.1.0.zip", "zip-bytes");
 
-    MavenResponse response = fixture.service.get(
+    RepositoryResponse response = fixture.service.get(
         runtime(FORTY_EIGHT_HOURS), MODULE + "/@v/v1.1.0.zip", false);
 
     assertEquals("zip-bytes", body(response));
@@ -198,7 +198,7 @@ class GoProxyServiceReleaseAgeTest {
 
   // ---------------------------------------------------------------------------------------------
 
-  private static String body(MavenResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     return new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
   }
 
@@ -270,7 +270,7 @@ class GoProxyServiceReleaseAgeTest {
       try {
         doAnswer(invocation -> {
           @SuppressWarnings("unchecked")
-          HttpRemoteFetcher.ResultHandler<MavenResponse> handler = invocation.getArgument(2);
+          HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
           return handler.handle(new HttpRemoteFetcher.Result(
               404, Map.of(), new ByteArrayInputStream(new byte[0])));
         }).when(fetcher).fetchWithBodyRetry(any(), eq(path), any());

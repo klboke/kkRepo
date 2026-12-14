@@ -19,9 +19,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.BrowseNodeDaoAdapter;
@@ -66,7 +66,7 @@ class HelmHostedServiceConcurrencyTest {
     when(registry.forBlobStoreId(7L)).thenReturn(storage);
     HelmAssetReader reader = mock(HelmAssetReader.class);
     when(reader.serveSnapshot(any(CachedAssetMetadata.class), eq(true), eq("index.yaml")))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     HelmHostedService service = new HelmHostedService(
         assetDao,
         mock(RepositoryIndexRebuildDao.class),
@@ -76,7 +76,7 @@ class HelmHostedServiceConcurrencyTest {
         cache);
 
     try (var executor = Executors.newFixedThreadPool(2)) {
-      Future<MavenResponse> initialGet = executor.submit(
+      Future<RepositoryResponse> initialGet = executor.submit(
           () -> service.get(runtime(), "index.yaml", true));
       assetDao.awaitInitialIndexCheck();
       Future<?> rebuild = executor.submit(() -> {

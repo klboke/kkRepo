@@ -8,7 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.MavenSnapshotDao.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.*;
 import com.github.klboke.kkrepo.protocol.maven.metadata.MavenMetadataXml;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner.*;
 import java.io.IOException;

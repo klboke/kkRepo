@@ -21,9 +21,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -70,7 +70,7 @@ class ConanRepositoryDataMigrationWriterTest {
         eq(fixture.runtime()), eq("v2/conans/demo/1.0/acme/stable/revisions/rrev/"
             + "files/conan_export.tgz"), any(InputStream.class), eq((long) bytes.length),
         eq("application/gzip"), eq(sha1), eq("nexus-migration"), eq("10.0.0.8"),
-        eq(PUBLISHED_AT))).thenReturn(MavenResponse.noBody(200));
+        eq(PUBLISHED_AT))).thenReturn(RepositoryResponse.noBody(200));
     when(fixture.registry().findUploadSession(
         fixture.runtime().id(), ConanRegistryDao.OWNER_RECIPE,
         "demo/1.0@acme/stable#rrev",
@@ -286,7 +286,7 @@ class ConanRepositoryDataMigrationWriterTest {
     when(fixture.service().putMigration(
         eq(fixture.runtime()), any(), any(InputStream.class), eq(-1L),
         eq("application/octet-stream"), eq(sha1), eq("nexus-migration"), eq("10.0.0.8"),
-        eq(lastUpdated))).thenReturn(MavenResponse.noBody(200));
+        eq(lastUpdated))).thenReturn(RepositoryResponse.noBody(200));
 
     assertFalse(fixture.writer().write(
         fixture.repository(), source, new ByteArrayInputStream(bytes), " ", false).committed());
@@ -399,7 +399,7 @@ class ConanRepositoryDataMigrationWriterTest {
     when(fixture.service().putMigration(
         eq(fixture.runtime()), any(), any(InputStream.class), eq(size), eq(contentType), eq(sha1),
         eq("nexus-migration"), eq("10.0.0.8"), eq(publishedAt)))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
   }
 
   private static RepositoryDataMigrationAssetRecord source(long size, String sha1) {

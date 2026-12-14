@@ -42,9 +42,9 @@ import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.conda.CondaBrowsePaths;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmGroupPackumentCache;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupSimpleIndexCache;
 import com.github.klboke.kkrepo.server.r.RService;
@@ -523,7 +523,7 @@ public class BrowseContentDeleteController {
             && candidate.type() == RepositoryType.HOSTED)
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.CONFLICT, "Conda repository runtime is unavailable"));
-    MavenResponse response = condaService.deleteAdministrative(
+    RepositoryResponse response = condaService.deleteAdministrative(
         runtime, coordinate.canonicalPath(), "administrative delete by " + actorId);
     if (response.status() == 404) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Conda package state was not found");
@@ -550,7 +550,7 @@ public class BrowseContentDeleteController {
             && candidate.type() == RepositoryType.HOSTED)
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.CONFLICT, "APT repository runtime is unavailable"));
-    MavenResponse response = aptService.delete(
+    RepositoryResponse response = aptService.delete(
         runtime, storagePath, "administrative delete by " + actorId, false);
     if (response.status() == 404) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "APT package state was not found");
@@ -597,7 +597,7 @@ public class BrowseContentDeleteController {
             && candidate.type() == RepositoryType.HOSTED)
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.CONFLICT, "Alpine repository runtime is unavailable"));
-    MavenResponse response = alpineService.delete(
+    RepositoryResponse response = alpineService.delete(
         runtime, storagePath, "administrative delete by " + actorId, false);
     if (response.status() == 404) {
       throw new ResponseStatusException(
@@ -648,7 +648,7 @@ public class BrowseContentDeleteController {
             && candidate.type() == RepositoryType.HOSTED)
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.CONFLICT, "R repository runtime is unavailable"));
-    MavenResponse response = rService.delete(
+    RepositoryResponse response = rService.delete(
         runtime, storagePath, "administrative delete by " + actorId, false);
     if (response.status() == 404) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "R package state was not found");

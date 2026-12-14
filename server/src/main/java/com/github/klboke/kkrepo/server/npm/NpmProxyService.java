@@ -17,14 +17,14 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.ProxyNegativeCache;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -171,11 +171,11 @@ public class NpmProxyService {
     this.clock = clock == null ? Clock.systemUTC() : clock;
   }
 
-  public MavenResponse get(RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
+  public RepositoryResponse get(RepositoryRuntime runtime, NpmPath path, String repositoryBaseUrl, boolean headOnly) {
     return get(runtime, path, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  public MavenResponse get(
+  public RepositoryResponse get(
       RepositoryRuntime runtime,
       NpmPath path,
       String repositoryBaseUrl,
@@ -226,7 +226,7 @@ public class NpmProxyService {
     }
   }
 
-  public MavenResponse getPackage(
+  public RepositoryResponse getPackage(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String repositoryBaseUrl,
@@ -234,7 +234,7 @@ public class NpmProxyService {
     return getPackage(runtime, packageId, repositoryBaseUrl, headOnly, NpmPackumentVariant.FULL);
   }
 
-  public MavenResponse getPackage(
+  public RepositoryResponse getPackage(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String repositoryBaseUrl,
@@ -263,7 +263,7 @@ public class NpmProxyService {
         ? hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant) : fetched.response();
   }
 
-  public MavenResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
+  public RepositoryResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
     if (runtime.minimumReleaseAgeEnabled()) {
       PolicyPackage resolved = resolvePolicyPackage(runtime, packageId, clock.instant());
       byte[] bytes = releaseAgeCache.response(
@@ -278,17 +278,17 @@ public class NpmProxyService {
               resolved.analysis().filteredDistTags(
                   resolved.root().get(), resolved.evaluatedAt())));
       if (headOnly) {
-        return MavenResponse.noBody(
+        return RepositoryResponse.noBody(
             200, bytes.length, NpmResponseSupport.JSON, null, resolved.lastModified());
       }
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
           NpmResponseSupport.JSON, null, resolved.lastModified());
     }
     getPackage(runtime, packageId, runtime.name(), true);
     return hosted.getDistTags(runtime, packageId, headOnly);
   }
 
-  public MavenResponse getTarball(
+  public RepositoryResponse getTarball(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tarballName,
@@ -296,7 +296,7 @@ public class NpmProxyService {
     return getTarball(runtime, packageId, tarballName, packageId.tarballPath(tarballName), headOnly);
   }
 
-  private MavenResponse getTarball(
+  private RepositoryResponse getTarball(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tarballName,
@@ -321,7 +321,7 @@ public class NpmProxyService {
       if (cached.isPresent()) return hosted.getTarball(runtime, packageId, tarballName, headOnly);
       throw new NpmExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
-    MavenResponse response = fetchAndCacheTarball(runtime, packageId, tarballName, rawPath, cached, headOnly, now);
+    RepositoryResponse response = fetchAndCacheTarball(runtime, packageId, tarballName, rawPath, cached, headOnly, now);
     if (response != null) return response;
     return hosted.getTarball(runtime, packageId, tarballName, headOnly);
   }
@@ -456,7 +456,7 @@ public class NpmProxyService {
     }
   }
 
-  private MavenResponse policyPackageResponse(
+  private RepositoryResponse policyPackageResponse(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String repositoryBaseUrl,
@@ -478,10 +478,10 @@ public class NpmProxyService {
             variant,
             packageId,
             repositoryBaseUrl));
-    MavenResponse response = headOnly
-        ? MavenResponse.noBody(
+    RepositoryResponse response = headOnly
+        ? RepositoryResponse.noBody(
             200, bytes.length, NpmResponseSupport.JSON, null, resolved.lastModified())
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
             NpmResponseSupport.JSON, null, resolved.lastModified());
     return response.withInternalAttribute(
         POLICY_VALID_UNTIL_CONTEXT,
@@ -765,16 +765,16 @@ public class NpmProxyService {
     }
   }
 
-  private MavenResponse tarballResponseFromStored(NpmAssetWriter.Stored stored, boolean headOnly) {
+  private RepositoryResponse tarballResponseFromStored(NpmAssetWriter.Stored stored, boolean headOnly) {
     try {
       hosted.beforeRead(
           stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
       if (headOnly) {
         stored.discardBody();
-        return MavenResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
+        return RepositoryResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
             stored.blob().sha1(), stored.asset().lastUpdatedAt());
       }
-      return MavenResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+      return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
           stored.blob().sha1(), stored.asset().lastUpdatedAt());
     } catch (RuntimeException e) {
       stored.discardBody();
@@ -783,7 +783,7 @@ public class NpmProxyService {
   }
 
   /** A successful cached response does not imply that upstream metadata was revalidated. */
-  private record PackageFetch(MavenResponse response, boolean revalidated) {}
+  private record PackageFetch(RepositoryResponse response, boolean revalidated) {}
 
   private PackageFetch fetchAndCachePackage(
       RepositoryRuntime runtime,
@@ -887,7 +887,7 @@ public class NpmProxyService {
     return new CachedPackage(packageRoot, stored.asset().lastUpdatedAt(), metadata, analysis);
   }
 
-  private MavenResponse packageResponse(
+  private RepositoryResponse packageResponse(
       NpmPackageId packageId,
       String repositoryBaseUrl,
       CachedPackage stored,
@@ -902,9 +902,9 @@ public class NpmProxyService {
         packageId,
         repositoryBaseUrl);
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, stored.lastModified());
+      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, stored.lastModified());
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         NpmResponseSupport.JSON, null, stored.lastModified());
   }
 
@@ -945,7 +945,7 @@ public class NpmProxyService {
     return hosted.packageRoot(runtime, packageId);
   }
 
-  private MavenResponse fetchAndCacheTarball(
+  private RepositoryResponse fetchAndCacheTarball(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
       String tarballName,
@@ -968,7 +968,7 @@ public class NpmProxyService {
       req = new HttpRemoteFetcher.Request(url, conditional.etag(), conditional.lastModified(), null, false)
           .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
           .withRepositoryRedirectBoundary(runtime);
-    } catch (com.github.klboke.kkrepo.server.security.SecurityValidationException denied) {
+    } catch (com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException denied) {
       throw new NpmExceptions.BadUpstreamException(denied.getMessage());
     }
     try {

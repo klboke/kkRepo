@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.pub;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -15,11 +15,11 @@ public final class PubResponses {
   private PubResponses() {
   }
 
-  static MavenResponse json(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
+  static RepositoryResponse json(ObjectMapper objectMapper, Object value, int status, boolean headOnly) {
     return json(objectMapper, value, status, null, null, headOnly);
   }
 
-  static MavenResponse json(
+  static RepositoryResponse json(
       ObjectMapper objectMapper,
       Object value,
       int status,
@@ -29,7 +29,7 @@ public final class PubResponses {
     return json(objectMapper, value, status, etag, lastModified, PubContentTypes.JSON, headOnly);
   }
 
-  static MavenResponse json(
+  static RepositoryResponse json(
       ObjectMapper objectMapper,
       Object value,
       int status,
@@ -40,18 +40,18 @@ public final class PubResponses {
     byte[] bytes = writeJson(objectMapper, value);
     String effectiveEtag = etag == null ? sha256(bytes) : etag;
     if (headOnly) {
-      return MavenResponse.noBody(status, bytes.length, contentType, effectiveEtag, lastModified);
+      return RepositoryResponse.noBody(status, bytes.length, contentType, effectiveEtag, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         contentType, effectiveEtag, lastModified).withStatus(status);
   }
 
-  static MavenResponse jsonBytes(byte[] bytes, int status, String etag, Instant lastModified, boolean headOnly) {
+  static RepositoryResponse jsonBytes(byte[] bytes, int status, String etag, Instant lastModified, boolean headOnly) {
     String effectiveEtag = etag == null ? sha256(bytes) : etag;
     if (headOnly) {
-      return MavenResponse.noBody(status, bytes.length, PubContentTypes.JSON, effectiveEtag, lastModified);
+      return RepositoryResponse.noBody(status, bytes.length, PubContentTypes.JSON, effectiveEtag, lastModified);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         PubContentTypes.JSON, effectiveEtag, lastModified).withStatus(status);
   }
 

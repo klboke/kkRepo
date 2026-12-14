@@ -14,6 +14,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -29,7 +35,7 @@ import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -171,7 +177,7 @@ class MavenProxyServiceReleaseAgeTest {
     }
 
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(runtime(FORTY_EIGHT_HOURS), path(METADATA_PATH), false));
   }
 
@@ -226,7 +232,7 @@ class MavenProxyServiceReleaseAgeTest {
       verify(fixture.cache, never()).find(eq(10L), eq(full), any());
     }
     // A denial must never be remembered as "not found": the version matures later.
-    verify(fixture.negativeCache, never()).rememberNotFound(any(RepositoryRuntime.class), any(MavenPath.class));
+    verify(fixture.negativeCache, never()).rememberNotFound(any(RepositoryRuntime.class), any(String.class));
   }
 
   @Test
@@ -289,7 +295,7 @@ class MavenProxyServiceReleaseAgeTest {
 
     // A 404 stays a 404 (never a 403) so a client or group can fall through to the next repository.
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(
             runtime(FORTY_EIGHT_HOURS), path("com/acme/demo/1.2/demo-1.2.jar"), false));
   }
@@ -324,7 +330,7 @@ class MavenProxyServiceReleaseAgeTest {
     fixture.upstreamMissing("com/acme/demo/1.2/demo-1.2.jar");
 
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.get(
             runtime(FORTY_EIGHT_HOURS), path("com/acme/demo/1.2/demo-1.2.jar"), false));
   }
@@ -348,7 +354,7 @@ class MavenProxyServiceReleaseAgeTest {
     return PARSER.parsePath(path);
   }
 
-  private static String body(MavenResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     return new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
   }
 

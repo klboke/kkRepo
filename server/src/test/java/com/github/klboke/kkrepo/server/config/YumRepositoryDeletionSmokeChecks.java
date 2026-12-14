@@ -5,8 +5,8 @@ import static com.github.klboke.kkrepo.server.config.BrowseDirectoryDeletionSmok
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.protocol.yum.YumRepositoryProtocol;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;

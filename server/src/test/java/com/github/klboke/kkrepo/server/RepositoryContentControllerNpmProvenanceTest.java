@@ -11,9 +11,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.security.ClientAddressFilter;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
@@ -40,11 +40,11 @@ class RepositoryContentControllerNpmProvenanceTest {
     when(runtimes.resolve("npm")).thenReturn(Optional.of(runtime));
     var npm = mock(NpmHostedService.class);
     when(npm.putPackage(eq(runtime), any(), any(), any(), eq("anonymous"), eq("203.0.113.45")))
-        .thenReturn(MavenResponse.noBody(201));
+        .thenReturn(RepositoryResponse.noBody(201));
     when(npm.putDistTag(eq(runtime), any(), eq("latest"), any(), eq("anonymous"), eq("203.0.113.45")))
-        .thenReturn(MavenResponse.noBody(201));
+        .thenReturn(RepositoryResponse.noBody(201));
     when(npm.deleteDistTag(eq(runtime), any(), eq("latest"), eq("anonymous"), eq("203.0.113.45")))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     var policy = new ForwardedHeaderPolicy("127.0.0.1");
     var controller = RepositoryProtocolControllerTestSupport.controller(
         runtimes,

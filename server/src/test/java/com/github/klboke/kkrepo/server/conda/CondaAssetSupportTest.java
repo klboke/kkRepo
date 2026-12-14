@@ -21,9 +21,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -73,7 +73,7 @@ class CondaAssetSupportTest {
         runtime, "main/linux-64/package.conda", blob, "application/octet-stream", "alice",
         "127.0.0.1", component, "browse/package.conda");
 
-    MavenResponse response = MavenResponse.noBody(204);
+    RepositoryResponse response = RepositoryResponse.noBody(204);
     CachedAssetMetadata cached = mock(CachedAssetMetadata.class);
     when(hosted.get(runtime, "path", true)).thenReturn(response);
     when(hosted.getInternal(runtime, "internal", false)).thenReturn(response);
@@ -166,15 +166,15 @@ class CondaAssetSupportTest {
     support.discard(runtime, staged);
 
     when(assets.findAssetByPath(runtime.id(), "package")).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.blob(runtime, "package"));
     when(assets.findAssetByPath(runtime.id(), "package"))
         .thenReturn(Optional.of(asset(10L, null)));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.blob(runtime, "package"));
     when(assets.findAssetByPath(runtime.id(), "package")).thenReturn(Optional.of(asset));
     when(assets.findBlobById(blob.id())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.blob(runtime, "package"));
     when(assets.findBlobById(blob.id())).thenReturn(Optional.of(blob));
     assertSame(blob, support.blob(runtime, "package"));

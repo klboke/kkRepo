@@ -15,9 +15,9 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -39,10 +39,10 @@ class RepositoryContentControllerGoTest {
     RepositoryRuntime runtime = runtime();
     GoHostedService hosted = mock(GoHostedService.class);
     byte[] module = "module example.com/acme/demo\n".getBytes(StandardCharsets.UTF_8);
-    when(hosted.get(runtime, MODULE_PATH, false)).thenReturn(MavenResponse.ok(
+    when(hosted.get(runtime, MODULE_PATH, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(module), module.length, "text/plain", null, Instant.EPOCH));
     when(hosted.get(runtime, MODULE_PATH, true)).thenReturn(
-        MavenResponse.noBody(200, module.length, "text/plain", null, Instant.EPOCH));
+        RepositoryResponse.noBody(200, module.length, "text/plain", null, Instant.EPOCH));
     when(hosted.publish(eq(runtime), eq("v1.2.3.zip"), any(), eq("anonymous"), eq("192.0.2.10")))
         .thenReturn(new GoHostedService.Published(
             "example.com/acme/demo", "v1.2.3",
@@ -86,7 +86,7 @@ class RepositoryContentControllerGoTest {
     GoHostedService hosted = mock(GoHostedService.class);
     byte[] versions = "v1.0.0\nv1.2.3\n".getBytes(StandardCharsets.UTF_8);
     BufferSizeRecordingInputStream body = new BufferSizeRecordingInputStream(versions);
-    when(hosted.get(runtime, LIST_PATH, false)).thenReturn(MavenResponse.ok(
+    when(hosted.get(runtime, LIST_PATH, false)).thenReturn(RepositoryResponse.ok(
         body, versions.length, "text/plain", null, Instant.EPOCH));
     RepositoryProtocolController controller = controller(runtimes(runtime), hosted);
 

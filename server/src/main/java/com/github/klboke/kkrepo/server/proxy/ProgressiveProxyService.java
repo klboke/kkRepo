@@ -5,10 +5,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import jakarta.annotation.PreDestroy;
@@ -80,16 +80,16 @@ public class ProgressiveProxyService {
     void validate(Path file) throws IOException;
   }
 
-  public static MavenResponse fetchMaven(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
+  public static RepositoryResponse fetchMaven(ProgressiveProxyService service, HttpRemoteFetcher fetcher,
       HttpRemoteFetcher.Request request, String path, RepositoryRuntime runtime, boolean eligible,
-      String expectedSha256, Validator validator, HttpRemoteFetcher.ResultHandler<MavenResponse> buffered)
+      String expectedSha256, Validator validator, HttpRemoteFetcher.ResultHandler<RepositoryResponse> buffered)
       throws IOException {
     if (service == null || !eligible) return fetcher.fetchWithBodyRetry(request, path, buffered);
     return service.fetch(fetcher::fetch,
         (req, handler) -> fetcher.fetchWithBodyRetry(req, path, handler),
         request, path, runtime, expectedSha256, validator, buffered,
         transfer -> {
-          MavenResponse response = MavenResponse.ok(transfer.body(), transfer.length(),
+          RepositoryResponse response = RepositoryResponse.ok(transfer.body(), transfer.length(),
               transfer.contentType(), transfer.headers().get("ETag"), transfer.lastModified()).withStatus(transfer.status());
           transfer.headers().forEach((name, value) -> {
             if (!"ETag".equalsIgnoreCase(name)) response.withHeader(name, value);
@@ -143,7 +143,7 @@ public class ProgressiveProxyService {
     final java.util.List<Runnable> afterCache = new java.util.ArrayList<>();
   }
 
-  public static boolean onCached(MavenResponse response, Validator validator, Runnable afterCache) {
+  public static boolean onCached(RepositoryResponse response, Validator validator, Runnable afterCache) {
     if (!(response.internalAttribute(HOOKS) instanceof CompletionHooks hooks)) return false;
     if (validator != null) hooks.validators.add(validator);
     if (afterCache != null) hooks.afterCache.add(afterCache);

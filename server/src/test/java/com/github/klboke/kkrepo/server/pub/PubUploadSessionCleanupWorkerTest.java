@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.security;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

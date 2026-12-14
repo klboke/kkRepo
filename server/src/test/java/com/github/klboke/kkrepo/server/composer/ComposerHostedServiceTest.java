@@ -24,9 +24,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.util.List;
@@ -48,7 +48,7 @@ class ComposerHostedServiceTest {
         JSON, components, mock(ComposerAssetSupport.class),
         mock(ComposerArchiveInspector.class), mock(ComposerComponentWriter.class));
 
-    MavenResponse response = service.get(
+    RepositoryResponse response = service.get(
         runtime("hosted", RepositoryType.HOSTED, List.of()),
         new ComposerPathParser().parse("p2/company/example.json"),
         "https://repo.test/repository/composer-hosted",
@@ -75,7 +75,7 @@ class ComposerHostedServiceTest {
     ComponentDao components = mock(ComponentDao.class);
     ComposerAssetSupport assets = mock(ComposerAssetSupport.class);
     when(assets.serve(any(), anyString(), eq(false)))
-        .thenReturn(MavenResponse.noBody(200, 0, "application/zip", null, null));
+        .thenReturn(RepositoryResponse.noBody(200, 0, "application/zip", null, null));
     ComposerHostedService service = new ComposerHostedService(
         JSON, components, assets,
         mock(ComposerArchiveInspector.class), mock(ComposerComponentWriter.class));
@@ -112,13 +112,13 @@ class ComposerHostedServiceTest {
     when(assets.find(any(), anyString())).thenReturn(Optional.of(stagingAsset));
     when(assets.blob(eq(stagingAsset), anyString())).thenReturn(blob);
     when(blob.sha1()).thenReturn("abc123");
-    doThrow(new MavenExceptions.WritePolicyDenied("duplicate"))
+    doThrow(new RepositoryExceptions.WritePolicyDenied("duplicate"))
         .when(writer).bindHostedArchive(
             any(), eq(stagingAsset), eq("company/example"), eq("1.0.0"), any(),
             eq("company/example/1.0.0/company-example-1.0.0.zip"), eq("admin"), eq("127.0.0.1"));
     ComposerHostedService service = new ComposerHostedService(JSON, components, assets, inspector, writer);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.uploadArchive(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.uploadArchive(
         runtime("hosted", RepositoryType.HOSTED, List.of()),
         new ByteArrayInputStream(new byte[] {1, 2, 3}), "package.zip", "application/zip",
         null, null, "admin", "127.0.0.1"));
@@ -140,7 +140,7 @@ class ComposerHostedServiceTest {
     ComposerComponentWriter writer = mock(ComposerComponentWriter.class);
     ComposerHostedService service = new ComposerHostedService(JSON, components, assets, inspector, writer);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.uploadArchive(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.uploadArchive(
         runtime("hosted", RepositoryType.HOSTED, "DENY", List.of()),
         new ByteArrayInputStream(new byte[] {1, 2, 3}), "package.zip", "application/zip",
         null, null, "admin", "127.0.0.1"));

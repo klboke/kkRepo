@@ -24,9 +24,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -46,7 +46,7 @@ class RawProtocolCacheTest {
     Fixture fixture = fixture();
     when(fixture.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.of(asset()));
     when(fixture.assetDao.findBlobById(2L)).thenReturn(Optional.of(blob()));
-    MavenResponse expected = MavenResponse.noBody(200, 4, "application/json", "sha1", Instant.EPOCH);
+    RepositoryResponse expected = RepositoryResponse.noBody(200, 4, "application/json", "sha1", Instant.EPOCH);
     when(fixture.reader.serveSnapshot(any(), eq(true), eq(PATH), eq("inline")))
         .thenReturn(expected);
 
@@ -113,7 +113,7 @@ class RawProtocolCacheTest {
     Path responseFile = Files.writeString(temporary.resolve("body"), "body");
     RawProtocolCache.StoredAsset stored = storedAsset(responseFile);
 
-    MavenResponse response = fixture.cache.serveStored(runtime(), stored, true, "inline");
+    RepositoryResponse response = fixture.cache.serveStored(runtime(), stored, true, "inline");
 
     assertEquals(200, response.status());
     assertFalse(response.hasBody());
@@ -127,7 +127,7 @@ class RawProtocolCacheTest {
       throws Exception {
     Fixture fixture = fixture();
     Path responseFile = Files.writeString(temporary.resolve("body"), "body");
-    MavenResponse response = fixture.cache.serveStored(
+    RepositoryResponse response = fixture.cache.serveStored(
         runtime(), storedAsset(responseFile), false, "");
     try (var body = response.body()) {
       assertEquals("body", new String(body.readAllBytes(), StandardCharsets.UTF_8));
@@ -135,7 +135,7 @@ class RawProtocolCacheTest {
     assertEquals("attachment", response.headers().get("Content-Disposition"));
 
     RawProtocolCache.StoredAsset durable = storedAsset(null);
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.reader.serveSnapshot(any(), eq(false), eq(PATH), eq("attachment")))
         .thenReturn(expected);
     assertEquals(expected, fixture.cache.serveStored(runtime(), durable, false, "attachment"));

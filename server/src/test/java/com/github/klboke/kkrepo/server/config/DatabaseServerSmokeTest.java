@@ -33,11 +33,11 @@ import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService.ScheduleComm
 import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService;
 import com.github.klboke.kkrepo.server.cleanup.CleanupRunService.RunCommand;
 import com.github.klboke.kkrepo.server.cleanup.CleanupRunService;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
@@ -722,7 +722,7 @@ class DatabaseServerSmokeTest {
     while (System.nanoTime() < deadline) {
       try {
         maven.get(runtime, path, false);
-      } catch (MavenNotFoundException missing) {
+      } catch (NotFoundException missing) {
         return;
       }
       Thread.sleep(50);

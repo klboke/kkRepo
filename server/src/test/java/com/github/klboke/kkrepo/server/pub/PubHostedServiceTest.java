@@ -12,8 +12,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.dao.ComponentDaoAdapter;
 import java.io.IOException;
 import java.time.Instant;
@@ -39,7 +39,7 @@ class PubHostedServiceTest {
     PubHostedService service = new PubHostedService(
         null, components, null, null, null, null, null, MAPPER);
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.packageMetadata(runtime(), "example_package", "https://repo.test/repository/pub-hosted", false);
 
     assertEquals(200, response.status());
@@ -63,7 +63,7 @@ class PubHostedServiceTest {
     PubHostedService service = new PubHostedService(
         null, components, null, null, null, null, null, MAPPER);
 
-    MavenResponse response =
+    RepositoryResponse response =
         service.versionJson(runtime(), "example_package", "1.0.0", "https://repo.test/repository/pub-hosted", false);
 
     assertEquals(200, response.status());
@@ -151,7 +151,7 @@ class PubHostedServiceTest {
         Instant.now());
   }
 
-  private static Map<String, Object> readJson(MavenResponse response) throws IOException {
+  private static Map<String, Object> readJson(RepositoryResponse response) throws IOException {
     try (var body = response.body()) {
       return MAPPER.readValue(body, JSON_MAP);
     }

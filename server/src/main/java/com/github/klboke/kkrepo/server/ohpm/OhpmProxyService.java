@@ -18,16 +18,16 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RemoteUrlBuilder;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.UpstreamBodyReadException;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
-import com.github.klboke.kkrepo.server.proxy.RepositoryOutboundBlock.Blocked;
+import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
@@ -71,7 +71,7 @@ public class OhpmProxyService {
   private final Duration negativeTtl;
   private final OhpmVersionReader versions;
   private final OhpmFetchCoordinator coordination;
-  private final com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry repositories;
+  private final com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry repositories;
 
   public OhpmProxyService(AssetDao assets, RawHostedService content, BlobStorageRegistry storages,
       ArtifactDownloadPolicy downloads, HttpRemoteFetcher fetcher, ProxyStateDao proxyState,
@@ -80,7 +80,7 @@ public class OhpmProxyService {
       @Value("${kkrepo.proxy.negative-cache.enabled:true}") boolean negativeEnabled,
       @Value("${kkrepo.proxy.negative-cache.ttl-minutes:5}") long negativeMinutes,
       OhpmVersionReader versions, OhpmFetchCoordinator coordination,
-      com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry repositories) {
+      com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry repositories) {
     if (maxFileBytes < 1) throw new IllegalArgumentException("Invalid OHPM upload size limit");
     this.assets = assets;
     this.content = content;
@@ -99,17 +99,17 @@ public class OhpmProxyService {
     this.repositories = repositories;
   }
 
-  public MavenResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId,
+  public RepositoryResponse metadata(RepositoryRuntime runtime, OhpmPackageId packageId,
       String repositoryBaseUrl, boolean head) throws IOException {
     MetadataEntry entry = metadata(runtime, packageId);
     byte[] bytes = json.writeValueAsBytes(entry.value().rewritten(repositoryBaseUrl));
     String etag = hash(new String(bytes, StandardCharsets.UTF_8));
-    return (head ? MavenResponse.noBody(200, bytes.length, "application/json", etag, entry.modified())
-        : MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, entry.modified()))
+    return (head ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, entry.modified())
+        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, entry.modified()))
         .withHeader("Cache-Control", "private, no-cache");
   }
 
-  public MavenResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path, boolean head)
+  public RepositoryResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path, boolean head)
       throws IOException {
     return download(runtime, packageId, path, head, null, null);
   }
@@ -127,7 +127,7 @@ public class OhpmProxyService {
     return metadata(runtime, packageId).value();
   }
 
-  private MavenResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path, boolean head,
+  private RepositoryResponse download(RepositoryRuntime runtime, OhpmPackageId packageId, String path, boolean head,
       com.github.klboke.kkrepo.server.coordination.FencedLeaseManager.Lease lease,
       OhpmPackageMetadata selected) throws IOException {
     var metadata = selected == null ? versionMetadata(runtime, packageId, path) : selected;
@@ -313,13 +313,13 @@ public class OhpmProxyService {
             .equals(entry.blob().attributes().get("sha512")));
   }
 
-  private MavenResponse serve(RepositoryRuntime runtime, ContentEntry entry, boolean head) {
+  private RepositoryResponse serve(RepositoryRuntime runtime, ContentEntry entry, boolean head) {
     AssetBlobRecord blob = entry.blob();
     downloads.beforeReadFromRepository(entry.asset().id(), blob.id(), runtime.id());
     var reference = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
-    return OhpmContentIntegrity.attach((head ? MavenResponse.noBody(200, blob.size(), "application/octet-stream",
+    return OhpmContentIntegrity.attach((head ? RepositoryResponse.noBody(200, blob.size(), "application/octet-stream",
         blob.sha256(), entry.asset().lastUpdatedAt())
-        : MavenResponse.ok(() -> storages.forBlobStoreId(blob.blobStoreId()).get(reference)
+        : RepositoryResponse.ok(() -> storages.forBlobStoreId(blob.blobStoreId()).get(reference)
             .orElseThrow(() -> error(502, "OHPM cached content is unavailable")),
             blob.size(), "application/octet-stream", blob.sha256(), entry.asset().lastUpdatedAt()))
         .withHeader("Cache-Control", "private, no-cache"), blob.attributes().get("sha512"));

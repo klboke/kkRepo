@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -43,7 +43,7 @@ class RLeaseManagerTest {
         org.mockito.ArgumentMatchers.eq(lease.owner()),
         org.mockito.ArgumentMatchers.eq(7L), any(), any());
     verify(registry).releaseLease("r:test", lease.owner(), 7L);
-    assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
   }
 
   @Test
@@ -77,11 +77,11 @@ class RLeaseManagerTest {
         .thenReturn(Optional.empty());
     RLeaseManager manager =
         new RLeaseManager(registry, Duration.ofSeconds(1), Duration.ZERO);
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> manager.acquire("busy"));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> manager.acquire("busy"));
 
     Thread.currentThread().interrupt();
     try {
-      assertThrows(MavenExceptions.WritePolicyDenied.class,
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
           () -> new RLeaseManager(registry, Duration.ofSeconds(1), Duration.ofSeconds(1))
               .acquire("interrupted"));
       assertTrue(Thread.currentThread().isInterrupted());
@@ -97,7 +97,7 @@ class RLeaseManagerTest {
         .thenReturn(false);
     try (FencedLeaseManager.Lease lease =
         new RLeaseManager(registry, Duration.ofHours(1), Duration.ZERO).acquire("lost")) {
-      assertThrows(MavenExceptions.WritePolicyDenied.class, lease::assertHeld);
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class, lease::assertHeld);
     }
     verify(registry, times(1)).releaseLease(anyString(), anyString(), anyLong());
   }

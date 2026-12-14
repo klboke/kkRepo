@@ -5,9 +5,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -111,7 +111,7 @@ public class RepositoryProtocolDispatcher {
       return candidate.handler().handle(new RepositoryProtocolRequest(
           runtime, repositoryName, path, method, request, contentType, multipartFile));
     }
-    throw new MavenExceptions.MethodNotAllowed(
+    throw new RepositoryExceptions.MethodNotAllowed(
         "No repository protocol handler for " + runtime.format() + "/" + runtime.type()
             + " " + method + " " + path);
   }
@@ -120,14 +120,14 @@ public class RepositoryProtocolDispatcher {
     Object record = request.getAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE);
     if (record instanceof RepositoryRecord repository) {
       if (!name.equals(repository.name())) {
-        throw new MavenExceptions.MavenNotFoundException("Repository not found: " + name);
+        throw new RepositoryExceptions.NotFoundException("Repository not found: " + name);
       }
       return runtimes.resolve(repository)
-          .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(
               "Repository not found: " + name));
     }
     return runtimes.resolve(name)
-        .orElseThrow(() -> new MavenExceptions.MavenNotFoundException(
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(
             "Repository not found: " + name));
   }
 

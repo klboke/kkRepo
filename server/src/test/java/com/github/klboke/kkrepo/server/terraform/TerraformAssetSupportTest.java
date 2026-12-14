@@ -18,10 +18,10 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -101,11 +101,11 @@ class TerraformAssetSupportTest {
     });
 
     assertArrayEquals(content, support.bytes(runtime, asset.path()));
-    MavenResponse head = support.serve(runtime, asset.path(), true);
+    RepositoryResponse head = support.serve(runtime, asset.path(), true);
     assertEquals(200, head.status());
     assertEquals(content.length, head.contentLength());
     assertFalse(head.hasBody());
-    MavenResponse get = support.serve(runtime, asset.path(), false);
+    RepositoryResponse get = support.serve(runtime, asset.path(), false);
     try (var body = get.body()) {
       assertArrayEquals(content, body.readAllBytes());
     }
@@ -114,14 +114,14 @@ class TerraformAssetSupportTest {
   @Test
   void treatsMissingDatabaseOrBlobStorageStateAsNotFound() {
     when(assetDao.findAssetByPath(runtime.id(), "missing")).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.bytes(runtime, "missing"));
 
     when(assetDao.findAssetByPath(runtime.id(), asset.path())).thenReturn(Optional.of(asset));
     when(assetDao.findBlobById(3L)).thenReturn(Optional.of(blob));
     when(storages.forBlobStoreId(blob.blobStoreId())).thenReturn(storage);
     when(storage.stat(any())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> support.serve(runtime, asset.path(), false));
   }
 }

@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.swift.SwiftExceptions;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -70,7 +70,7 @@ class ComponentUploadErrorAdviceTest {
   @Test
   void terraformUploadBadRequestUsesUploadErrorBody() {
     ResponseEntity<Map<String, String>> response =
-        advice.mavenBadRequest(new MavenExceptions.BadRequestException("Invalid Terraform archive"));
+        advice.mavenBadRequest(new RepositoryExceptions.BadRequestException("Invalid Terraform archive"));
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
     assertEquals("Invalid Terraform archive", response.getBody().get("error"));

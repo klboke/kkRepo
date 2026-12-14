@@ -14,7 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.protocol.conda.CondaMediaTypes;
 import com.github.klboke.kkrepo.protocol.conda.CondaPath;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdInputStream;
 import java.io.ByteArrayInputStream;
@@ -163,11 +163,11 @@ class CondaMetadataCodecTest {
     assertEquals(
         "https://packages.example.invalid/conda/", absolute.packageBaseUrl());
 
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         """
         {"info":{"base_url":"https://packages.example.invalid/conda/?token=secret"}}
         """.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         """
         {"info":{"base_url":"file:///tmp/packages/"}}
         """.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
@@ -224,7 +224,7 @@ class CondaMetadataCodecTest {
     assertEquals("__anaconda_core_depends", record.name());
 
     String virtual = legacy.replace("__anaconda_core_depends", "__linux");
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         virtual.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
   }
 
@@ -242,7 +242,7 @@ class CondaMetadataCodecTest {
     String mismatch = """
         {"packages":{"wrong-1.0-0.tar.bz2":%s}}
         """.formatted(recordJson("demo", "1.0", "0", 0, ".tar.bz2"));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         mismatch.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
 
     String noChecksum = """
@@ -251,14 +251,14 @@ class CondaMetadataCodecTest {
           "size":12,"subdir":"linux-64"
         }}}
         """;
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         noChecksum.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
 
     String wrongSubdir = """
         {"packages":{"demo-1.0-0.tar.bz2":%s}}
         """.formatted(recordJson("demo", "1.0", "0", 0, ".tar.bz2")
             .replace("linux-64", "osx-64"));
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         wrongSubdir.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH));
   }
 
@@ -491,9 +491,9 @@ class CondaMetadataCodecTest {
     assertFalse(rendered.path("children").get(0).has("download_url"));
     assertTrue(rendered.path("children").get(0).path("kept").booleanValue());
 
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> codec.renderRepodata(
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> codec.renderRepodata(
         "noarch", List.of(), List.of(), CondaPath.Encoding.MSGPACK_ZSTD));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> {
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> {
       try (OutputStream ignored = codec.encodedOutput(
           new ByteArrayOutputStream(), CondaPath.Encoding.MSGPACK_ZSTD)) {
       }
@@ -613,9 +613,9 @@ class CondaMetadataCodecTest {
 
   @Test
   void rejectsEmptyAndMalformedSanitizedMetadataAndSnapshotsSourceFailures() {
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> codec.sanitizeJson(new byte[0]));
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> codec.sanitizeJson("{\"base_url\":".getBytes(StandardCharsets.UTF_8)));
     assertThrows(IllegalStateException.class, () -> codec.snapshotRecordSource(
         "linux-64", (format, visitor) -> {
@@ -635,7 +635,7 @@ class CondaMetadataCodecTest {
         "noarch", (format, visitor) -> {
           throw new IOException("record stream failed");
         }, List.of(), CondaPath.Encoding.JSON));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> codec.renderMergedRepodataFile(
             "noarch", List.of(), List.of(), CondaPath.Encoding.MSGPACK_ZSTD));
 
@@ -784,7 +784,7 @@ class CondaMetadataCodecTest {
   }
 
   private void assertBadRepodata(String value) {
-    assertThrows(MavenExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> codec.parseRepodata(
         value.getBytes(StandardCharsets.UTF_8), 1, "main", "linux-64", Instant.EPOCH), value);
   }
 

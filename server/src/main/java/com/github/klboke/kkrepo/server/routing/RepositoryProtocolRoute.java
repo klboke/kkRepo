@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.routing;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.Objects;
 import org.springframework.http.HttpMethod;
 

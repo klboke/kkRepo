@@ -22,10 +22,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -77,7 +77,7 @@ class RServiceTest {
     when(registry.findGroupBinding(group.id(), "src/contrib", 9L, PATH)).thenReturn(Optional.of(binding));
     when(runtimes.resolveById(hosted.id())).thenReturn(Optional.of(hosted));
     when(proxy.prepareGroupMember(eq(unhealthy), eq("src/contrib"), any(Instant.class)))
-        .thenThrow(new MavenExceptions.BadUpstreamException("Malformed PACKAGES.gz"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("Malformed PACKAGES.gz"));
     assertEquals(200, service.get(projected, PATH, false).status());
     verify(assets).serve(hosted, PATH, false);
     verify(proxy, never()).prepareGroupMember(any(), anyString(), any());
@@ -98,7 +98,7 @@ class RServiceTest {
     var binding = new RRegistryDao.GroupBinding(1L, group.id(), "src/contrib", 9L, PATH,
         denied.id(), 4L, PATH, "a".repeat(32), "b".repeat(64), 12L, Instant.EPOCH);
     when(registry.findGroupBinding(group.id(), "src/contrib", 9L, PATH)).thenReturn(Optional.of(binding));
-    assertThrows(MavenExceptions.MavenNotFoundException.class, () -> service.get(projected, PATH, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(projected, PATH, false));
     verify(proxy, never()).getBoundGroupPackage(any(), any(), anyBoolean());
     verify(runtimes, never()).resolveById(denied.id());
   }
@@ -119,7 +119,7 @@ class RServiceTest {
     when(leases.tryAcquire(anyString())).thenReturn(Optional.of(lease));
     when(assets.storePackage(any(), anyString(), anyString(), any(), any(), any(), any(), any()))
         .thenReturn(asset(10L, 20L, 30L, PATH, 1L));
-    when(assets.serve(any(), anyString(), anyBoolean())).thenReturn(MavenResponse.noBody(200));
+    when(assets.serve(any(), anyString(), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
     RRegistryDao.SuiteState clean = suite(1L, 1L, 1L);
     when(registry.findSuite(anyLong(), anyString())).thenReturn(Optional.of(clean));
     when(registry.ensureSuite(anyLong(), anyString(), any())).thenReturn(clean);
@@ -184,7 +184,7 @@ class RServiceTest {
     when(registry.findPackage(
         hosted.id(), "src/contrib", "source", "demo", "1.0.0", "source"))
         .thenReturn(Optional.of(conflict));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "demo_1.0.0.tar.gz", new ByteArrayInputStream(fixture), "alice", null));
 
     RRegistryDao.PackageRecord moved = new RRegistryDao.PackageRecord(
@@ -198,18 +198,18 @@ class RServiceTest {
     when(registry.findPackage(
         hosted.id(), "src/contrib", "source", "demo", "1.0.0", "source"))
         .thenReturn(Optional.of(moved));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "demo_1.0.0.tar.gz", new ByteArrayInputStream(fixture), "alice", null));
 
     when(registry.findPackage(
         hosted.id(), "src/contrib", "source", "demo", "1.0.0", "source"))
         .thenReturn(Optional.empty());
     when(registry.findPackageByPath(hosted.id(), PATH)).thenReturn(Optional.of(existing));
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         hosted, "demo_1.0.0.tar.gz", new ByteArrayInputStream(fixture), "alice", null));
 
     RepositoryRuntime deny = runtime(9L, RepositoryType.HOSTED, "DENY", List.of());
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.publish(
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(
         deny, "demo_1.0.0.tar.gz", new ByteArrayInputStream(fixture), "alice", null));
   }
 
@@ -234,7 +234,7 @@ class RServiceTest {
     verify(assets, times(5)).storePackage(any(), anyString(), anyString(), any(), any(), any(), any(), components.capture());
     assertEquals(5L, components.getAllValues().stream().map(component ->
         java.util.HexFormat.of().formatHex(component.coordinateHash())).distinct().count());
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(hosted,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(hosted,
         "bin/windows/contrib/4.5/demo_1.0.0.tgz", new ByteArrayInputStream(new byte[0]), null, null, null));
   }
 
@@ -283,7 +283,7 @@ class RServiceTest {
   void delegatesStandaloneProxyReads() {
     RepositoryRuntime proxyRuntime = runtime(2L, RepositoryType.PROXY, "ALLOW", List.of());
     var path = new RPathParser().parse(PATH);
-    when(proxy.get(proxyRuntime, path, true)).thenReturn(MavenResponse.noBody(206));
+    when(proxy.get(proxyRuntime, path, true)).thenReturn(RepositoryResponse.noBody(206));
 
     assertEquals(206, service.get(proxyRuntime, PATH, true).status());
 
@@ -293,14 +293,14 @@ class RServiceTest {
   @Test
   void restrictsHostedWritesAndServesPublishedMetadataAndPackageBytes() throws Exception {
     byte[] fixture = RTestPackage.source("demo", "1.0.0");
-    MavenResponse put = service.put(
+    RepositoryResponse put = service.put(
         hosted, PATH, new ByteArrayInputStream(fixture), null, "alice", null);
     assertEquals(200, put.status());
     assertEquals(PATH, put.headers().get("Location"));
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         hosted, "src/contrib/PACKAGES.gz", new ByteArrayInputStream(fixture), null, null, null));
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> service.put(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.put(
         runtime(2L, RepositoryType.PROXY, "ALLOW", List.of()), PATH,
         new ByteArrayInputStream(fixture), null, null, null));
 
@@ -381,7 +381,7 @@ class RServiceTest {
         .thenReturn(Optional.of(binding));
     when(runtimes.resolveById(member.id())).thenReturn(Optional.of(member));
 
-    MavenResponse response = service.get(group, PATH, true);
+    RepositoryResponse response = service.get(group, PATH, true);
 
     assertEquals(member.name(), response.headers().get("X-kkRepo-Source-Repository"));
     verify(assets).serve(member, PATH, true);
@@ -411,7 +411,7 @@ class RServiceTest {
         group.id(), 9L,
         Map.of("src/contrib/PACKAGES.gz", ".r/group/index", "@members", memberFingerprint))));
 
-    MavenResponse response = service.get(group, "src/contrib/PACKAGES.gz", false);
+    RepositoryResponse response = service.get(group, "src/contrib/PACKAGES.gz", false);
 
     assertEquals(200, response.status());
     verify(proxy).prepareGroupMember(eq(proxyRuntime), eq("src/contrib"), any(Instant.class));
@@ -428,7 +428,7 @@ class RServiceTest {
     RepositoryRuntime group = runtime(3L, RepositoryType.GROUP, "ALLOW", List.of(member));
     String fingerprint = RService.fingerprint(new LinkedHashMap<>(Map.of(member.id(), 0L)));
     when(proxy.prepareGroupMember(eq(member), eq(namespace), any(Instant.class)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException(namespace + "/PACKAGES.gz"));
+        .thenThrow(new RepositoryExceptions.NotFoundException(namespace + "/PACKAGES.gz"));
     when(published.find(group.id(), namespace)).thenReturn(Optional.of(new RRegistryDao.Snapshot(
         group.id(), namespace, 1L, 1,
         Map.of(namespace + "/PACKAGES.gz", ".r/empty", "@members", fingerprint),
@@ -461,17 +461,17 @@ class RServiceTest {
     service.rebuild(hosted);
     verify(registry).markSuiteDirty(eq(hosted.id()), eq("src/contrib"), any(Instant.class));
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.get(null, PATH, false));
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.get(wrongFormat, PATH, false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(hosted, "src/contrib/PACKAGES", false));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> service.publishPendingIfAvailable(hosted, "bin/windows"));
-    assertThrows(MavenExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> service.publish(hosted, "PACKAGES.gz", new ByteArrayInputStream(new byte[0]),
             "alice", null));
   }
@@ -479,11 +479,11 @@ class RServiceTest {
   @Test
   void rejectsDeletePolicyMissingRowsAndIgnoresForeignCleanupAssets() {
     RepositoryRuntime deny = runtime(4L, RepositoryType.HOSTED, "DENY", List.of());
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> service.delete(hosted, "src/contrib/PACKAGES.gz", "manual", true));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> service.delete(deny, PATH, "manual", true));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.delete(hosted, PATH, "manual", false));
     assertEquals(List.of(), service.deleteComponentsForCleanup(hosted, null, "cleanup"));
     assertEquals(List.of(), service.deleteComponentsForCleanup(hosted, List.of(), "cleanup"));
@@ -602,7 +602,7 @@ class RServiceTest {
         });
     when(lease.fencingToken()).thenReturn(11L);
 
-    assertThrows(MavenExceptions.BadUpstreamException.class,
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> service.publishPendingIfAvailable(group, "src/contrib"));
     verify(registry).discardGroupSnapshot(group.id(), "src/contrib", 3L, 11L);
     verify(registry).recordBuildFailure(
@@ -641,14 +641,14 @@ class RServiceTest {
     when(registry.findGroupBinding(group.id(), "src/contrib", 8L, PATH))
         .thenReturn(Optional.of(binding));
     when(runtimes.resolveById(member.id())).thenReturn(Optional.of(member));
-    when(proxy.getBoundGroupPackage(member, binding, false)).thenReturn(MavenResponse.noBody(206));
+    when(proxy.getBoundGroupPackage(member, binding, false)).thenReturn(RepositoryResponse.noBody(206));
 
-    MavenResponse response = service.get(group, PATH, false);
+    RepositoryResponse response = service.get(group, PATH, false);
 
     assertEquals(206, response.status());
     assertEquals(member.name(), response.headers().get("X-kkRepo-Source-Repository"));
     when(runtimes.resolveById(member.id())).thenReturn(Optional.empty());
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(group, PATH, false));
   }
 
@@ -662,7 +662,7 @@ class RServiceTest {
         100L, 1, Instant.EPOCH));
     when(registry.publishSnapshot(any(), any(), anyLong())).thenReturn(false);
 
-    assertThrows(MavenExceptions.WritePolicyDenied.class, () -> service.rebuild(hosted));
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.rebuild(hosted));
     verify(registry, times(4)).publishSnapshot(any(), any(), anyLong());
   }
 

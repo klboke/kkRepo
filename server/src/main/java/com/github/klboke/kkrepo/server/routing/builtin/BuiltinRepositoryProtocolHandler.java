@@ -46,14 +46,14 @@ import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmProxyService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenHtmlListingService;
 import com.github.klboke.kkrepo.server.maven.MavenPartialFetchSupport;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.npm.NpmExceptions;
 import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
@@ -397,7 +397,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           request.runtime(), request.repositoryName(), request.servletRequest());
       case "POST" -> post(
           request.runtime(), request.repositoryName(), request.servletRequest());
-      default -> throw new MavenExceptions.MethodNotAllowed(
+      default -> throw new RepositoryExceptions.MethodNotAllowed(
           "Unsupported repository HTTP method: " + request.method());
     };
   }
@@ -415,32 +415,32 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = raw.isBlank()
+      RepositoryResponse resp = raw.isBlank()
           ? repositoryInfo(runtime, request, "go", true)
           : dispatchGoGet(runtime, raw, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.HELM) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp = raw.isBlank()
+      RepositoryResponse resp = raw.isBlank()
           ? helmRepositoryInfo(runtime, request, true)
           : dispatchHelmGet(runtime, raw, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
       CargoPath path = cargoParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp = dispatchCargoGet(
+      RepositoryResponse resp = dispatchCargoGet(
           runtime, path, repositoryBaseUrl(request, runtime.name()), cargoSearchQuery(request), true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.PUB) {
       PubPath path = pubParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp = dispatchPubGet(runtime, path, request, true);
+      RepositoryResponse resp = dispatchPubGet(runtime, path, request, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.COMPOSER) {
       ComposerPath path = composerRequestPath(name, request);
-      MavenResponse resp = dispatchComposerGet(runtime, path, request, true);
+      RepositoryResponse resp = dispatchComposerGet(runtime, path, request, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
@@ -451,7 +451,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.SWIFT) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = swift().get(
+      RepositoryResponse response = swift().get(
           runtime,
           raw,
           request.getQueryString(),
@@ -463,7 +463,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = ansible().get(
+      RepositoryResponse response = ansible().get(
           runtime, raw, request.getQueryString(), repositoryBaseUrl(request, runtime.name()),
           true, requestUserId(request));
       return toHeadResponse(response, request);
@@ -500,34 +500,34 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.NUGET) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = nuget.get(runtime, raw, repositoryBaseUrl(request, runtime.name()), request, true);
+      RepositoryResponse resp = nuget.get(runtime, raw, repositoryBaseUrl(request, runtime.name()), request, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.RUBYGEMS) {
-      MavenResponse resp = dispatchRubygemsGet(runtime, name, request, true);
+      RepositoryResponse resp = dispatchRubygemsGet(runtime, name, request, true);
       return toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = yum.get(runtime, raw, true);
+      RepositoryResponse resp = yum.get(runtime, raw, true);
       return toHeadResponse(resp, request);
     }
     if (isPathRepository(runtime.format())) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
+      RepositoryResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
           ? badRepositoryPath(true)
           : dispatchRawGet(runtime, raw, true);
       return toHeadResponse(resp, request);
     }
     DirectoryRequest dir = detectDirectory(name, request);
     if (dir != null) {
-      MavenResponse resp = dir.needsRedirect()
+      RepositoryResponse resp = dir.needsRedirect()
           ? badRepositoryPath(true)
           : mavenRepositoryInfo(runtime, request, true);
       return toHeadResponse(resp, request);
     }
     RuntimeAndPath rp = resolve(runtime, name, request);
-    MavenResponse resp = dispatchGet(rp, true);
+    RepositoryResponse resp = dispatchGet(rp, true);
     return toHeadResponse(resp, request);
   }
 
@@ -546,7 +546,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         }
       }
       NpmPath path = npmParser.parse(rawPath);
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = switch (path.kind()) {
           case PACKAGE_ROOT -> npmHosted.putPackage(runtime, path.packageId(), path.revision(),
@@ -560,16 +560,16 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         goHosted().publish(runtime, raw, body, userId, ClientAddress.from(request));
-        response = MavenResponse.created();
+        response = RepositoryResponse.created();
       }
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.HELM) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = helmHosted.put(runtime, raw, body, contentType,
             userId, ClientAddress.from(request));
@@ -578,7 +578,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
       CargoPath path = cargoParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp;
+      RepositoryResponse resp;
       if (path.kind() == CargoPath.Kind.PUBLISH) {
         try (InputStream body = request.getInputStream()) {
           resp = cargoHosted.publish(runtime, body, userId, ClientAddress.from(request));
@@ -592,7 +592,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
       TerraformPath path = terraformParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = terraform.put(runtime, path, body, contentType,
             request.getHeader(HttpHeaders.CONTENT_DISPOSITION),
@@ -607,7 +607,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         throw new AnsibleGalaxyExceptions.BadRequest(
             "Query parameters are not valid for Galaxy artifact upload");
       }
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = ansible().putArtifact(
             runtime, raw, body, userId, ClientAddress.from(request));
@@ -616,7 +616,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.CONDA) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = conda().put(
             runtime, raw, body, contentType, userId, ClientAddress.from(request));
@@ -625,7 +625,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = conan().put(
             runtime,
@@ -642,7 +642,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.APT) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = apt().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
       }
@@ -652,7 +652,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.ALPINE) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = alpine().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
       }
@@ -662,7 +662,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.R) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response;
+      RepositoryResponse response;
       try (InputStream body = request.getInputStream()) {
         response = r().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
       }
@@ -678,7 +678,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         throw new SwiftExceptions.UnsupportedMediaType(
             "Swift publish requires multipart/form-data");
       }
-      MavenResponse response = swift().publish(
+      RepositoryResponse response = swift().publish(
           runtime,
           rawPath,
           request.getQueryString(),
@@ -696,7 +696,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.NUGET) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp;
+      RepositoryResponse resp;
       if (isNugetPackagePublishPath(raw) && isMultipart(contentType)) {
         Part part = nugetPackagePart(request);
         try (InputStream body = part.getInputStream()) {
@@ -712,7 +712,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.RUBYGEMS) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = rubygems.put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
       }
@@ -720,7 +720,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = yum.put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
       }
@@ -728,7 +728,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (isPathRepository(runtime.format())) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp;
+      RepositoryResponse resp;
       try (InputStream body = request.getInputStream()) {
         resp = rawHosted.put(runtime, raw, body, contentType,
             userId, ClientAddress.from(request));
@@ -736,10 +736,10 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
-      throw new MavenExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
     RuntimeAndPath rp = resolve(runtime, name, request);
-    MavenResponse resp;
+    RepositoryResponse resp;
     try (InputStream body = request.getInputStream()) {
       resp = hosted.put(rp.runtime(), rp.path(), body, contentType,
           userId, ClientAddress.from(request));
@@ -756,7 +756,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       }
       NpmPath path = npmParser.parse(rawPath);
       String userId = requestUserId(request);
-      MavenResponse resp = switch (path.kind()) {
+      RepositoryResponse resp = switch (path.kind()) {
         case PACKAGE_ROOT -> npmHosted.deletePackage(runtime, path.packageId(), path.revision());
         case TARBALL -> npmHosted.deleteTarball(runtime, path.packageId(), path.tarballName(), path.revision());
         case DIST_TAG -> npmHosted.deleteDistTag(runtime, path.packageId(), path.tag(), userId, ClientAddress.from(request));
@@ -766,7 +766,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.HELM) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp = helmHosted.delete(runtime, raw);
+      RepositoryResponse resp = helmHosted.delete(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
@@ -774,11 +774,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       if (path.kind() != CargoPath.Kind.YANK) {
         throw new CargoExceptions.MethodNotAllowed("Unsupported Cargo DELETE path: " + path.rawPath());
       }
-      MavenResponse resp = cargoHosted.yank(runtime, path.crateName(), path.version(), true);
+      RepositoryResponse resp = cargoHosted.yank(runtime, path.crateName(), path.version(), true);
       return toByteArrayResponse(resp);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
-      throw new MavenExceptions.MethodNotAllowed("Terraform client repository paths do not support DELETE");
+      throw new RepositoryExceptions.MethodNotAllowed("Terraform client repository paths do not support DELETE");
     }
     if (runtime.format() == RepositoryFormat.SWIFT) {
       throw new SwiftExceptions.MethodNotAllowed(
@@ -790,55 +790,55 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.CONDA) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = conda().delete(runtime, raw);
+      RepositoryResponse response = conda().delete(runtime, raw);
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = conan().delete(runtime, raw);
+      RepositoryResponse response = conan().delete(runtime, raw);
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.APT) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = apt().delete(runtime, raw, "repository-content-delete", true);
+      RepositoryResponse response = apt().delete(runtime, raw, "repository-content-delete", true);
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.ALPINE) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = alpine().delete(
+      RepositoryResponse response = alpine().delete(
           runtime, raw, "repository-content-delete", true);
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.R) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = r().delete(runtime, raw, "repository-content-delete", true);
+      RepositoryResponse response = r().delete(runtime, raw, "repository-content-delete", true);
       return ResponseEntity.status(response.status()).build();
     }
     if (runtime.format() == RepositoryFormat.NUGET) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = nuget.deletePackage(runtime, raw);
+      RepositoryResponse resp = nuget.deletePackage(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() == RepositoryFormat.RUBYGEMS) {
       String raw = withQuery(extractRepositoryPath(name, request, true), request);
-      MavenResponse resp = rubygems.delete(runtime, raw);
+      RepositoryResponse resp = rubygems.delete(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = yum.delete(runtime, raw);
+      RepositoryResponse resp = yum.delete(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (isPathRepository(runtime.format())) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp = rawHosted.delete(runtime, raw);
+      RepositoryResponse resp = rawHosted.delete(runtime, raw);
       return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
-      throw new MavenExceptions.MethodNotAllowed("DELETE is not supported for " + runtime.format() + " repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("DELETE is not supported for " + runtime.format() + " repositories");
     }
     RuntimeAndPath rp = resolve(runtime, name, request);
-    MavenResponse resp = hosted.delete(rp.runtime(), rp.path());
+    RepositoryResponse resp = hosted.delete(rp.runtime(), rp.path());
     return ResponseEntity.status(resp.status()).build();
   }
 
@@ -848,7 +848,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String raw = extractRepositoryPath(name, request, true);
       try (InputStream body = request.getInputStream()) {
         byte[] bytes = body.readNBytes(1024 * 1024 + 1);
-        MavenResponse response = huggingFace().post(
+        RepositoryResponse response = huggingFace().post(
             runtime, raw, request.getQueryString(), repositoryBaseUrl(request, runtime.name()),
             bytes, false);
         // This catch-all POST handler returns ResponseEntity<?>. Spring would otherwise treat a
@@ -857,7 +857,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         // materialize them just like the Swift publish response below.
         return toByteArrayResponse(response);
       } catch (IOException error) {
-        throw new MavenExceptions.BadRequestException(
+        throw new RepositoryExceptions.BadRequestException(
             "Unable to read Hugging Face paths-info body", error);
       }
     }
@@ -895,14 +895,14 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.APT) {
       if (!runtime.isHosted()) {
-        throw new MavenExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
+        throw new RepositoryExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
       }
       String raw = extractRepositoryPath(name, request, true);
       if (!raw.isBlank()) {
-        throw new MavenExceptions.MethodNotAllowed("APT multipart upload is only valid at repository root");
+        throw new RepositoryExceptions.MethodNotAllowed("APT multipart upload is only valid at repository root");
       }
       if (!isMultipart(request.getContentType())) {
-        throw new MavenExceptions.BadRequestException("APT upload requires multipart/form-data");
+        throw new RepositoryExceptions.BadRequestException("APT upload requires multipart/form-data");
       }
       try {
         if (!hasMultipartBoundary(request.getContentType())) {
@@ -932,21 +932,21 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           return aptUploadResponse(published);
         }
       } catch (IOException e) {
-        throw new MavenExceptions.BadRequestException("Unable to read APT multipart upload", e);
+        throw new RepositoryExceptions.BadRequestException("Unable to read APT multipart upload", e);
       }
     }
     if (runtime.format() == RepositoryFormat.ALPINE) {
       if (!runtime.isHosted()) {
-        throw new MavenExceptions.MethodNotAllowed(
+        throw new RepositoryExceptions.MethodNotAllowed(
             "Alpine upload is only valid on hosted repositories");
       }
       String raw = extractRepositoryPath(name, request, true);
       if (!raw.isBlank()) {
-        throw new MavenExceptions.MethodNotAllowed(
+        throw new RepositoryExceptions.MethodNotAllowed(
             "Alpine multipart upload is only valid at repository root");
       }
       if (!isMultipart(request.getContentType())) {
-        throw new MavenExceptions.BadRequestException(
+        throw new RepositoryExceptions.BadRequestException(
             "Alpine upload requires multipart/form-data");
       }
       try {
@@ -966,7 +966,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           return alpineUploadResponse(published);
         }
       } catch (IOException error) {
-        throw new MavenExceptions.BadRequestException(
+        throw new RepositoryExceptions.BadRequestException(
             "Unable to read Alpine multipart upload", error);
       }
     }
@@ -983,7 +983,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       ansible().validatePublishRequest(runtime, raw, request.getQueryString());
       try (AnsibleGalaxyMultipartReader.Upload upload = ansibleMultipart().read(request);
            InputStream body = upload.openStream()) {
-        MavenResponse response = ansible().publish(
+        RepositoryResponse response = ansible().publish(
             runtime,
             raw,
             request.getQueryString(),
@@ -1029,11 +1029,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String raw = withQuery(extractRepositoryPath(name, request, true), request);
       String userId = requestUserId(request);
       if (raw.startsWith("api/v1/gems/yank")) {
-        MavenResponse resp = rubygems.delete(runtime, raw);
+        RepositoryResponse resp = rubygems.delete(runtime, raw);
         return ResponseEntity.status(resp.status()).build();
       }
       try (InputStream body = request.getInputStream()) {
-        MavenResponse resp = rubygems.put(runtime, raw, body,
+        RepositoryResponse resp = rubygems.put(runtime, raw, body,
             request.getContentType(), userId, ClientAddress.from(request));
         return ResponseEntity.status(resp.status()).build();
       } catch (IOException e) {
@@ -1057,9 +1057,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           throw new PubExceptions.BadRequestException("Failed reading Pub multipart upload", e);
         }
       }
-      throw new MavenExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
+      throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
     }
-    throw new MavenExceptions.MethodNotAllowed("Unsupported Helm POST path: " + extractRepositoryPath(name, request));
+    throw new RepositoryExceptions.MethodNotAllowed("Unsupported Helm POST path: " + extractRepositoryPath(name, request));
   }
 
   private Map<String, Object> emptyNpmAuditReport() {
@@ -1085,49 +1085,49 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryRuntime runtime, String name, HttpServletRequest request, boolean headOnly) {
     if (runtime.format() == RepositoryFormat.NPM) {
       NpmPath path = npmParser.parse(extractRepositoryPath(name, request));
-      MavenResponse resp = dispatchNpmGet(runtime, path, request, headOnly);
+      RepositoryResponse resp = dispatchNpmGet(runtime, path, request, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.GO) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = raw.isBlank()
+      RepositoryResponse resp = raw.isBlank()
           ? repositoryInfo(runtime, request, "go", headOnly)
           : dispatchGoGet(runtime, raw, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.HELM) {
       String raw = extractRepositoryPath(name, request);
-      MavenResponse resp = raw.isBlank()
+      RepositoryResponse resp = raw.isBlank()
           ? helmRepositoryInfo(runtime, request, headOnly)
           : dispatchHelmGet(runtime, raw, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
       CargoPath path = cargoParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp = dispatchCargoGet(
+      RepositoryResponse resp = dispatchCargoGet(
           runtime, path, repositoryBaseUrl(request, runtime.name()), cargoSearchQuery(request), headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.PUB) {
       PubPath path = pubParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp = dispatchPubGet(runtime, path, request, headOnly);
+      RepositoryResponse resp = dispatchPubGet(runtime, path, request, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.COMPOSER) {
       ComposerPath path = composerRequestPath(name, request);
-      MavenResponse resp = dispatchComposerGet(runtime, path, request, headOnly);
+      RepositoryResponse resp = dispatchComposerGet(runtime, path, request, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.TERRAFORM) {
       TerraformPath path = terraformParser.parse(extractRepositoryPath(name, request, true));
-      MavenResponse resp = terraform.get(
+      RepositoryResponse resp = terraform.get(
           runtime, path, repositoryBaseUrl(request, runtime.name()),
           terraformUrlTokenSegment(request), headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.SWIFT) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = swift().get(
+      RepositoryResponse resp = swift().get(
           runtime,
           raw,
           request.getQueryString(),
@@ -1141,7 +1141,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = ansible().get(
+      RepositoryResponse response = ansible().get(
           runtime, raw, request.getQueryString(), repositoryBaseUrl(request, runtime.name()),
           headOnly, requestUserId(request));
       return toStreamingResponse(response, request, !headOnly
@@ -1149,14 +1149,14 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.CONDA) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = conda().get(runtime, raw, headOnly);
+      RepositoryResponse response = conda().get(runtime, raw, headOnly);
       boolean packageResponse = !headOnly
           && (raw.endsWith(".conda") || raw.endsWith(".tar.bz2"));
       return toStreamingResponse(response, request, packageResponse);
     }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = conan().get(
+      RepositoryResponse response = conan().get(
           runtime,
           raw,
           request.getQueryString(),
@@ -1170,22 +1170,22 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.APT) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = apt().get(runtime, raw, headOnly);
+      RepositoryResponse response = apt().get(runtime, raw, headOnly);
       return toStreamingResponse(response, request, !headOnly && raw.endsWith(".deb"));
     }
     if (runtime.format() == RepositoryFormat.ALPINE) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = dispatchAlpineGet(runtime, name, request, headOnly);
+      RepositoryResponse response = dispatchAlpineGet(runtime, name, request, headOnly);
       return toStreamingResponse(response, request, !headOnly && raw.endsWith(".apk"));
     }
     if (runtime.format() == RepositoryFormat.R) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = dispatchRGet(runtime, name, request, headOnly);
+      RepositoryResponse response = dispatchRGet(runtime, name, request, headOnly);
       return toStreamingResponse(response, request, !headOnly && raw.endsWith(".tar.gz"));
     }
     if (runtime.format() == RepositoryFormat.HUGGINGFACE) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse response = dispatchHuggingFaceGet(runtime, name, request, headOnly);
+      RepositoryResponse response = dispatchHuggingFaceGet(runtime, name, request, headOnly);
       boolean fileResponse = !headOnly && !raw.startsWith("api/models/")
           && raw.contains("/resolve/");
       return toStreamingResponse(response, request, fileResponse);
@@ -1203,21 +1203,21 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     }
     if (runtime.format() == RepositoryFormat.NUGET) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = nuget.get(runtime, raw, repositoryBaseUrl(request, runtime.name()), request, headOnly);
+      RepositoryResponse resp = nuget.get(runtime, raw, repositoryBaseUrl(request, runtime.name()), request, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.RUBYGEMS) {
-      MavenResponse resp = dispatchRubygemsGet(runtime, name, request, headOnly);
+      RepositoryResponse resp = dispatchRubygemsGet(runtime, name, request, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.YUM) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = yum.get(runtime, raw, headOnly);
+      RepositoryResponse resp = yum.get(runtime, raw, headOnly);
       return toStreamingResponse(resp, request, false);
     }
     if (isPathRepository(runtime.format())) {
       String raw = extractRepositoryPath(name, request, true);
-      MavenResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
+      RepositoryResponse resp = raw.isBlank() && !request.getRequestURI().endsWith("/")
           ? badRepositoryPath(headOnly)
           : dispatchRawGet(runtime, raw, headOnly);
       return toStreamingResponse(resp, request, false);
@@ -1230,11 +1230,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       return toStreamingResponse(mavenRepositoryInfo(runtime, request, headOnly), request, false);
     }
     RuntimeAndPath rp = resolve(runtime, name, request);
-    MavenResponse resp = dispatchGet(rp, headOnly);
+    RepositoryResponse resp = dispatchGet(rp, headOnly);
     return toStreamingResponse(resp, request, !headOnly && !parser.isRepositoryMetadata(rp.path()));
   }
 
-  private ResponseEntity<Void> toHeadResponse(MavenResponse resp, HttpServletRequest request) {
+  private ResponseEntity<Void> toHeadResponse(RepositoryResponse resp, HttpServletRequest request) {
     if (ConditionalResponses.shouldReturnNotModified(
         request, resp.status(), resp.etag(), resp.lastModified())) {
       resp.closeBodyIfOpen();
@@ -1244,11 +1244,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return ResponseEntity.status(resp.status()).headers(headers).build();
   }
 
-  private ResponseEntity<StreamingResponseBody> toStreamingResponse(MavenResponse resp) {
+  private ResponseEntity<StreamingResponseBody> toStreamingResponse(RepositoryResponse resp) {
     return toStreamingResponse(resp, null, false);
   }
 
-  private ResponseEntity<byte[]> toByteArrayResponse(MavenResponse resp) throws IOException {
+  private ResponseEntity<byte[]> toByteArrayResponse(RepositoryResponse resp) throws IOException {
     HttpHeaders headers = responseHeaders(resp, true);
     InputStream responseBody = resp.body();
     if (responseBody == null) {
@@ -1263,12 +1263,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return ResponseEntity.status(resp.status()).headers(headers).body(bytes);
   }
 
-  private ResponseEntity<StreamingResponseBody> toStreamingResponse(MavenResponse resp, HttpServletRequest request) {
+  private ResponseEntity<StreamingResponseBody> toStreamingResponse(RepositoryResponse resp, HttpServletRequest request) {
     return toStreamingResponse(resp, request, false);
   }
 
   private ResponseEntity<StreamingResponseBody> toStreamingResponse(
-      MavenResponse resp, HttpServletRequest request, boolean partialFetchAllowed) {
+      RepositoryResponse resp, HttpServletRequest request, boolean partialFetchAllowed) {
     if (ConditionalResponses.shouldReturnNotModified(
         request, resp.status(), resp.etag(), resp.lastModified())) {
       resp.closeBodyIfOpen();
@@ -1291,7 +1291,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return ResponseEntity.status(resp.status()).headers(headers).body(body);
   }
 
-  private HttpHeaders responseHeaders(MavenResponse resp, boolean includeEntityHeaders) {
+  private HttpHeaders responseHeaders(RepositoryResponse resp, boolean includeEntityHeaders) {
     HttpHeaders headers = new HttpHeaders();
     if (includeEntityHeaders && resp.contentType() != null) {
       try {
@@ -1308,11 +1308,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return headers;
   }
 
-  private HttpHeaders notModifiedHeaders(MavenResponse resp) {
+  private HttpHeaders notModifiedHeaders(RepositoryResponse resp) {
     return responseHeaders(resp, false);
   }
 
-  private MavenResponse dispatchGet(RuntimeAndPath rp, boolean headOnly) {
+  private RepositoryResponse dispatchGet(RuntimeAndPath rp, boolean headOnly) {
     return switch (rp.runtime().type()) {
       case HOSTED -> hosted.get(rp.runtime(), rp.path(), headOnly);
       case PROXY -> proxy.get(rp.runtime(), rp.path(), headOnly);
@@ -1320,7 +1320,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private MavenResponse dispatchHelmGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatchHelmGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     return switch (runtime.type()) {
       case HOSTED -> helmHosted.get(runtime, rawPath, headOnly);
       case PROXY -> helmProxy.get(runtime, rawPath, headOnly);
@@ -1335,7 +1335,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return helmGroup;
   }
 
-  private MavenResponse dispatchGoGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatchGoGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     return switch (runtime.type()) {
       case HOSTED -> goHosted().get(runtime, rawPath, headOnly);
       case PROXY -> goProxy.get(runtime, rawPath, headOnly);
@@ -1350,7 +1350,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return goHosted;
   }
 
-  private MavenResponse dispatchRubygemsGet(
+  private RepositoryResponse dispatchRubygemsGet(
       RepositoryRuntime runtime,
       String name,
       HttpServletRequest request,
@@ -1365,7 +1365,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return rubygems.get(runtime, raw, headOnly);
   }
 
-  private MavenResponse dispatchAlpineGet(
+  private RepositoryResponse dispatchAlpineGet(
       RepositoryRuntime runtime,
       String name,
       HttpServletRequest request,
@@ -1380,7 +1380,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return alpine().get(runtime, raw, headOnly);
   }
 
-  private MavenResponse dispatchRGet(
+  private RepositoryResponse dispatchRGet(
       RepositoryRuntime runtime,
       String name,
       HttpServletRequest request,
@@ -1394,7 +1394,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return r().get(runtime, extractRepositoryPath(name, request, true), headOnly);
   }
 
-  private MavenResponse dispatchHuggingFaceGet(
+  private RepositoryResponse dispatchHuggingFaceGet(
       RepositoryRuntime runtime,
       String name,
       HttpServletRequest request,
@@ -1414,7 +1414,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         headOnly);
   }
 
-  private MavenResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse dispatchRawGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
     return switch (runtime.type()) {
       case HOSTED -> rawHosted.get(runtime, rawPath, headOnly);
       case PROXY -> rawProxy.get(runtime, rawPath, headOnly);
@@ -1422,7 +1422,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private MavenResponse dispatchCargoGet(
+  private RepositoryResponse dispatchCargoGet(
       RepositoryRuntime runtime,
       CargoPath path,
       String baseUrl,
@@ -1435,7 +1435,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private MavenResponse dispatchPubGet(
+  private RepositoryResponse dispatchPubGet(
       RepositoryRuntime runtime,
       PubPath path,
       HttpServletRequest request,
@@ -1457,7 +1457,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private MavenResponse dispatchComposerGet(
+  private RepositoryResponse dispatchComposerGet(
       RepositoryRuntime runtime,
       ComposerPath path,
       HttpServletRequest request,
@@ -1491,11 +1491,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         MediaType.TEXT_HTML_VALUE, null, null);
   }
 
-  private MavenResponse adapt(PypiResponse response) {
-    MavenResponse converted = response.hasBody()
-        ? MavenResponse.ok(response::body, response.contentLength(), response.contentType(),
+  private RepositoryResponse adapt(PypiResponse response) {
+    RepositoryResponse converted = response.hasBody()
+        ? RepositoryResponse.ok(response::body, response.contentLength(), response.contentType(),
             response.etag(), response.lastModified())
-        : MavenResponse.noBody(response.status(), response.contentLength(), response.contentType(),
+        : RepositoryResponse.noBody(response.status(), response.contentLength(), response.contentType(),
             response.etag(), response.lastModified());
     response.headers().forEach(converted::withHeader);
     return converted.withStatus(response.status());
@@ -1503,7 +1503,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private RuntimeAndPath resolve(RepositoryRuntime runtime, String name, HttpServletRequest request) {
     if (runtime.format() != RepositoryFormat.MAVEN2) {
-      throw new MavenExceptions.MavenNotFoundException("Repository is not Maven format: " + name);
+      throw new RepositoryExceptions.NotFoundException("Repository is not Maven format: " + name);
     }
     String raw = extractMavenPath(name, request);
     MavenPath path = parser.parsePath(raw);
@@ -1573,7 +1573,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return huggingFace;
   }
 
-  private MavenResponse dispatchNpmGet(
+  private RepositoryResponse dispatchNpmGet(
       RepositoryRuntime runtime,
       NpmPath path,
       HttpServletRequest request,
@@ -1602,14 +1602,14 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return NpmPackumentVariant.fromAccept(request.getHeader(HttpHeaders.ACCEPT));
   }
 
-  private MavenResponse mavenRepositoryInfo(
+  private RepositoryResponse mavenRepositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
     return repositoryInfo(runtime, request, "maven2", headOnly);
   }
 
-  private MavenResponse npmWhoami(HttpServletRequest request, boolean headOnly) {
+  private RepositoryResponse npmWhoami(HttpServletRequest request, boolean headOnly) {
     return npmJson(Map.of("username", requestUserId(request)), headOnly);
   }
 
@@ -1643,21 +1643,21 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         : null;
   }
 
-  private MavenResponse npmRepositoryRoot(
+  private RepositoryResponse npmRepositoryRoot(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
     return repositoryInfo(runtime, request, "npm", headOnly);
   }
 
-  private MavenResponse helmRepositoryInfo(
+  private RepositoryResponse helmRepositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
     return repositoryInfo(runtime, request, "helm", headOnly);
   }
 
-  private MavenResponse rawRepositoryInfo(
+  private RepositoryResponse rawRepositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       boolean headOnly) {
@@ -1668,7 +1668,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return format == RepositoryFormat.RAW;
   }
 
-  private MavenResponse repositoryInfo(
+  private RepositoryResponse repositoryInfo(
       RepositoryRuntime runtime,
       HttpServletRequest request,
       String formatLabel,
@@ -1708,12 +1708,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         escapeHtml(runtime.name()));
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
+      return RepositoryResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
   }
 
-  private MavenResponse badRepositoryPath(boolean headOnly) {
+  private RepositoryResponse badRepositoryPath(boolean headOnly) {
     String body = """
         <!DOCTYPE html>
         <html lang="en">
@@ -1738,13 +1738,13 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         """;
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
-      return MavenResponse.noBody(400, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
+      return RepositoryResponse.noBody(400, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, MediaType.TEXT_HTML_VALUE, null, null)
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, MediaType.TEXT_HTML_VALUE, null, null)
         .withStatus(400);
   }
 
-  private MavenResponse npmJson(Object value, boolean headOnly) {
+  private RepositoryResponse npmJson(Object value, boolean headOnly) {
     byte[] bytes;
     try {
       bytes = objectMapper.writeValueAsBytes(value);
@@ -1752,9 +1752,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       throw new IllegalStateException("Failed to serialize npm JSON", e);
     }
     if (headOnly) {
-      return MavenResponse.noBody(200, bytes.length, "application/json", null, null);
+      return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
     }
-    return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
   }
 
   private String extractMavenPath(String name, HttpServletRequest request) {
@@ -1762,11 +1762,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     String prefix = RepositoryUrlPrefix.path(request) + name + "/";
     int idx = uri.indexOf(prefix);
     if (idx < 0) {
-      throw new MavenExceptions.MavenNotFoundException("Bad maven URL: " + uri);
+      throw new RepositoryExceptions.NotFoundException("Bad maven URL: " + uri);
     }
     String rest = uri.substring(idx + prefix.length());
     if (rest.isEmpty()) {
-      throw new MavenExceptions.MavenNotFoundException("Missing path");
+      throw new RepositoryExceptions.NotFoundException("Missing path");
     }
     return rest;
   }
@@ -1778,15 +1778,15 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     String root = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
     if (uri.equals(root)) {
       if (allowEmpty) return "";
-      throw new MavenExceptions.MavenNotFoundException("Missing path");
+      throw new RepositoryExceptions.NotFoundException("Missing path");
     }
     String prefix = root + "/";
     if (!uri.startsWith(prefix)) {
-      throw new MavenExceptions.MavenNotFoundException("Bad repository URL: " + uri);
+      throw new RepositoryExceptions.NotFoundException("Bad repository URL: " + uri);
     }
     String rest = uri.substring(prefix.length());
     if (rest.isEmpty() && !allowEmpty) {
-      throw new MavenExceptions.MavenNotFoundException("Missing path");
+      throw new RepositoryExceptions.NotFoundException("Missing path");
     }
     return rest;
   }
@@ -1924,9 +1924,9 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       if (firstFile != null) {
         return firstFile;
       }
-      throw new MavenExceptions.LayoutPolicyViolation("NuGet multipart upload requires a package file part");
+      throw new RepositoryExceptions.LayoutPolicyViolation("NuGet multipart upload requires a package file part");
     } catch (ServletException e) {
-      throw new MavenExceptions.LayoutPolicyViolation("Invalid NuGet multipart upload");
+      throw new RepositoryExceptions.LayoutPolicyViolation("Invalid NuGet multipart upload");
     }
   }
 
@@ -1969,10 +1969,10 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         if (firstFile == null && hasFilename) firstFile = part;
       }
       if (firstFile != null) return firstFile;
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "APT multipart upload requires a .deb file part");
     } catch (IOException | ServletException error) {
-      throw new MavenExceptions.BadRequestException("Invalid APT multipart upload", error);
+      throw new RepositoryExceptions.BadRequestException("Invalid APT multipart upload", error);
     }
   }
 
@@ -1989,10 +1989,10 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         if (firstFile == null && hasFilename) firstFile = part;
       }
       if (firstFile != null) return firstFile;
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Alpine multipart upload requires an .apk file part");
     } catch (IOException | ServletException error) {
-      throw new MavenExceptions.BadRequestException("Invalid Alpine multipart upload", error);
+      throw new RepositoryExceptions.BadRequestException("Invalid Alpine multipart upload", error);
     }
   }
 

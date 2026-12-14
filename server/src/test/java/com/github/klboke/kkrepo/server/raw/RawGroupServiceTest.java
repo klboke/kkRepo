@@ -7,9 +7,9 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -27,14 +27,14 @@ class RawGroupServiceTest {
     RepositoryRuntime group = runtime(
         6, "all", RepositoryType.GROUP,
         List.of(hostedMissing, proxyBroken, hostedUnsupported, nested));
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
 
     when(hosted.get(hostedMissing, "docs/file.txt", false))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("missing"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("missing"));
     when(proxy.get(proxyBroken, "docs/file.txt", false))
-        .thenThrow(new MavenExceptions.BadUpstreamException("offline"));
+        .thenThrow(new RepositoryExceptions.BadUpstreamException("offline"));
     when(hosted.get(hostedUnsupported, "docs/file.txt", false))
-        .thenThrow(new MavenExceptions.MethodNotAllowed("unsupported"));
+        .thenThrow(new RepositoryExceptions.MethodNotAllowed("unsupported"));
     when(proxy.get(proxySuccess, "docs/file.txt", false)).thenReturn(expected);
 
     assertSame(expected, service.get(group, "docs/file.txt", false));
@@ -47,7 +47,7 @@ class RawGroupServiceTest {
 
     assertThrows(IllegalStateException.class,
         () -> service.get(runtime(1, "hosted", RepositoryType.HOSTED, List.of()), "file", false));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(runtime(2, "empty", RepositoryType.GROUP, List.of()), "file", false));
   }
 

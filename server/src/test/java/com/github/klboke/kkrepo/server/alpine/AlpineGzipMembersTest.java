@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.nio.file.Files;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,47 +44,47 @@ class AlpineGzipMembersTest {
     var file = Files.createTempFile("alpine-members-invalid-", ".apk");
     try {
       Files.write(file, fixture.bytes());
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 1, Long.MAX_VALUE, Long.MAX_VALUE, Duration.ofSeconds(5)));
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1, Long.MAX_VALUE, Duration.ofSeconds(5)));
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, Long.MAX_VALUE, Long.MAX_VALUE, Duration.ofNanos(-1)));
 
       Files.write(file, new byte[0]);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 100, 100, Duration.ofSeconds(1)));
       Files.write(file, new byte[] {1, 2, 3});
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 100, 100, Duration.ofSeconds(1)));
 
       byte[] badHeader = fixture.controlMember();
       badHeader[0] = 0;
       Files.write(file, badHeader);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
 
       byte[] reserved = fixture.controlMember();
       reserved[3] = (byte) 0xe0;
       Files.write(file, reserved);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
 
       byte[] truncated = Arrays.copyOf(fixture.controlMember(), fixture.controlMember().length - 4);
       Files.write(file, truncated);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
 
       byte[] badTrailer = fixture.controlMember();
       badTrailer[badTrailer.length - 8] ^= 1;
       Files.write(file, badTrailer);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
 
       byte[] badDeflate = fixture.controlMember();
       badDeflate[12] ^= 0x7f;
       Files.write(file, badDeflate);
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 3, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
     } finally {
       Files.deleteIfExists(file);
@@ -116,13 +116,13 @@ class AlpineGzipMembersTest {
       }
 
       Files.write(file, addGzipHeader(original, 0x04, new byte[] {(byte) 0xff, (byte) 0xff}));
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 1, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
 
       byte[] unterminatedName = new byte[65_537];
       Arrays.fill(unterminatedName, (byte) 'a');
       Files.write(file, addGzipHeader(original, 0x08, unterminatedName));
-      assertThrows(MavenExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
+      assertThrows(RepositoryExceptions.BadRequestException.class, () -> AlpineGzipMembers.scan(
           file, 1, 1024 * 1024, 1024 * 1024, Duration.ofSeconds(1)));
     } finally {
       Files.deleteIfExists(file);

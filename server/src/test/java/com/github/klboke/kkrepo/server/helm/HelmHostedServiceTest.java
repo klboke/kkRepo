@@ -22,10 +22,10 @@ import com.github.klboke.kkrepo.protocol.helm.HelmAssetKind;
 import com.github.klboke.kkrepo.protocol.helm.HelmIndex;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +46,7 @@ class HelmHostedServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 7L, "ALLOW");
     CachedAssetMetadata snapshot = snapshot("index.yaml");
-    MavenResponse expected = MavenResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.assetDao.findAssetByPath(runtime.id(), "index.yaml")).thenReturn(Optional.empty());
     when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
     when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any()))
@@ -98,46 +98,46 @@ class HelmHostedServiceTest {
 
     when(fixture.assetDao.findAssetByPath(runtime.id(), "demo-1.2.3.tgz"))
         .thenReturn(Optional.of(snapshot("demo-1.2.3.tgz").toAssetRecord()));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.push(runtime, chart, "user", "ip"));
 
     MockMultipartFile invalid = new MockMultipartFile(
         "chart", "bad.tgz", "application/gzip", chartPackage("../bad", "1.0.0"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class,
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
         () -> fixture.service.push(runtime, invalid, "user", "ip"));
 
     MockMultipartFile invalidVersion = new MockMultipartFile(
         "chart", "bad-version.tgz", "application/gzip", chartPackage("demo", "latest"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class,
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
         () -> fixture.service.push(runtime, invalidVersion, "user", "ip"));
 
     MockMultipartFile invalidApiVersion = new MockMultipartFile(
         "chart", "bad-api.tgz", "application/gzip", chartPackage("demo", "1.0.0", "v3"));
-    assertThrows(MavenExceptions.LayoutPolicyViolation.class,
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
         () -> fixture.service.push(runtime, invalidApiVersion, "user", "ip"));
   }
 
   @Test
   void enforcesTypePolicyAndBlobAssignment() {
     Fixture fixture = fixture();
-    assertThrows(MavenExceptions.MethodNotAllowed.class,
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> fixture.service.get(
             runtime(RepositoryType.PROXY, 7L, "ALLOW"), "index.yaml", false));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.put(
             runtime(RepositoryType.HOSTED, 7L, "DENY"), "demo.tgz",
             new ByteArrayInputStream(new byte[] {1}), null, "user", "ip"));
     RepositoryRuntime once = runtime(RepositoryType.HOSTED, 7L, "ALLOW_ONCE");
     when(fixture.assetDao.findAssetByPath(once.id(), "demo.tgz"))
         .thenReturn(Optional.of(snapshot("demo.tgz").toAssetRecord()));
-    assertThrows(MavenExceptions.WritePolicyDenied.class,
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
         () -> fixture.service.put(
             once, "demo.tgz", new ByteArrayInputStream(new byte[] {1}), null, "user", "ip"));
     assertThrows(IllegalStateException.class,
         () -> fixture.service.put(
             runtime(RepositoryType.HOSTED, null, "ALLOW"), "demo.tgz",
             new ByteArrayInputStream(new byte[] {1}), null, "user", "ip"));
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> HelmHostedService.normalizePath("///"));
   }
 

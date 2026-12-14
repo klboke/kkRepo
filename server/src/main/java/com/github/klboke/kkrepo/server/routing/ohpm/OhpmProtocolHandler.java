@@ -16,7 +16,7 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmUnpublishRequest;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.ohpm.OhpmAccess;
 import com.github.klboke.kkrepo.server.ohpm.OhpmGroupService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
@@ -228,7 +228,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
     return response.body(body);
   }
 
-  private ResponseEntity<?> read(HttpServletRequest request, MavenResponse response, boolean head) {
+  private ResponseEntity<?> read(HttpServletRequest request, RepositoryResponse response, boolean head) {
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(MediaType.parseMediaType(response.contentType()));
     response.headers().forEach(headers::set);
@@ -239,7 +239,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
     }
     headers.setContentLength(response.contentLength());
     if (head) return ResponseEntity.status(response.status()).headers(headers).build();
-    MavenResponse materialized = response.materializeBody();
+    RepositoryResponse materialized = response.materializeBody();
     if (downloadOffload != null
         && downloadOffload.tryHandoff(request, response.status(), headers, materialized.body())) {
       return ResponseEntity.status(response.status()).headers(headers).build();

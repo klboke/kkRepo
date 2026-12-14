@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.cargo.CargoCrateName;
 import com.github.klboke.kkrepo.protocol.cargo.CargoVersions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -21,7 +21,7 @@ final class CargoSearchResults {
   private CargoSearchResults() {
   }
 
-  static MavenResponse fromComponents(
+  static RepositoryResponse fromComponents(
       ObjectMapper objectMapper,
       List<ComponentRecord> components,
       CargoSearchQuery query,
@@ -30,7 +30,7 @@ final class CargoSearchResults {
     return fromCrates(objectMapper, crates, query, headOnly);
   }
 
-  static MavenResponse fromCrates(
+  static RepositoryResponse fromCrates(
       ObjectMapper objectMapper,
       List<Map<String, Object>> crates,
       CargoSearchQuery query,
@@ -42,7 +42,7 @@ final class CargoSearchResults {
     return CargoResponses.json(objectMapper, responseBody(deduped.subList(from, to), total), 200, headOnly);
   }
 
-  static List<Map<String, Object>> cratesFromResponse(ObjectMapper objectMapper, MavenResponse response) {
+  static List<Map<String, Object>> cratesFromResponse(ObjectMapper objectMapper, RepositoryResponse response) {
     try (var body = response.body()) {
       if (body == null) {
         return List.of();
