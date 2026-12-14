@@ -4,7 +4,7 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
-import com.github.klboke.kkrepo.server.offload.DownloadOffload;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -29,10 +29,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @Component
 public final class RepositoryRouteSupport {
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
-  private final DownloadOffload downloadOffload;
+  private final DownloadHandoff downloadOffload;
   private final RepositoryRangeSupport partialFetch = new RepositoryRangeSupport();
 
-  public RepositoryRouteSupport(ForwardedHeaderPolicy forwardedHeaderPolicy, DownloadOffload downloadOffload) {
+  public RepositoryRouteSupport(ForwardedHeaderPolicy forwardedHeaderPolicy, DownloadHandoff downloadOffload) {
     this.forwardedHeaderPolicy = forwardedHeaderPolicy;
     this.downloadOffload = downloadOffload;
   }
