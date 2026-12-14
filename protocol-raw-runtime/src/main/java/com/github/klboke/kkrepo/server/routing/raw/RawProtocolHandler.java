@@ -11,7 +11,7 @@ import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.security.ClientAddress;
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;

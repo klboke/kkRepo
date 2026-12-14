@@ -62,7 +62,7 @@ class ServerDependencyArchitectureTest {
       String source = slice(origin);
       if (!"runtime".equals(source) && !"proxy".equals(source)) continue;
       var allowed = "runtime".equals(source) ? Set.of("runtime")
-          : Set.of("proxy", "runtime", "blob", "security", "securityscan");
+          : Set.of("proxy", "runtime", "blob");
       for (var dependency : origin.getDirectDependenciesFromSelf()) {
         JavaClass target = dependency.getTargetClass();
         String name = target.getPackageName();

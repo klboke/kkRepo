@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.routing.helm;
 
-import com.github.klboke.kkrepo.server.security.ClientAddress;
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;

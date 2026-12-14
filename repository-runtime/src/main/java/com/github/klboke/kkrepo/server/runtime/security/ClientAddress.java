@@ -1,10 +1,10 @@
-package com.github.klboke.kkrepo.server.security;
+package com.github.klboke.kkrepo.server.runtime.security;
 
 import jakarta.servlet.http.HttpServletRequest;
 
 /** Request-scoped provenance; never replaces the transport peer used for proxy trust. */
 public final class ClientAddress {
-  static final String ATTRIBUTE = ClientAddress.class.getName() + ".resolved";
+  public static final String ATTRIBUTE = "com.github.klboke.kkrepo.server.security.ClientAddress.resolved";
 
   private ClientAddress() {}
 

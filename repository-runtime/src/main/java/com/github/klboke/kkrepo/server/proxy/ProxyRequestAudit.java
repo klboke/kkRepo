@@ -1,7 +1,6 @@
 package com.github.klboke.kkrepo.server.proxy;
 
-import com.github.klboke.kkrepo.server.security.ClientAddress;
-
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
