@@ -75,6 +75,18 @@ class RepositoryContentControllerMavenPathTest {
   }
 
   @Test
+  void emptyNormalizedPathIsNotFound() {
+    RecordingHostedService hosted = new RecordingHostedService();
+    RepositoryProtocolController controller = controller(hosted);
+    // GET on the repository root is answered as a directory before path extraction; DELETE is not.
+    MockHttpServletRequest request = new MockHttpServletRequest("DELETE", "/repository/maven/");
+    request.setAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE, "");
+
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> controller.delete("maven", request));
+    assertEquals(List.of(), hosted.paths);
+  }
+
+  @Test
   void malformedPercentEncodingIsABadRequest() {
     RecordingHostedService hosted = new RecordingHostedService();
     RepositoryProtocolController controller = controller(hosted);
