@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 
 import java.util.List;
@@ -28,7 +29,7 @@ public final class RepositoryCommands {
       AlpineSettings alpine,
       PypiSettings pypi,
       YumSettings yum,
-      ConanSettings conan,
+      ConanOverrides conan,
       @com.fasterxml.jackson.annotation.JsonAlias("routingRule") String routingRuleName) {
     /** Compatibility constructor for repository clients without routing rules. */
     public CreateCommand(
@@ -47,7 +48,7 @@ public final class RepositoryCommands {
         AlpineSettings alpine,
         PypiSettings pypi,
         YumSettings yum,
-        ConanSettings conan) {
+        ConanOverrides conan) {
       this(name, recipe, online, blobStoreName, strictContentTypeValidation, hosted, proxy, raw,
           docker, cargo, group, apt, alpine, pypi, yum, conan, null);
     }
@@ -160,7 +161,7 @@ public final class RepositoryCommands {
       AlpineSettings alpine,
       PypiSettings pypi,
       YumSettings yum,
-      ConanSettings conan,
+      ConanOverrides conan,
       @com.fasterxml.jackson.annotation.JsonAlias("routingRule") String routingRuleName) {
     /** Compatibility constructor for repository clients without routing rules. */
     public UpdateCommand(
@@ -177,7 +178,7 @@ public final class RepositoryCommands {
         AlpineSettings alpine,
         PypiSettings pypi,
         YumSettings yum,
-        ConanSettings conan) {
+        ConanOverrides conan) {
       this(online, blobStoreName, strictContentTypeValidation, hosted, proxy, raw,
           docker, cargo, group, apt, alpine, pypi, yum, conan, null);
     }
@@ -265,9 +266,6 @@ public final class RepositoryCommands {
           cargo, group, apt, alpine, null);
     }
   }
-
-  /** When supplied, replaces both overrides; null fields inherit the server defaults. */
-  public record ConanSettings(Integer manifestMaxEntries, Integer manifestMaxBytes) {}
 
   public record HostedSettings(
       String writePolicy,

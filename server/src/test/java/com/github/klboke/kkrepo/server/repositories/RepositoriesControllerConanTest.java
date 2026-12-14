@@ -10,8 +10,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
@@ -27,6 +29,20 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.server.ResponseStatusException;
 
 class RepositoriesControllerConanTest {
+  @Test
+  void bindsTheSameNullableManifestSettingsOnCreateAndUpdate() throws Exception {
+    var mapper = new ObjectMapper();
+    String body = """
+        {"conan":{"manifestMaxEntries":null,"manifestMaxBytes":1048576}}
+        """;
+    var expected = new ConanOverrides(null, 1048576);
+    var create = mapper.readValue(body, RepositoryCommands.CreateCommand.class);
+    var update = mapper.readValue(body, RepositoryCommands.UpdateCommand.class);
+    assertEquals(expected, create.conan());
+    assertEquals(expected, update.conan());
+    assertEquals(mapper.readTree(body).get("conan"), mapper.valueToTree(update.conan()));
+  }
+
   @Test
   void exposesResolvedDefaultsWithoutRequiringAnExistingRepository() throws Exception {
     RepositoriesController controller = controller(mock(RepositoryService.class));

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.repositories;
 
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
 import com.github.klboke.kkrepo.core.RepositoryRecipes;
@@ -51,7 +52,6 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.YumSettin
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ConanSettings;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.RawSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.UpdateCommand;
@@ -1336,7 +1336,7 @@ public class RepositoryService {
   }
 
   private static void putConanSettings(Map<String, Object> attributes, RepositoryFormat format,
-      RepositoryType type, ConanSettings settings) {
+      RepositoryType type, ConanOverrides settings) {
     // Older clients omit this section; preserve any existing overrides on unrelated updates.
     if (settings == null) return;
     if (format != RepositoryFormat.CONAN || type == RepositoryType.GROUP) {

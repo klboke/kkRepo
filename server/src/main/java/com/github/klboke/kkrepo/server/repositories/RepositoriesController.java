@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.repositories;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
+import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
 import com.github.klboke.kkrepo.core.RepositoryRecipes;
@@ -157,7 +158,7 @@ public class RepositoriesController {
   }
 
   @GetMapping("/conan/defaults")
-  public RepositoryCommands.ConanSettings conanDefaults(HttpServletRequest request) {
+  public ConanOverrides conanDefaults(HttpServletRequest request) {
     // Like recipes, these non-secret defaults are needed before a repository exists.
     requireAuthenticated(request);
     return conanManifestPolicy.defaults();

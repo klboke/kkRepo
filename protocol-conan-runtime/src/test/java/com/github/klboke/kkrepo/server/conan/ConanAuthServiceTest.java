@@ -15,7 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -24,8 +24,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class ConanAuthServiceTest {
   private final ConanRegistryDao registry = mock(ConanRegistryDao.class);
-  private final SecurityAuthenticationService authentication =
-      mock(SecurityAuthenticationService.class);
+  private final StoredSubjectAuthenticator authentication =
+      mock(StoredSubjectAuthenticator.class);
 
   @Test
   void resetOfTheIssuingKeyRevokesItsTokens() {
