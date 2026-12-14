@@ -46,7 +46,7 @@ import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.ProxyStateDaoAdapter;
@@ -116,7 +116,7 @@ class MavenProxyServiceTest {
         InputStream.nullInputStream());
     CapturingFetcher fetcher = new CapturingFetcher(upstream);
     RecordingProxyStateDao proxyState = new RecordingProxyStateDao();
-    ArtifactDownloadPolicy downloadPolicy = mock(ArtifactDownloadPolicy.class);
+    RepositoryReadPolicy downloadPolicy = mock(RepositoryReadPolicy.class);
     MavenProxyService service = service(fetcher, proxyState, downloadPolicy);
     MavenPath requestedPath = path(
         "org/gradle/kotlin/gradle-kotlin-dsl-plugins/4.2.1/"
@@ -150,7 +150,7 @@ class MavenProxyServiceTest {
     RecordingProxyStateDao proxyState = new RecordingProxyStateDao();
     CountingBlobStorage storage = new CountingBlobStorage();
     TempFileWriter writer = new TempFileWriter();
-    ArtifactDownloadPolicy downloadPolicy = mock(ArtifactDownloadPolicy.class);
+    RepositoryReadPolicy downloadPolicy = mock(RepositoryReadPolicy.class);
     RepositoryRuntime runtime = runtime();
     MavenPath requestedPath = path("com/acme/demo/1.0.0/demo-1.0.0.jar");
     RuntimeException blocked = new RuntimeException("blocked after persistence");
@@ -524,7 +524,7 @@ class MavenProxyServiceTest {
   private static MavenProxyService service(
       CapturingFetcher fetcher,
       RecordingProxyStateDao proxyState,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     return new MavenProxyService(
         new EmptyAssetDao(),
         null,

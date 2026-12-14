@@ -1,7 +1,6 @@
 package com.github.klboke.kkrepo.server.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -34,6 +33,9 @@ import com.github.klboke.kkrepo.server.helm.HelmGroupService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmProxyService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.maven.MavenGroupService;
+import com.github.klboke.kkrepo.server.maven.MavenHostedService;
+import com.github.klboke.kkrepo.server.maven.MavenProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
@@ -53,16 +55,17 @@ import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
-import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.maven.MavenProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
@@ -88,6 +91,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -103,6 +107,9 @@ class DedicatedProtocolHandlersTest {
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+      Map.entry(RepositoryFormat.MAVEN2, new MavenProtocolHandler(
+          mock(MavenHostedService.class), mock(MavenProxyService.class), mock(MavenGroupService.class), http)),
+      Map.entry(RepositoryFormat.DOCKER, new DockerRepositoryProtocolHandler(http)),
       Map.entry(RepositoryFormat.APT, new AptProtocolHandler(mock(AptService.class), http)),
       Map.entry(RepositoryFormat.ALPINE, new AlpineProtocolHandler(mock(AlpineService.class), http)),
       Map.entry(RepositoryFormat.R, new RProtocolHandler(mock(RService.class), http)),
@@ -138,35 +145,31 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
 
   @Test
-  void remainingBuiltInRoutesRejectPostWithoutReadingTheRequestBody() {
-    var builtin = mock(BuiltinRepositoryProtocolHandler.class, CALLS_REAL_METHODS);
-    builtin.routes().stream().map(RepositoryProtocolRoute::format).distinct().forEach(format -> {
+  void mavenAndDockerRejectPostWithoutReadingTheRequestBody() {
+    for (var format : List.of(RepositoryFormat.MAVEN2, RepositoryFormat.DOCKER)) {
       var request = mock(HttpServletRequest.class);
       var context = new RepositoryProtocolRequest(runtime(format), "repo", "", HttpMethod.POST,
           request, null, null);
-      var failure = assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> builtin.handle(context));
+      var failure = assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+          () -> handlers.get(format).handle(context));
       assertEquals("POST is not supported for " + format + " repositories", failure.getMessage());
       verifyNoInteractions(request);
-    });
+    }
   }
 
   @Test
-  void builtinAndExtractedRubyHandlerBothRejectUnknownMethods() {
-    var builtin = mock(BuiltinRepositoryProtocolHandler.class, CALLS_REAL_METHODS);
-    var routes = Map.of(RepositoryFormat.MAVEN2, builtin,
-        RepositoryFormat.RUBYGEMS, handlers.get(RepositoryFormat.RUBYGEMS));
-    routes.forEach((format, handler) -> {
+  void mavenDockerAndRubyRejectUnknownMethods() {
+    for (var format : List.of(RepositoryFormat.MAVEN2, RepositoryFormat.DOCKER, RepositoryFormat.RUBYGEMS)) {
       var context = new RepositoryProtocolRequest(runtime(format), "repo", "file", HttpMethod.PATCH,
           request(HttpMethod.PATCH, "file"), null, null);
-      assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> handler.handle(context));
-    });
+      assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> handlers.get(format).handle(context));
+    }
     verifyNoInteractions(ruby);
   }
 
   @Test
   void eachRouteHasExactlyOneOwnerAcrossAllRepositoryTypes() {
-    var builtin = mock(BuiltinRepositoryProtocolHandler.class, CALLS_REAL_METHODS);
-    assertFalse(builtin.routes().stream().anyMatch(route -> handlers.containsKey(route.format())));
+    assertEquals(EnumSet.allOf(RepositoryFormat.class), handlers.keySet());
     var methods = List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.POST);
     handlers.forEach((format, handler) -> {
       var types = format == RepositoryFormat.GITLFS
@@ -174,7 +177,8 @@ class DedicatedProtocolHandlersTest {
       assertEquals(types.size() * methods.size(), handler.routes().size());
       for (RepositoryType type : types) {
         for (HttpMethod method : methods) {
-          var expected = RepositoryProtocolRoute.anyPath(format, type, method, 0);
+          int order = format == RepositoryFormat.MAVEN2 || format == RepositoryFormat.DOCKER ? 1_000 : 0;
+          var expected = RepositoryProtocolRoute.anyPath(format, type, method, order);
           assertEquals(1, handler.routes().stream().filter(expected::equals).count(), expected.toString());
         }
       }

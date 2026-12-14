@@ -62,7 +62,7 @@ class MavenGroupReleaseAgeTest {
   private static MavenGroupService service(MavenHostedService hosted, MavenProxyService proxy) {
     return new MavenGroupService(
         hosted, proxy, mock(AssetDao.class), mock(BlobStorageRegistry.class),
-        mock(MavenAssetWriter.class), mock(AssetMetadataCache.class));
+        mock(MavenAssetWriter.class), mock(AssetMetadataCache.class), null, null, id -> false);
   }
 
   private static RepositoryRuntime member(

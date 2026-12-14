@@ -13,7 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.protocol.maven.path.Coordinates;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
@@ -48,7 +48,7 @@ public class MavenHostedService {
   private final MetadataRebuildDao metadataRebuildDao;
   private final AssetMetadataCache assetMetadataCache;
   private final boolean syncMetadataRebuild;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   @org.springframework.beans.factory.annotation.Autowired
   public MavenHostedService(
@@ -59,7 +59,7 @@ public class MavenHostedService {
       MetadataRebuildDao metadataRebuildDao,
       AssetMetadataCache assetMetadataCache,
       @Value("${kkrepo.maven.sync-metadata-rebuild:false}") boolean syncMetadataRebuild,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;
     this.writer = writer;

@@ -31,6 +31,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
 import com.github.klboke.kkrepo.server.cleanup.CleanupUsageTracker;
 import com.github.klboke.kkrepo.server.docker.DockerAuthService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy.GroupCacheRead;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
@@ -284,6 +285,29 @@ class ArtifactDownloadPolicyTest {
   }
 
   @Test
+  void aGroupCacheHitRecordsTheConcreteMemberAssetAndUsesTheEntryGroupForPolicy() {
+    properties.setEnabled(true);
+    var usage = mock(CleanupUsageTracker.class);
+    RepositoryReadPolicy reads = new ArtifactDownloadPolicy(scans, new SecurityScanCandidateClassifier(),
+        properties, new SecurityScanMetrics(registry, scans, properties), null, usage);
+    String path = "com/acme/demo/1/demo-1.jar";
+    var request = new MockHttpServletRequest("GET", "/repository/group/" + path);
+    when(scans.findDownloadPolicySnapshots(101L, 1L)).thenReturn(List.of());
+    when(scans.findDownloadPolicyContexts(3L, 1L)).thenReturn(List.of());
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      reads.beforeGroupCacheRead(new GroupCacheRead(
+          101L, 900L, 3L, RepositoryFormat.MAVEN2, path, "artifact", "application/java-archive", 42L, 1L));
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
+    verify(scans).findDownloadPolicySnapshots(101L, 1L);
+    verify(scans).findDownloadPolicyContexts(3L, 1L);
+    verify(usage).record(101L, 3L);
+    verifyNoMoreInteractions(scans, usage);
+  }
+
+  @Test
   void groupCacheFallsBackToPendingPolicyWhenConcreteSourceDisappeared() {
     properties.setEnabled(true);
     when(scans.findDownloadPolicySnapshots(101L, 1L)).thenReturn(List.of());
@@ -294,7 +318,7 @@ class ArtifactDownloadPolicyTest {
 
     ArtifactPolicyException failure = assertThrows(
         ArtifactPolicyException.class,
-        () -> policy.beforeGroupCacheRead(
+        () -> policy.beforeGroupCacheRead(new GroupCacheRead(
             101L,
             900L,
             3L,
@@ -303,7 +327,7 @@ class ArtifactDownloadPolicyTest {
             "artifact",
             "application/java-archive",
             42L,
-            1L));
+            1L)));
 
     assertEquals(PolicyDecision.BLOCK_PENDING, failure.decision());
     verify(scans).findDownloadPolicySnapshots(101L, 1L);
@@ -380,7 +404,7 @@ class ArtifactDownloadPolicyTest {
 
     ArtifactPolicyException failure = assertThrows(
         ArtifactPolicyException.class,
-        () -> policy.beforeGroupCacheRead(
+        () -> policy.beforeGroupCacheRead(new GroupCacheRead(
             101L,
             900L,
             3L,
@@ -389,7 +413,7 @@ class ArtifactDownloadPolicyTest {
             "artifact",
             "application/java-archive",
             42L,
-            1L));
+            1L)));
 
     assertEquals(PolicyDecision.BLOCK_PENDING, failure.decision());
     verify(scans).findDownloadPolicySnapshots(101L, 1L);

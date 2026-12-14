@@ -24,6 +24,11 @@ import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.maven.MavenGroupService;
+import com.github.klboke.kkrepo.server.maven.MavenHostedService;
+import com.github.klboke.kkrepo.server.maven.MavenProxyService;
+import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
+import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
@@ -45,6 +50,7 @@ import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.maven.MavenProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
@@ -87,6 +93,8 @@ class RepositoryRoutingArchitectureTest {
         List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
+        List.of(MavenHostedService.class, MavenGroupService.class, MavenProxyService.class,
+            MavenProtocolHandler.class, MavenSnapshotBackfillWorker.class, MetadataRebuildWorker.class),
         List.of(ConanService.class, ConanAuthService.class, ConanProtocolHandler.class,
             ConanRepositoryDataMigrationWriter.class),
         List.of(CondaService.class, CondaProtocolHandler.class, CondaRepositoryDataMigrationWriter.class),

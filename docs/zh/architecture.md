@@ -111,19 +111,20 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-apt-runtime` | Debian 包、仓库签名、元数据发布、迁移和 APT 上传路由 |
 | `protocol-alpine-runtime` | APK 包、索引签名、发布、迁移和 Alpine 上传路由 |
 | `protocol-r-runtime` | R 包、索引、组成员绑定、发布、迁移和仓库路由 |
+| `protocol-conan-runtime` | Conan 2 服务、仓库令牌、清单、迁移和仓库路由 |
+| `protocol-maven-runtime` | Maven 托管、代理和组仓库服务、快照与元数据后台任务和仓库路由 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
 | `compat-test` | 黑盒和协议兼容性测试 |
 
-协议逻辑应位于 service 和 protocol 模块中，不应堆在 controller 里。精确路径和前缀 route
-优先于兜底 route；相同优先级的冲突注册会直接失败。内置兜底 handler 在协议运行时服务逐步迁移到
-对应 protocol 模块或独立 `protocol-*-runtime` 模块期间保持现有行为。ArchUnit 测试保证 controller
-只依赖 routing SPI，并禁止 protocol 模块反向引用 `server`。
+协议服务实现客户端行为，各格式自行注册路由。精确路径和前缀路由优先于兜底路径，
+相同优先级的冲突注册会直接失败。ArchUnit 测试保证控制器只依赖路由 SPI，
+并禁止协议模块反向引用 `server`。
 
 ### 仓库运行时依赖
 
-应用装配二十二个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+应用装配二十三个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
 Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpine、R 和 Conan 复用 Raw 的资产服务。
 所有运行时模块均不依赖应用模块。应用提供存储适配器、
 扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
@@ -167,9 +168,14 @@ Go、Terraform、Swift 和 Ansible Galaxy 在打开已存储的资产前通过 `
 如果当前路由规则排除了之前绑定的组成员，Swift 会捕获 `RepositoryPathPolicy.Blocked`
 并尝试其他可用成员。Swift 和 Terraform 在各自的服务上注册 JSON 绑定提示。
 
-内置处理器跳过这二十二种格式。Git LFS 只注册 hosted 路由。其余二十一种格式各自注册处理器，
+当旧缓存记录缺少与路由策略对应的版本标识时，Maven 通过 `RepositoryGroupPolicy`
+检查组仓库的制品和合并元数据。组仓库的制品命中缓存时，`RepositoryReadPolicy.GroupCacheRead`
+把入口组、实际来源和本次读取的 blob 传给宿主的下载策略。两类缓存保留各自的过期时间和版本标识。
+
+全部 24 种格式都有明确的处理器。Git LFS 只注册 hosted 路由。其余 23 种格式各自注册处理器，
 覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
-Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。
+Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。Maven 和 Docker 的路由顺序值仍为 1,000。
+宿主在通用仓库 URL 下返回 Docker 的目录页和方法错误，注册表操作仍使用 `/v2`。
 
 `ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
 `server/src/test/resources/architecture/server-cycles.txt` 每行列出该包的直接依赖中
