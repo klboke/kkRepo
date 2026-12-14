@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
@@ -135,10 +136,10 @@ class PypiRepositoryControllerRangeTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
       byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
-      return PypiResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream(bytes),
           bytes.length,
           "application/octet-stream",
@@ -155,9 +156,9 @@ class PypiRepositoryControllerRangeTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
-      return PypiResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     }
   }
 

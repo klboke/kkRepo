@@ -37,6 +37,23 @@ class RepositoryRangeSupportTest {
   }
 
   @Test
+  void unsatisfiableRangeDoesNotOpenLazyBody() {
+    RepositoryResponse original = RepositoryResponse.ok(
+        () -> {
+          throw new AssertionError("lazy body should not be opened for 416");
+        },
+        6,
+        "application/octet-stream",
+        "sha1",
+        Instant.parse("2026-05-28T00:00:00Z"));
+
+    RepositoryResponse response = support.apply("GET", "bytes=10-", null, original);
+
+    assertEquals(416, response.status());
+    assertEquals("bytes */6", response.headers().get(HttpHeaders.CONTENT_RANGE));
+  }
+
+  @Test
   void malformedAndMultipleRangesFallBackToWholeResponse() throws IOException {
     RepositoryResponse malformed = support.apply("GET", "bytes=abc", null, response("abcdef"));
     RepositoryResponse multiple = support.apply("GET", "bytes=0-1,3-4", null, response("abcdef"));

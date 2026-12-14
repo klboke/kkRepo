@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.time.Instant;
@@ -34,7 +35,7 @@ class PypiAssetReader {
     this.downloadPolicy = downloadPolicy;
   }
 
-  PypiResponse serve(AssetRecord asset, boolean headOnly, String path) {
+  RepositoryResponse serve(AssetRecord asset, boolean headOnly, String path) {
     AssetBlobRecord blob = asset.assetBlobId() == null
         ? null
         : assetDao.findBlobById(asset.assetBlobId()).orElse(null);
@@ -42,7 +43,7 @@ class PypiAssetReader {
         asset.id(), asset.repositoryId(), blob, asset.contentType(), asset.lastUpdatedAt(), headOnly, path);
   }
 
-  PypiResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
+  RepositoryResponse serveSnapshot(CachedAssetMetadata snapshot, boolean headOnly, String path) {
     return serveBlob(
         snapshot.assetId(),
         snapshot.repositoryId(),
@@ -53,7 +54,7 @@ class PypiAssetReader {
         path);
   }
 
-  private PypiResponse serveBlob(
+  private RepositoryResponse serveBlob(
       long assetId,
       long sourceRepositoryId,
       AssetBlobRecord blob,
@@ -67,9 +68,9 @@ class PypiAssetReader {
     beforeRead(assetId, blob.id(), sourceRepositoryId);
     String etag = blob.sha1();
     if (headOnly) {
-      return PypiResponse.noBody(200, blob.size(), contentType, etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, etag, lastModified);
     }
-    return PypiResponse.ok(
+    return RepositoryResponse.ok(
         () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
             .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path)),

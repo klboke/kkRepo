@@ -22,6 +22,7 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.InMemoryVersionWatermark;
@@ -55,8 +56,8 @@ class PypiGroupServiceCacheTest {
     RepositoryRuntime member = runtime(101L, "pypi-hosted", RepositoryType.HOSTED, List.of());
     RepositoryRuntime group = runtime(999L, "pypi-group", RepositoryType.GROUP, List.of(member));
 
-    PypiResponse first = groupService.getIndex(group, "Demo_Pkg", false);
-    PypiResponse second = groupService.getIndex(group, "demo-pkg", false);
+    RepositoryResponse first = groupService.getIndex(group, "Demo_Pkg", false);
+    RepositoryResponse second = groupService.getIndex(group, "demo-pkg", false);
 
     assertEquals(1, fixture.hosted.projectIndexCalls.get(), "second read must skip member fan-out");
     assertEquals(1, fixture.storage.puts.get(), "merged simple index should be written once to blob storage");
@@ -106,7 +107,7 @@ class PypiGroupServiceCacheTest {
     return new Fixture(repositories, assets, storage, cache, writer, reader, hosted, registry);
   }
 
-  private static String body(PypiResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     try (InputStream in = response.body()) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
@@ -148,7 +149,7 @@ class PypiGroupServiceCacheTest {
     }
 
     @Override
-    public PypiResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
+    public RepositoryResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
       projectIndexCalls.incrementAndGet();
       String normalized = PypiPaths.normalizeName(projectName);
       String html = PypiIndex.buildProject(normalized, List.of(new PypiLink(
@@ -156,7 +157,7 @@ class PypiGroupServiceCacheTest {
           "../../packages/demo-pkg/1.0.0/demo_pkg-1.0.0.tar.gz#md5=abc",
           "")));
       byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
-      return PypiResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, Instant.now());
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, Instant.now());
     }
   }
 

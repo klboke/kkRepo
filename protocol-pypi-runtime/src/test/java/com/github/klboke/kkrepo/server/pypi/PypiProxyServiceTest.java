@@ -32,6 +32,7 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -60,8 +61,8 @@ class PypiProxyServiceTest {
         .thenReturn(Optional.of(staleIndex), Optional.empty());
     when(fixture.cache.find(eq(runtime.id()), eq(packagePath), any()))
         .thenReturn(Optional.of(stalePackage), Optional.of(stalePackage), Optional.empty());
-    when(fixture.reader.serveSnapshot(staleIndex, true, project)).thenReturn(PypiResponse.noBody(200));
-    when(fixture.reader.serveSnapshot(stalePackage, true, packagePath)).thenReturn(PypiResponse.noBody(200));
+    when(fixture.reader.serveSnapshot(staleIndex, true, project)).thenReturn(RepositoryResponse.noBody(200));
+    when(fixture.reader.serveSnapshot(stalePackage, true, packagePath)).thenReturn(RepositoryResponse.noBody(200));
     when(fixture.fetcher.fetchWithBodyRetry(any(), anyString(), any())).thenThrow(new Blocked());
 
     assertEquals(200, fixture.service.getIndex(runtime, "demo", true).status());
@@ -88,7 +89,7 @@ class PypiProxyServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(60, 7L);
     CachedAssetMetadata fresh = snapshot("simple/demo/", Instant.now(), Map.of());
-    PypiResponse expected = PypiResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(10L), eq("simple/demo/"), any()))
         .thenReturn(Optional.of(fresh));
     when(fixture.reader.serveSnapshot(fresh, true, "simple/demo/")).thenReturn(expected);
@@ -213,7 +214,7 @@ class PypiProxyServiceTest {
         eq("text/html"), eq("index"), eq(null), any(), any(),
         eq("proxy"), isNull(), eq(false));
 
-    PypiResponse response = fixture.service.getIndex(runtime, "Demo", true);
+    RepositoryResponse response = fixture.service.getIndex(runtime, "Demo", true);
 
     assertEquals(200, response.status());
     assertTrue(written.get().contains("../../packages/demo/1.0.0/demo-1.0.0.whl#sha256=abc"));
@@ -235,7 +236,7 @@ class PypiProxyServiceTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       upstreamUrl.set(request.url());
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           404, Map.of(), new ByteArrayInputStream(new byte[0])));
     }).when(fixture.fetcher).fetchWithBodyRetry(any(), anyString(), any());
@@ -262,7 +263,7 @@ class PypiProxyServiceTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       String path = invocation.getArgument(1);
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       if (path.startsWith("simple/")) {
         projectIndexUrl.set(request.url());
         return handler.handle(new HttpRemoteFetcher.Result(
@@ -302,7 +303,7 @@ class PypiProxyServiceTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       String path = invocation.getArgument(1);
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       if (path.startsWith("simple/")) {
         return handler.handle(new HttpRemoteFetcher.Result(
             200, Map.of(),
@@ -337,7 +338,7 @@ class PypiProxyServiceTest {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(1, 7L);
     CachedAssetMetadata stale = snapshot("simple/", Instant.EPOCH, Map.of());
-    PypiResponse expected = PypiResponse.noBody(200);
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
     when(fixture.cache.find(eq(10L), eq("simple/"), any())).thenReturn(Optional.of(stale));
     when(fixture.reader.serveSnapshot(stale, true, "simple/")).thenReturn(expected);
     respond(fixture.fetcher, new HttpRemoteFetcher.Result(
@@ -394,7 +395,7 @@ class PypiProxyServiceTest {
       throws IOException {
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(result);
     }).when(fetcher).fetchWithBodyRetry(any(), anyString(), any());
   }

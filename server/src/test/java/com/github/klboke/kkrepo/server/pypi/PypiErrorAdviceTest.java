@@ -7,6 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiErrorAdvice;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.util.List;
@@ -27,7 +30,9 @@ class PypiErrorAdviceTest {
             new RepositoryRuntimeRegistry(new EmptyRepositoryDao(), 0),
             null,
             null,
-            null))
+            null,
+            (runtime, path, request) -> runtime,
+            new RepositoryRouteSupport(null, null)))
         .setControllerAdvice(new PypiErrorAdvice())
         .build();
 

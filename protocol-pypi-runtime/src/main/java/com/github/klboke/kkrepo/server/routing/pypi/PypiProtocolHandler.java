@@ -3,11 +3,10 @@ package com.github.klboke.kkrepo.server.routing.pypi;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiRequestPath;
+import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiPartialFetchSupport;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -48,7 +47,7 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
   private final PypiGroupService group;
   private final RepositoryDirectoryListing listing;
   private final RepositoryRouteSupport http;
-  private final PypiPartialFetchSupport ranges = new PypiPartialFetchSupport();
+  private final RepositoryRangeSupport ranges = new RepositoryRangeSupport();
 
   public PypiProtocolHandler(PypiHostedService hosted, PypiProxyService proxy, PypiGroupService group,
       RepositoryDirectoryListing listing, RepositoryRouteSupport http) {
@@ -82,14 +81,15 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
     String path = request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH) instanceof String
         ? raw : PypiRequestPath.decode(raw);
     boolean directory = path.endsWith("/");
-    PypiResponse response = directory
+    RepositoryResponse response = directory
         ? directoryListing(runtime.name(), path, headOnly)
         : getPackage(runtime, path, headOnly);
+    // Keep PyPI range selection ahead of conditional response handling.
     if (!headOnly && !directory) {
       response = ranges.apply(request, response);
     }
-    return headOnly ? http.toHeadResponse(adapt(response), request)
-        : http.toStreamingResponse(adapt(response), request);
+    return headOnly ? http.toHeadResponse(response, request)
+        : http.toStreamingResponse(response, request);
   }
 
   private ResponseEntity<Void> upload(RepositoryRuntime runtime, String name, HttpServletRequest request) {
@@ -111,7 +111,7 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
     MultipartFile content = multipartFile(request, "content", true);
     MultipartFile signature = multipartFile(request, "gpg_signature", false);
     try {
-      PypiResponse response = hosted.upload(
+      RepositoryResponse response = hosted.upload(
           runtime,
           fields,
           content,
@@ -125,7 +125,7 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
     }
   }
 
-  private PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+  private RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
     return switch (runtime.type()) {
       case HOSTED -> hosted.getPackage(runtime, path, headOnly);
       case PROXY -> proxy.getPackage(runtime, path, headOnly);
@@ -133,34 +133,22 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
     };
   }
 
-  private PypiResponse directoryListing(String repository, String path, boolean headOnly) {
+  private RepositoryResponse directoryListing(String repository, String path, boolean headOnly) {
     String listingPath = trimTrailingSlashes(path);
     String html = listing.render(repository, listingPath)
         .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path));
     byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
-      return PypiResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
+      return RepositoryResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
     }
-    return PypiResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
         MediaType.TEXT_HTML_VALUE, null, null);
   }
 
-  private RepositoryResponse adapt(PypiResponse response) {
-    RepositoryResponse converted = response.hasBody()
-        ? RepositoryResponse.ok(response::body, response.contentLength(), response.contentType(),
-            response.etag(), response.lastModified())
-        : RepositoryResponse.noBody(response.status(), response.contentLength(), response.contentType(),
-            response.etag(), response.lastModified());
-    response.headers().forEach(converted::withHeader);
-    return converted.withStatus(response.status());
-  }
-
   private static String trimTrailingSlashes(String path) {
-    String result = path == null ? "" : path;
-    while (result.endsWith("/")) {
-      result = result.substring(0, result.length() - 1);
-    }
-    return result;
+    int end = path.length();
+    while (end > 0 && path.charAt(end - 1) == '/') end--;
+    return path.substring(0, end);
   }
 
   private static Map<String, String> flattenParameters(Map<String, String[]> values) {

@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.pypi;
+package com.github.klboke.kkrepo.server.routing.pypi;
 
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import org.springframework.http.HttpStatus;

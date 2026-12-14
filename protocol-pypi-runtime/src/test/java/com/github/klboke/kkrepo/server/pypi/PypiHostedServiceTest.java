@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -115,7 +116,7 @@ class PypiHostedServiceTest {
         "gpg_signature", "demo_pkg-1.0.0.tar.gz.asc",
         "application/pgp-signature", "signature".getBytes(StandardCharsets.UTF_8));
 
-    PypiResponse response = service.upload(
+    RepositoryResponse response = service.upload(
         runtime(),
         Map.of(
             ":action", "file_upload",

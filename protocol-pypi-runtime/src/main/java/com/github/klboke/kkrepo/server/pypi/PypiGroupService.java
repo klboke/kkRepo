@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.io.ByteArrayInputStream;
@@ -47,7 +48,7 @@ public class PypiGroupService {
     this.reader = reader;
   }
 
-  public PypiResponse getRootIndex(RepositoryRuntime group, boolean headOnly) {
+  public RepositoryResponse getRootIndex(RepositoryRuntime group, boolean headOnly) {
     ensureGroup(group);
     return getOrBuildIndex(
         group,
@@ -74,7 +75,7 @@ public class PypiGroupService {
     return PypiIndex.buildRoot(merged.values());
   }
 
-  public PypiResponse getIndex(RepositoryRuntime group, String projectName, boolean headOnly) {
+  public RepositoryResponse getIndex(RepositoryRuntime group, String projectName, boolean headOnly) {
     ensureGroup(group);
     String normalized = PypiPaths.normalizeName(projectName);
     String path = PypiPaths.indexPath(normalized);
@@ -106,7 +107,7 @@ public class PypiGroupService {
     return PypiIndex.buildProject(normalized, merged.values());
   }
 
-  private PypiResponse getOrBuildIndex(
+  private RepositoryResponse getOrBuildIndex(
       RepositoryRuntime group,
       String path,
       String kind,
@@ -151,16 +152,16 @@ public class PypiGroupService {
         keepResponseFile);
   }
 
-  private PypiResponse responseFromStored(PypiAssetWriter.Stored stored, boolean headOnly) {
+  private RepositoryResponse responseFromStored(PypiAssetWriter.Stored stored, boolean headOnly) {
     try {
       reader.beforeRead(
           stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
       if (headOnly) {
         stored.discardBody();
-        return PypiResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
+        return RepositoryResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
             stored.blob().sha1(), stored.asset().lastUpdatedAt());
       }
-      return PypiResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+      return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
           stored.blob().sha1(), stored.asset().lastUpdatedAt());
     } catch (RuntimeException e) {
       stored.discardBody();
@@ -168,7 +169,7 @@ public class PypiGroupService {
     }
   }
 
-  public PypiResponse getPackage(RepositoryRuntime group, String path, boolean headOnly) {
+  public RepositoryResponse getPackage(RepositoryRuntime group, String path, boolean headOnly) {
     ensureGroup(group);
     NexusCacheType cacheType = cacheType(path);
     Optional<Long> cachedMemberId = groupMemberAssetCache == null
@@ -191,7 +192,7 @@ public class PypiGroupService {
     ReleaseAgeDeniedException quarantined = null;
     for (RepositoryRuntime member : group.members()) {
       try {
-        PypiResponse response = dispatchPackage(member, path, headOnly);
+        RepositoryResponse response = dispatchPackage(member, path, headOnly);
         if (groupMemberAssetCache != null) {
           groupMemberAssetCache.put(group, path, cacheType, member.id());
         }
@@ -212,7 +213,7 @@ public class PypiGroupService {
     throw new PypiExceptions.PypiNotFoundException(path);
   }
 
-  private PypiResponse dispatchRoot(RepositoryRuntime member) {
+  private RepositoryResponse dispatchRoot(RepositoryRuntime member) {
     return switch (member.type()) {
       case HOSTED -> hosted.getRootIndex(member, false);
       case PROXY -> proxy.getRootIndex(member, false);
@@ -220,7 +221,7 @@ public class PypiGroupService {
     };
   }
 
-  private PypiResponse dispatchIndex(RepositoryRuntime member, String projectName) {
+  private RepositoryResponse dispatchIndex(RepositoryRuntime member, String projectName) {
     return switch (member.type()) {
       case HOSTED -> hosted.getIndex(member, projectName, false);
       case PROXY -> proxy.getIndex(member, projectName, false);
@@ -228,7 +229,7 @@ public class PypiGroupService {
     };
   }
 
-  private PypiResponse dispatchPackage(RepositoryRuntime member, String path, boolean headOnly) {
+  private RepositoryResponse dispatchPackage(RepositoryRuntime member, String path, boolean headOnly) {
     return switch (member.type()) {
       case HOSTED -> hosted.getPackage(member, path, headOnly);
       case PROXY -> proxy.getPackage(member, path, headOnly);
@@ -236,7 +237,7 @@ public class PypiGroupService {
     };
   }
 
-  private String readHtml(PypiResponse response) {
+  private String readHtml(RepositoryResponse response) {
     if (!response.hasBody()) return "";
     try (var in = response.body()) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -245,12 +246,12 @@ public class PypiGroupService {
     }
   }
 
-  private PypiResponse htmlResponse(String html, boolean headOnly, Instant lastModified) {
+  private RepositoryResponse htmlResponse(String html, boolean headOnly, Instant lastModified) {
     byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
-      return PypiResponse.noBody(200, bytes.length, "text/html", null, lastModified);
+      return RepositoryResponse.noBody(200, bytes.length, "text/html", null, lastModified);
     }
-    return PypiResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, lastModified);
+    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, lastModified);
   }
 
   private void ensureGroup(RepositoryRuntime group) {

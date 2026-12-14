@@ -31,6 +31,7 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -110,7 +111,7 @@ class PypiProxyServiceReleaseAgeTest {
     String path = "packages/demo/1.1.0/demo-1.1.0.whl";
     CachedAssetMetadata cachedFile = snapshot(path, Instant.now(), Map.of());
     when(fixture.cache.find(eq(10L), eq(path), any())).thenReturn(Optional.of(cachedFile));
-    PypiResponse served = PypiResponse.ok(
+    RepositoryResponse served = RepositoryResponse.ok(
         new ByteArrayInputStream("wheel".getBytes(StandardCharsets.UTF_8)), 5L,
         "application/zip", "etag", NOW);
     when(fixture.reader.serveSnapshot(cachedFile, false, path)).thenReturn(served);
@@ -155,7 +156,7 @@ class PypiProxyServiceReleaseAgeTest {
     String path = "packages/demo/1.2.0/demo-1.2.0.whl";
     CachedAssetMetadata cachedFile = snapshot(path, Instant.now(), Map.of());
     when(fixture.cache.find(eq(10L), eq(path), any())).thenReturn(Optional.of(cachedFile));
-    when(fixture.reader.serveSnapshot(cachedFile, false, path)).thenReturn(PypiResponse.ok(
+    when(fixture.reader.serveSnapshot(cachedFile, false, path)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream("wheel".getBytes(StandardCharsets.UTF_8)), 5L,
         "application/zip", "etag", NOW));
 
@@ -208,7 +209,7 @@ class PypiProxyServiceReleaseAgeTest {
       assertNull(request.etag());
       assertNull(request.lastModified());
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200, Map.of("Content-Type", "application/vnd.pypi.simple.v1+json"),
           new ByteArrayInputStream("""
@@ -320,7 +321,7 @@ class PypiProxyServiceReleaseAgeTest {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       accept.set(request.accept());
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200, Map.of("Content-Type", "application/vnd.pypi.simple.v1+json"),
           new ByteArrayInputStream("""
@@ -353,7 +354,7 @@ class PypiProxyServiceReleaseAgeTest {
     when(fixture.registry.forBlobStoreId(7L)).thenReturn(mock(com.github.klboke.kkrepo.core.BlobStorage.class));
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")
-      HttpRemoteFetcher.ResultHandler<PypiResponse> handler = invocation.getArgument(2);
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(
           200, Map.of("Content-Type", "text/html"),
           new ByteArrayInputStream(
@@ -380,14 +381,14 @@ class PypiProxyServiceReleaseAgeTest {
         + ">" + file + "</a><br/>\n";
   }
 
-  private static PypiResponse page(String links) {
+  private static RepositoryResponse page(String links) {
     String html = "<html><body>\n" + links + "</body></html>\n";
-    return PypiResponse.ok(
+    return RepositoryResponse.ok(
         new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), html.length(),
         "text/html", "etag", NOW);
   }
 
-  private static String body(PypiResponse response) throws IOException {
+  private static String body(RepositoryResponse response) throws IOException {
     return new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
   }
 
@@ -465,7 +466,7 @@ class PypiProxyServiceReleaseAgeTest {
     void cachedFile(String path, String content) {
       CachedAssetMetadata cachedFile = snapshot(path, Instant.now(), Map.of());
       when(cache.find(eq(10L), eq(path), any())).thenReturn(Optional.of(cachedFile));
-      when(reader.serveSnapshot(cachedFile, false, path)).thenReturn(PypiResponse.ok(
+      when(reader.serveSnapshot(cachedFile, false, path)).thenReturn(RepositoryResponse.ok(
           new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)), content.length(),
           "application/zip", "etag", NOW));
     }
@@ -480,7 +481,7 @@ class PypiProxyServiceReleaseAgeTest {
       String html = "<html><body>\n" + links + "</body></html>\n";
       CachedAssetMetadata cached = snapshot(INDEX, Instant.now(), Map.of("uploadTimes", "true"));
       when(cache.find(eq(10L), eq(INDEX), any())).thenReturn(Optional.of(cached));
-      when(reader.serveSnapshot(cached, false, INDEX)).thenReturn(PypiResponse.ok(
+      when(reader.serveSnapshot(cached, false, INDEX)).thenReturn(RepositoryResponse.ok(
           new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), html.length(),
           "text/html", "etag", NOW));
     }

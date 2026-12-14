@@ -15,7 +15,9 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
@@ -61,7 +63,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class PypiProxyService {
   @org.springframework.beans.factory.annotation.Autowired
-  private com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService streaming;
+  private ProgressiveProxyService streaming;
 
   private static final Logger log = LoggerFactory.getLogger(PypiProxyService.class);
   private static final long[] BACKOFF_SECONDS = {30, 60, 120, 300, 600, 1800};
@@ -126,11 +128,11 @@ public class PypiProxyService {
     this.repositorySettings = repositorySettings;
   }
 
-  public PypiResponse getRootIndex(RepositoryRuntime runtime, boolean headOnly) {
+  public RepositoryResponse getRootIndex(RepositoryRuntime runtime, boolean headOnly) {
     return getIndexAsset(runtime, PypiPaths.INDEX_PREFIX, null, "root-index", headOnly, false);
   }
 
-  public PypiResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
+  public RepositoryResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
     String normalized = PypiPaths.normalizeName(projectName);
     if (runtime.minimumReleaseAgeEnabled()) {
       return filteredIndex(runtime, normalized, headOnly);
@@ -139,7 +141,7 @@ public class PypiProxyService {
         runtime, PypiPaths.indexPath(normalized), normalized, "index", headOnly, false);
   }
 
-  public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+  public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
     ensureProxy(runtime);
     if (runtime.minimumReleaseAgeEnabled()) {
       // Decide before the cache lookup so files cached before the policy was enabled are gated too.
@@ -184,7 +186,7 @@ public class PypiProxyService {
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  private PypiResponse getIndexAsset(
+  private RepositoryResponse getIndexAsset(
       RepositoryRuntime runtime, String path, String projectName, String kind, boolean headOnly,
       boolean withUploadTimes) {
     return getIndexAsset(runtime, path, projectName, kind, headOnly, withUploadTimes, false);
@@ -194,7 +196,7 @@ public class PypiProxyService {
    * {@code forceRefresh} ignores the stored copy entirely (no fresh-serve, no conditional request)
    * and reloads the page from the upstream.
    */
-  private PypiResponse getIndexAsset(
+  private RepositoryResponse getIndexAsset(
       RepositoryRuntime runtime, String path, String projectName, String kind, boolean headOnly,
       boolean withUploadTimes, boolean forceRefresh) {
     ensureProxy(runtime);
@@ -327,7 +329,7 @@ public class PypiProxyService {
   // ---- minimum release age -------------------------------------------------------------------
 
   /** Serves the project page with files younger than the cooldown (or of unknown age) removed. */
-  private PypiResponse filteredIndex(RepositoryRuntime runtime, String normalized, boolean headOnly) {
+  private RepositoryResponse filteredIndex(RepositoryRuntime runtime, String normalized, boolean headOnly) {
     List<PypiLink> links = indexLinksWithUploadTimes(runtime, normalized);
     int minutes = runtime.minimumReleaseAgeMinutesOrDefault();
     Instant now = clock.instant();
@@ -340,8 +342,8 @@ public class PypiProxyService {
     byte[] html = PypiIndex.buildProject(normalized, kept, false).getBytes(StandardCharsets.UTF_8);
     String etag = sha256(html);
     return headOnly
-        ? PypiResponse.noBody(200, html.length, "text/html", etag, now)
-        : PypiResponse.ok(new ByteArrayInputStream(html), html.length, "text/html", etag, now);
+        ? RepositoryResponse.noBody(200, html.length, "text/html", etag, now)
+        : RepositoryResponse.ok(new ByteArrayInputStream(html), html.length, "text/html", etag, now);
   }
 
   private void enforcePackageAge(RepositoryRuntime runtime, String path) {
@@ -399,7 +401,7 @@ public class PypiProxyService {
 
   private List<PypiLink> indexLinksWithUploadTimes(
       RepositoryRuntime runtime, String normalized, boolean forceRefresh) {
-    PypiResponse raw = loadProjectIndex(runtime, normalized, forceRefresh);
+    RepositoryResponse raw = loadProjectIndex(runtime, normalized, forceRefresh);
     String html;
     try (InputStream body = raw.body()) {
       html = new String(body == null ? new byte[0] : body.readAllBytes(), StandardCharsets.UTF_8);
@@ -417,7 +419,7 @@ public class PypiProxyService {
   }
 
   /** The raw project page including upload times; a seam so tests can script what a load returns. */
-  PypiResponse loadProjectIndex(RepositoryRuntime runtime, String normalized, boolean forceRefresh) {
+  RepositoryResponse loadProjectIndex(RepositoryRuntime runtime, String normalized, boolean forceRefresh) {
     return getIndexAsset(
         runtime, PypiPaths.indexPath(normalized), normalized, "index", false, true, forceRefresh);
   }
@@ -444,7 +446,7 @@ public class PypiProxyService {
     }
   }
 
-  private PypiResponse fetchAndCachePackage(
+  private RepositoryResponse fetchAndCachePackage(
       RepositoryRuntime runtime, String path, String url, Optional<CachedAssetMetadata> cached,
       boolean headOnly, Instant now) {
     String etag = null;
@@ -459,7 +461,7 @@ public class PypiProxyService {
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
     try {
-      return PypiProgressiveFetch.fetch(
+      return ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
           !headOnly && cached.isEmpty() && !path.endsWith(".asc"), null, null, result -> {
         int status = result.status();
@@ -536,16 +538,16 @@ public class PypiProxyService {
         PypiIndex.rewriteProjectLinks(PypiPaths.normalizeName(projectName), links));
   }
 
-  private PypiResponse responseFromStored(PypiAssetWriter.Stored stored, boolean headOnly) {
+  private RepositoryResponse responseFromStored(PypiAssetWriter.Stored stored, boolean headOnly) {
     try {
       reader.beforeRead(
           stored.asset().id(), stored.blob().id(), stored.asset().repositoryId());
       if (headOnly) {
         stored.discardBody();
-        return PypiResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
+        return RepositoryResponse.noBody(200, stored.blob().size(), stored.asset().contentType(),
             stored.blob().sha1(), stored.asset().lastUpdatedAt());
       }
-      return PypiResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
+      return RepositoryResponse.ok(stored.openBody(), stored.blob().size(), stored.asset().contentType(),
           stored.blob().sha1(), stored.asset().lastUpdatedAt());
     } catch (RuntimeException e) {
       stored.discardBody();
@@ -603,7 +605,7 @@ public class PypiProxyService {
     }
   }
 
-  private PypiResponse handleUpstreamFailure(RepositoryRuntime runtime, String path,
+  private RepositoryResponse handleUpstreamFailure(RepositoryRuntime runtime, String path,
       Optional<CachedAssetMetadata> cached, boolean headOnly, String error, Instant now) {
     int failCount = proxyStateDao.loadState(runtime.id())
         .map(ProxyStateDao.ProxyRemoteState::failCount).orElse(0);

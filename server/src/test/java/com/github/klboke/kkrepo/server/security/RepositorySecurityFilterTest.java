@@ -25,11 +25,11 @@ import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
 import com.github.klboke.kkrepo.server.goartifact.GoPath;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -2373,9 +2373,9 @@ class RepositorySecurityFilterTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
-      return PypiResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     }
   }
 

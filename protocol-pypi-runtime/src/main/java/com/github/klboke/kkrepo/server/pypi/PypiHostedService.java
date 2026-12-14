@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,7 +67,7 @@ public class PypiHostedService {
     this.projectIndexSyncWaitMs = Math.max(0, projectIndexSyncWaitMs);
   }
 
-  public PypiResponse getRootIndex(RepositoryRuntime runtime, boolean headOnly) {
+  public RepositoryResponse getRootIndex(RepositoryRuntime runtime, boolean headOnly) {
     ensureHosted(runtime);
     ensureRootIndex(runtime);
     CachedAssetMetadata snapshot = lookupCached(runtime, PypiPaths.INDEX_PREFIX)
@@ -74,7 +75,7 @@ public class PypiHostedService {
     return reader.serveSnapshot(snapshot, headOnly, PypiPaths.INDEX_PREFIX);
   }
 
-  public PypiResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
+  public RepositoryResponse getIndex(RepositoryRuntime runtime, String projectName, boolean headOnly) {
     ensureHosted(runtime);
     String normalized = PypiPaths.normalizeName(projectName);
     String path = PypiPaths.indexPath(normalized);
@@ -89,7 +90,7 @@ public class PypiHostedService {
     return reader.serveSnapshot(snapshot, headOnly, path);
   }
 
-  public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+  public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
     ensureHosted(runtime);
     CachedAssetMetadata snapshot = lookupCached(runtime, path)
         .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path));
@@ -102,7 +103,7 @@ public class PypiHostedService {
         () -> AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao));
   }
 
-  public PypiResponse upload(
+  public RepositoryResponse upload(
       RepositoryRuntime runtime,
       Map<String, String> fields,
       MultipartFile content,
@@ -161,10 +162,10 @@ public class PypiHostedService {
           createdByIp);
     }
     refreshIndexesAfterUpload(runtime, normalizedName);
-    return PypiResponse.noBody(200);
+    return RepositoryResponse.noBody(200);
   }
 
-  public PypiResponse uploadAsset(
+  public RepositoryResponse uploadAsset(
       RepositoryRuntime runtime,
       MultipartFile asset,
       String createdBy,
