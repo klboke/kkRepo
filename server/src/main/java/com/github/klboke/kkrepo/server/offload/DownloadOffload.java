@@ -8,6 +8,7 @@ import static com.github.klboke.kkrepo.server.offload.DownloadOffloadMethod.REQU
 import static com.github.klboke.kkrepo.server.offload.DownloadOffloadMethod.VERIFIED_HEADER;
 
 import com.github.klboke.kkrepo.core.BlobOffloadSource;
+import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
 
 /** Hands an already authorized full blob response to a trusted gateway. */
 @Component
-public class DownloadOffload {
+public class DownloadOffload implements DownloadHandoff {
   private static final List<String> REQUEST_CONDITIONS = List.of(
       HttpHeaders.RANGE, HttpHeaders.IF_RANGE, HttpHeaders.IF_MATCH, HttpHeaders.IF_NONE_MATCH,
       HttpHeaders.IF_MODIFIED_SINCE, HttpHeaders.IF_UNMODIFIED_SINCE);
@@ -32,6 +33,7 @@ public class DownloadOffload {
     this.settings = settings;
   }
 
+  @Override
   public boolean tryHandoff(HttpServletRequest request, int status, HttpHeaders headers, InputStream body) {
     if (request == null || status != 200 || !"GET".equals(request.getMethod())
         || !(body instanceof BlobOffloadSource source)

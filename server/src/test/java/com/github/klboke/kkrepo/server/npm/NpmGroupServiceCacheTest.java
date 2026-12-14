@@ -721,7 +721,7 @@ class NpmGroupServiceCacheTest {
     private final BlobStorage storage;
 
     SingleBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, false);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 

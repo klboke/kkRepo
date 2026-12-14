@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftPackageName;
 import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
+import com.github.klboke.kkrepo.server.cache.RepositoryCacheScope;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeProjection;
@@ -59,7 +60,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @DependsOnDatabaseInitialization
-public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection {
+public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryCacheScope {
   private static final Logger log = LoggerFactory.getLogger(RepositoryRoutingPolicy.class);
   private static final String CONTEXT = RepositoryRoutingPolicy.class.getName();
   private final RoutingRuleDao rules;
@@ -354,7 +355,8 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection {
   }
 
   /** Namespace group cache entries by the policy snapshot that produced their content. */
-  public static String cacheToken(long repositoryId, String token) {
+  @Override
+  public String cacheToken(long repositoryId, String token) {
     Context context = context();
     String fingerprint = context == null ? null : context.groupFingerprints.get(repositoryId);
     return fingerprint == null ? token : token + ":routing:" + fingerprint;

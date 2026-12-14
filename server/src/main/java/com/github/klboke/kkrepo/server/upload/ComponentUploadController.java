@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.upload;
 
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.ClientAddress;
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;

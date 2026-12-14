@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.protocol.maven.policy;
 
+import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 

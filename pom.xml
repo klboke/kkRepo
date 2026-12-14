@@ -49,6 +49,11 @@
     <module>persistence-postgresql</module>
     <module>admin-ui</module>
     <module>browse-ui</module>
+    <module>repository-runtime</module>
+    <module>protocol-raw-runtime</module>
+    <module>protocol-nuget-runtime</module>
+    <module>protocol-rubygems-runtime</module>
+    <module>protocol-huggingface-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -364,6 +369,31 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-browse-ui</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-repository-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-raw-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-nuget-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-rubygems-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-huggingface-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

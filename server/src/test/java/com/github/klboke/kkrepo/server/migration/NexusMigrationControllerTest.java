@@ -680,7 +680,7 @@ class NexusMigrationControllerTest {
     private int refreshes;
 
     private CountingBlobStorageRegistry() {
-      super(null, null, null, null, false);
+      super(null, java.util.List.of(), false, null, null);
     }
 
     @Override

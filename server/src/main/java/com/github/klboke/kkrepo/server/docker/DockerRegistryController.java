@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.docker;
 
 import com.github.klboke.kkrepo.server.offload.DownloadOffload;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
-import com.github.klboke.kkrepo.server.security.ClientAddress;
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;

@@ -56,33 +56,37 @@ class ServerDependencyArchitectureTest {
   }
 
   @Test
-  void sharedRuntimeAndProxyDoNotImportFormatImplementations() {
+  void sharedRuntimeAndProxyDoNotImportFormatOrStorageImplementations() {
     var violations = new TreeSet<String>();
     for (JavaClass origin : ALL_PROJECT_CLASSES) {
       String source = slice(origin);
       if (!"runtime".equals(source) && !"proxy".equals(source)) continue;
       var allowed = "runtime".equals(source) ? Set.of("runtime")
-          : Set.of("proxy", "runtime", "blob", "security", "securityscan");
+          : Set.of("proxy", "runtime", "blob");
       for (var dependency : origin.getDirectDependenciesFromSelf()) {
         JavaClass target = dependency.getTargetClass();
         String name = target.getPackageName();
-        if (name.startsWith(ROOT + ".protocol.") || (name.startsWith(SERVER) && !allowed.contains(slice(target)))) {
+        if (name.startsWith(ROOT + ".protocol.") || name.startsWith(ROOT + ".storage.")
+            || (name.startsWith(SERVER) && !allowed.contains(slice(target)))) {
           violations.add(origin.getSimpleName() + " -> " + target.getName());
         }
       }
     }
-    assertTrue(violations.isEmpty(), () -> "Keep protocol adapters outside shared services: " + violations);
+    assertTrue(violations.isEmpty(), () -> "Keep concrete adapters outside shared services: " + violations);
   }
 
   @Test
-  void rawDoesNotImportYumEvenForInlinedConstants() throws IOException {
+  void rawDoesNotImportOtherProtocolsEvenForInlinedConstants() throws IOException {
     // javac erases references to constant strings, so they are invisible to ArchUnit.
     Path module = Path.of(System.getProperty("user.dir"));
-    if (Files.isDirectory(module.resolve("server/src"))) module = module.resolve("server");
+    if (!Files.isDirectory(module.resolve("protocol-raw-runtime"))) module = module.getParent();
+    module = module.resolve("protocol-raw-runtime");
     Path raw = module.resolve("src/main/java").resolve(SERVER.replace('.', '/')).resolve("raw");
     try (var sources = Files.walk(raw)) {
       for (Path file : sources.filter(path -> path.toString().endsWith(".java")).toList()) {
-        assertFalse(Files.readString(file).contains(SERVER + "yum."), file.toString());
+        String source = Files.readString(file);
+        assertFalse(source.contains(SERVER + "yum."), file.toString());
+        assertFalse(source.contains(ROOT + ".protocol."), file.toString());
       }
     }
   }

@@ -18,6 +18,8 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyAction;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanState;
 import com.github.klboke.kkrepo.server.cleanup.CleanupUsageTracker;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import io.micrometer.core.instrument.Timer;
 import java.time.Instant;
@@ -35,9 +37,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  * is used for blocking.
  */
 @Service
-public class ArtifactDownloadPolicy {
+public class ArtifactDownloadPolicy implements RepositoryReadPolicy {
   public static final String INTERNAL_SCANNER_REQUEST_ATTRIBUTE =
-      ArtifactDownloadPolicy.class.getName() + ".INTERNAL_SCANNER_REQUEST";
+      RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST;
   private static final int DEFAULT_RETRY_AFTER_SECONDS = 30;
 
   private final SecurityScanDao scans;
@@ -89,9 +91,10 @@ public class ArtifactDownloadPolicy {
   }
 
   /** Evaluates against the request entry while recording usage for the concrete source. */
-  public Decision beforeReadFromRepository(
+  @Override
+  public void beforeReadFromRepository(
       long assetId, long servedBlobId, long sourceRepositoryId) {
-    return beforeRead(
+    beforeRead(
         assetId, servedBlobId, sourceRepositoryId, requestEntryRepositoryId());
   }
 
@@ -516,6 +519,7 @@ public class ArtifactDownloadPolicy {
   }
 
   /** Cold bytes may be released only when neither the source nor entry group enables scanning. */
+  @Override
   public boolean allowsProgressiveRead(long sourceRepositoryId) {
     if (!shouldEvaluateCurrentRequest()) return true;
     return scans.findDownloadPolicyContexts(sourceRepositoryId, requestEntryRepositoryId()).stream()

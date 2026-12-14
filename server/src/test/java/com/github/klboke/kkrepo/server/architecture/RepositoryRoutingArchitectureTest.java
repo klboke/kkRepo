@@ -3,13 +3,48 @@ package com.github.klboke.kkrepo.server.architecture;
 import static com.github.klboke.kkrepo.server.architecture.ProjectClasses.ALL_PROJECT_CLASSES;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
+import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
+import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.tngtech.archunit.lang.ArchRule;
+import java.security.CodeSource;
+import java.util.HashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class RepositoryRoutingArchitectureTest {
+  @Test
+  void importsTheServerAndEveryRuntimeFromSeparateBuildOutputs() {
+    // Check both reactor class directories and packaged JARs without relying on their filenames.
+    var modules = List.of(
+        List.of(RepositoryProtocolController.class),
+        List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class),
+        List.of(RawHostedService.class, RawProtocolHandler.class),
+        List.of(NugetService.class, NugetProtocolHandler.class),
+        List.of(RubygemsService.class, RubygemsProtocolHandler.class),
+        List.of(HuggingFaceService.class, HuggingFaceProtocolHandler.class));
+    var outputs = new HashSet<CodeSource>();
+    for (var module : modules) {
+      var source = module.getFirst().getProtectionDomain().getCodeSource();
+      assertTrue(outputs.add(source), () -> "Expected a separate module for " + module);
+      for (var type : module) {
+        assertTrue(ALL_PROJECT_CLASSES.contain(type), type::getName);
+        assertEquals(source, type.getProtectionDomain().getCodeSource(), type::getName);
+      }
+    }
+  }
+
   @Test
   void repositoryProtocolControllerDependsOnlyOnTheRoutingBoundary() {
     ArchRule rule = classes()

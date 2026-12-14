@@ -20,11 +20,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.BlobStoreDeletionService;
 import com.github.klboke.kkrepo.server.support.dao.BlobStoreDaoAdapter;
 import com.github.klboke.kkrepo.storage.file.FileBlobStorageFactory;
+import com.github.klboke.kkrepo.storage.file.FileBlobStoreProvider;
 import com.github.klboke.kkrepo.storage.file.FileBlobStoreConfig;
 import com.github.klboke.kkrepo.storage.file.config.FileStorageProperties;
 import com.github.klboke.kkrepo.storage.s3.S3BlobStoreConfig;
 import com.github.klboke.kkrepo.storage.s3.S3BlobStorage;
 import com.github.klboke.kkrepo.storage.s3.S3BlobStorageFactory;
+import com.github.klboke.kkrepo.storage.s3.S3BlobStoreProvider;
 import com.github.klboke.kkrepo.storage.s3.config.S3StorageProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,7 +74,7 @@ class BlobStorageRegistryTest {
     });
     S3BlobStorageFactory factory = mock(S3BlobStorageFactory.class);
     when(factory.forStore(any())).thenAnswer(invocation -> mock(BlobStorage.class));
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, factory, null,
+    BlobStorageRegistry registry = registry(dao, factory, null,
         new S3StorageProperties(), false);
     registry.forBlobStoreId(1);
     try (var executor = Executors.newSingleThreadExecutor()) {
@@ -107,7 +109,7 @@ class BlobStorageRegistryTest {
       }
       return List.of();
     });
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, null, null,
+    BlobStorageRegistry registry = registry(dao, null, null,
         new S3StorageProperties(), false);
     try (var executor = Executors.newFixedThreadPool(2)) {
       var scheduled = executor.submit(registry::syncDatabaseToMemory);
@@ -145,7 +147,7 @@ class BlobStorageRegistryTest {
     S3StorageProperties defaults = new S3StorageProperties();
     defaults.setMultipartThresholdBytes(1);
     defaults.setMultipartPartSizeBytes(5L * 1024 * 1024);
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, factory, null,
+    BlobStorageRegistry registry = registry(dao, factory, null,
         defaults, !refreshPath.equals("uncached"), broadcaster);
     when(factory.forStore(any())).thenAnswer(invocation -> {
       S3BlobStoreConfig config = invocation.getArgument(0);
@@ -200,7 +202,7 @@ class BlobStorageRegistryTest {
         return mock(BlobStorage.class);
       }
     };
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, null, files, new S3StorageProperties(), false);
+    BlobStorageRegistry registry = registry(dao, null, files, new S3StorageProperties(), false);
     BlobStorage deleted = registry.forBlobStoreId(1);
     BlobStorage retained = registry.forBlobStoreId(2);
     try {
@@ -221,7 +223,7 @@ class BlobStorageRegistryTest {
     dao.put(s3Store(2, "retained", "bucket"));
     S3BlobStorageFactory factory = mock(S3BlobStorageFactory.class);
     when(factory.forStore(any())).thenAnswer(invocation -> mock(BlobStorage.class));
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, factory, null,
+    BlobStorageRegistry registry = registry(dao, factory, null,
         new S3StorageProperties(), true);
     BlobStorage deleted = registry.forBlobStoreId(1);
     BlobStorage retained = registry.forBlobStoreId(2);
@@ -245,7 +247,7 @@ class BlobStorageRegistryTest {
     dao.put(s3Store(2, "unchanged", "bucket"));
     S3BlobStorageFactory factory = mock(S3BlobStorageFactory.class);
     when(factory.forStore(any())).thenAnswer(invocation -> mock(BlobStorage.class));
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, factory, null,
+    BlobStorageRegistry registry = registry(dao, factory, null,
         new S3StorageProperties(), true);
     BlobStorage changed = registry.forBlobStoreId(1);
     BlobStorage unchanged = registry.forBlobStoreId(2);
@@ -268,9 +270,9 @@ class BlobStorageRegistryTest {
     S3BlobStorageFactory writerClients = clientsCaching(1);
     S3BlobStorageFactory subscriberClients = clientsCaching(1);
     InMemoryBroadcaster broadcaster = new InMemoryBroadcaster();
-    BlobStorageRegistry writer = new BlobStorageRegistry(dao, writerClients, null,
+    BlobStorageRegistry writer = registry(dao, writerClients, null,
         new S3StorageProperties(), true, broadcaster);
-    BlobStorageRegistry subscriber = new BlobStorageRegistry(dao, subscriberClients, null,
+    BlobStorageRegistry subscriber = registry(dao, subscriberClients, null,
         new S3StorageProperties(), true, broadcaster);
     writer.warmUpBlobStoreCatalog();
     subscriber.warmUpBlobStoreCatalog();
@@ -289,7 +291,7 @@ class BlobStorageRegistryTest {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     dao.put(s3Store(1, "unused", "old-bucket"));
     S3BlobStorageFactory clients = clientsCaching(1);
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, clients, null,
+    BlobStorageRegistry registry = registry(dao, clients, null,
         new S3StorageProperties(), false);
 
     dao.remove(1);
@@ -303,7 +305,7 @@ class BlobStorageRegistryTest {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     dao.put(s3Store(1, "unused", "old-bucket"));
     S3BlobStorageFactory clients = clientsCaching(1);
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, clients, null,
+    BlobStorageRegistry registry = registry(dao, clients, null,
         new S3StorageProperties(), true);
     registry.warmUpBlobStoreCatalog();
 
@@ -319,7 +321,7 @@ class BlobStorageRegistryTest {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     dao.put(s3Store(1, "unused", "old-bucket"));
     S3BlobStorageFactory clients = clientsCaching(1);
-    BlobStorageRegistry registry = new BlobStorageRegistry(dao, clients, null,
+    BlobStorageRegistry registry = registry(dao, clients, null,
         new S3StorageProperties(), false);
 
     dao.remove(1);
@@ -341,15 +343,15 @@ class BlobStorageRegistryTest {
   }
 
   @Test
-  void configForUsesBlobStoreCatalogSnapshot() {
+  void descriptorUsesBlobStoreCatalogSnapshot() {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     dao.put(s3Store(1, "default", "old-bucket"));
     BlobStorageRegistry registry = registry(dao);
 
     registry.syncDatabaseToMemory();
 
-    assertEquals("old-bucket", registry.configFor(1).bucket());
-    assertEquals("old-bucket", registry.configFor(1).bucket());
+    assertEquals("old-bucket", registry.descriptorFor(1).bucket());
+    assertEquals("old-bucket", registry.descriptorFor(1).bucket());
     assertEquals(1, dao.listCalls);
     assertEquals(0, dao.findByIdCalls);
   }
@@ -361,14 +363,14 @@ class BlobStorageRegistryTest {
     BlobStorageRegistry registry = registry(dao);
 
     registry.syncDatabaseToMemory();
-    assertEquals("old-bucket", registry.configFor(1).bucket());
+    assertEquals("old-bucket", registry.descriptorFor(1).bucket());
 
     dao.put(s3Store(1, "default", "new-bucket"));
-    assertEquals("old-bucket", registry.configFor(1).bucket());
+    assertEquals("old-bucket", registry.descriptorFor(1).bucket());
 
     registry.syncDatabaseToMemory();
 
-    assertEquals("new-bucket", registry.configFor(1).bucket());
+    assertEquals("new-bucket", registry.descriptorFor(1).bucket());
     assertEquals(2, dao.listCalls);
     assertEquals(0, dao.findByIdCalls);
   }
@@ -384,7 +386,7 @@ class BlobStorageRegistryTest {
 
     registry.refreshAll();
 
-    assertEquals("new-bucket", registry.configFor(1).bucket());
+    assertEquals("new-bucket", registry.descriptorFor(1).bucket());
     assertEquals(2, dao.listCalls);
     assertEquals(0, dao.findByIdCalls);
   }
@@ -399,14 +401,14 @@ class BlobStorageRegistryTest {
 
     writerNode.warmUpBlobStoreCatalog();
     siblingNode.warmUpBlobStoreCatalog();
-    assertEquals("old-bucket", writerNode.configFor(1).bucket());
-    assertEquals("old-bucket", siblingNode.configFor(1).bucket());
+    assertEquals("old-bucket", writerNode.descriptorFor(1).bucket());
+    assertEquals("old-bucket", siblingNode.descriptorFor(1).bucket());
 
     dao.put(s3Store(1, "default", "new-bucket"));
     writerNode.refreshAllAndBroadcast();
 
-    assertEquals("new-bucket", writerNode.configFor(1).bucket());
-    assertEquals("new-bucket", siblingNode.configFor(1).bucket());
+    assertEquals("new-bucket", writerNode.descriptorFor(1).bucket());
+    assertEquals("new-bucket", siblingNode.descriptorFor(1).bucket());
     assertEquals(1, broadcaster.publishCalls);
     assertEquals(0, dao.findByIdCalls);
   }
@@ -419,24 +421,43 @@ class BlobStorageRegistryTest {
     defaults.setAccessKey("global-ak");
     defaults.setSecretKey("global-sk");
     InMemoryBroadcaster broadcaster = new InMemoryBroadcaster();
-    BlobStorageRegistry first = new BlobStorageRegistry(dao, null, null, defaults, true, broadcaster);
-    BlobStorageRegistry second = new BlobStorageRegistry(dao, null, null, defaults, true, broadcaster);
+    var s3 = new S3BlobStoreProvider(null, defaults);
+    BlobStorageRegistry first = registry(dao, null, null, defaults, true, broadcaster);
+    BlobStorageRegistry second = registry(dao, null, null, defaults, true, broadcaster);
     first.warmUpBlobStoreCatalog();
     second.warmUpBlobStoreCatalog();
-    assertEquals("ak", second.configFor(1).accessKey());
+    assertEquals("ak", s3.configFor(second.descriptorFor(1)).accessKey());
     dao.put(new BlobStoreRecord(1L, "default", "s3", "https://s3.us-east-1.amazonaws.com",
         "us-east-1", "bucket", "", Map.of("engine", "aws-s3", "accessKey", "", "secretKey", "")));
     first.refreshAllAndBroadcast();
-    assertTrue(first.configFor(1).usesDefaultCredentials());
-    assertTrue(second.configFor(1).usesDefaultCredentials());
+    assertTrue(s3.configFor(first.descriptorFor(1)).usesDefaultCredentials());
+    assertTrue(s3.configFor(second.descriptorFor(1)).usesDefaultCredentials());
+  }
+
+  private static BlobStorageRegistry registry(
+      BlobStoreDao dao,
+      S3BlobStorageFactory s3, FileBlobStorageFactory files, S3StorageProperties defaults,
+      boolean enabled) {
+    return registry(dao, s3, files, defaults, enabled, null);
+  }
+
+  private static BlobStorageRegistry registry(
+      BlobStoreDao dao,
+      S3BlobStorageFactory s3, FileBlobStorageFactory files, S3StorageProperties defaults,
+      boolean enabled, CatalogCacheBroadcaster broadcaster) {
+    var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+    if (broadcaster != null) beans.registerSingleton("broadcaster", broadcaster);
+    return new BlobStorageRegistry(dao,
+        List.of(new S3BlobStoreProvider(s3, defaults), new FileBlobStoreProvider(files)),
+        enabled, beans.getBeanProvider(CatalogCacheBroadcaster.class), null);
   }
 
   private static BlobStorageRegistry registry(InMemoryBlobStoreDao dao) {
-    return new BlobStorageRegistry(dao, null, null, new S3StorageProperties(), true);
+    return registry(dao, null, null, new S3StorageProperties(), true);
   }
 
   private static BlobStorageRegistry registry(InMemoryBlobStoreDao dao, CatalogCacheBroadcaster broadcaster) {
-    return new BlobStorageRegistry(dao, null, null, new S3StorageProperties(), true, broadcaster);
+    return registry(dao, null, null, new S3StorageProperties(), true, broadcaster);
   }
 
   private static BlobStoreRecord s3Store(long id, String name, String bucket) {

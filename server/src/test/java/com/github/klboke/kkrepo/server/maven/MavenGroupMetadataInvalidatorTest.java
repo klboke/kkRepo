@@ -181,7 +181,7 @@ class MavenGroupMetadataInvalidatorTest {
 
   private static class FakeBlobStorageRegistry extends BlobStorageRegistry {
     FakeBlobStorageRegistry() {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
     }
 
     @Override

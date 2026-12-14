@@ -1,29 +1,25 @@
-alpine -> migration raw repositories
-ansible -> migration raw securityscan
-apt -> migration proxy raw repositories
+alpine -> migration repositories
+ansible -> migration securityscan
+apt -> migration repositories
 browse -> alpine apt cleanup conda docker helm npm ohpm pypi r repositories security
-cargo -> proxy securityscan
-cleanup -> alpine apt browse conan docker maven npm r rubygems security
-conan -> proxy raw repositories security
-conda -> migration proxy raw
-docker -> http offload proxy repositories security securityscan
+cargo -> securityscan
+cleanup -> alpine apt browse conan docker maven npm r security
+conan -> repositories security
+conda -> migration
+docker -> offload repositories security securityscan
 gitlfs -> security
-helm -> proxy securityscan
-http -> proxy
-maven -> proxy securityscan
+helm -> securityscan
+maven -> securityscan
 migration -> alpine ansible apt cargo conan conda docker gitlfs helm npm pub r repositories security swift terraform
-npm -> proxy security securityscan
+npm -> security securityscan
 offload -> security
-ohpm -> proxy raw security securityscan
-proxy -> security securityscan
-pub -> proxy securityscan
-pypi -> http offload proxy securityscan
-r -> migration raw repositories
-raw -> proxy securityscan
-repositories -> alpine apt conan docker helm npm proxy pypi r security yum
-rubygems -> raw
+ohpm -> security securityscan
+pub -> securityscan
+pypi -> offload securityscan
+r -> migration repositories
+repositories -> alpine apt conan docker helm npm pypi r security yum
 security -> browse conan gitlfs npm ohpm repositories
 securityscan -> cleanup docker security
-swift -> raw securityscan
-terraform -> raw securityscan
-yum -> raw repositories
+swift -> securityscan
+terraform -> securityscan
+yum -> repositories

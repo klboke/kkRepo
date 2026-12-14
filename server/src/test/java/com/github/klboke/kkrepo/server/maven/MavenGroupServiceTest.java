@@ -81,7 +81,7 @@ class MavenGroupServiceTest {
     when(rules.bindings()).thenReturn(List.of(new RoutingRuleDao.Binding(3,
         new RoutingRuleDao.Rule(1, "private", "", "BLOCK", List.of(java.util.regex.Pattern.quote("/" + path.path()))))));
     var routing = initializedPolicy(rules);
-    var tokens = new NexusLikeCacheController(mock(VersionWatermark.class), 2);
+    var tokens = new NexusLikeCacheController(mock(VersionWatermark.class), 2, routing);
     RepositoryRuntime nested = group(11, "nested", List.of(proxy(), hosted()));
     RepositoryRuntime outer = group(10, "outer", List.of(nested));
     var restrictive = new MockHttpServletRequest("GET", "/repository/outer/" + path.path());
@@ -561,7 +561,7 @@ class MavenGroupServiceTest {
     private final BlobStorage storage;
 
     FixedBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 

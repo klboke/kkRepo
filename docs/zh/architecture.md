@@ -92,7 +92,10 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `persistence-mysql` | MySQL dialect、驱动、迁移和契约测试 |
 | `persistence-postgresql` | PostgreSQL dialect、驱动、迁移和契约测试 |
 | `migration-nexus` | Nexus 元数据和安全数据迁移支持 |
-| `server` | Spring Boot 运行时、controller、service、filter、worker |
+| `repository-runtime` | 仓库快照、存储查找、共享 HTTP、缓存与传输服务、路由 SPI |
+| `protocol-raw-runtime` | Raw 服务与处理器，以及供其他格式复用的资产读写逻辑 |
+| `protocol-nuget-runtime`、`protocol-rubygems-runtime`、`protocol-huggingface-runtime` | 各格式服务和对应的 HTTP 处理器 |
+| `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
 | `compat-test` | 黑盒和协议兼容性测试 |
@@ -102,14 +105,24 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 对应 protocol 模块或独立 `protocol-*-runtime` 模块期间保持现有行为。ArchUnit 测试保证 controller
 只依赖 routing SPI，并禁止 protocol 模块反向引用 `server`。
 
-### server 内部的依赖边界
+### 仓库运行时依赖
+
+应用依赖四个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems 和 Hugging Face
+还复用 Raw 的资产服务。共享运行时不依赖协议、具体存储后端或应用模块。
+应用提供存储适配器、扫描判定、请求级缓存令牌和下载卸载实现。
+共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
+
+迁出的类保留 `server.*` Java 包名，Spring 继续扫描 `com.github.klboke.kkrepo`，
+服务端仍作为单个应用部署。使用 `mvn -pl protocol-nuget-runtime -am test` 可以单独验证
+NuGet 和它的上游模块。使用 `mvn -pl server -am test` 验证控制器、数据库和跨模块交互。
+共享运行时的测试 JAR 仅包含 `server.support` 下的公共测试工具。
 
 `server.runtime` 负责仓库快照、存储查找、上游 HTTP 访问、负缓存和通用响应类型，
 不依赖具体协议实现或其他 `server` 包。路由规则通过 `RepositoryRuntimeProjection`
 对快照应用当前请求的限制。PyPI 和 Docker 各自将共享代理传输结果转换为本协议的响应。
 
-NuGet、RubyGems 和 Hugging Face 的独立处理器覆盖 `RepositoryProtocolController`
-暴露的全部仓库类型和 HTTP 方法，内置处理器跳过这三种格式。各处理器决定拒绝哪些操作、
+Raw、NuGet、RubyGems 和 Hugging Face 的独立处理器覆盖 `RepositoryProtocolController`
+暴露的全部仓库类型和 HTTP 方法，内置处理器跳过这四种格式。各处理器决定拒绝哪些操作、
 何时允许 Range 请求，并通过 `RepositoryRouteSupport` 复用条件响应、流式传输和下载卸载逻辑。
 
 `ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
