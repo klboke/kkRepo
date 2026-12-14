@@ -102,6 +102,21 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 对应 protocol 模块或独立 `protocol-*-runtime` 模块期间保持现有行为。ArchUnit 测试保证 controller
 只依赖 routing SPI，并禁止 protocol 模块反向引用 `server`。
 
+### server 内部的依赖边界
+
+`server.runtime` 负责仓库快照、存储查找、上游 HTTP 访问、负缓存和通用响应类型，
+不依赖具体协议实现或其他 `server` 包。路由规则通过 `RepositoryRuntimeProjection`
+对快照应用当前请求的限制。PyPI 和 Docker 各自将共享代理传输结果转换为本协议的响应。
+
+NuGet、RubyGems 和 Hugging Face 的独立处理器覆盖 `RepositoryProtocolController`
+暴露的全部仓库类型和 HTTP 方法，内置处理器跳过这三种格式。各处理器决定拒绝哪些操作、
+何时允许 Range 请求，并通过 `RepositoryRouteSupport` 复用条件响应、流式传输和下载卸载逻辑。
+
+`ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
+`server/src/test/resources/architecture/server-cycles.txt` 每行列出该包的直接依赖中
+能够沿依赖路径回到该包的部分。消除循环后应删除失效条目，新增单向依赖无需登记。
+另有源码检查防止 Raw 再次引用会被编译器内联的 Yum 运行时常量。
+
 ## 数据归属
 
 大型 JDBC facade 保持稳定的 API 契约，但会把独立职责委托给聚焦的 package-private collaborator。

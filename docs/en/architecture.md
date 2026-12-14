@@ -103,6 +103,24 @@ The built-in catch-all handler preserves existing behavior while runtime service
 incrementally into their protocol modules or dedicated `protocol-*-runtime` modules. ArchUnit tests
 keep controllers on the routing SPI and prevent protocol modules from referencing `server`.
 
+### Dependency boundaries inside server
+
+`server.runtime` owns repository snapshots, storage lookup, upstream HTTP access, negative
+caching and the common response type. It has no dependency on protocol implementations or
+other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
+PyPI and Docker adapt shared progressive transfers to their own response types.
+
+NuGet, RubyGems and Hugging Face each register a handler for every repository type and verb
+exposed by `RepositoryProtocolController`. The built-in handler skips these formats. Each
+handler decides which operations to reject and when to allow byte ranges. They share
+conditional responses, streaming and download handoff through `RepositoryRouteSupport`.
+
+`ServerDependencyArchitectureTest` groups production classes by the first package below
+`server`. Each row in `server/src/test/resources/architecture/server-cycles.txt` lists the
+direct dependencies from that package that have a path back to it. Remove obsolete entries
+when a cycle disappears. New one-way dependencies need no entry. A source check also catches
+Raw imports of Yum runtime constants that the compiler inlines.
+
 ## Data Ownership
 
 Large JDBC facades keep their stable API contract but delegate independent responsibilities to
