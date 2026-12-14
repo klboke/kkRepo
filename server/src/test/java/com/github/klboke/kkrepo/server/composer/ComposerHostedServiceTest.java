@@ -39,6 +39,24 @@ class ComposerHostedServiceTest {
   private static final ObjectMapper JSON = new ObjectMapper();
 
   @Test
+  void existingCoordinatesRejectTheArchiveBeforeBlobStaging() throws Exception {
+    var components = mock(ComponentDao.class);
+    var assets = mock(ComposerAssetSupport.class);
+    var inspector = mock(ComposerArchiveInspector.class);
+    var writer = mock(ComposerComponentWriter.class);
+    when(inspector.inspect(any(), eq("package.zip"), eq(null), eq(null)))
+        .thenReturn(new ComposerArchiveInspector.Inspected("company/example", "1.0.0", Map.of()));
+    when(components.findByNameAndVersion(1L, "company/example", "1.0.0"))
+        .thenReturn(Optional.of(component("1.0.0", false)));
+    var service = new ComposerHostedService(JSON, components, assets, inspector, writer);
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.uploadArchive(
+        runtime("hosted", RepositoryType.HOSTED, List.of()),
+        new ByteArrayInputStream(new byte[] {1}), "package.zip", "application/zip",
+        null, null, "admin", "127.0.0.1"));
+    verifyNoInteractions(assets, writer);
+  }
+
+  @Test
   void buildsComposerV2MetadataAndRewritesDistUrl() throws Exception {
     ComponentDao components = mock(ComponentDao.class);
     when(components.listByName(1L, "company/example")).thenReturn(List.of(

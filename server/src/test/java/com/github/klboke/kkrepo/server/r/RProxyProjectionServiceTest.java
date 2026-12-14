@@ -49,6 +49,28 @@ class RProxyProjectionServiceTest {
       mock(RComponentFactory.class));
 
   @Test
+  void malformedExpandedPackageIndexIsAnUpstreamFailure() throws Exception {
+    var runtime = runtime();
+    when(proxy.getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(assets.serve(runtime, "src/contrib/PACKAGES.gz", false))
+        .thenReturn(response(gzip("Package: demo\nVersion: bad!version\n")));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> realService().prepareGroupMember(runtime, Instant.EPOCH));
+  }
+
+  @Test
+  void malformedDirectPackageDoesNotBindAnAsset() {
+    var runtime = runtime();
+    var path = new RPathParser().parse("src/contrib/direct_1.2.0.tar.gz");
+    when(proxy.getPinnedAssetFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(assets.serve(runtime, path.normalized(), false)).thenReturn(response(new byte[] {1, 2, 3}));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> realService().get(runtime, path, false));
+    verify(assets, never()).bindProxyPackage(any(), anyString(), any(), anyString(), any());
+  }
+
+  @Test
   void groupPreparationProjectsOnceAndSkipsVerifiedUnchangedIndex() throws Exception {
     RepositoryRuntime runtime = runtime();
     byte[] compressed = gzip("Package: demo\nVersion: 1.0.0\nMD5sum: " + "a".repeat(32) + "\n\n");

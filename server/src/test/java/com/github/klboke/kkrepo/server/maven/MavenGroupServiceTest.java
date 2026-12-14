@@ -51,6 +51,21 @@ class MavenGroupServiceTest {
   private static final MavenPathParser PARSER = new MavenPathParser();
 
   @Test
+  void emptyGroupsAndGroupsWithoutAReadableMemberReturnNotFound() {
+    var hosted = mock(MavenHostedService.class);
+    var service = new MavenGroupService(hosted, new FailingProxyService(), null, null, null, null);
+    var path = markerJar();
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(1L, "empty", List.of()), path, false));
+    verifyNoInteractions(hosted);
+    var member = hosted();
+    when(hosted.get(member, path, false)).thenThrow(new RepositoryExceptions.MethodNotAllowed("write only"));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(1L, "unreadable", List.of(member)), path, false));
+    verify(hosted).get(member, path, false);
+  }
+
+  @Test
   void nestedCacheReplacedByAnotherRequestCannotBePromotedUnderRestrictivePolicy() throws IOException {
     assertNestedCachePromotion(true);
   }

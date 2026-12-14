@@ -52,6 +52,27 @@ import org.mockito.ArgumentCaptor;
 
 class AptProxyProjectionServiceTest {
   @Test
+  void resignRequiresEveryConfiguredArchitectureAndBoundsTheProjectedSize() throws Exception {
+    byte[] bytes = "deb".getBytes(StandardCharsets.UTF_8);
+    String valid = INDEX.formatted(digest("MD5", bytes), digest("SHA-1", bytes), digest("SHA-256", bytes));
+    var missing = configuredIndex(valid, bytes);
+    var settings = new AptRepositorySettings.Settings(
+        "stable", "main", List.of("arm64"), false, true, true, null, "kkRepo", "kkRepo");
+    var absent = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> missing.service.refreshForResign(missing.runtime, settings, "stable"));
+    assertTrue(absent.getMessage().contains("main/arm64"), absent::getMessage);
+
+    String large = valid.replace("Size: 3", "Size: " + Long.MAX_VALUE);
+    for (String index : List.of(large, large + valid.replace("demo", "other"))) {
+      var fixture = configuredIndex(index, bytes);
+      var error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+          () -> fixture.service.refreshForResign(fixture.runtime, fixture.settings, "stable"));
+      assertTrue(error.getMessage().contains(index.equals(large) ? "byte limit" : "overflow"), error::getMessage);
+      verify(fixture.registry, never()).savePackage(any());
+    }
+  }
+
+  @Test
   void progressivePackageMustMatchKnownSizeAndChecksumBeforeCompleting(
       @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
     Fixture fixture = new Fixture();

@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -33,6 +34,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class RawHostedServiceTest {
+  @Test
+  void rawAssetIdDeletionCannotDeleteAssetsOfAnotherHostedFormat() {
+    var fixture = fixture();
+    var yum = new RepositoryRuntime(1L, "rpm", RepositoryFormat.YUM, RepositoryType.HOSTED,
+        "yum-hosted", true, 1L, "ALLOW", null, null, true, null, null, null, null, null, List.of());
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> fixture.service.deleteById(yum, 12L));
+    verifyNoInteractions(fixture.writer);
+  }
+
   @Test
   void normalizesAssetAndDirectoryPaths() {
     assertTrue(RawHostedService.isDirectoryRequest(null));
@@ -111,6 +121,33 @@ class RawHostedServiceTest {
 
     assertEquals(404, fixture.service.delete(runtime, "file").status());
     assertEquals(204, fixture.service.delete(runtime, "file").status());
+  }
+
+  @Test
+  void internalStorageVariantsKeepCreationAndDeletionStatuses() {
+    Fixture fixture = fixture();
+    var runtime = runtime(RepositoryType.HOSTED, 1L, "ALLOW");
+    BlobStorage storage = mock(BlobStorage.class);
+    when(fixture.registry.forBlobStoreId(1L)).thenReturn(storage);
+    var service = fixture.service;
+    var component = mock(ComponentRecord.class);
+    var file = java.nio.file.Path.of("demo");
+    var stream = new ByteArrayInputStream(new byte[] {1});
+    assertEquals(201, service.putInternalUnindexed(runtime, "a", stream, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalHidden(runtime, "b", stream, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalWithComponent(
+        runtime, "c", stream, "text/plain", null, "alice", null, component).status());
+    assertEquals(201, service.putInternalUnindexedFile(
+        runtime, "d", file, "text/plain", null, "alice", null).status());
+    assertEquals(201, service.putInternalWithComponentFile(
+        runtime, "e", file, "text/plain", null, "alice", null, component).status());
+    assertEquals(201, service.putInternalWithComponentFileAtBrowsePath(
+        runtime, "f", file, "text/plain", null, "alice", null, component, "dir/f").status());
+    when(fixture.writer.deleteAsset(runtime, storage, "a")).thenReturn(1, 0);
+    assertEquals(204, service.deleteInternal(runtime, "/a").status());
+    assertEquals(404, service.deleteInternal(runtime, "/a").status());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(runtime, "absent/", false));
   }
 
   @Test

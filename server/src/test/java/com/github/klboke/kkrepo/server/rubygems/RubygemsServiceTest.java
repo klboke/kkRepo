@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -39,6 +41,37 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.junit.jupiter.api.Test;
 
 class RubygemsServiceTest {
+  @Test
+  void groupQuickSpecReturnsAnEmpty404AfterAllMembersMiss() {
+    var upstream = mock(RawProxyService.class);
+    var remote = proxy();
+    String path = "quick/Marshal.4.8/demo-1.2.0.gemspec.rz";
+    when(upstream.getAssetFromUrl(remote, path, "https://rubygems.org/" + path, false))
+        .thenThrow(new RepositoryExceptions.NotFoundException(path));
+    var service = new RubygemsService(new FakeRawHostedService(404), upstream, null, new FakeAssetDao(List.of()));
+    var group = runtime(4L, RepositoryType.GROUP, null, List.of(remote, hosted()));
+    var response = service.get(group, path, false);
+    assertEquals(404, response.status());
+    assertFalse(response.hasBody());
+  }
+
+  @Test
+  void invalidPushesAndProxyDeletesKeepTheRubyMethodError() throws Exception {
+    FakeRawHostedService hosted = new FakeRawHostedService(204);
+    var service = new RubygemsService(hosted, null, null, new FakeAssetDao(List.of()));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.put(hosted(), "gems/file.gem", InputStream.nullInputStream(), null, "alice", null));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.delete(proxy(), "gems/file.gem"));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.put(hosted(), "api/v1/gems", InputStream.nullInputStream(), null, "alice", null));
+    byte[] missingVersion = gemPackage("name: example\n");
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.put(hosted(), "api/v1/gems", new ByteArrayInputStream(missingVersion), null, "alice", null));
+    assertTrue(hosted.deletedPaths.isEmpty());
+    assertEquals(204, service.delete(hosted(), "extra.txt").status());
+    assertEquals(List.of("extra.txt"), hosted.deletedPaths);
+  }
+
   @Test
   void dependencyQueryValuesAreFormDecodedExactlyOnce() {
     assertEquals(java.util.Set.of("a+b", "%61bc", "a b"),

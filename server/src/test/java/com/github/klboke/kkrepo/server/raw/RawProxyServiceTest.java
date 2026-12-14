@@ -9,8 +9,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,6 +50,21 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class RawProxyServiceTest {
+  @Test
+  void directoryFallbackDistinguishesAnAbsentIndexFromAnUnavailableOne() {
+    var repo = runtime(RepositoryType.PROXY, 10);
+    var service = spy(fixture().service);
+    doThrow(new RepositoryExceptions.NotFoundException("directory"))
+        .when(service).getAsset(repo, "docs/.", "docs/", true);
+    for (String path : List.of("docs/index.html", "docs/index.htm")) {
+      doThrow(new RepositoryExceptions.NotFoundException(path)).when(service).getAsset(repo, path, true);
+    }
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(repo, "docs/", true));
+    doThrow(new RepositoryExceptions.BadUpstreamException("offline"))
+        .when(service).getAsset(repo, "docs/index.html", true);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(repo, "docs/", true));
+  }
+
   @Test
   void manualBlockReturnsStaleContentAndDoesNotNegativeCacheAMiss() throws Exception {
     var fixture = fixture();

@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
@@ -41,6 +42,57 @@ import org.junit.jupiter.api.Test;
 
 class ComposerProxyRouteCacheTest {
   private static final ObjectMapper JSON = new ObjectMapper();
+
+  @Test
+  void rejectsInvalidCachedDocumentsBeforePublishingRoutes() throws Exception {
+    Fixture f = new Fixture();
+    var proxy = f.replica();
+    for (Object packages : List.of(Map.of("other/package", List.of()), Map.of("company/example", "bad"))) {
+      when(f.assets.readBytes(f.runtime, "p2/company/example.json"))
+          .thenReturn(JSON.writeValueAsBytes(Map.of("packages", packages)));
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> f.get(proxy, false));
+    }
+    when(f.assets.readBytes(f.runtime, "packages.json")).thenReturn(new byte[] {'{'}, JSON.writeValueAsBytes(Map.of()));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> f.get(proxy, false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> f.get(proxy, false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> proxy.get(f.runtime,
+        new ComposerPathParser().parse("packages.json"), "https://repo.test", null, true));
+    assertTrue(f.writes.isEmpty());
+    verifyNoInteractions(f.fetcher);
+  }
+
+  @Test
+  void retainsDistinctNotFoundAndMethodErrorsAcrossComposerRepositoryTypes() throws Exception {
+    Fixture f = new Fixture();
+    var parser = new ComposerPathParser();
+    var unknown = parser.parse("unsupported.txt");
+    var hosted = new ComposerHostedService(JSON, null, f.assets, null, null);
+    var proxy = f.replica();
+    var group = new ComposerGroupService(JSON, hosted, proxy);
+    var local = ComposerHostedServiceTest.runtime("hosted", RepositoryType.HOSTED, List.of());
+    var empty = ComposerHostedServiceTest.runtime("group", RepositoryType.GROUP, List.of());
+    String base = "https://repo.test/repository/repo";
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> hosted.get(local, unknown, base, null, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> proxy.get(f.runtime, unknown, base, null, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> group.get(empty, unknown, base, null, false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> hosted.get(f.runtime, unknown, base, null, false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> proxy.get(local, unknown, base, null, false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> group.get(local, unknown, base, null, false));
+    var dist = parser.parse("company/example/1.2.3/company-example-1.2.3.zip");
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> group.get(empty, dist, base, null, false));
+    when(f.assets.find(f.runtime, dist.distPath())).thenReturn(Optional.empty());
+    when(f.assets.readBytes(eq(f.runtime), anyString())).thenReturn(new byte[] {'{'});
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> proxy.get(f.runtime, dist, base, null, false));
+  }
+
+  @Test
+  void rejectsNonHttpMetadataAndDistLocations() throws Exception {
+    Fixture f = new Fixture();
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> ComposerProxyService.remoteUrl(f.runtime, "ftp://example.test/metadata"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> ComposerProxyService.resolveMetadataUrl(f.runtime, "ftp://example.test/%package%", "a/b", false));
+  }
 
   @Test
   void warmGetAndHeadOnAnotherReplicaKeepRoutesUnchangedUsingBoundedReads() throws Exception {

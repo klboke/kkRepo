@@ -33,6 +33,7 @@ import com.github.klboke.kkrepo.protocol.yum.RpmFile;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
@@ -53,6 +54,23 @@ import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 
 class YumServiceTest {
+  @Test
+  void repositoryInfoAndGeneratedMetadataKeepHeadBodyAndErrorSemantics() throws Exception {
+    var service = new YumService(null, null, null, new FakeAssetDao(List.of()), null, null);
+    var repo = group(hosted(11L));
+    var info = service.get(repo, "", false);
+    assertEquals("text/html", info.contentType());
+    assertEquals(info.body().readAllBytes().length, service.get(repo, "", true).contentLength());
+    var head = service.get(repo, "repodata/repomd.xml", true);
+    assertTrue(head.contentLength() > 0);
+    assertEquals(false, head.hasBody());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(repo, "repodata/missing-primary.xml.gz", false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.delete(repo, "demo.rpm"));
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> service.put(hosted(11L),
+        "demo-1.0-1.noarch.rpm", new ByteArrayInputStream(new byte[] {1}), null, "alice", null));
+  }
+
   @Test
   void buildsRepomdForPrimaryFilelistsAndOtherMetadata() {
     YumService.MetadataFile primary = YumService.gzipMetadata(YumService.primaryXml(List.of(

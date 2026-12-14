@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -41,6 +42,37 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 
 class HelmHostedServiceTest {
+  @Test
+  void invalidChartWriteReportsALayoutFailureAndDoesNotScheduleAnIndex() {
+    var fixture = fixture();
+    var repo = runtime(RepositoryType.HOSTED, 7L, "ALLOW");
+    when(fixture.registry.forBlobStoreId(7L)).thenReturn(fixture.storage);
+    when(fixture.writer.write(eq(repo), eq(fixture.storage), eq(7L), eq("demo-1.0.0.tgz"), any(),
+        eq("application/gzip"), eq(HelmAssetKind.PACKAGE), eq(null), eq(Map.of()), eq(Map.of()),
+        eq("user"), eq("ip"))).thenThrow(new IllegalArgumentException("invalid chart"));
+    var error = assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> fixture.service.put(
+        repo, "demo-1.0.0.tgz", new ByteArrayInputStream(new byte[] {1}), "application/gzip", "user", "ip"));
+    assertEquals("invalid chart", error.getMessage());
+    verifyNoInteractions(fixture.indexDao);
+  }
+
+  @Test
+  void missingChartFileOrManifestIsRejectedBeforeStorage() throws Exception {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 7L, "ALLOW");
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
+        () -> fixture.service.push(runtime, null, "user", "ip"));
+    var archive = new ByteArrayOutputStream();
+    try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(archive))) {
+      tar.finish();
+    }
+    var invalid = new MockMultipartFile("chart", "invalid.tgz", "application/gzip", archive.toByteArray());
+    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
+        () -> fixture.service.push(runtime, invalid, "user", "ip"));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "unrelated.dat", false));
+  }
+
   @Test
   void generatesMissingIndexBeforeServingIt() {
     Fixture fixture = fixture();

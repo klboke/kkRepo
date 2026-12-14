@@ -46,6 +46,18 @@ import org.junit.jupiter.api.Test;
 
 class HelmGroupServiceTest {
   @Test
+  void unavailableDurableRuntimeDoesNotFallBackToTheStaleMemberList() {
+    Fixture fixture = fixture();
+    var group = runtime(9L, "all", RepositoryType.GROUP, true, List.of());
+    when(fixture.indexCache.resolveFreshRuntime(group)).thenReturn(Optional.empty())
+        .thenThrow(new IllegalStateException("catalog unavailable"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(group, "index.yaml", false));
+    var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(group, "index.yaml", true));
+    assertEquals("catalog unavailable", failure.getCause().getMessage());
+  }
+
+  @Test
   void mergesMemberIndexesInOrderAndSkipsOfflineMembers() throws Exception {
     Fixture fixture = fixture();
     RepositoryRuntime offline = runtime(1L, "offline", RepositoryType.HOSTED, false, List.of());

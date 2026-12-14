@@ -37,6 +37,7 @@ import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
@@ -104,6 +105,17 @@ class ComponentUploadServiceTest {
             .requestAttr(AuthenticatedSubject.REQUEST_ATTRIBUTE, PUBLISHER))
         .andExpect(status().isForbidden());
     verifyNoInteractions(assetDao, raw);
+  }
+
+  @Test
+  void genericUploadRejectsNonHostedTargetsBeforeReadingFiles() {
+    for (var type : List.of(RepositoryType.GROUP, RepositoryType.PROXY)) {
+      var target = new RepositoryRuntime(1L, "npm", RepositoryFormat.NPM, type, "npm", true,
+          1L, null, null, null, true, null, null, null, null, null, List.of());
+      var service = service(target, mock(CargoHostedService.class), mock(PubHostedService.class));
+      assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.upload(
+          target.name(), Map.of(), files("npm.asset", "demo.tgz"), PUBLISHER, "127.0.0.1"));
+    }
   }
 
   @Test

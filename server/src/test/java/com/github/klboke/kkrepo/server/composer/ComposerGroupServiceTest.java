@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.composer;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.time.Instant;
@@ -20,6 +22,52 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ComposerGroupServiceTest {
+  @Test
+  void missingMemberDocumentsAndUnavailableListsDoNotAbortGroupDiscovery() throws Exception {
+    var hosted = mock(ComposerHostedService.class);
+    var group = new ComposerGroupService(new ObjectMapper(), hosted, mock(ComposerProxyService.class));
+    var member = ComposerHostedServiceTest.runtime("private", RepositoryType.HOSTED, List.of());
+    var runtime = ComposerHostedServiceTest.runtime("all", RepositoryType.GROUP, List.of(member));
+    String name = "company/example";
+    String base = memberBase(runtime);
+    when(hosted.packageDocument(member, name, false, memberBase(member)))
+        .thenThrow(new RepositoryExceptions.NotFoundException(name));
+    when(hosted.packageNames(member)).thenThrow(new RepositoryExceptions.BadUpstreamException("offline"));
+    when(hosted.providerNames(member, name)).thenThrow(new RepositoryExceptions.NotFoundException(name));
+    assertTrue(group.packageDocument(runtime, name, false, base).isEmpty());
+    var parser = new ComposerPathParser();
+    var mapper = new ObjectMapper();
+    try (var names = group.get(runtime, parser.parse("packages/list.json"), base, null, false).body();
+         var providers = group.get(runtime, parser.parse("providers/company/example.json"), base, null, false).body()) {
+      assertTrue(mapper.readTree(names).required("packageNames").isEmpty());
+      assertTrue(mapper.readTree(providers).required("providers").isEmpty());
+    }
+  }
+
+  @Test
+  void distMustBelongToTheSelectedMemberAndMatchTheRequestedPath() {
+    var hosted = mock(ComposerHostedService.class);
+    var service = new ComposerGroupService(new ObjectMapper(), hosted, mock(ComposerProxyService.class));
+    var member = ComposerHostedServiceTest.runtime("private", RepositoryType.HOSTED, List.of());
+    var group = ComposerHostedServiceTest.runtime("all", RepositoryType.GROUP, List.of(member));
+    String name = "company/example";
+    String dist = name + "/1.2.3/company-example-1.2.3.zip";
+    var requested = new ComposerPathParser().parse(name + "/1.2.4/company-example-1.2.4.zip");
+    when(hosted.packageDocument(member, name, false, memberBase(member)))
+        .thenReturn(Optional.of(document(member, memberBase(member) + "/" + dist)),
+            Optional.of(document(member, "https://example.org/" + dist)));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group, requested, memberBase(group), null, false));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> service.packageDocument(group, name, false, memberBase(group)));
+  }
+
+  private static ComposerHostedService.PackageDocument document(RepositoryRuntime member, String url) {
+    return new ComposerHostedService.PackageDocument(
+        Map.of("packages", Map.of("company/example", List.of(Map.of("dist", Map.of("url", url))))),
+        Instant.EPOCH, member.name());
+  }
+
   @Test
   void routesPercentEncodedDistPathToTheMatchingMemberAsset() {
     ComposerHostedService hosted = mock(ComposerHostedService.class);

@@ -1,6 +1,9 @@
 package com.github.klboke.kkrepo.server.nuget;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +38,45 @@ class NugetPackageResourcesTest {
   private static final String INDEX = "https://devops.example/collection/_packaging/feed/nuget/v3/index.json?indexToken=private";
   private static final String FLAT = "https://content.example/custom/flat2/";
   private static final String REG = "https://devops.example/custom/registrations2/";
+
+  @Test
+  void groupVersionsSkipAbsentMembersButReportInvalidMetadata() throws Exception {
+    var proxy = new RecordingProxy();
+    var service = new NugetService(null, proxy, null, MAPPER);
+    var repo = group(2L, runtime(), runtime(3L));
+    String path = "v3-flatcontainer/arp.projects/index.json";
+    proxy.missingRepository = 1L;
+    assertEquals("1.10.21", json(service.get(repo, path, BASE, null, false)).path("versions").get(0).asText());
+    proxy.metadata = "{";
+    var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> service.get(repo, path, BASE, null, false));
+    assertEquals("Invalid NuGet version index", failure.getMessage());
+  }
+
+  @Test
+  void cachedServiceIndexIsRecheckedBeforeResourceDiscovery() {
+    var proxy = mock(RawProxyService.class);
+    var repo = runtime();
+    var service = new NugetService(null, proxy, null, MAPPER);
+    byte[] invalid = "{}".getBytes(StandardCharsets.UTF_8);
+    when(proxy.getMetadataFromUrlHidden(eq(repo), anyString(), eq(INDEX), eq(false), anyString(), any()))
+        .thenReturn(RepositoryResponse.noBody(503),
+            RepositoryResponse.ok(new ByteArrayInputStream(invalid), invalid.length, "application/json", null, null));
+    for (String message : List.of("NuGet service index is unavailable", "NuGet service index has no resources array")) {
+      var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+          () -> service.get(repo, "v3-flatcontainer/demo/index.json", BASE, null, false));
+      assertEquals(message, failure.getMessage());
+    }
+  }
+
+  @Test
+  void serviceIndexWithoutResourcesIsAnUpstreamErrorAndNeverTriggersAContentRequest() {
+    RecordingProxy proxy = new RecordingProxy();
+    proxy.index = "{\"version\":\"3.0.0\"}";
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> get(proxy, "v3-flatcontainer/Arp.Projects/index.json", false));
+    assertEquals(0, proxy.contentRequests);
+  }
 
   @Test
   void versionsUseDiscoveredCrossHostResourceAndHiddenMetadataCache() throws Exception {

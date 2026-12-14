@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -39,6 +40,7 @@ import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blo
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -76,6 +78,84 @@ class MavenProxyServiceReleaseAgeTest {
         </versioning>
       </metadata>
       """;
+
+  @Test
+  void missingBlobAndUpstreamHtmlAreMissesRatherThanDownloadableArtifacts() {
+    var fixture = fixture();
+    var runtime = runtime(0);
+    var jar = path("com/acme/demo/1.0/demo-1.0.jar");
+    var snapshot = mock(CachedAssetMetadata.class);
+    when(snapshot.lastUpdatedAt()).thenReturn(NOW);
+    when(fixture.cache.find(eq(runtime.id()), eq(jar.path()), any()))
+        .thenReturn(Optional.of(snapshot), Optional.empty());
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, jar, true));
+    fixture.stubUpstream(jar.path(), 200, Map.of("Content-Type", "text/html; charset=utf-8"));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, jar, false));
+  }
+
+  @Test
+  void notModifiedRefreshRemovesNegativeEntryAndReusesTheCachedArtifact() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime(0);
+    var jar = path("com/acme/demo/1.0/demo-1.0.jar");
+    fixture.cached(jar.path(), "cached", NOW.minus(Duration.ofHours(3)));
+    fixture.stubUpstream(jar.path(), 304, Map.of());
+    assertEquals("cached", body(fixture.service.get(runtime, jar, false)));
+    verify(fixture.negativeCache).invalidate(runtime, jar.path());
+  }
+
+  @Test
+  void filteredHeadReportsTheLengthOfTheSameFilteredDocument() throws Exception {
+    Fixture fixture = fixture();
+    fixture.cached(METADATA_PATH, METADATA);
+    fixture.pom("1.0", NOW.minus(Duration.ofHours(100)));
+    fixture.pom("1.1", NOW.minus(Duration.ofHours(49)));
+    fixture.pom("1.2", NOW.minus(Duration.ofHours(1)));
+    var runtime = runtime(FORTY_EIGHT_HOURS);
+    var head = fixture.service.get(runtime, path(METADATA_PATH), true);
+    assertEquals(false, head.hasBody());
+    var get = fixture.service.get(runtime, path(METADATA_PATH), false);
+    assertEquals(head.contentLength(), get.body().readAllBytes().length);
+    assertEquals(head.etag(), get.etag());
+  }
+
+  @Test
+  void unreadableMetadataAndPublicationDatesUseTheSharedUpstreamError() throws Exception {
+    var runtime = runtime(FORTY_EIGHT_HOURS);
+    Fixture fixture = fixture();
+    fixture.cached(METADATA_PATH, "bad metadata");
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, path(METADATA_PATH), false));
+
+    var broken = mock(InputStream.class);
+    when(broken.readNBytes(org.mockito.ArgumentMatchers.anyInt())).thenThrow(new IOException("read failed"));
+    doReturn(Optional.of(broken)).when(fixture.storage).get(any());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, path(METADATA_PATH), false));
+    verify(broken).close();
+
+    var tooLarge = new ByteArrayInputStream(new byte[8 * 1024 * 1024 + 1]);
+    doReturn(Optional.of(tooLarge)).when(fixture.storage).get(any());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, path(METADATA_PATH), false));
+
+    doThrow(new IOException("no response")).when(fixture.fetcher).fetchWithBodyRetry(any(), any(), any());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () ->
+        fixture.service.get(runtime, path("com/acme/demo/1.2/demo-1.2.jar"), false));
+  }
+
+  @Test
+  void blockedAndDirectoryMissesDoNotOpenRemoteBodies() throws Exception {
+    Fixture fixture = fixture();
+    var runtime = runtime(0);
+    MavenPath directory = mock(MavenPath.class);
+    when(directory.path()).thenReturn("com/acme/");
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, directory, false));
+    when(fixture.proxyState.isBlocked(runtime.id(), NOW)).thenReturn(true);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, path(METADATA_PATH), false));
+    verify(fixture.fetcher, never()).fetchWithBodyRetry(any(), any(), any());
+  }
 
   @Test
   void metadataHidesQuarantinedReleasesButKeepsSnapshots() throws Exception {
@@ -383,6 +463,7 @@ class MavenProxyServiceReleaseAgeTest {
     final ProxyNegativeCache negativeCache = mock(ProxyNegativeCache.class);
     final BlobStorage storage = mock(BlobStorage.class);
     final Map<String, byte[]> blobs = new HashMap<>();
+    final ProxyStateDao proxyState = mock(ProxyStateDao.class);
     final MavenProxyService service;
 
     Fixture() {
@@ -396,16 +477,20 @@ class MavenProxyServiceReleaseAgeTest {
             : Optional.of(new ByteArrayInputStream(bytes));
       });
       service = new MavenProxyService(
-          mock(AssetDao.class), registry, mock(MavenAssetWriter.class), mock(ProxyStateDao.class),
+          mock(AssetDao.class), registry, mock(MavenAssetWriter.class), proxyState,
           fetcher, negativeCache, cache, null, null, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     /** A fresh cached upstream response, so no upstream fetch is needed. */
     void cached(String path, String body) {
+      cached(path, body, NOW);
+    }
+
+    void cached(String path, String body, Instant updated) {
       blobs.put(path, body.getBytes(StandardCharsets.UTF_8));
       AssetRecord asset = new AssetRecord(
           1L, 10L, 3L, 2L, RepositoryFormat.MAVEN2, path, null, path, "X", "application/xml",
-          (long) body.length(), null, NOW, Map.of());
+          (long) body.length(), null, updated, Map.of());
       AssetBlobRecord blob = new AssetBlobRecord(
           2L, 7L, "blob://bucket/" + path, null, path, null, "sha1", "sha256", "md5",
           body.length(), "application/xml", "proxy", "upstream", Instant.EPOCH, Instant.EPOCH,

@@ -15,6 +15,18 @@ import org.junit.jupiter.api.Test;
 
 class RawGroupServiceTest {
   @Test
+  void anExhaustedGroupReturnsTheOriginalPathAsMissing() {
+    var hosted = mock(RawHostedService.class);
+    var service = new RawGroupService(hosted, mock(RawProxyService.class));
+    var local = runtime(2L, "local", RepositoryType.HOSTED, List.of());
+    var group = runtime(1L, "group", RepositoryType.GROUP, List.of(local));
+    when(hosted.get(local, "docs/file.txt", true)).thenThrow(new RepositoryExceptions.NotFoundException("absent"));
+    var error = assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group, "docs/file.txt", true));
+    org.junit.jupiter.api.Assertions.assertEquals("docs/file.txt", error.getMessage());
+  }
+
+  @Test
   void probesMembersInOrderAndRecursesIntoNestedGroups() {
     RawHostedService hosted = mock(RawHostedService.class);
     RawProxyService proxy = mock(RawProxyService.class);

@@ -3,6 +3,8 @@ package com.github.klboke.kkrepo.server.nuget;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,6 +32,51 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class NugetServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  @Test
+  void invalidSearchDocumentsAreNotTreatedAsEmptyGroupResults() {
+    var repo = group(proxy("https://api.nuget.org/v3/index.json"));
+    var service = new NugetService(null, new FakeRawProxyService("{"), new FakeAssetDao(List.of()), MAPPER);
+    for (String path : List.of("autocomplete", "query")) {
+      var failure = assertThrows(RepositoryExceptions.BadUpstreamException.class,
+          () -> service.get(repo, path, "http://repo", new MockHttpServletRequest(), false));
+      assertTrue(failure.getCause() instanceof java.io.IOException);
+    }
+  }
+
+  @Test
+  void groupSkipsMissingAndIncompatibleRawMembersWithoutLeakingTheirErrors() {
+    var request = new MockHttpServletRequest();
+    var raw = mock(RawHostedService.class);
+    var local = hosted();
+    var service = new NugetService(raw, null, new FakeAssetDao(List.of()), MAPPER);
+    doThrow(new RepositoryExceptions.BadUpstreamException("upstream"))
+        .when(raw).get(local, "extra.txt", false);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(local), "extra.txt", "http://repo", request, false));
+    doThrow(new RepositoryExceptions.MethodNotAllowed("unsupported"))
+        .when(raw).get(local, "extra.txt", false);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(local), "extra.txt", "http://repo", request, false));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.get(group(), "extra.txt", "http://repo", request, false));
+    assertEquals(200, service.get(local, "index.json", "http://repo", request, true).status());
+  }
+
+  @Test
+  void groupAutocompleteDistinguishesAnAbsentMemberFromAFailedUpstream() {
+    var repo = group(proxy("https://api.nuget.org/v3/index.json"));
+    var request = new MockHttpServletRequest();
+    var empty = new FakeAssetDao(List.of());
+    var absent = new FakeRawProxyService(new RepositoryExceptions.NotFoundException("not here"));
+    var missing = new NugetService(null, absent, empty, MAPPER);
+    assertEquals(200, missing.get(repo, "autocomplete", "http://repo", request, false).status());
+    assertEquals(200, missing.get(repo, "query", "http://repo", request, false).status());
+    var upstream = new FakeRawProxyService(new RepositoryExceptions.BadUpstreamException("offline"));
+    var failed = new NugetService(null, upstream, empty, MAPPER);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> failed.get(repo, "autocomplete", "http://repo", request, false));
+  }
 
   @Test
   void proxyRemoteUrlUsesNugetV3ServiceRoot() {
@@ -257,6 +304,41 @@ class NugetServiceTest {
     RepositoryResponse response = service.deletePackage(hosted(), "api/v2/package/Demo.Package/1.2.3");
 
     assertEquals(404, response.status());
+  }
+
+  @Test
+  void invalidNugetManifestsAreRejectedBeforeStorage() throws Exception {
+    var service = new NugetService(null, null, new FakeAssetDao(List.of()), MAPPER);
+    var cases = Map.of(
+        "content.txt", "missing a .nuspec manifest",
+        "<package/>", "missing metadata",
+        "<package><metadata><id>example</id></metadata></package>", "missing id or version",
+        "<package>", "Invalid NuGet .nuspec manifest");
+    for (var entry : cases.entrySet()) {
+      var bytes = new ByteArrayOutputStream();
+      try (var zip = new ZipOutputStream(bytes)) {
+        zip.putNextEntry(new ZipEntry(entry.getKey().endsWith(".txt") ? "content.txt" : "demo.nuspec"));
+        zip.write(entry.getKey().getBytes(StandardCharsets.UTF_8));
+      }
+      var failure = assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+          () -> service.putPackage(hosted(), "api/v2/package", new ByteArrayInputStream(bytes.toByteArray()),
+              "application/octet-stream", "alice", "127.0.0.1"));
+      assertTrue(failure.getMessage().contains(entry.getValue()), failure::getMessage);
+    }
+  }
+
+  @Test
+  void readAndPublishEndpointsAreNotInterchangeable() {
+    var service = new NugetService(null, null, new FakeAssetDao(List.of()), MAPPER);
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.get(hosted(), "api/v2/package", "https://example.org/repo",
+            new MockHttpServletRequest(), false));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.putPackage(hosted(), "index.json", InputStream.nullInputStream(), null, "alice", null));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.deletePackage(hosted(), "index.json"));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> service.deletePackage(group(hosted()), "api/v2/package/demo/1.0.0"));
   }
 
   private static String body(RepositoryResponse response) throws Exception {

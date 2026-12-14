@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -53,6 +54,31 @@ class CargoProxyServiceTest {
   private static final String REMOTE = "https://index.crates.io/";
   private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {
   };
+
+  @Test
+  void cachedArchiveHeadAndGetShareMetadataButOnlyGetOpensTheBlob() throws Exception {
+    var registry = mock(BlobStorageRegistry.class);
+    var storage = mock(BlobStorage.class);
+    when(registry.forBlobStoreId(1L)).thenReturn(storage);
+    when(storage.stat(any())).thenReturn(Optional.of(mock(BlobObjectMetadata.class)));
+    var reader = new CargoAssetReader(mock(AssetDao.class), registry);
+    String path = "crates/demo/demo-1.0.0.crate";
+    var snapshot = CachedAssetMetadata.of(asset(path, 21L), blob(21L));
+    byte[] data = "crate data".getBytes(StandardCharsets.UTF_8);
+    when(storage.get(any())).thenReturn(Optional.of(new ByteArrayInputStream(data)));
+
+    var head = reader.serveSnapshot(snapshot, true, path);
+    var get = reader.serveSnapshot(snapshot, false, path);
+    assertFalse(head.hasBody());
+    assertEquals(data.length, head.contentLength());
+    assertEquals(head.etag(), get.etag());
+    assertEquals(head.contentType(), get.contentType());
+    verify(storage, never()).get(any());
+    try (var body = get.body()) {
+      assertEquals("crate data", new String(body.readAllBytes(), StandardCharsets.UTF_8));
+    }
+    verify(storage).get(any());
+  }
 
   @Test
   void manualBlockUsesLocalSearchAndSparseCacheAndLeavesCrateMissesRetryable() throws Exception {

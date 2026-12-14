@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +46,41 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class HelmProxyServiceTest {
+  @Test
+  void onlyChart404sCreateNegativeEntriesAndGoneResponsesStayUncached() throws Exception {
+    for (int status : List.of(404, 410)) {
+      var fixture = fixture();
+      var runtime = runtime(RepositoryType.PROXY, 1);
+      var index = snapshot("index.yaml", Instant.now(),
+          Map.of("remoteUrls", Map.of("demo.tgz", "https://cdn.example.test/demo.tgz")));
+      when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any())).thenReturn(Optional.of(index));
+      respond(fixture.fetcher, new HttpRemoteFetcher.Result(status, Map.of(), new ByteArrayInputStream(new byte[0])));
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, "demo.tgz", false));
+      verify(fixture.negativeCache, status == 404 ? times(1) : never()).rememberNotFound(runtime, "demo.tgz");
+    }
+  }
+
+  @Test
+  void upstreamBlockedBetweenChartLookupAndIndexRefreshIsNotANegativeHit() {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, 1);
+    when(fixture.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(false, true);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime, "demo.tgz", false));
+    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "demo.tgz");
+  }
+
+  @Test
+  void aNegativeIndexHitIsDistinctFromAnUnsupportedAssetPath() {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, 5);
+    when(fixture.negativeCache.isNotFoundCached(runtime, "index.yaml")).thenReturn(true);
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "index.yaml", true));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "unrelated.dat", false));
+  }
+
   @Test
   void manualBlockServesStaleIndexAndCachedChartWithoutRecordingFailure() throws Exception {
     var fixture = fixture();

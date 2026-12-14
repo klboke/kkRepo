@@ -3,9 +3,11 @@ package com.github.klboke.kkrepo.server.goartifact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,6 +31,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -46,6 +49,44 @@ class GoProxyServiceReleaseAgeTest {
   private static final String MODULE = "example.com/acme/demo";
   private static final String LIST = MODULE + "/@v/list";
   private static final String LATEST = MODULE + "/@latest";
+
+  @Test
+  void upstreamIoFailureWithoutAStoredCopyRemainsAnUpstreamError() throws Exception {
+    var fixture = fixture();
+    when(fixture.fetcher.fetchWithBodyRetry(any(), eq(LIST), any())).thenThrow(new IOException("timeout"));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> fixture.service.get(runtime(0), LIST, false));
+    verify(fixture.negativeCache, never()).rememberNotFound(runtime(0), LIST);
+  }
+
+  @Test
+  void freshGoMetadataWithNoBlobDoesNotTriggerAnUnrelatedUpstreamRead() throws Exception {
+    var fixture = fixture();
+    var snapshot = mock(CachedAssetMetadata.class);
+    when(snapshot.lastUpdatedAt()).thenReturn(NOW);
+    when(fixture.cache.find(eq(10L), eq(LIST), any())).thenReturn(Optional.of(snapshot));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime(0), LIST, true));
+    verify(fixture.fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());
+  }
+
+  @Test
+  void filteredListHeadAndInvalidMetadataUseSharedHttpSemantics() throws Exception {
+    Fixture fixture = fixture();
+    fixture.cached(LIST, "v1.0.0\n");
+    fixture.info("v1.0.0", NOW.minus(Duration.ofHours(100)));
+    var runtime = runtime(FORTY_EIGHT_HOURS);
+    var head = fixture.service.get(runtime, LIST, true);
+    assertEquals(false, head.hasBody());
+    assertEquals(7, head.contentLength());
+
+    var broken = mock(InputStream.class);
+    when(broken.readNBytes(anyInt())).thenThrow(new IOException("read failed"));
+    doReturn(Optional.of(broken)).when(fixture.storage).get(any());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(runtime, LIST, false));
+    var tooLarge = new ByteArrayInputStream(new byte[8 * 1024 * 1024 + 1]);
+    doReturn(Optional.of(tooLarge)).when(fixture.storage).get(any());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> fixture.service.get(runtime, LIST, false));
+  }
 
   @Test
   void listHidesVersionsYoungerThanTheCooldownAndVersionsWithUnknownTime() throws Exception {

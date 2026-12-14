@@ -50,6 +50,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 class TerraformServiceTest {
@@ -67,6 +69,44 @@ class TerraformServiceTest {
   private HttpRemoteFetcher fetcher;
   private TerraformMetadataCache metadataCache;
   private TerraformService service;
+
+  @ParameterizedTest
+  @ValueSource(strings = {"checksum", "manifest", "signing keys", "GPG signing keys"})
+  void invalidProviderProofDoesNotPublishDownloadMetadata(String missing) throws Exception {
+    var repo = runtime(40, "terraform-proxy", RepositoryType.PROXY, "https://registry.example", List.of());
+    var path = paths.parse("v1/providers/acme/cloud/1.2.3/download/linux/amd64");
+    Map<String, Object> provider = new java.util.LinkedHashMap<>(Map.of(
+        "filename", "provider.zip", "download_url", "/provider.zip",
+        "shasums_url", "/SHA256SUMS", "shasums_signature_url", "/SHA256SUMS.sig",
+        "shasum", "abc", "signing_keys", Map.of("gpg_public_keys", List.of(Map.of("ascii_armor", "PUBLIC")))));
+    switch (missing) {
+      case "checksum" -> provider.remove("shasum");
+      case "manifest" -> provider.put("shasum", "def");
+      case "signing keys" -> provider.remove("signing_keys");
+      case "GPG signing keys" -> provider.put("signing_keys", Map.of());
+    }
+    when(proxy.getMetadataFromUrlUnindexed(eq(repo), anyString(), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> response(mapper.writeValueAsBytes(
+            invocation.<String>getArgument(1).startsWith(".terraform/upstream/discovery-")
+                ? Map.of("providers.v1", "/v1/providers/") : provider), "application/json"));
+    when(proxy.getMetadataFromUrlWithComponent(eq(repo), anyString(), anyString(), any(), anyBoolean()))
+        .thenAnswer(invocation -> response("abc  provider.zip".getBytes(StandardCharsets.UTF_8), "text/plain"));
+    var error = assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(repo, path, BASE, false));
+    assertTrue(error.getMessage().contains(missing));
+    verify(signatureVerifier, never()).verify(any(), any(), any());
+  }
+
+  @Test
+  void cachedRouteMustMatchTheRequestedModuleVersion() throws Exception {
+    var repo = runtime(83, "terraform-proxy", RepositoryType.PROXY, "https://registry.example", List.of());
+    var path = paths.parse("v1/modules/acme/network/aws/1.2.3/download");
+    String key = ".terraform/module-downloads/" + digest(path.rawPath().getBytes(StandardCharsets.UTF_8)) + ".json";
+    when(assets.find(repo, key)).thenReturn(Optional.of(asset(83, repo, 84L, key)));
+    when(assets.bytes(repo, key)).thenReturn(mapper.writeValueAsBytes(
+        Map.of("localPath", "v1/modules/acme/network/aws/1.2.4/network.zip")));
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(repo, path, BASE, false));
+    verify(fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());
+  }
 
   @Test
   void manualBlockUsesStaleModuleRouteAndReturnsNotFoundOnMiss() throws Exception {
@@ -795,6 +835,49 @@ class TerraformServiceTest {
         () -> service.get(proxyRuntime, paths.parse(providerArchive), BASE, false));
 
     verify(assets, never()).serve(proxyRuntime, providerArchive, false);
+  }
+
+  @Test
+  void rejectsMissingOrAmbiguousProviderUploadHeaders() {
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> TerraformService.contentDispositionFilename(null));
+    for (String filename : List.of("\"provider.zip\"trailing", "\"first\"\"second\"")) {
+      assertThrows(RepositoryExceptions.BadRequestException.class,
+          () -> TerraformService.contentDispositionFilename("attachment; filename=" + filename));
+    }
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> TerraformService.normalizeProviderProtocols("1.0,".repeat(33) + "2.0"));
+  }
+
+  @Test
+  void missingAndInvalidModuleLocationsAreUpstreamFailures() throws Exception {
+    var runtime = runtime(42, "terraform-proxy", RepositoryType.PROXY, "https://registry.example/", List.of());
+    var path = paths.parse("v1/modules/acme/network/aws/1.2.3/download");
+    when(proxy.getMetadataFromUrlUnindexed(eq(runtime), anyString(), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> response(mapper.writeValueAsBytes(Map.of("modules.v1", "/api/modules/")),
+            "application/json"));
+    for (var result : List.of(
+        new HttpRemoteFetcher.Result(503, Map.of(), InputStream.nullInputStream()),
+        new HttpRemoteFetcher.Result(204, Map.of(), InputStream.nullInputStream()),
+        new HttpRemoteFetcher.Result(204, Map.of("X-Terraform-Get", "invalid location"), InputStream.nullInputStream()))) {
+      respond(fetcher, result);
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(runtime, path, BASE, false));
+    }
+  }
+
+  @Test
+  void invalidDiscoveryDocumentsDoNotBecomePackageMisses() throws Exception {
+    var runtime = runtime(42, "terraform-proxy", RepositoryType.PROXY, "https://registry.example/", List.of());
+    var path = paths.parse("v1/modules/acme/network/aws/1.2.3/download");
+    var unreadable = mock(InputStream.class);
+    when(unreadable.readAllBytes()).thenThrow(new IOException("broken stream"));
+    when(proxy.getMetadataFromUrlUnindexed(eq(runtime), anyString(), anyString(), anyBoolean()))
+        .thenReturn(response(new byte[] {'{'}, "application/json"),
+            response(mapper.writeValueAsBytes(Map.of("providers.v1", "/providers/")), "application/json"),
+            RepositoryResponse.ok(unreadable, 10, "application/json", null, null));
+    for (int attempt = 0; attempt < 3; attempt++) {
+      assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(runtime, path, BASE, false));
+    }
   }
 
   @Test

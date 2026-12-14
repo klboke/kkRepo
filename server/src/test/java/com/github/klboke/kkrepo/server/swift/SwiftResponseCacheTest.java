@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.swift;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -30,6 +31,11 @@ class SwiftResponseCacheTest {
         "release-list", "[1:HOSTED:true:7]", 60, now.plusSeconds(30)).orElseThrow();
     RepositoryResponse response = snapshot.response(false);
 
+    var head = snapshot.response(true);
+    assertFalse(head.hasBody());
+    assertEquals(body.length, head.contentLength());
+    assertEquals(response.etag(), head.etag());
+    assertEquals(response.headers(), head.headers());
     assertEquals("etag", response.etag());
     assertEquals("1", response.headers().get("Content-Version"));
     assertEquals(new String(body, StandardCharsets.UTF_8),

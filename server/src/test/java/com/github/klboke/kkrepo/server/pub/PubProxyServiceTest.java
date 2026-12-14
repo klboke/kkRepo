@@ -9,11 +9,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -45,6 +47,32 @@ class PubProxyServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {
   };
+
+  @Test
+  void cachedArchiveHeadAndGetShareMetadataButOnlyGetOpensTheBlob() throws Exception {
+    var registry = mock(BlobStorageRegistry.class);
+    var storage = mock(BlobStorage.class);
+    when(registry.forBlobStoreId(1L)).thenReturn(storage);
+    when(storage.stat(any())).thenReturn(Optional.of(mock(BlobObjectMetadata.class)));
+    var reader = new PubAssetReader(mock(AssetDao.class), registry);
+    var stored = storedArchive();
+    var snapshot = CachedAssetMetadata.of(stored.asset(), stored.blob());
+    String path = stored.asset().path();
+    byte[] data = "data".getBytes(StandardCharsets.UTF_8);
+    when(storage.get(any())).thenReturn(Optional.of(new ByteArrayInputStream(data)));
+
+    var head = reader.serveSnapshot(snapshot, true, path);
+    var get = reader.serveSnapshot(snapshot, false, path);
+    assertFalse(head.hasBody());
+    assertEquals(data.length, head.contentLength());
+    assertEquals(head.etag(), get.etag());
+    assertEquals(head.contentType(), get.contentType());
+    verify(storage, never()).get(any());
+    try (var body = get.body()) {
+      assertEquals("data", new String(body.readAllBytes(), StandardCharsets.UTF_8));
+    }
+    verify(storage).get(any());
+  }
 
   @Test
   void manualBlockKeepsCachedPubMetadataAndArchivesAvailable() throws Exception {

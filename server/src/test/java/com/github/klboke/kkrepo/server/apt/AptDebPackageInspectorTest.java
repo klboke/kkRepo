@@ -14,6 +14,18 @@ class AptDebPackageInspectorTest {
   private final AptDebPackageInspector inspector = new AptDebPackageInspector();
 
   @Test
+  void interruptedInspectionsKeepTheInterruptAndReportWriteDenial() {
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
+          () -> inspector.inspect(new ByteArrayInputStream(new byte[0]), "demo.deb"));
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
   void acceptsGzipXzZstdAndUncompressedControlArchives() throws Exception {
     for (String compression : List.of("gz", "xz", "zst", "bz2", "none")) {
       byte[] archive = AptTestPackage.deb(

@@ -83,6 +83,19 @@ class ProgressiveProxyServiceTest {
 
   @AfterEach void cleanUp() { service.stop(); RequestContextHolder.resetRequestAttributes(); }
 
+  @Test void pypiRetainsBufferedRetriesWhenStreamingIsDisabled() throws Exception {
+    when(runtime.streamingEnabled()).thenReturn(false);
+    var response = PypiProgressiveFetch.fetch(service, fetcher, request, "pkg.bin", runtime,
+        true, null, null, result -> com.github.klboke.kkrepo.server.pypi.PypiResponse.ok(
+            new ByteArrayInputStream(result.body().readAllBytes()), content.length, null, null, null));
+    try (var body = response.body()) {
+      assertArrayEquals(content, body.readAllBytes());
+    }
+    verify(fetcher).fetchWithBodyRetry(eq(request), eq("pkg.bin"), any());
+    verify(fetcher, never()).fetch(any());
+    assertNoStagedFiles();
+  }
+
   @Test void progressiveResponseDoesNotInheritTheMvcTotalDeadline() throws Exception {
     var client = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
     ((MockHttpServletRequest) client).setAsyncSupported(true);

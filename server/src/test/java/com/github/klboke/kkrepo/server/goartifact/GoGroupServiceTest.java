@@ -25,6 +25,31 @@ import org.junit.jupiter.api.Test;
 
 class GoGroupServiceTest {
   @Test
+  void latestPreservesTheFailureOfALazyMemberBody() {
+    var proxy = mock(GoProxyService.class);
+    var member = runtime(2L, "proxy", RepositoryType.PROXY, List.of());
+    var group = runtime(1L, "group", RepositoryType.GROUP, List.of(member));
+    String path = "example.com/acme/demo/@latest";
+    var failure = new RepositoryExceptions.BadUpstreamException("member read failed");
+    when(proxy.get(member, path, false)).thenReturn(
+        RepositoryResponse.ok(() -> { throw failure; }, 128, "application/json", null, null));
+    var service = service(mock(GoHostedService.class), proxy);
+    assertSame(failure, assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> service.get(group, path, false)));
+  }
+
+  @Test
+  void latestPropagatesMemberFailureWhenNoRepositoryCanAnswer() {
+    var proxy = mock(GoProxyService.class);
+    var member = runtime(2L, "proxy", RepositoryType.PROXY, List.of());
+    var group = runtime(1L, "group", RepositoryType.GROUP, List.of(member));
+    String path = "example.com/acme/demo/@latest";
+    when(proxy.get(member, path, false)).thenThrow(new RepositoryExceptions.BadUpstreamException("offline"));
+    var service = service(mock(GoHostedService.class), proxy);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(group, path, false));
+  }
+
+  @Test
   void returnsFirstSuccessfulHostedOrProxyMemberInConfiguredOrder() {
     GoHostedService hosted = mock(GoHostedService.class);
     GoProxyService proxy = mock(GoProxyService.class);
