@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
+import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
@@ -22,6 +23,7 @@ import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
@@ -33,9 +35,13 @@ import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.swift.SwiftService;
+import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import com.tngtech.archunit.lang.ArchRule;
 import java.security.CodeSource;
@@ -62,6 +68,9 @@ class RepositoryRoutingArchitectureTest {
         List.of(CargoHostedService.class, CargoProtocolHandler.class),
         List.of(PubHostedService.class, PubProtocolHandler.class),
         List.of(ComposerHostedService.class, ComposerProtocolHandler.class),
+        List.of(GoHostedService.class, GoProtocolHandler.class),
+        List.of(TerraformService.class, TerraformProtocolHandler.class),
+        List.of(SwiftService.class, SwiftProtocolHandler.class),
         List.of(HuggingFaceService.class, HuggingFaceProtocolHandler.class));
     var outputs = new HashSet<CodeSource>();
     for (var module : modules) {

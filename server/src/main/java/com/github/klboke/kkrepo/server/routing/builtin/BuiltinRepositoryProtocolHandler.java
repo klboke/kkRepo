@@ -1,12 +1,8 @@
 package com.github.klboke.kkrepo.server.routing.builtin;
 
-import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
-import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
-import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
@@ -15,9 +11,6 @@ import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
-import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
-import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
-import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
@@ -29,12 +22,8 @@ import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
-import com.github.klboke.kkrepo.server.swift.SwiftExceptions;
-import com.github.klboke.kkrepo.server.swift.SwiftService;
-import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
@@ -63,7 +52,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       Arrays.stream(RepositoryFormat.values())
           .filter(format -> switch (format) {
             case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM,
-                NPM, CARGO, PUB, COMPOSER -> false;
+                NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT -> false;
             default -> true;
           })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -72,11 +61,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final MavenHostedService hosted;
   private final MavenProxyService proxy;
   private final MavenGroupService group;
-  private final GoProxyService goProxy;
-  private final GoGroupService goGroup;
-  private GoHostedService goHosted;
-  private final TerraformService terraform;
-  private SwiftService swift;
   private AnsibleGalaxyService ansible;
   private AnsibleGalaxyMultipartReader ansibleMultipart;
   private CondaService conda;
@@ -86,17 +70,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private RService r;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
-  private final TerraformPathParser terraformParser = new TerraformPathParser();
-
-  @Autowired(required = false)
-  public void setSwiftService(SwiftService swift) {
-    this.swift = swift;
-  }
-
-  @Autowired(required = false)
-  public void setGoHostedService(GoHostedService goHosted) {
-    this.goHosted = goHosted;
-  }
 
   @Autowired(required = false)
   public void setAnsibleGalaxyService(AnsibleGalaxyService ansible) {
@@ -136,15 +109,10 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   @Autowired
   public BuiltinRepositoryProtocolHandler(
       MavenHostedService hosted, MavenProxyService proxy, MavenGroupService group,
-      GoProxyService goProxy, GoGroupService goGroup,
-      RepositoryRouteSupport http,
-      TerraformService terraform) {
+      RepositoryRouteSupport http) {
     this.hosted = hosted;
     this.proxy = proxy;
     this.group = group;
-    this.goProxy = goProxy;
-    this.goGroup = goGroup;
-    this.terraform = terraform;
     this.http = http;
   }
 
@@ -177,31 +145,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<Void> head(
       RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.GO) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = raw.isBlank()
-          ? http.repositoryInfo(runtime, request, "go", true)
-          : dispatchGoGet(runtime, raw, true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (runtime.format() == RepositoryFormat.TERRAFORM) {
-      TerraformPath path = terraformParser.parse(http.extractRepositoryPath(name, request, true));
-      return http.toHeadResponse(terraform.get(
-          runtime, path, http.repositoryBaseUrl(request, runtime.name()),
-          terraformUrlTokenSegment(request), true), request);
-    }
-    if (runtime.format() == RepositoryFormat.SWIFT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = swift().get(
-          runtime,
-          raw,
-          request.getQueryString(),
-          http.repositoryBaseUrl(request, runtime.name()),
-          request.getHeader(HttpHeaders.ACCEPT),
-          true,
-          requestPermissionSubject(request));
-      return http.toHeadResponse(response, request);
-    }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response = ansible().get(
@@ -248,26 +191,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String contentType)
       throws IOException, ServletException {
     String userId = http.requestUserId(request);
-    if (runtime.format() == RepositoryFormat.GO) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        goHosted().publish(runtime, raw, body, userId, ClientAddress.from(request));
-        response = RepositoryResponse.created();
-      }
-      return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.TERRAFORM) {
-      TerraformPath path = terraformParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp;
-      try (InputStream body = request.getInputStream()) {
-        resp = terraform.put(runtime, path, body, contentType,
-            request.getHeader(HttpHeaders.CONTENT_DISPOSITION),
-            request.getHeader(TerraformService.PROVIDER_PROTOCOLS_HEADER),
-            userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(resp.status()).build();
-    }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       String raw = http.extractRepositoryPath(name, request, true);
       if (request.getQueryString() != null && !request.getQueryString().isBlank()) {
@@ -337,30 +260,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           .header(HttpHeaders.LOCATION, response.headers().get(HttpHeaders.LOCATION))
           .build();
     }
-    if (runtime.format() == RepositoryFormat.SWIFT) {
-      String rawPath = http.extractRepositoryPath(name, request, true);
-      String accept = request.getHeader(HttpHeaders.ACCEPT);
-      swift().validatePublishRequest(runtime, rawPath, request.getQueryString(), accept);
-      if (!http.isMultipart(contentType)) {
-        throw new SwiftExceptions.UnsupportedMediaType(
-            "Swift publish requires multipart/form-data");
-      }
-      RepositoryResponse response = swift().publish(
-          runtime,
-          rawPath,
-          request.getQueryString(),
-          swiftParts(request),
-          request.getHeader("X-Swift-Package-Signature-Format"),
-          http.repositoryBaseUrl(request, runtime.name()),
-          accept,
-          userId,
-          ClientAddress.from(request));
-      // This handler returns ResponseEntity<?> for all repository formats. Returning a
-      // StreamingResponseBody here makes Spring treat the lambda as a regular JSON object and
-      // serialize it as "{}" while preserving SwiftService's larger Content-Length. Publish
-      // responses are tiny JSON documents, so materialize them before returning.
-      return http.toByteArrayResponse(response);
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
@@ -375,13 +274,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<?> delete(
       RepositoryRuntime runtime, String name, HttpServletRequest request) throws IOException {
-    if (runtime.format() == RepositoryFormat.TERRAFORM) {
-      throw new RepositoryExceptions.MethodNotAllowed("Terraform client repository paths do not support DELETE");
-    }
-    if (runtime.format() == RepositoryFormat.SWIFT) {
-      throw new SwiftExceptions.MethodNotAllowed(
-          "Swift client repository paths do not support DELETE");
-    }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       throw new AnsibleGalaxyExceptions.MethodNotAllowed(
           "Ansible Galaxy client repository paths do not support DELETE");
@@ -529,50 +421,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
             "Unable to read Ansible collection multipart artifact", e);
       }
     }
-    if (runtime.format() == RepositoryFormat.SWIFT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      if (!"login".equals(raw) || (request.getQueryString() != null
-          && !request.getQueryString().isBlank())) {
-        throw new SwiftExceptions.MethodNotAllowed("Unsupported Swift POST path");
-      }
-      return ResponseEntity.status(swift().login(runtime).status())
-          .header("Content-Version", "1")
-          .header(HttpHeaders.CACHE_CONTROL, "no-store")
-          .build();
-    }
     throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
   }
 
   private ResponseEntity<StreamingResponseBody> serveBody(
       RepositoryRuntime runtime, String name, HttpServletRequest request, boolean headOnly) {
-    if (runtime.format() == RepositoryFormat.GO) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = raw.isBlank()
-          ? http.repositoryInfo(runtime, request, "go", headOnly)
-          : dispatchGoGet(runtime, raw, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.TERRAFORM) {
-      TerraformPath path = terraformParser.parse(http.extractRepositoryPath(name, request, true));
-      RepositoryResponse resp = terraform.get(
-          runtime, path, http.repositoryBaseUrl(request, runtime.name()),
-          terraformUrlTokenSegment(request), headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.SWIFT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = swift().get(
-          runtime,
-          raw,
-          request.getQueryString(),
-          http.repositoryBaseUrl(request, runtime.name()),
-          request.getHeader(HttpHeaders.ACCEPT),
-          headOnly,
-          requestPermissionSubject(request));
-      boolean archiveResponse = !headOnly
-          && SwiftMediaTypes.ARCHIVE.equalsIgnoreCase(resp.contentType());
-      return http.toStreamingResponse(resp, request, archiveResponse);
-    }
     if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response = ansible().get(
@@ -637,21 +490,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private RepositoryResponse dispatchGoGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
-    return switch (runtime.type()) {
-      case HOSTED -> goHosted().get(runtime, rawPath, headOnly);
-      case PROXY -> goProxy.get(runtime, rawPath, headOnly);
-      case GROUP -> goGroup.get(runtime, rawPath, headOnly);
-    };
-  }
-
-  private GoHostedService goHosted() {
-    if (goHosted == null) {
-      throw new IllegalStateException("Go hosted service is not available");
-    }
-    return goHosted;
-  }
-
   private RepositoryResponse dispatchAlpineGet(
       RepositoryRuntime runtime,
       String name,
@@ -688,13 +526,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     String raw = extractMavenPath(name, request);
     MavenPath path = parser.parsePath(raw);
     return new RuntimeAndPath(runtime, path);
-  }
-
-  private SwiftService swift() {
-    if (swift == null) {
-      throw new IllegalStateException("Swift repository service is unavailable");
-    }
-    return swift;
   }
 
   private AnsibleGalaxyService ansible() {
@@ -758,13 +589,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return subject instanceof AuthenticatedSubject authenticated ? authenticated : null;
   }
 
-  private PermissionSubject requestPermissionSubject(HttpServletRequest request) {
-    Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
-    return subject instanceof AuthenticatedSubject authenticated
-        ? authenticated.permissionSubject()
-        : null;
-  }
-
   private String extractMavenPath(String name, HttpServletRequest request) {
     String uri = request.getRequestURI();
     String prefix = RepositoryUrlPrefix.path(request) + name + "/";
@@ -779,23 +603,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return rest;
   }
 
-  private static String terraformUrlTokenSegment(HttpServletRequest request) {
-    Object value = request.getAttribute(RepositorySecurityFilter.TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE);
-    return value instanceof String token && !token.isBlank() ? token : null;
-  }
-
   private record RuntimeAndPath(RepositoryRuntime runtime, MavenPath path) {}
-
-  private static Collection<Part> swiftParts(HttpServletRequest request) {
-    try {
-      return request.getParts();
-    } catch (IllegalStateException e) {
-      throw new SwiftExceptions.ContentTooLarge(
-          "Swift publish multipart body exceeds the configured limit");
-    } catch (ServletException | IOException e) {
-      throw new SwiftExceptions.BadRequest("Unable to parse Swift publish multipart body", e);
-    }
-  }
 
   private static Part aptPackagePart(HttpServletRequest request) {
     try {

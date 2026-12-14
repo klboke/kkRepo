@@ -384,7 +384,4 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
     final Map<Long, String> groupFingerprints = new HashMap<>();
     Context(String path, Map<Long, CompiledRule> bindings) { this.path = path; this.bindings = bindings; }
   }
-  public static final class Blocked extends ResponseStatusException {
-    public Blocked() { super(HttpStatus.FORBIDDEN, "Routing rules block the requested item from this repository"); }
-  }
 }

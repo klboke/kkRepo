@@ -103,6 +103,9 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-cargo-runtime` | Cargo 索引、搜索、crate 下载、发布、撤回与恢复 |
 | `protocol-pub-runtime` | Pub 元数据、包下载和上传会话 |
 | `protocol-composer-runtime` | Composer 元数据、过滤和分发归档 |
+| `protocol-go-runtime` | Go 模块读取、托管发布和仓库路由 |
+| `protocol-terraform-runtime` | Terraform 模块与提供者服务、签名和仓库路由 |
+| `protocol-swift-runtime` | Swift 包服务、GitHub 代理、上传后台任务和仓库路由 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -115,8 +118,8 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 ### 仓库运行时依赖
 
-应用装配十三个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
-Yum、OHPM 和 Composer 复用 Raw 的资产服务。所有运行时模块均不依赖应用模块。应用提供存储适配器、
+应用装配十六个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+Yum、OHPM、Composer、Terraform 和 Swift 复用 Raw 的资产服务。所有运行时模块均不依赖应用模块。应用提供存储适配器、
 扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
 共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
 
@@ -130,13 +133,17 @@ Yum 和 OHPM 的测试 JAR 只提供应用集成测试所需的 RPM 和归档文
 不依赖具体协议实现或其他 `server` 包。路由规则通过 `RepositoryRuntimeProjection`
 对快照应用当前请求的限制。PyPI 的流式下载和缓冲读取统一返回 `RepositoryResponse`。
 包下载先处理 Range，再处理条件请求。目录列表和 Simple 索引不应用 Range。
-PyPI、npm、Cargo、Pub 和 Composer 的异常处理器需要处理公共控制器的请求，因此保留在应用模块。
+PyPI、npm、Cargo、Pub、Composer 和 Swift 的异常处理器需要处理公共控制器的请求，因此保留在应用模块。
 
 npm 处理器通过 `NpmTokenOperations` 将登录和退出交给应用处理。处理器和应用过滤器共用
 `protocol-npm` 的 `NpmTokenPaths` 识别请求路径。`RepositoryRouteSupport` 负责解析 npm
 和 Cargo 的正整数搜索参数，以及读取 Pub、APT 和 Alpine 上传请求中的表单字段。
 
-内置处理器跳过这十三种格式。Git LFS 只注册 hosted 路由。其余十二种格式各自注册处理器，
+Go、Terraform 和 Swift 在打开已存储的资产前通过 `RepositoryReadPolicy` 检查读取策略。
+如果当前路由规则排除了之前绑定的组成员，Swift 会捕获 `RepositoryPathPolicy.Blocked`
+并尝试其他可用成员。Swift 和 Terraform 在各自的服务上注册 JSON 绑定提示。
+
+内置处理器跳过这十六种格式。Git LFS 只注册 hosted 路由。其余十五种格式各自注册处理器，
 覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
 Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。
 

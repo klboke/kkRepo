@@ -103,6 +103,9 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-cargo-runtime` | Cargo index, search, crate downloads, publishing and yank operations |
 | `protocol-pub-runtime` | Pub metadata, package downloads and upload sessions |
 | `protocol-composer-runtime` | Composer metadata, filters and distribution archives |
+| `protocol-go-runtime` | Go module reads, hosted publication and repository routes |
+| `protocol-terraform-runtime` | Terraform module and provider services, signing and repository routes |
+| `protocol-swift-runtime` | Swift package services, GitHub proxy, upload workers and repository routes |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -116,8 +119,9 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application assembles thirteen protocol runtimes and the shared `repository-runtime`.
-NuGet, RubyGems, Hugging Face, Yum, OHPM and Composer reuse Raw asset services. No runtime module
+The application assembles sixteen protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform and Swift reuse Raw asset services.
+No runtime module
 depends on the application. The host provides storage backends, scan decisions, authentication,
 permission checks, directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
@@ -134,15 +138,20 @@ other `server` packages. Routing rules project a snapshot through `RepositoryRun
 PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
 handler applies byte ranges before conditional responses. Directory listings and simple index
 pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub
-and Composer because it handles errors from the shared controller.
+Composer and Swift because it handles errors from the shared controller.
 
 The npm handler delegates login and logout to the host through `NpmTokenOperations`.
 The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to classify requests.
 `RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
 and reads multipart fields for Pub, APT and Alpine uploads.
 
-The built-in handler skips all thirteen formats. Git LFS registers hosted routes only. Each of
-the other twelve registers a handler for every repository type and verb exposed by
+Go, Terraform and Swift call `RepositoryReadPolicy` before opening a stored asset.
+`RepositoryPathPolicy.Blocked` lets Swift skip a previously published group binding when
+the current routing rules exclude that member. Swift and Terraform register their own
+JSON binding hints on their services.
+
+The built-in handler skips all sixteen formats. Git LFS registers hosted routes only. Each of
+the other fifteen registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 

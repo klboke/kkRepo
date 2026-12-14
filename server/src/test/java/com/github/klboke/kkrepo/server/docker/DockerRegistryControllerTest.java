@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import org.springframework.mock.web.MockHttpServletResponse;
 import com.github.klboke.kkrepo.server.security.ClientAddressFilter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,7 +66,7 @@ class DockerRegistryControllerTest {
       for (String path : List.of("private/pkg/blobs/" + digest + "/",
           "private/pkg/blobs/" + digest.toUpperCase(java.util.Locale.ROOT), "private/pkg/tags/list/")) {
         var request = new MockHttpServletRequest(method, "/v2/docker-proxy/" + path);
-        assertThrows(com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy.Blocked.class,
+        assertThrows(RepositoryPathPolicy.Blocked.class,
             () -> { if (method.equals("GET")) controller.get(request, 100, null, null); else controller.head(request); });
       }
     }

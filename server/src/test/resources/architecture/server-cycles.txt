@@ -8,12 +8,10 @@ conda -> migration
 docker -> offload security securityscan
 gitlfs -> security
 maven -> securityscan
-migration -> alpine ansible apt conan conda docker gitlfs r repositories security swift terraform
+migration -> alpine ansible apt conan conda docker gitlfs r repositories security
 offload -> security
 ohpm -> security
 r -> migration repositories
 repositories -> alpine apt conan docker r security
 security -> browse conan gitlfs ohpm repositories
 securityscan -> cleanup docker security
-swift -> securityscan
-terraform -> securityscan

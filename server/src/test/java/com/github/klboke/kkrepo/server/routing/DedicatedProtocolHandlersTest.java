@@ -21,6 +21,9 @@ import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
 import com.github.klboke.kkrepo.server.composer.ComposerGroupService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerProxyService;
+import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
+import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
+import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
 import com.github.klboke.kkrepo.server.helm.HelmGroupService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmProxyService;
@@ -44,6 +47,7 @@ import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocol
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
@@ -54,6 +58,8 @@ import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -62,6 +68,8 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
+import com.github.klboke.kkrepo.server.swift.SwiftService;
+import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -82,6 +90,10 @@ class DedicatedProtocolHandlersTest {
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+      Map.entry(RepositoryFormat.GO, new GoProtocolHandler(
+          mock(GoHostedService.class), mock(GoProxyService.class), mock(GoGroupService.class), http)),
+      Map.entry(RepositoryFormat.TERRAFORM, new TerraformProtocolHandler(mock(TerraformService.class), http)),
+      Map.entry(RepositoryFormat.SWIFT, new SwiftProtocolHandler(mock(SwiftService.class), http)),
       Map.entry(RepositoryFormat.NPM, new NpmProtocolHandler(
           mock(NpmHostedService.class), mock(NpmProxyService.class), mock(NpmGroupService.class),
           mock(NpmSearchService.class), mock(NpmTokenOperations.class), new ObjectMapper(), http)),
