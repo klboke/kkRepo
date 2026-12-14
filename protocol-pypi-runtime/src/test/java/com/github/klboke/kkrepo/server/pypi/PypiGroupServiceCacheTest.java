@@ -1,21 +1,22 @@
 package com.github.klboke.kkrepo.server.pypi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiIndex;
 import com.github.klboke.kkrepo.protocol.pypi.PypiLink;
 import com.github.klboke.kkrepo.protocol.pypi.PypiPaths;
@@ -67,6 +68,52 @@ class PypiGroupServiceCacheTest {
     String secondBody = body(second);
     assertEquals(firstBody, secondBody);
     assertTrue(firstBody.contains("demo_pkg-1.0.0.tar.gz"));
+  }
+
+  @Test
+  void coldAndCachedHeadReturnTheSameIndexMetadataWithoutOpeningABody() throws IOException {
+    Fixture fixture = fixture();
+    var member = runtime(101L, "pypi-hosted", RepositoryType.HOSTED, List.of());
+    var group = runtime(999L, "pypi-group", RepositoryType.GROUP, List.of(member));
+    var service = fixture.groupService();
+
+    var cold = service.getIndex(group, "Demo_Pkg", true);
+    var cached = service.getIndex(group, "demo-pkg", true);
+    assertFalse(cold.hasBody());
+    assertFalse(cached.hasBody());
+    assertEquals(cold.etag(), cached.etag());
+    assertEquals(cold.contentType(), cached.contentType());
+    assertEquals(cold.contentLength(), cached.contentLength());
+    assertEquals(cold.contentLength(), body(service.getIndex(group, "demo-pkg", false))
+        .getBytes(StandardCharsets.UTF_8).length);
+    assertEquals(1, fixture.hosted.projectIndexCalls.get());
+  }
+
+  @Test
+  void uncachedGroupHeadDescribesTheSameMergedPageAsGet() throws IOException {
+    var member = runtime(101L, "pypi-hosted", RepositoryType.HOSTED, List.of());
+    var group = runtime(999L, "pypi-group", RepositoryType.GROUP, List.of(member));
+    var service = new PypiGroupService(new RecordingPypiHostedService(), null, null, null, null, null, null);
+    var head = service.getIndex(group, "Demo_Pkg", true);
+    var get = service.getIndex(group, "demo-pkg", false);
+    assertFalse(head.hasBody());
+    assertEquals("text/html", head.contentType());
+    assertEquals(head.contentLength(), body(get).getBytes(StandardCharsets.UTF_8).length);
+  }
+
+  @Test
+  void forwardsTheSuccessfulMemberResponseAfterAMiss() {
+    var remote = runtime(100L, "remote", RepositoryType.PROXY, List.of());
+    var local = runtime(101L, "local", RepositoryType.HOSTED, List.of());
+    var group = runtime(999L, "pypi-group", RepositoryType.GROUP, List.of(remote, local));
+    var hosted = mock(PypiHostedService.class);
+    var proxy = mock(PypiProxyService.class);
+    var service = new PypiGroupService(hosted, proxy, null, null, null, null, null);
+    String path = "packages/demo/1/demo.whl";
+    var response = RepositoryResponse.noBody(200, 12, "application/zip", "v1", null);
+    when(proxy.getPackage(remote, path, true)).thenThrow(new PypiExceptions.PypiNotFoundException(path));
+    when(hosted.getPackage(local, path, true)).thenReturn(response);
+    assertSame(response, service.getPackage(group, path, true));
   }
 
   @Test

@@ -72,6 +72,9 @@ class PypiProxyServiceReleaseAgeTest {
     assertFalse(html.contains("demo-1.3.0.whl"), html);
     // The stored upload times are internal and never leak to clients.
     assertFalse(html.contains("data-upload-time"), html);
+    var head = fixture.service.getIndex(runtime(FORTY_EIGHT_HOURS), "Demo", true);
+    assertFalse(head.hasBody());
+    assertEquals(html.getBytes(StandardCharsets.UTF_8).length, head.contentLength());
   }
 
   @Test
