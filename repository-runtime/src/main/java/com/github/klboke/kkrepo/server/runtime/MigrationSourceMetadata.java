@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.migration;
+package com.github.klboke.kkrepo.server.runtime;
 
 import java.util.Locale;
 import java.util.Map;

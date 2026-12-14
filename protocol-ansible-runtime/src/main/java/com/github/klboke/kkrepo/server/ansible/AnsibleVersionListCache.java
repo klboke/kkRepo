@@ -12,11 +12,13 @@ import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /** Recoverable cache for sorted Galaxy version inventories. Durable revisions remain authoritative. */
 @Component
+@RegisterReflectionForBinding(AnsibleVersionListCache.Snapshot.class)
 final class AnsibleVersionListCache {
   private static final Logger log = LoggerFactory.getLogger(AnsibleVersionListCache.class);
   private static final String NAMESPACE = "ansible-version-list";

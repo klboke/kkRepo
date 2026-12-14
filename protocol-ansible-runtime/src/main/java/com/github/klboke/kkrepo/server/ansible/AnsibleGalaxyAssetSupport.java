@@ -5,11 +5,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
@@ -22,7 +22,7 @@ final class AnsibleGalaxyAssetSupport {
   private final AssetDao assets;
   private final BlobStorageRegistry storages;
   private final RawHostedService hosted;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   AnsibleGalaxyAssetSupport(
       AssetDao assets,
@@ -36,7 +36,7 @@ final class AnsibleGalaxyAssetSupport {
       AssetDao assets,
       BlobStorageRegistry storages,
       RawHostedService hosted,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assets = assets;
     this.storages = storages;
     this.hosted = hosted;

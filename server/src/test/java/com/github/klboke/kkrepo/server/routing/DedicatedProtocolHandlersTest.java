@@ -15,12 +15,15 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
+import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.cargo.CargoGroupService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
 import com.github.klboke.kkrepo.server.composer.ComposerGroupService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerProxyService;
+import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
@@ -43,9 +46,11 @@ import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
+import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
@@ -90,6 +95,9 @@ class DedicatedProtocolHandlersTest {
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+      Map.entry(RepositoryFormat.CONDA, new CondaProtocolHandler(mock(CondaService.class), http)),
+      Map.entry(RepositoryFormat.ANSIBLEGALAXY, new AnsibleGalaxyProtocolHandler(
+          mock(AnsibleGalaxyService.class), mock(AnsibleGalaxyMultipartReader.class), http)),
       Map.entry(RepositoryFormat.GO, new GoProtocolHandler(
           mock(GoHostedService.class), mock(GoProxyService.class), mock(GoGroupService.class), http)),
       Map.entry(RepositoryFormat.TERRAFORM, new TerraformProtocolHandler(mock(TerraformService.class), http)),
