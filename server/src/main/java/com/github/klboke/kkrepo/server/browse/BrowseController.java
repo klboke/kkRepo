@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.browse;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionAction;
@@ -17,7 +18,7 @@ import com.github.klboke.kkrepo.protocol.conan.ConanPaths;
 import com.github.klboke.kkrepo.protocol.conan.ConanReference;
 import com.github.klboke.kkrepo.server.conda.CondaBrowsePaths;
 import com.github.klboke.kkrepo.server.ohpm.OhpmBrowseService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;

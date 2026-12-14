@@ -1,18 +1,18 @@
-package com.github.klboke.kkrepo.server.repositories;
+package com.github.klboke.kkrepo.server.catalog;
 
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CargoSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.DockerSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.RawSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AptSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AlpineSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.PypiSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.YumSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CargoSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.DockerSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.RawSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AptSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AlpineSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.PypiSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.YumSettings;
 
 public record RepositoryView(
     Long id,

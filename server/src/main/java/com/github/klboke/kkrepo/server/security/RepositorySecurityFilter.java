@@ -75,16 +75,16 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final NexusLegacyUiCompatibility legacyUi;
   private ConanBearerAuthentication conanAuth;
-  private com.github.klboke.kkrepo.server.gitlfs.GitLfsAccess gitLfsAccess;
-  private com.github.klboke.kkrepo.server.ohpm.OhpmAccess ohpmAccess;
+  private GitLfsAuthorization gitLfsAccess;
+  private OhpmAuthorization ohpmAccess;
 
   @Autowired
-  void setOhpmAccess(com.github.klboke.kkrepo.server.ohpm.OhpmAccess access) {
+  void setOhpmAccess(OhpmAuthorization access) {
     this.ohpmAccess = access;
   }
 
   @Autowired
-  void setGitLfsAccess(com.github.klboke.kkrepo.server.gitlfs.GitLfsAccess access) {
+  void setGitLfsAccess(GitLfsAuthorization access) {
     this.gitLfsAccess = access;
   }
 

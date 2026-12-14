@@ -1,7 +1,5 @@
-package com.github.klboke.kkrepo.server.ohpm;
+package com.github.klboke.kkrepo.server.security;
 
-import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Optional;
 

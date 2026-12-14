@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.repositories;
+package com.github.klboke.kkrepo.server.catalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

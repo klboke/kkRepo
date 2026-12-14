@@ -14,6 +14,11 @@ import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
+import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands;
+import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
+import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.conan.ConanAuthService;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
@@ -78,7 +83,10 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.ConanBearerAuthentication;
+import com.github.klboke.kkrepo.server.security.GitLfsAuthorization;
 import com.github.klboke.kkrepo.server.security.ManagementPermissionCheck;
+import com.github.klboke.kkrepo.server.security.OhpmAuthentication;
+import com.github.klboke.kkrepo.server.security.OhpmAuthorization;
 import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
@@ -99,10 +107,13 @@ class RepositoryRoutingArchitectureTest {
         List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class,
             PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
             ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class,
-            RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class),
+            RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class,
+            OhpmAuthentication.class, OhpmAuthorization.class, GitLfsAuthorization.class),
         List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
+        List.of(RepositoryCatalogCache.class, RepositoryQueries.class, RepositoryView.class,
+            RepositoryCommands.class, BrowseAssetVisibility.class),
         List.of(DockerRegistryController.class, DockerConnectorConfiguration.class,
             DockerAuthService.class, DockerManifestStore.class, DockerOperationsController.class,
             DockerRepositoryProtocolHandler.class),

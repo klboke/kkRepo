@@ -114,6 +114,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-conan-runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
 | `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
 | `protocol-docker-runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
+| `repository-catalog` | Repository views, settings, read queries, catalog cache and shared asset visibility |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -132,6 +133,17 @@ Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime mo
 The host provides storage backends, scan decisions, authentication, permission checks,
 directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
+
+`repository-catalog` owns the repository read model and the asset visibility rules used
+by browse and permission checks. The Nexus compatibility controllers use `RepositoryQueries`
+to list and read repositories. The management service implements both queries. Each replica
+can rebuild its catalog snapshot from the database. The JDBC broadcaster still signals
+changes across replicas. `RepositoryCatalogHints` registers views, commands and nested settings.
+
+The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
+Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
+resolve a deletion target. Cleanup implements the resolver and revalidates the target
+under lock before deletion.
 
 Spring scans the `com.github.klboke.kkrepo` tree across the JARs. The application still ships as
 one server. Run `mvn -pl protocol-cargo-runtime -am test` to test Cargo and its prerequisites.
@@ -201,10 +213,9 @@ before `DownloadHandoff` decides whether the host takes over the stream.
 The Docker operations controller registers Native JSON bindings for connector status,
 tuning, TLS bundles and transfer limits.
 
-`ServerDependencyArchitectureTest` groups production classes by the first package below
-`server`. Each row in `server/src/test/resources/architecture/server-cycles.txt` lists the
-direct dependencies from that package that have a path back to it. Remove obsolete entries
-when a cycle disappears. New one-way dependencies need no entry. A source check also catches
+`ServerDependencyArchitectureTest` groups production classes from all modules by the
+first package below `server`. It rejects every direct dependency with a path back to
+its source package. There are no exceptions. A source check also catches
 Raw imports of Yum runtime constants that the compiler inlines.
 
 ## Data Ownership

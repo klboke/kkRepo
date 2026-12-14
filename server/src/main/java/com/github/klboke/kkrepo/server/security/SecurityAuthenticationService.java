@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.security;
 
-import com.github.klboke.kkrepo.server.ohpm.OhpmAuthentication;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.fasterxml.jackson.core.type.TypeReference;

@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.browse;
+package com.github.klboke.kkrepo.server.catalog;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;

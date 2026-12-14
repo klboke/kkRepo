@@ -114,6 +114,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-conan-runtime` | Conan 2 服务、仓库令牌、清单、迁移和仓库路由 |
 | `protocol-maven-runtime` | Maven 托管、代理和组仓库服务、快照与元数据后台任务和仓库路由 |
 | `protocol-docker-runtime` | 注册表 API、令牌、清单、blob、连接器、传输和 Docker 运维接口 |
+| `repository-catalog` | 仓库视图、配置、只读查询、目录缓存和共享的资产可见性规则 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -130,6 +131,14 @@ Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpin
 所有运行时模块均不依赖应用模块。应用提供存储适配器、
 扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
 共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
+
+`repository-catalog` 负责仓库读模型，以及浏览和权限检查共用的资产可见性规则。
+Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓库，两个方法均由仓库管理服务实现。
+各副本可以从数据库重建本地目录快照，跨副本变更通知仍由 JDBC 广播器负责。
+`RepositoryCatalogHints` 注册仓库视图、命令和嵌套配置的绑定元数据。
+
+仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
+浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
 
 Spring 在各个 JAR 中扫描 `com.github.klboke.kkrepo` 包，服务端仍作为单个应用部署。
 使用 `mvn -pl protocol-cargo-runtime -am test` 可以单独验证 Cargo 和它的上游模块。
@@ -184,9 +193,8 @@ Docker 运行时负责连接器过滤器、令牌服务和注册表控制器。�
 再由 `DownloadHandoff` 决定是否由宿主接管输出流。运维控制器为连接器状态、调优参数、
 TLS 证书包和传输限制注册 Native JSON 绑定。
 
-`ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
-`server/src/test/resources/architecture/server-cycles.txt` 每行列出该包的直接依赖中
-能够沿依赖路径回到该包的部分。消除循环后应删除失效条目，新增单向依赖无需登记。
+`ServerDependencyArchitectureTest` 按 `server` 下的一级包统计所有模块的生产代码依赖。
+当任意直接依赖能沿依赖路径回到原包时，测试就会失败，不保留例外。
 另有源码检查防止 Raw 再次引用会被编译器内联的 Yum 运行时常量。
 
 ## 数据归属

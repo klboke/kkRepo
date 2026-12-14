@@ -6,8 +6,8 @@ import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
-import com.github.klboke.kkrepo.server.repositories.RepositoryService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryView;
+import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
+import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusAnonymousSettings;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusCurrentUser;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusLdapMappedUser;
@@ -79,7 +79,7 @@ public class NexusExtDirectController {
   private final SecurityManagementService securityService;
   private final SecurityAuthenticationService authenticationService;
   private final NexusAuthenticationTicketService authenticationTickets;
-  private final RepositoryService repositoryService;
+  private final RepositoryQueries repositoryQueries;
 
   public NexusExtDirectController(
       SecurityManagementService securityService,
@@ -98,11 +98,11 @@ public class NexusExtDirectController {
   public NexusExtDirectController(
       SecurityManagementService securityService,
       SecurityAuthenticationService authenticationService,
-      RepositoryService repositoryService,
+      RepositoryQueries repositoryQueries,
       NexusAuthenticationTicketService authenticationTickets) {
     this.securityService = securityService;
     this.authenticationService = authenticationService;
-    this.repositoryService = repositoryService;
+    this.repositoryQueries = repositoryQueries;
     this.authenticationTickets = authenticationTickets;
   }
 
@@ -968,9 +968,9 @@ public class NexusExtDirectController {
       boolean includeAllRepositories,
       boolean includeAllFormats) {
     List<NexusUiRepositoryReference> references = new ArrayList<>();
-    if (repositoryService != null) {
+    if (repositoryQueries != null) {
       String query = text(parameters, "query");
-      for (RepositoryView repository : repositoryService.list()) {
+      for (RepositoryView repository : repositoryQueries.list()) {
         if (query != null && !repository.name().startsWith(query)) {
           continue;
         }

@@ -4,8 +4,8 @@ import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationExcept
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.browse.BrowseAssetVisibility;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
+import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

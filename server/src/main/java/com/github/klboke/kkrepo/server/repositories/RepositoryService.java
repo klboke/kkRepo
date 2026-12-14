@@ -1,5 +1,9 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
+import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
+import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -35,26 +39,26 @@ import com.github.klboke.kkrepo.protocol.pypi.PypiRemoteIndexPath;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.OutboundProxyCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.OutboundProxyCommand;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CargoSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AptSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.AlpineSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.DockerSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.PypiSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.YumSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CargoSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AptSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AlpineSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.DockerSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.PypiSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.YumSettings;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
 import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.RawSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.UpdateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.RawSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.UpdateCommand;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;
@@ -85,7 +89,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
-public class RepositoryService {
+public class RepositoryService implements RepositoryQueries {
   private static final Pattern NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$");
   private static final Set<String> WRITE_POLICIES = Set.of("ALLOW", "ALLOW_ONCE", "DENY");
   private static final Set<String> MAVEN_VERSION_POLICIES = Set.of("RELEASE", "SNAPSHOT", "MIXED");
@@ -287,6 +291,7 @@ public class RepositoryService {
   }
 
   @Transactional(readOnly = true)
+  @Override
   public List<RepositoryView> list() {
     if (repositoryCatalogCache != null) {
       var cached = repositoryCatalogCache.current();
@@ -309,6 +314,7 @@ public class RepositoryService {
   }
 
   @Transactional(readOnly = true)
+  @Override
   public RepositoryView get(String name) {
     RepositoryRecord record = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
