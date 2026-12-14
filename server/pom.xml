@@ -88,6 +88,14 @@
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-conda-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-ansible-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-protocol-go-runtime</artifactId>
     </dependency>
     <dependency>

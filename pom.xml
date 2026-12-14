@@ -66,6 +66,8 @@
     <module>protocol-go-runtime</module>
     <module>protocol-terraform-runtime</module>
     <module>protocol-swift-runtime</module>
+    <module>protocol-conda-runtime</module>
+    <module>protocol-ansible-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -466,6 +468,16 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-swift-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-conda-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-ansible-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

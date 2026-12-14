@@ -4,12 +4,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
-import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
-import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
-import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
-import com.github.klboke.kkrepo.server.conda.CondaService;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
@@ -52,7 +48,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       Arrays.stream(RepositoryFormat.values())
           .filter(format -> switch (format) {
             case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM,
-                NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT -> false;
+                NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT, CONDA, ANSIBLEGALAXY -> false;
             default -> true;
           })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -61,30 +57,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final MavenHostedService hosted;
   private final MavenProxyService proxy;
   private final MavenGroupService group;
-  private AnsibleGalaxyService ansible;
-  private AnsibleGalaxyMultipartReader ansibleMultipart;
-  private CondaService conda;
   private ConanService conan;
   private AptService apt;
   private AlpineService alpine;
   private RService r;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
-
-  @Autowired(required = false)
-  public void setAnsibleGalaxyService(AnsibleGalaxyService ansible) {
-    this.ansible = ansible;
-  }
-
-  @Autowired(required = false)
-  public void setAnsibleGalaxyMultipartReader(AnsibleGalaxyMultipartReader ansibleMultipart) {
-    this.ansibleMultipart = ansibleMultipart;
-  }
-
-  @Autowired(required = false)
-  public void setCondaService(CondaService conda) {
-    this.conda = conda;
-  }
 
   @Autowired(required = false)
   public void setConanService(ConanService conan) {
@@ -145,17 +123,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<Void> head(
       RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = ansible().get(
-          runtime, raw, request.getQueryString(), http.repositoryBaseUrl(request, runtime.name()),
-          true, http.requestUserId(request));
-      return http.toHeadResponse(response, request);
-    }
-    if (runtime.format() == RepositoryFormat.CONDA) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      return http.toHeadResponse(conda().get(runtime, raw, true), request);
-    }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = http.extractRepositoryPath(name, request, true);
       return http.toHeadResponse(conan().get(
@@ -191,28 +158,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       String contentType)
       throws IOException, ServletException {
     String userId = http.requestUserId(request);
-    if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      if (request.getQueryString() != null && !request.getQueryString().isBlank()) {
-        throw new AnsibleGalaxyExceptions.BadRequest(
-            "Query parameters are not valid for Galaxy artifact upload");
-      }
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = ansible().putArtifact(
-            runtime, raw, body, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.CONDA) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = conda().put(
-            runtime, raw, body, contentType, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status()).build();
-    }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response;
@@ -274,15 +219,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<?> delete(
       RepositoryRuntime runtime, String name, HttpServletRequest request) throws IOException {
-    if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
-      throw new AnsibleGalaxyExceptions.MethodNotAllowed(
-          "Ansible Galaxy client repository paths do not support DELETE");
-    }
-    if (runtime.format() == RepositoryFormat.CONDA) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = conda().delete(runtime, raw);
-      return ResponseEntity.status(response.status()).build();
-    }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response = conan().delete(runtime, raw);
@@ -391,56 +327,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
             "Unable to read Alpine multipart upload", error);
       }
     }
-    if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
-      if (!runtime.isHosted()) {
-        throw new AnsibleGalaxyExceptions.NotFound(
-            "Ansible Galaxy resource was not found");
-      }
-      if (!http.isMultipart(request.getContentType())) {
-        throw new AnsibleGalaxyExceptions.UnsupportedMediaType(
-            "Ansible collection publish requires multipart/form-data");
-      }
-      String raw = http.extractRepositoryPath(name, request, true);
-      ansible().validatePublishRequest(runtime, raw, request.getQueryString());
-      try (AnsibleGalaxyMultipartReader.Upload upload = ansibleMultipart().read(request);
-           InputStream body = upload.openStream()) {
-        RepositoryResponse response = ansible().publish(
-            runtime,
-            raw,
-            request.getQueryString(),
-            http.repositoryBaseUrl(request, runtime.name()),
-            body,
-            upload.filename(),
-            upload.sha256(),
-            http.requestUserId(request),
-            ClientAddress.from(request),
-            false);
-        return http.toByteArrayResponse(response);
-      } catch (IOException e) {
-        throw new AnsibleGalaxyExceptions.BadRequest(
-            "Unable to read Ansible collection multipart artifact", e);
-      }
-    }
     throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
   }
 
   private ResponseEntity<StreamingResponseBody> serveBody(
       RepositoryRuntime runtime, String name, HttpServletRequest request, boolean headOnly) {
-    if (runtime.format() == RepositoryFormat.ANSIBLEGALAXY) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = ansible().get(
-          runtime, raw, request.getQueryString(), http.repositoryBaseUrl(request, runtime.name()),
-          headOnly, http.requestUserId(request));
-      return http.toStreamingResponse(response, request, !headOnly
-          && "application/octet-stream".equalsIgnoreCase(response.contentType()));
-    }
-    if (runtime.format() == RepositoryFormat.CONDA) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = conda().get(runtime, raw, headOnly);
-      boolean packageResponse = !headOnly
-          && (raw.endsWith(".conda") || raw.endsWith(".tar.bz2"));
-      return http.toStreamingResponse(response, request, packageResponse);
-    }
     if (runtime.format() == RepositoryFormat.CONAN) {
       String raw = http.extractRepositoryPath(name, request, true);
       RepositoryResponse response = conan().get(
@@ -526,27 +417,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     String raw = extractMavenPath(name, request);
     MavenPath path = parser.parsePath(raw);
     return new RuntimeAndPath(runtime, path);
-  }
-
-  private AnsibleGalaxyService ansible() {
-    if (ansible == null) {
-      throw new IllegalStateException("Ansible Galaxy repository service is unavailable");
-    }
-    return ansible;
-  }
-
-  private AnsibleGalaxyMultipartReader ansibleMultipart() {
-    if (ansibleMultipart == null) {
-      throw new IllegalStateException("Ansible Galaxy multipart reader is unavailable");
-    }
-    return ansibleMultipart;
-  }
-
-  private CondaService conda() {
-    if (conda == null) {
-      throw new IllegalStateException("Conda repository service is unavailable");
-    }
-    return conda;
   }
 
   private ConanService conan() {

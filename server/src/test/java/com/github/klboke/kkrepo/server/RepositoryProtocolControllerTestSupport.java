@@ -29,9 +29,11 @@ import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
@@ -84,10 +86,13 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var go = new GoProtocolHandler(services.goHosted, services.goProxy, services.goGroup, http);
     var terraform = new TerraformProtocolHandler(services.terraform, http);
     var swift = new SwiftProtocolHandler(services.swift, http);
+    var conda = new CondaProtocolHandler(services.conda, http);
+    var ansible = new AnsibleGalaxyProtocolHandler(services.ansible, services.ansibleMultipart, http);
     var handler = new BuiltinRepositoryProtocolHandler(services.hosted, null, null, http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
-            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer, go, terraform, swift)),
+            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
+                go, terraform, swift, conda, ansible)),
         handler);
   }
 
@@ -115,18 +120,9 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public RawGroupService rawGroup;
     public TerraformService terraform;
     public SwiftService swift;
-  }
-
-  void setAnsibleGalaxyService(AnsibleGalaxyService service) {
-    handler.setAnsibleGalaxyService(service);
-  }
-
-  void setAnsibleGalaxyMultipartReader(AnsibleGalaxyMultipartReader reader) {
-    handler.setAnsibleGalaxyMultipartReader(reader);
-  }
-
-  void setCondaService(CondaService service) {
-    handler.setCondaService(service);
+    public CondaService conda;
+    public AnsibleGalaxyService ansible;
+    public AnsibleGalaxyMultipartReader ansibleMultipart;
   }
 
   void setConanService(ConanService service) {

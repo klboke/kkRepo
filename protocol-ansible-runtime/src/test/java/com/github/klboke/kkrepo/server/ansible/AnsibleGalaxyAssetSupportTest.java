@@ -8,9 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobStorage;
@@ -20,9 +22,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
-import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -112,6 +115,22 @@ class AnsibleGalaxyAssetSupportTest {
         runtime, asset.path(), temp.resolve("missing"), Map.of(), "alice", null, component));
     assertThrows(IllegalStateException.class, () -> support.stageCollection(
         runtime, "task", asset.name(), temp.resolve("missing"), "alice", null));
+  }
+
+  @Test
+  void checksTheBoundAssetAndBlobBeforeOpeningStorageForGetAndHead() {
+    var policy = mock(RepositoryReadPolicy.class);
+    var guarded = new AnsibleGalaxyAssetSupport(assetDao, storages, hosted, policy);
+    when(assetDao.findAssetWithBlobById(asset.id()))
+        .thenReturn(Optional.of(new AssetDao.AssetWithBlob(asset, blob)));
+    var blocked = new IllegalStateException("read denied");
+    doThrow(blocked).when(policy).beforeReadFromRepository(asset.id(), blob.id(), runtime.id());
+
+    assertSame(blocked, assertThrows(IllegalStateException.class,
+        () -> guarded.serve(runtime.id(), asset.id(), false)));
+    assertSame(blocked, assertThrows(IllegalStateException.class,
+        () -> guarded.serve(runtime.id(), asset.id(), true)));
+    verifyNoInteractions(storages, storage);
   }
 
   @Test

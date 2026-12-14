@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.migration;
+package com.github.klboke.kkrepo.server.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

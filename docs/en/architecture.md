@@ -106,6 +106,8 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-go-runtime` | Go module reads, hosted publication and repository routes |
 | `protocol-terraform-runtime` | Terraform module and provider services, signing and repository routes |
 | `protocol-swift-runtime` | Swift package services, GitHub proxy, upload workers and repository routes |
+| `protocol-conda-runtime` | Channel metadata, package transfers, inventory refresh, migration writer and repository routes |
+| `protocol-ansible-runtime` | Galaxy collections, multipart publication, import workers, migration writer and repository routes |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -119,39 +121,45 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application assembles sixteen protocol runtimes and the shared `repository-runtime`.
-NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform and Swift reuse Raw asset services.
-No runtime module
-depends on the application. The host provides storage backends, scan decisions, authentication,
-permission checks, directory listings, routing policy, cache tokens and download handoff.
+The application assembles eighteen protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda and
+Ansible Galaxy reuse Raw asset services. No runtime module depends on the application.
+The host provides storage backends, scan decisions, authentication, permission checks,
+directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
 
 Spring scans the `com.github.klboke.kkrepo` tree across the JARs. The application still ships as
 one server. Run `mvn -pl protocol-cargo-runtime -am test` to test Cargo and its prerequisites.
 Run `mvn -pl server -am test` for the application, database and cross-module tests.
-The shared runtime test JAR exports `server.support`. The Yum and OHPM test JARs export only
-the RPM and archive fixtures used by the host integration tests.
+The shared runtime test JAR exports `server.support` and `proxy.ProgressiveResponseFixture`.
+Conda and APT use this fixture to exercise validation before cache publication. The Yum and
+OHPM test JARs export only the RPM and archive fixtures used by the host integration tests.
 
 `server.runtime` owns repository snapshots, storage lookup, upstream HTTP access, negative
 caching and the common response type. It has no dependency on protocol implementations or
 other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
 PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
 handler applies byte ranges before conditional responses. Directory listings and simple index
-pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub
-Composer and Swift because it handles errors from the shared controller.
+pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub,
+Composer, Swift and Ansible Galaxy because it handles errors from the shared controller.
 
 The npm handler delegates login and logout to the host through `NpmTokenOperations`.
 The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to classify requests.
 `RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
 and reads multipart fields for Pub, APT and Alpine uploads.
 
-Go, Terraform and Swift call `RepositoryReadPolicy` before opening a stored asset.
+Conda and Ansible Galaxy own the writers that import packages and collections.
+They share `MigrationSourceMetadata` with APT, Alpine and R through `repository-runtime`.
+Each writer chooses its checksum aliases and digest length. The host still schedules migrations.
+Ansible Galaxy registers JSON binding metadata for its version list cache.
+
+Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before opening a stored asset.
 `RepositoryPathPolicy.Blocked` lets Swift skip a previously published group binding when
 the current routing rules exclude that member. Swift and Terraform register their own
 JSON binding hints on their services.
 
-The built-in handler skips all sixteen formats. Git LFS registers hosted routes only. Each of
-the other fifteen registers a handler for every repository type and verb exposed by
+The built-in handler skips all eighteen formats. Git LFS registers hosted routes only. Each of
+the other seventeen registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 
