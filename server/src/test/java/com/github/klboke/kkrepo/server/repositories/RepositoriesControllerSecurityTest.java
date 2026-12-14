@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao.RepositoryUsage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecision;

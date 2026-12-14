@@ -27,6 +27,7 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.server.cache.RepositoryCacheScope;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeProjection;
 import jakarta.annotation.PostConstruct;
@@ -60,7 +61,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @DependsOnDatabaseInitialization
-public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryCacheScope {
+public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryPathPolicy, RepositoryCacheScope {
   private static final Logger log = LoggerFactory.getLogger(RepositoryRoutingPolicy.class);
   private static final String CONTEXT = RepositoryRoutingPolicy.class.getName();
   private final RoutingRuleDao rules;
@@ -107,6 +108,7 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
   }
 
   /** Reuse an identity already parsed by authentication or the consuming protocol handler. */
+  @Override
   public RepositoryRuntime prepareCanonical(RepositoryRuntime runtime, String path, HttpServletRequest request) {
     if (!"GET".equals(request.getMethod()) && !"HEAD".equals(request.getMethod())) return runtime;
     return prepareMatchedPath(runtime, canonicalPath(path), request);

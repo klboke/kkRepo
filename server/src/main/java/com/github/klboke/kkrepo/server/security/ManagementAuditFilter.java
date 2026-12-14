@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao.AuditLogRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +26,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ManagementAuditFilter extends OncePerRequestFilter {
   /** Trusted operation details supplied by management controllers, never request parameters. */
   public static final String OPERATION_DETAILS_ATTRIBUTE =
-      ManagementAuditFilter.class.getName() + ".OPERATION_DETAILS";
+      RepositoryRequestAttributes.OPERATION_DETAILS;
   static final int FILTER_ORDER = SessionRepositoryFilter.DEFAULT_ORDER + 9;
   private static final Set<String> READ_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 

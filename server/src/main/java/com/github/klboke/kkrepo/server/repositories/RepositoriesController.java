@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 import com.github.klboke.kkrepo.server.proxy.OutboundProxyProbe;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;

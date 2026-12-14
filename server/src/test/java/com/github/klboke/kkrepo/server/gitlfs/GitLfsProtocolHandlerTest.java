@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.routing.*;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -32,11 +33,13 @@ class GitLfsProtocolHandlerTest {
   private MockMvc mvc;
 
   @BeforeEach void setup() throws Exception {
+    var runtime = new RepositoryRuntime(1, "lfs", RepositoryFormat.GITLFS, RepositoryType.HOSTED,
+        "gitlfs-hosted", true, 1L, "ALLOW", null, null, false, null, null, null, null, null, List.of());
     var handler = new GitLfsProtocolHandler(service, stores, policy, new ObjectMapper());
     var dispatcher = mock(RepositoryProtocolDispatcher.class);
     org.mockito.stubbing.Answer<org.springframework.http.ResponseEntity<?>> dispatch = call -> {
       jakarta.servlet.http.HttpServletRequest request = call.getArgument(1);
-      return handler.handle(new RepositoryProtocolRequest(GitLfsHostedServiceTest.repository(), "lfs",
+      return handler.handle(new RepositoryProtocolRequest(runtime, "lfs",
           request.getRequestURI().substring("/repository/lfs/".length()),
           call.getArgument(2), request, null, null));
     };

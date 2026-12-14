@@ -48,7 +48,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class RepositorySecurityFilter extends OncePerRequestFilter {
   static final int FILTER_ORDER = SessionRepositoryFilter.DEFAULT_ORDER + 20;
   public static final String REPOSITORY_RECORD_ATTRIBUTE =
-      RepositorySecurityFilter.class.getName() + ".REPOSITORY_RECORD";
+      RepositoryRequestAttributes.REPOSITORY_RECORD;
   /**
    * Repository named by the external request before any group service dispatches to a member.
    *

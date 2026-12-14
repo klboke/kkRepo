@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmSearchService;
+import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -31,6 +32,7 @@ import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -154,6 +156,8 @@ class BuiltinProtocolRoutesTest {
     assertEquals("rpm", read(controller.get("repo", request("GET", path)).getBody()));
     assertEquals(3, controller.head("repo", request("HEAD", path)).getHeaders().getContentLength());
     assertEquals(204, controller.delete("repo", request("DELETE", path)).getStatusCode().value());
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> controller.post("repo", request("POST", path)));
   }
 
   @Test
@@ -188,6 +192,26 @@ class BuiltinProtocolRoutesTest {
     assertEquals(303, controller.post("repo", upload).getStatusCode().value());
     when(pub.finalizeUpload(runtime, "session", "anonymous", null, null, false)).thenReturn(content("done"));
     assertEquals("done", read(controller.get("repo", request("GET", path + "finalize/session")).getBody()));
+  }
+
+  @Test
+  void pubPostFallbackRetainsItsPathAndUploadErrors() throws Exception {
+    String path = "api/packages/versions/upload/session";
+    var group = controller(runtime(RepositoryFormat.PUB, RepositoryType.GROUP), services -> {});
+    assertThrows(PubExceptions.PubNotFoundException.class, () -> group.post("repo", request("POST", path)));
+    var runtime = runtime(RepositoryFormat.PUB);
+    var pub = mock(PubHostedService.class);
+    var hosted = controller(runtime, services -> services.pubHosted = pub);
+    assertThrows(PubExceptions.MethodNotAllowed.class,
+        () -> hosted.post("repo", request("POST", "api/packages/versions/new")));
+    var upload = request("POST", path);
+    var part = new MockPart("file", "demo.tar.gz", new byte[] {1});
+    upload.addPart(part);
+    var failure = new IOException("interrupted");
+    when(pub.upload(eq(runtime), eq("session"), any(), eq(part), eq(BASE_URL), eq("anonymous"), eq(null)))
+        .thenThrow(failure);
+    var error = assertThrows(PubExceptions.BadRequestException.class, () -> hosted.post("repo", upload));
+    assertEquals(failure, error.getCause());
   }
 
   @Test

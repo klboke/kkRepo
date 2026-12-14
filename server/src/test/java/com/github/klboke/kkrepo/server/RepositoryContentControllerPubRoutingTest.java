@@ -13,7 +13,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
-import com.github.klboke.kkrepo.server.pypi.PypiRepositoryController;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -42,7 +43,8 @@ class RepositoryContentControllerPubRoutingTest {
         RepositoryProtocolControllerTestSupport.controller(
         registry, new ForwardedHeaderPolicy(""), services -> services.pubGroup = pubGroup);
     PypiRepositoryController pypiController =
-        new PypiRepositoryController(registry, null, null, null);
+        new PypiRepositoryController(registry, null, null, null,
+            (runtime, path, request) -> runtime, new RepositoryRouteSupport(null, null));
     MockMvc mvc = MockMvcBuilders
         .standaloneSetup(contentController, pypiController)
         .build();

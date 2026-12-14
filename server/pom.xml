@@ -17,10 +17,6 @@
   </properties>
   <dependencies>
     <dependency>
-      <groupId>de.marhali</groupId>
-      <artifactId>json5-java</artifactId>
-    </dependency>
-    <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>rds</artifactId>
     </dependency>
@@ -105,6 +101,26 @@
     <dependency>
       <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-protocol-huggingface-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-yum-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-gitlfs-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-ohpm-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-helm-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-pypi-runtime</artifactId>
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>
@@ -278,6 +294,20 @@
     <dependency>
       <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-repository-runtime</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-yum-runtime</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-protocol-ohpm-runtime</artifactId>
       <version>${project.version}</version>
       <type>test-jar</type>
       <scope>test</scope>

@@ -13,8 +13,6 @@ import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
 import com.github.klboke.kkrepo.protocol.pub.PubPathParser;
-import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
-import com.github.klboke.kkrepo.protocol.pypi.PypiRequestPath;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
@@ -23,7 +21,6 @@ import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
-import com.github.klboke.kkrepo.server.browse.RepositoryHtmlListingService;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
 import com.github.klboke.kkrepo.server.cargo.CargoGroupService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
@@ -38,9 +35,6 @@ import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.goartifact.GoGroupService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoProxyService;
-import com.github.klboke.kkrepo.server.helm.HelmGroupService;
-import com.github.klboke.kkrepo.server.helm.HelmHostedService;
-import com.github.klboke.kkrepo.server.helm.HelmProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
@@ -55,11 +49,6 @@ import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pub.PubProxyService;
-import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
-import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiPartialFetchSupport;
-import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
@@ -74,28 +63,22 @@ import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.swift.SwiftExceptions;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
-import com.github.klboke.kkrepo.server.yum.YumService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
@@ -109,10 +92,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       Arrays.stream(RepositoryFormat.values())
-          .filter(format -> format != RepositoryFormat.RAW
-              && format != RepositoryFormat.NUGET
-              && format != RepositoryFormat.RUBYGEMS
-              && format != RepositoryFormat.HUGGINGFACE)
+          .filter(format -> switch (format) {
+            case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM -> false;
+            default -> true;
+          })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
           .toList();
 
@@ -122,18 +105,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final GoProxyService goProxy;
   private final GoGroupService goGroup;
   private GoHostedService goHosted;
-  private final HelmHostedService helmHosted;
-  private final HelmProxyService helmProxy;
-  private final HelmGroupService helmGroup;
-  private final RepositoryHtmlListingService htmlListing;
   private final NpmHostedService npmHosted;
   private final NpmProxyService npmProxy;
   private final NpmGroupService npmGroup;
   private final NpmSearchService npmSearch;
   private final NpmTokenService npmToken;
-  private final PypiHostedService pypiHosted;
-  private final PypiProxyService pypiProxy;
-  private final PypiGroupService pypiGroup;
   private final CargoHostedService cargoHosted;
   private final CargoProxyService cargoProxy;
   private final CargoGroupService cargoGroup;
@@ -152,7 +128,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private AptService apt;
   private AlpineService alpine;
   private RService r;
-  private final YumService yum;
   private final ObjectMapper objectMapper;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
@@ -161,7 +136,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final PubPathParser pubParser = new PubPathParser();
   private final ComposerPathParser composerParser = new ComposerPathParser();
   private final TerraformPathParser terraformParser = new TerraformPathParser();
-  private final PypiPartialFetchSupport pypiPartialFetch = new PypiPartialFetchSupport();
 
   @Autowired(required = false)
   public void setSwiftService(SwiftService swift) {
@@ -212,16 +186,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   public BuiltinRepositoryProtocolHandler(
       MavenHostedService hosted, MavenProxyService proxy, MavenGroupService group,
       GoProxyService goProxy, GoGroupService goGroup,
-      HelmHostedService helmHosted, HelmProxyService helmProxy, HelmGroupService helmGroup,
-      RepositoryHtmlListingService htmlListing,
       NpmHostedService npmHosted, NpmProxyService npmProxy, NpmGroupService npmGroup,
       NpmSearchService npmSearch, NpmTokenService npmToken,
-      PypiHostedService pypiHosted, PypiProxyService pypiProxy, PypiGroupService pypiGroup,
       CargoHostedService cargoHosted, CargoProxyService cargoProxy, CargoGroupService cargoGroup,
       PubHostedService pubHosted, PubProxyService pubProxy, PubGroupService pubGroup,
       ComposerHostedService composerHosted, ComposerProxyService composerProxy,
       ComposerGroupService composerGroup,
-      YumService yum,
       ObjectMapper objectMapper,
       RepositoryRouteSupport http,
       TerraformService terraform) {
@@ -230,18 +200,11 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     this.group = group;
     this.goProxy = goProxy;
     this.goGroup = goGroup;
-    this.helmHosted = helmHosted;
-    this.helmProxy = helmProxy;
-    this.helmGroup = helmGroup;
-    this.htmlListing = htmlListing;
     this.npmHosted = npmHosted;
     this.npmProxy = npmProxy;
     this.npmGroup = npmGroup;
     this.npmSearch = npmSearch;
     this.npmToken = npmToken;
-    this.pypiHosted = pypiHosted;
-    this.pypiProxy = pypiProxy;
-    this.pypiGroup = pypiGroup;
     this.cargoHosted = cargoHosted;
     this.cargoProxy = cargoProxy;
     this.cargoGroup = cargoGroup;
@@ -252,7 +215,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     this.composerProxy = composerProxy;
     this.composerGroup = composerGroup;
     this.terraform = terraform;
-    this.yum = yum;
     this.objectMapper = objectMapper;
     this.http = http;
   }
@@ -295,13 +257,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse resp = raw.isBlank()
           ? http.repositoryInfo(runtime, request, "go", true)
           : dispatchGoGet(runtime, raw, true);
-      return http.toHeadResponse(resp, request);
-    }
-    if (runtime.format() == RepositoryFormat.HELM) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp = raw.isBlank()
-          ? helmRepositoryInfo(runtime, request, true)
-          : dispatchHelmGet(runtime, raw, true);
       return http.toHeadResponse(resp, request);
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
@@ -365,18 +320,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     if (runtime.format() == RepositoryFormat.R) {
       return http.toHeadResponse(dispatchRGet(runtime, name, request, true), request);
     }
-    if (runtime.format() == RepositoryFormat.PYPI) {
-      String raw = pypiRequestPath(name, request);
-      PypiResponse resp = isDirectoryPath(raw)
-          ? pypiDirectoryListing(runtime.name(), raw, true)
-          : dispatchPypiPackage(runtime, raw, true);
-      return http.toHeadResponse(adapt(resp), request);
-    }
-    if (runtime.format() == RepositoryFormat.YUM) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = yum.get(runtime, raw, true);
-      return http.toHeadResponse(resp, request);
-    }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
       RepositoryResponse resp = dir.needsRedirect()
@@ -424,15 +367,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         response = RepositoryResponse.created();
       }
       return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.HELM) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp;
-      try (InputStream body = request.getInputStream()) {
-        resp = helmHosted.put(runtime, raw, body, contentType,
-            userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
       CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
@@ -552,14 +486,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       // responses are tiny JSON documents, so materialize them before returning.
       return http.toByteArrayResponse(response);
     }
-    if (runtime.format() == RepositoryFormat.YUM) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp;
-      try (InputStream body = request.getInputStream()) {
-        resp = yum.put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(resp.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
@@ -588,11 +514,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         default -> throw new NpmExceptions.MethodNotAllowed("Unsupported npm DELETE path: " + path.rawPath());
       };
       return http.toStreamingResponse(resp);
-    }
-    if (runtime.format() == RepositoryFormat.HELM) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp = helmHosted.delete(runtime, raw);
-      return ResponseEntity.status(resp.status()).build();
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
       CargoPath path = cargoParser.parse(http.extractRepositoryPath(name, request, true));
@@ -639,11 +560,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse response = r().delete(runtime, raw, "repository-content-delete", true);
       return ResponseEntity.status(response.status()).build();
     }
-    if (runtime.format() == RepositoryFormat.YUM) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = yum.delete(runtime, raw);
-      return ResponseEntity.status(resp.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("DELETE is not supported for " + runtime.format() + " repositories");
     }
@@ -654,38 +570,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
 
   private ResponseEntity<?> post(
       RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.PYPI) {
-      if (!runtime.isHosted()) {
-        throw new PypiExceptions.MethodNotAllowed(
-            "PyPI uploads are only valid on hosted repositories");
-      }
-      String raw = http.extractRepositoryPath(name, request, true);
-      if (!raw.isBlank()) {
-        throw new PypiExceptions.MethodNotAllowed(
-            "PyPI multipart upload is only valid at repository root");
-      }
-      if (!http.isMultipart(request.getContentType())
-          || !hasMultipartBoundary(request.getContentType())) {
-        throw new PypiExceptions.BadRequestException(
-            "PyPI upload requires multipart/form-data with a boundary");
-      }
-      Map<String, String> fields = flattenParameters(request.getParameterMap());
-      MultipartFile content = pypiMultipartFile(request, "content", true);
-      MultipartFile signature = pypiMultipartFile(request, "gpg_signature", false);
-      try {
-        PypiResponse response = pypiHosted.upload(
-            runtime,
-            fields,
-            content,
-            signature,
-            http.requestUserId(request),
-            ClientAddress.from(request));
-        return ResponseEntity.status(response.status()).build();
-      } catch (IOException error) {
-        throw new PypiExceptions.BadRequestException(
-            "Unable to read PyPI multipart upload: " + error.getMessage());
-      }
-    }
     if (runtime.format() == RepositoryFormat.APT) {
       if (!runtime.isHosted()) {
         throw new RepositoryExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
@@ -698,7 +582,7 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         throw new RepositoryExceptions.BadRequestException("APT upload requires multipart/form-data");
       }
       try {
-        if (!hasMultipartBoundary(request.getContentType())) {
+        if (!http.hasMultipartBoundary(request.getContentType())) {
           try (InputStream body = request.getInputStream()) {
             AptService.PublishedPackage published = apt().publish(
                 runtime,
@@ -818,26 +702,23 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       }
       throw new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
     }
-    if (runtime.format() != RepositoryFormat.HELM) {
-      if (runtime.format() == RepositoryFormat.PUB) {
-        PubPath path = pubParser.parse(http.extractRepositoryPath(name, request, true));
-        if (!runtime.isHosted()) {
-          throw new PubExceptions.PubNotFoundException(path.rawPath());
-        }
-        if (path.kind() != PubPath.Kind.PUBLISH_UPLOAD) {
-          throw new PubExceptions.MethodNotAllowed("Unsupported Pub POST path: " + path.rawPath());
-        }
-        Part part = pubFilePart(request);
-        try {
-          return http.toStreamingResponse(pubHosted.upload(runtime, path.sessionId(), multipartFields(request), part,
-              http.repositoryBaseUrl(request, runtime.name()), http.requestUserId(request), requestApiKeyId(request)));
-        } catch (IOException e) {
-          throw new PubExceptions.BadRequestException("Failed reading Pub multipart upload", e);
-        }
+    if (runtime.format() == RepositoryFormat.PUB) {
+      PubPath path = pubParser.parse(http.extractRepositoryPath(name, request, true));
+      if (!runtime.isHosted()) {
+        throw new PubExceptions.PubNotFoundException(path.rawPath());
       }
-      throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
+      if (path.kind() != PubPath.Kind.PUBLISH_UPLOAD) {
+        throw new PubExceptions.MethodNotAllowed("Unsupported Pub POST path: " + path.rawPath());
+      }
+      Part part = pubFilePart(request);
+      try {
+        return http.toStreamingResponse(pubHosted.upload(runtime, path.sessionId(), multipartFields(request), part,
+            http.repositoryBaseUrl(request, runtime.name()), http.requestUserId(request), requestApiKeyId(request)));
+      } catch (IOException e) {
+        throw new PubExceptions.BadRequestException("Failed reading Pub multipart upload", e);
+      }
     }
-    throw new RepositoryExceptions.MethodNotAllowed("Unsupported Helm POST path: " + extractRepositoryPath(name, request));
+    throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
   }
 
   private Map<String, Object> emptyNpmAuditReport() {
@@ -871,13 +752,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse resp = raw.isBlank()
           ? http.repositoryInfo(runtime, request, "go", headOnly)
           : dispatchGoGet(runtime, raw, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
-    if (runtime.format() == RepositoryFormat.HELM) {
-      String raw = extractRepositoryPath(name, request);
-      RepositoryResponse resp = raw.isBlank()
-          ? helmRepositoryInfo(runtime, request, headOnly)
-          : dispatchHelmGet(runtime, raw, headOnly);
       return http.toStreamingResponse(resp, request, false);
     }
     if (runtime.format() == RepositoryFormat.CARGO) {
@@ -961,22 +835,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse response = dispatchRGet(runtime, name, request, headOnly);
       return http.toStreamingResponse(response, request, !headOnly && raw.endsWith(".tar.gz"));
     }
-    if (runtime.format() == RepositoryFormat.PYPI) {
-      String raw = pypiRequestPath(name, request);
-      boolean directory = isDirectoryPath(raw);
-      PypiResponse resp = directory
-          ? pypiDirectoryListing(runtime.name(), raw, headOnly)
-          : dispatchPypiPackage(runtime, raw, headOnly);
-      if (!headOnly && !directory) {
-        resp = pypiPartialFetch.apply(request, resp);
-      }
-      return http.toStreamingResponse(adapt(resp), request, false);
-    }
-    if (runtime.format() == RepositoryFormat.YUM) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse resp = yum.get(runtime, raw, headOnly);
-      return http.toStreamingResponse(resp, request, false);
-    }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
       if (dir.needsRedirect()) {
@@ -995,21 +853,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       case PROXY -> proxy.get(rp.runtime(), rp.path(), headOnly);
       case GROUP -> group.get(rp.runtime(), rp.path(), headOnly);
     };
-  }
-
-  private RepositoryResponse dispatchHelmGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
-    return switch (runtime.type()) {
-      case HOSTED -> helmHosted.get(runtime, rawPath, headOnly);
-      case PROXY -> helmProxy.get(runtime, rawPath, headOnly);
-      case GROUP -> helmGroup().get(runtime, rawPath, headOnly);
-    };
-  }
-
-  private HelmGroupService helmGroup() {
-    if (helmGroup == null) {
-      throw new IllegalStateException("Helm group service is not available");
-    }
-    return helmGroup;
   }
 
   private RepositoryResponse dispatchGoGet(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
@@ -1103,36 +946,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       case PROXY -> composerProxy.get(runtime, path, baseUrl, filter, headOnly);
       case GROUP -> composerGroup.get(runtime, path, baseUrl, filter, headOnly);
     };
-  }
-
-  private PypiResponse dispatchPypiPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
-    return switch (runtime.type()) {
-      case HOSTED -> pypiHosted.getPackage(runtime, path, headOnly);
-      case PROXY -> pypiProxy.getPackage(runtime, path, headOnly);
-      case GROUP -> pypiGroup.getPackage(runtime, path, headOnly);
-    };
-  }
-
-  private PypiResponse pypiDirectoryListing(String repository, String path, boolean headOnly) {
-    String listingPath = trimTrailingSlashes(path);
-    String html = htmlListing.render(repository, listingPath)
-        .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path));
-    byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
-    if (headOnly) {
-      return PypiResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
-    }
-    return PypiResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        MediaType.TEXT_HTML_VALUE, null, null);
-  }
-
-  private RepositoryResponse adapt(PypiResponse response) {
-    RepositoryResponse converted = response.hasBody()
-        ? RepositoryResponse.ok(response::body, response.contentLength(), response.contentType(),
-            response.etag(), response.lastModified())
-        : RepositoryResponse.noBody(response.status(), response.contentLength(), response.contentType(),
-            response.etag(), response.lastModified());
-    response.headers().forEach(converted::withHeader);
-    return converted.withStatus(response.status());
   }
 
   private RuntimeAndPath resolve(RepositoryRuntime runtime, String name, HttpServletRequest request) {
@@ -1267,13 +1080,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     return http.repositoryInfo(runtime, request, "npm", headOnly);
   }
 
-  private RepositoryResponse helmRepositoryInfo(
-      RepositoryRuntime runtime,
-      HttpServletRequest request,
-      boolean headOnly) {
-    return http.repositoryInfo(runtime, request, "helm", headOnly);
-  }
-
   private RepositoryResponse npmJson(Object value, boolean headOnly) {
     byte[] bytes;
     try {
@@ -1324,11 +1130,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
         : composerParser.parse(path);
   }
 
-  private String pypiRequestPath(String name, HttpServletRequest request) {
-    String path = http.extractRepositoryPath(name, request, true);
-    return hasNormalizedRepositoryPath(request) ? path : PypiRequestPath.decode(path);
-  }
-
   private static boolean hasNormalizedRepositoryPath(HttpServletRequest request) {
     return request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE)
         instanceof String;
@@ -1367,18 +1168,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     } catch (ServletException | IOException e) {
       throw new SwiftExceptions.BadRequest("Unable to parse Swift publish multipart body", e);
     }
-  }
-
-  private static boolean isDirectoryPath(String path) {
-    return path != null && path.endsWith("/");
-  }
-
-  private static String trimTrailingSlashes(String path) {
-    String result = path == null ? "" : path;
-    while (result.endsWith("/")) {
-      result = result.substring(0, result.length() - 1);
-    }
-    return result;
   }
 
   private static Part pubFilePart(HttpServletRequest request) {
@@ -1445,83 +1234,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     } catch (IOException | ServletException error) {
       throw new RepositoryExceptions.BadRequestException("Invalid Alpine multipart upload", error);
     }
-  }
-
-  private static Map<String, String> flattenParameters(Map<String, String[]> values) {
-    Map<String, String> result = new java.util.LinkedHashMap<>();
-    values.forEach((key, list) -> {
-      if (list == null || list.length == 0) return;
-      result.put(key, String.join("\n", list));
-    });
-    return result;
-  }
-
-  private static MultipartFile pypiMultipartFile(
-      HttpServletRequest request, String name, boolean required) {
-    try {
-      for (Part part : request.getParts()) {
-        if (name.equals(part.getName())) return new PartMultipartFile(part);
-      }
-    } catch (IOException | ServletException error) {
-      throw new PypiExceptions.BadRequestException(
-          "Invalid PyPI multipart upload: " + error.getMessage());
-    }
-    if (required) {
-      throw new PypiExceptions.BadRequestException(
-          "PyPI upload requires multipart file field '" + name + "'");
-    }
-    return null;
-  }
-
-  private record PartMultipartFile(Part part) implements MultipartFile {
-    @Override
-    public String getName() {
-      return part.getName();
-    }
-
-    @Override
-    public String getOriginalFilename() {
-      return part.getSubmittedFileName();
-    }
-
-    @Override
-    public String getContentType() {
-      return part.getContentType();
-    }
-
-    @Override
-    public boolean isEmpty() {
-      return part.getSize() == 0;
-    }
-
-    @Override
-    public long getSize() {
-      return part.getSize();
-    }
-
-    @Override
-    public byte[] getBytes() throws IOException {
-      try (InputStream input = part.getInputStream()) {
-        return input.readAllBytes();
-      }
-    }
-
-    @Override
-    public InputStream getInputStream() throws IOException {
-      return part.getInputStream();
-    }
-
-    @Override
-    public void transferTo(File destination) throws IOException {
-      try (InputStream input = part.getInputStream()) {
-        Files.copy(input, destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-      }
-    }
-  }
-
-  private static boolean hasMultipartBoundary(String contentType) {
-    return contentType != null
-        && contentType.toLowerCase(Locale.ROOT).contains("boundary=");
   }
 
   private static ResponseEntity<?> aptUploadResponse(AptService.PublishedPackage published) {

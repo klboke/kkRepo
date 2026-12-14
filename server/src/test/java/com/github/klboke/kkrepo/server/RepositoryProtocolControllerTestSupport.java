@@ -30,7 +30,11 @@ import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
@@ -60,21 +64,22 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     configure.accept(services);
     var http = new RepositoryRouteSupport(headers, null);
     var raw = new RawProtocolHandler(services.rawHosted, services.rawProxy, services.rawGroup, http);
+    var helm = new HelmProtocolHandler(services.helmHosted, null, null, http);
+    var charts = new HelmChartUploadProtocolHandler(services.helmHosted);
+    var pypi = new PypiProtocolHandler(services.pypiHosted, services.pypiProxy, null,
+        (repository, path) -> java.util.Optional.empty(), http);
+    var yum = new YumProtocolHandler(services.yum, http);
     BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
         services.hosted, null, null,
         services.goProxy, services.goGroup,
-        services.helmHosted, null, null,
-        null,
         services.npmHosted, services.npmProxy, services.npmGroup, services.npmSearch,
         services.npmToken,
-        services.pypiHosted, services.pypiProxy, null,
         services.cargoHosted, null, null,
         services.pubHosted, null, services.pubGroup,
         services.composerHosted, null, null,
-        services.yum,
         new ObjectMapper(), http, services.terraform);
     return new RepositoryProtocolControllerTestSupport(
-        new RepositoryProtocolDispatcher(runtimes, List.of(handler, raw)), handler);
+        new RepositoryProtocolDispatcher(runtimes, List.of(handler, raw, helm, charts, pypi, yum)), handler);
   }
 
   /** Only the services used by focused built-in routing tests need to be provided. */

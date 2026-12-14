@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.browse.BrowseController.BrowseEntry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryDirectoryListing;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -29,7 +30,7 @@ import org.springframework.stereotype.Service;
  * Backed by browse_node so GROUP repositories see the merged member view.
  */
 @Service
-public class RepositoryHtmlListingService {
+public class RepositoryHtmlListingService implements RepositoryDirectoryListing {
   private static final DateTimeFormatter DATE_FMT =
       DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US)
           .withZone(ZoneId.of("UTC"));
@@ -56,6 +57,7 @@ public class RepositoryHtmlListingService {
     this.componentDao = componentDao;
   }
 
+  @Override
   public Optional<String> render(String repoName, String path) {
     return render(repoName, path, false);
   }

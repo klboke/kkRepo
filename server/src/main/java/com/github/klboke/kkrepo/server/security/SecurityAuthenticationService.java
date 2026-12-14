@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.ohpm.OhpmAuthentication;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -63,7 +64,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-public class SecurityAuthenticationService {
+public class SecurityAuthenticationService implements OhpmAuthentication {
   private static final Logger log = LoggerFactory.getLogger(SecurityAuthenticationService.class);
   private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ANONYMOUS_USER_ID = "anonymous";
@@ -191,6 +192,7 @@ public class SecurityAuthenticationService {
   }
 
   /** Reload credentials and assigned roles for operations that must observe cross-replica revocation. */
+  @Override
   public Optional<AuthenticatedSubject> authenticateFresh(HttpServletRequest request) {
     if (!hasPresentedCredentials(request) && request.getSession(false) == null) {
       return Optional.empty();
@@ -198,6 +200,7 @@ public class SecurityAuthenticationService {
     return inAuthenticationTransaction(() -> authenticatePresented(request, true));
   }
 
+  @Override
   public Optional<AuthenticatedSubject> authenticateOhpmFresh(HttpServletRequest request) {
     String token = request.getHeader("Authorization");
     if (token == null || token.isBlank()) return authenticateFresh(request);
@@ -340,6 +343,7 @@ public class SecurityAuthenticationService {
    * authentication. An invalid explicit credential must never silently downgrade to anonymous
    * access, even when anonymous reads are enabled for the repository.
    */
+  @Override
   public boolean hasPresentedCredentials(HttpServletRequest request) {
     if (request == null) {
       return false;
@@ -463,6 +467,7 @@ public class SecurityAuthenticationService {
   }
 
   /** Public actions must observe disabled anonymous access and revoked memberships on any replica. */
+  @Override
   public Optional<AuthenticatedSubject> authenticateAnonymousFresh() {
     return inAuthenticationTransaction(this::authenticateAnonymousFromDatabase);
   }

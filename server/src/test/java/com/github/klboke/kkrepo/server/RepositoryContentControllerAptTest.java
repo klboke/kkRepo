@@ -19,7 +19,6 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -218,7 +217,7 @@ class RepositoryContentControllerAptTest {
           content.transferTo(destination);
           assertEquals("zip", Files.readString(destination.toPath()));
           assertTrue(signature.isEmpty());
-          return PypiResponse.noBody(200);
+          return RepositoryResponse.noBody(200);
         });
     RepositoryProtocolController controller = controller(runtimes(runtime), null, pypi);
     MockHttpServletRequest request = new MockHttpServletRequest("POST", "/repository/pypi/");

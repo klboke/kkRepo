@@ -237,6 +237,11 @@ public final class RepositoryRouteSupport {
         .replace("\"", "&quot;");
   }
 
+  public boolean hasMultipartBoundary(String contentType) {
+    return contentType != null
+        && contentType.toLowerCase(Locale.ROOT).contains("boundary=");
+  }
+
   public boolean isMultipart(String contentType) {
     return contentType != null
         && contentType.toLowerCase(Locale.ROOT).startsWith(MediaType.MULTIPART_FORM_DATA_VALUE);

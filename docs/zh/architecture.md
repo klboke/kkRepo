@@ -95,6 +95,10 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `repository-runtime` | 仓库快照、存储查找、共享 HTTP、缓存与传输服务、路由 SPI |
 | `protocol-raw-runtime` | Raw 服务与处理器，以及供其他格式复用的资产读写逻辑 |
 | `protocol-nuget-runtime`、`protocol-rubygems-runtime`、`protocol-huggingface-runtime` | 各格式服务和对应的 HTTP 处理器 |
+| `protocol-yum-runtime`、`protocol-ohpm-runtime` | Yum 元数据、OHPM 仓库服务及各自的 HTTP 处理器 |
+| `protocol-gitlfs-runtime` | Git LFS hosted 服务、访问检查和处理器 |
+| `protocol-helm-runtime` | Helm 服务、仓库请求处理和 Chart 上传专用路由 |
+| `protocol-pypi-runtime` | PyPI 服务、Simple 索引控制器、包下载和传统上传接口 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -107,23 +111,26 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 ### 仓库运行时依赖
 
-应用依赖四个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems 和 Hugging Face
-还复用 Raw 的资产服务。共享运行时不依赖协议、具体存储后端或应用模块。
-应用提供存储适配器、扫描判定、请求级缓存令牌和下载卸载实现。
+应用装配九个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+Yum 和 OHPM 复用 Raw 的资产服务。所有运行时模块均不依赖应用模块。应用提供存储适配器、
+扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
 共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
 
-迁出的类保留 `server.*` Java 包名，Spring 继续扫描 `com.github.klboke.kkrepo`，
-服务端仍作为单个应用部署。使用 `mvn -pl protocol-nuget-runtime -am test` 可以单独验证
-NuGet 和它的上游模块。使用 `mvn -pl server -am test` 验证控制器、数据库和跨模块交互。
-共享运行时的测试 JAR 仅包含 `server.support` 下的公共测试工具。
+Spring 在各个 JAR 中扫描 `com.github.klboke.kkrepo` 包，服务端仍作为单个应用部署。
+使用 `mvn -pl protocol-helm-runtime -am test` 可以单独验证 Helm 和它的上游模块。
+使用 `mvn -pl server -am test` 验证应用、数据库和跨模块交互。
+共享运行时的测试 JAR 只包含 `server.support` 下的公共工具。
+Yum 和 OHPM 的测试 JAR 只提供应用集成测试所需的 RPM 和归档文件生成工具。
 
 `server.runtime` 负责仓库快照、存储查找、上游 HTTP 访问、负缓存和通用响应类型，
 不依赖具体协议实现或其他 `server` 包。路由规则通过 `RepositoryRuntimeProjection`
-对快照应用当前请求的限制。PyPI 和 Docker 各自将共享代理传输结果转换为本协议的响应。
+对快照应用当前请求的限制。PyPI 的流式下载和缓冲读取统一返回 `RepositoryResponse`。
+包下载先处理 Range，再处理条件请求。目录列表和 Simple 索引不应用 Range。
+PyPI 的异常处理器还需要处理公共控制器的请求，因此保留在应用模块。
 
-Raw、NuGet、RubyGems 和 Hugging Face 的独立处理器覆盖 `RepositoryProtocolController`
-暴露的全部仓库类型和 HTTP 方法，内置处理器跳过这四种格式。各处理器决定拒绝哪些操作、
-何时允许 Range 请求，并通过 `RepositoryRouteSupport` 复用条件响应、流式传输和下载卸载逻辑。
+内置处理器跳过这九种格式。Git LFS 只注册 hosted 路由。其余八种格式各自注册处理器，
+覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
+Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。
 
 `ServerDependencyArchitectureTest` 按 `server` 下的一级包统计生产代码依赖。
 `server/src/test/resources/architecture/server-cycles.txt` 每行列出该包的直接依赖中

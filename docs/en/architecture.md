@@ -95,6 +95,10 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `repository-runtime` | Repository snapshots, storage lookup, shared HTTP, cache and transfer services, routing SPI |
 | `protocol-raw-runtime` | Raw services and handler, including the asset read and write paths used by other formats |
 | `protocol-nuget-runtime`, `protocol-rubygems-runtime`, `protocol-huggingface-runtime` | Format services and their HTTP handlers |
+| `protocol-yum-runtime`, `protocol-ohpm-runtime` | Yum metadata and OHPM registry operations, including their HTTP handlers |
+| `protocol-gitlfs-runtime` | Git LFS hosted service, access checks and handler |
+| `protocol-helm-runtime` | Helm services, repository requests and exact chart upload route |
+| `protocol-pypi-runtime` | PyPI services, simple index controller, package downloads and legacy uploads |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -108,27 +112,30 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application depends on the four protocol runtimes and the shared `repository-runtime`.
-NuGet, RubyGems and Hugging Face also reuse Raw asset services. The shared runtime has no
-dependency on a protocol, a storage backend or the application. The host supplies storage
-providers, scan decisions, request-specific cache tokens and download handoff. The shared
-runtime registers its JSON binding metadata through `RepositoryRuntimeHints`.
+The application assembles nine protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems, Hugging Face, Yum and OHPM reuse Raw asset services. No runtime module
+depends on the application. The host provides storage backends, scan decisions, authentication,
+permission checks, directory listings, routing policy, cache tokens and download handoff.
+The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
 
-The extracted classes retain their `server.*` Java packages. Spring still scans the
-`com.github.klboke.kkrepo` tree, and the server remains a single deployable application.
-Run `mvn -pl protocol-nuget-runtime -am test` to test NuGet and its prerequisites.
-Controller, database and cross-module tests run with `mvn -pl server -am test`.
-Only the reusable test helpers under `server.support` ship in the runtime test JAR.
+Spring scans the `com.github.klboke.kkrepo` tree across the JARs. The application still ships as
+one server. Run `mvn -pl protocol-helm-runtime -am test` to test Helm and its prerequisites.
+Run `mvn -pl server -am test` for the application, database and cross-module tests.
+The shared runtime test JAR exports `server.support`. The Yum and OHPM test JARs export only
+the RPM and archive fixtures used by the host integration tests.
 
 `server.runtime` owns repository snapshots, storage lookup, upstream HTTP access, negative
 caching and the common response type. It has no dependency on protocol implementations or
 other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
-PyPI and Docker adapt shared progressive transfers to their own response types.
+PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
+handler applies byte ranges before conditional responses. Directory listings and simple index
+pages do not apply ranges. The PyPI exception advice stays in the application because it also
+handles requests from the shared controller.
 
-Raw, NuGet, RubyGems and Hugging Face each register a handler for every repository type and verb
-exposed by `RepositoryProtocolController`. The built-in handler skips these formats. Each
-handler decides which operations to reject and when to allow byte ranges. They share
-conditional responses, streaming and download handoff through `RepositoryRouteSupport`.
+The built-in handler skips all nine formats. Git LFS registers hosted routes only. Each of
+the other eight registers a handler for every repository type and verb exposed by
+`RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
+Helm `POST api/charts` route takes precedence over the general Helm handler.
 
 `ServerDependencyArchitectureTest` groups production classes by the first package below
 `server`. Each row in `server/src/test/resources/architecture/server-cycles.txt` lists the

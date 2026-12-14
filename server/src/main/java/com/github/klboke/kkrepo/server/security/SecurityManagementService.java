@@ -73,7 +73,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-public class SecurityManagementService implements AccessDecisionService {
+public class SecurityManagementService implements AccessDecisionService, FreshPermissionCheck {
   private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ADMIN_USER_ID = "admin";
   private static final String ADMIN_ROLE_ID = "nx-admin";
@@ -1248,6 +1248,7 @@ public class SecurityManagementService implements AccessDecisionService {
     return decide(subject, requestedPermission.trim(), null);
   }
 
+  @Override
   public AccessDecision decideFresh(PermissionSubject subject, String requestedPermission) {
     if (subject == null || requestedPermission == null || requestedPermission.isBlank()) {
       return AccessDecision.deny("missing subject or permission");

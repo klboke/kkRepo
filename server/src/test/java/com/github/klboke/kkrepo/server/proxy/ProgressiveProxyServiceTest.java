@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.github.klboke.kkrepo.server.docker.DockerProgressiveFetch;
-import com.github.klboke.kkrepo.server.pypi.PypiProgressiveFetch;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -85,8 +84,8 @@ class ProgressiveProxyServiceTest {
 
   @Test void pypiRetainsBufferedRetriesWhenStreamingIsDisabled() throws Exception {
     when(runtime.streamingEnabled()).thenReturn(false);
-    var response = PypiProgressiveFetch.fetch(service, fetcher, request, "pkg.bin", runtime,
-        true, null, null, result -> com.github.klboke.kkrepo.server.pypi.PypiResponse.ok(
+    var response = ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
+        true, null, null, result -> RepositoryResponse.ok(
             new ByteArrayInputStream(result.body().readAllBytes()), content.length, null, null, null));
     try (var body = response.body()) {
       assertArrayEquals(content, body.readAllBytes());
@@ -465,10 +464,10 @@ class ProgressiveProxyServiceTest {
             "Content-Disposition", "attachment", "Last-Modified", "Sun, 15 Nov 2026 12:00:00 GMT"),
         new ByteArrayInputStream(content)));
     CountDownLatch pypiCached = new CountDownLatch(1);
-    var pypi = PypiProgressiveFetch.fetch(service, fetcher, request, "pkg.bin", runtime,
+    var pypi = ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
         true, null, null, result -> {
           pypiCached.countDown();
-          return com.github.klboke.kkrepo.server.pypi.PypiResponse.ok(
+          return RepositoryResponse.ok(
               InputStream.nullInputStream(), 0, null, null, null);
         });
     assertEquals("\"version\"", pypi.etag());
