@@ -424,15 +424,15 @@ class OhpmHostedRuntimeTest {
     String bearer = "Bearer " + token;
     String manifest = "{name:'@kkrepo/allowed',version:'1.0.0',main:'Index.ets'}";
     var denied = managementUpload(client, url(second), bearer,
-        OhpmArchiveUploadTest.har(manifest.replace("allowed", "denied")), null);
+        OhpmTestFixtures.har(manifest.replace("allowed", "denied")), null);
     assertEquals(403, denied.statusCode(), denied.body());
     var runtime = second.getBean(RepositoryRuntimeRegistry.class).resolve("ohpm").orElseThrow();
     var assets = second.getBean(AssetDao.class);
     assertTrue(assets.findAssetByPath(runtime.id(), "@kkrepo/denied").isEmpty());
-    var allowed = managementUpload(client, url(second), bearer, OhpmArchiveUploadTest.har(manifest), null);
+    var allowed = managementUpload(client, url(second), bearer, OhpmTestFixtures.har(manifest), null);
     assertEquals(204, allowed.statusCode(), allowed.body());
     assertStatus(client, "GET", url(first) + "/repository/ohpm/@kkrepo%2fallowed", token, null, 200);
-    byte[] nextVersion = OhpmArchiveUploadTest.har(manifest.replace("1.0.0", "2.0.0"));
+    byte[] nextVersion = OhpmTestFixtures.har(manifest.replace("1.0.0", "2.0.0"));
     assertEquals(403, managementUpload(client, url(second), bearer, nextVersion, null).statusCode());
     assertTrue(assets.findAssetByPath(runtime.id(), "@kkrepo/allowed/-/@kkrepo/allowed-2.0.0.har").isEmpty());
     security.savePrivilege(new PrivilegeCommand("ohpm-team-publish", "OHPM publish", "", "repository-content-selector",
@@ -442,7 +442,7 @@ class OhpmHostedRuntimeTest {
     security.saveRole(new RoleCommand("ohpm-uploader", "Local", "OHPM uploader", "", false,
         List.of(), List.of(), Map.of()));
     assertEquals(403, managementUpload(client, url(second), bearer,
-        OhpmArchiveUploadTest.har(manifest.replace("1.0.0", "3.0.0")), null).statusCode());
+        OhpmTestFixtures.har(manifest.replace("1.0.0", "3.0.0")), null).statusCode());
     assertTrue(assets.findAssetByPath(runtime.id(), "@kkrepo/allowed/-/@kkrepo/allowed-3.0.0.har").isEmpty());
   }
 

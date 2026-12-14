@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.ohpm;
 
+import static com.github.klboke.kkrepo.server.ohpm.OhpmTestFixtures.har;
+import static com.github.klboke.kkrepo.server.ohpm.OhpmTestFixtures.tar;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
@@ -197,23 +199,5 @@ class OhpmArchiveUploadTest {
 
   private static ByteArrayInputStream input(byte[] content) {
     return new ByteArrayInputStream(content);
-  }
-
-  static byte[] har(String manifest) throws IOException {
-    return tar(Map.of("package/oh-package.json5", manifest.getBytes(StandardCharsets.UTF_8)));
-  }
-
-  private static byte[] tar(Map<String, byte[]> entries) throws IOException {
-    var bytes = new ByteArrayOutputStream();
-    try (var tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes))) {
-      for (var entry : entries.entrySet()) {
-        var header = new TarArchiveEntry(entry.getKey(), true);
-        header.setSize(entry.getValue().length);
-        tar.putArchiveEntry(header);
-        tar.write(entry.getValue());
-        tar.closeArchiveEntry();
-      }
-    }
-    return bytes.toByteArray();
   }
 }

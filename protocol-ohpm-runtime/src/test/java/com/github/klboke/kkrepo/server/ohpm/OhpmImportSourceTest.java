@@ -59,7 +59,7 @@ class OhpmImportSourceTest {
 
   @Test
   void directoryRejectsMismatchedPackageOrChecksumBeforeReturningAnUpload() throws Exception {
-    byte[] archive = OhpmArchiveUploadTest.har("{name:'@scope/pkg',version:'1.0.0',main:'Index.ets'}");
+    byte[] archive = OhpmTestFixtures.har("{name:'@scope/pkg',version:'1.0.0',main:'Index.ets'}");
     assertEquals(409, assertThrows(OhpmException.class, () -> source.directory(
         new ByteArrayInputStream(archive), null, false, metadata("@other/pkg", archive))).status());
     assertEquals(409, assertThrows(OhpmException.class, () -> source.directory(
