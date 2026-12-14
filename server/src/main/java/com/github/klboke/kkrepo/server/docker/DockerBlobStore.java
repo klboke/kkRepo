@@ -185,6 +185,31 @@ public class DockerBlobStore {
     }
   }
 
+  /** Recheck the stored bytes before transferring a PATCH object's ownership. The session
+   * retains the object on failure, and also when an existing blob wins deduplication. */
+  StoredBlob publishVerifiedChunk(
+      RepositoryRuntime runtime, DockerDigest digest, InputStream body, BlobReference chunk,
+      String createdBy, String createdByIp, Function<Supplier<StoredBlob>, StoredBlob> publication) {
+    try (var verified = new VerifyingInputStream(body, digest, chunk.size())) {
+      verified.transferTo(java.io.OutputStream.nullOutputStream());
+      verified.verifyDigest();
+      StoredBlob stored = publication.apply(() -> persistBlob(
+          runtime, digest, chunk, chunk.size(), "application/octet-stream", createdBy, createdByIp));
+      recordDigest(runtime, "verified_blob", "success");
+      return stored;
+    } catch (RuntimeException | IOException e) {
+      recordDigest(runtime, "verified_blob", "failure");
+      if (e instanceof IOException io) throw new UncheckedIOException(io);
+      throw (RuntimeException) e;
+    }
+  }
+
+  void discardUnregisteredChunk(RepositoryRuntime runtime, BlobReference chunk) {
+    // A concurrent completion may already have transferred this key and removed its session.
+    BlobTransactionCleanup.deleteIfUnreferenced(
+        assetDao, storage(runtime), runtime.blobStoreId(), chunk, "Docker chunk append failure");
+  }
+
   private StoredBlob verifyAndReuseBlob(
       RepositoryRuntime runtime, DockerDigest digest, VerifyingInputStream verified, long size,
       String contentType, String createdBy, String createdByIp,
