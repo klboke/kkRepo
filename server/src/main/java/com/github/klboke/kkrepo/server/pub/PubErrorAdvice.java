@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.pub;
 
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -14,6 +15,12 @@ public class PubErrorAdvice {
   @ExceptionHandler(PubExceptions.PubNotFoundException.class)
   public ResponseEntity<Map<String, Object>> pubNotFound(PubExceptions.PubNotFoundException e) {
     return pubBody(HttpStatus.NOT_FOUND, e.getMessage());
+  }
+
+  // Preserve the shared controller's historical error response for unreadable form fields.
+  @ExceptionHandler(RepositoryExceptions.InvalidMultipartFields.class)
+  public ResponseEntity<Map<String, Object>> invalidMultipartFields() {
+    return pubBody(HttpStatus.BAD_REQUEST, "Invalid Pub multipart fields");
   }
 
   @ExceptionHandler(PubExceptions.BadRequestException.class)

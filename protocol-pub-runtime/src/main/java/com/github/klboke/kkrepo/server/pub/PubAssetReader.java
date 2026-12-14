@@ -7,7 +7,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 class PubAssetReader {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
 
   PubAssetReader(AssetDao assetDao, BlobStorageRegistry blobStorageRegistry) {
     this(assetDao, blobStorageRegistry, null);
@@ -27,7 +27,7 @@ class PubAssetReader {
   PubAssetReader(
       AssetDao assetDao,
       BlobStorageRegistry blobStorageRegistry,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;
     this.downloadPolicy = downloadPolicy;

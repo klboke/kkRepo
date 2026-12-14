@@ -1,14 +1,10 @@
-package com.github.klboke.kkrepo.server.npm;
+package com.github.klboke.kkrepo.server.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
-import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyCommand;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyView;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.CreatedApiKeyView;
@@ -74,19 +70,6 @@ class NpmTokenServiceTest {
     assertEquals("NpmToken", security.deletedDomain);
     assertEquals("Local", security.deletedOwnerSource);
     assertEquals("alice", security.deletedOwnerUserId);
-  }
-
-  @Test
-  void encodedNpmTokenPathsAreRecognized() {
-    assertEquals(true, NpmTokenService.isLoginPath("-/user/org.couchdb.user%3Aalice"));
-    assertEquals(true, NpmTokenService.isWebLoginPath("-/v1/login"));
-    assertEquals(true, NpmTokenService.isWebLoginPath("/-/v1/login"));
-    assertEquals(false, NpmTokenService.isWebLoginPath("-/v1/login/callback"));
-    assertEquals(true, NpmTokenService.isTokenPath("-/v1/login"));
-    assertEquals(true, NpmTokenService.isLogoutPath("-/user/token/NpmToken.generated-token"));
-    assertEquals(true, NpmTokenService.isLogoutPath("-/user/token/opaque%2Ftoken%2Bvalue"));
-    assertEquals(false, NpmTokenService.isLoginPath("-/user/org.couchdb.user%GGalice"));
-    assertEquals(false, NpmTokenService.isWebLoginPath("-/v1/%256cogin"));
   }
 
   private static ByteArrayInputStream body(String json) {

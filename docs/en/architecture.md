@@ -99,6 +99,10 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-gitlfs-runtime` | Git LFS hosted service, access checks and handler |
 | `protocol-helm-runtime` | Helm services, repository requests and exact chart upload route |
 | `protocol-pypi-runtime` | PyPI services, simple index controller, package downloads and legacy uploads |
+| `protocol-npm-runtime` | npm package, search and publishing services, HTTP handler and host login contract |
+| `protocol-cargo-runtime` | Cargo index, search, crate downloads, publishing and yank operations |
+| `protocol-pub-runtime` | Pub metadata, package downloads and upload sessions |
+| `protocol-composer-runtime` | Composer metadata, filters and distribution archives |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -112,14 +116,14 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application assembles nine protocol runtimes and the shared `repository-runtime`.
-NuGet, RubyGems, Hugging Face, Yum and OHPM reuse Raw asset services. No runtime module
+The application assembles thirteen protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems, Hugging Face, Yum, OHPM and Composer reuse Raw asset services. No runtime module
 depends on the application. The host provides storage backends, scan decisions, authentication,
 permission checks, directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
 
 Spring scans the `com.github.klboke.kkrepo` tree across the JARs. The application still ships as
-one server. Run `mvn -pl protocol-helm-runtime -am test` to test Helm and its prerequisites.
+one server. Run `mvn -pl protocol-cargo-runtime -am test` to test Cargo and its prerequisites.
 Run `mvn -pl server -am test` for the application, database and cross-module tests.
 The shared runtime test JAR exports `server.support`. The Yum and OHPM test JARs export only
 the RPM and archive fixtures used by the host integration tests.
@@ -129,11 +133,16 @@ caching and the common response type. It has no dependency on protocol implement
 other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
 PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
 handler applies byte ranges before conditional responses. Directory listings and simple index
-pages do not apply ranges. The PyPI exception advice stays in the application because it also
-handles requests from the shared controller.
+pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub
+and Composer because it handles errors from the shared controller.
 
-The built-in handler skips all nine formats. Git LFS registers hosted routes only. Each of
-the other eight registers a handler for every repository type and verb exposed by
+The npm handler delegates login and logout to the host through `NpmTokenOperations`.
+The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to classify requests.
+`RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
+and reads multipart fields for Pub, APT and Alpine uploads.
+
+The built-in handler skips all thirteen formats. Git LFS registers hosted routes only. Each of
+the other twelve registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 

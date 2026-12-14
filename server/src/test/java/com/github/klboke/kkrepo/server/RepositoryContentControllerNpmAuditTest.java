@@ -11,7 +11,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
-import com.github.klboke.kkrepo.server.npm.NpmTokenService;
+import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -89,7 +89,7 @@ class RepositoryContentControllerNpmAuditTest {
     FakeRepositoryDao repositories = new FakeRepositoryDao();
     repositories.repository(repository("npm-example", RepositoryFormat.NPM, RepositoryType.HOSTED));
     byte[] logoutJson = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
-    NpmTokenService tokenService = mock(NpmTokenService.class);
+    NpmTokenOperations tokenService = mock(NpmTokenOperations.class);
     when(tokenService.logout(any()))
         .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(logoutJson), logoutJson.length, "application/json", null, null));
@@ -110,7 +110,7 @@ class RepositoryContentControllerNpmAuditTest {
     repositories.repository(repository("npm-example", RepositoryFormat.NPM, RepositoryType.HOSTED));
     byte[] tokenJson = "{\"token\":\"NpmToken.generated-token\"}"
         .getBytes(StandardCharsets.UTF_8);
-    NpmTokenService tokenService = mock(NpmTokenService.class);
+    NpmTokenOperations tokenService = mock(NpmTokenOperations.class);
     when(tokenService.login(any()))
         .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(tokenJson), tokenJson.length, "application/json", null, null)
@@ -134,7 +134,7 @@ class RepositoryContentControllerNpmAuditTest {
   }
 
   private static RepositoryProtocolController controller(
-      FakeRepositoryDao repositories, NpmTokenService tokenService) {
+      FakeRepositoryDao repositories, NpmTokenOperations tokenService) {
     return RepositoryProtocolControllerTestSupport.controller(
         new RepositoryRuntimeRegistry(repositories, 0), null,
         services -> services.npmToken = tokenService);

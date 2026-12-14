@@ -17,7 +17,7 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -49,7 +49,7 @@ public class NpmHostedService {
   private final NpmAssetWriter writer;
   private final ObjectMapper mapper;
   private final AssetMetadataCache assetMetadataCache;
-  private final ArtifactDownloadPolicy downloadPolicy;
+  private final RepositoryReadPolicy downloadPolicy;
   private final NpmPublishParser publishParser;
   private final TransientTransactionRetry publicationRetry;
 
@@ -70,7 +70,7 @@ public class NpmHostedService {
       NpmAssetWriter writer,
       ObjectMapper mapper,
       AssetMetadataCache assetMetadataCache,
-      ArtifactDownloadPolicy downloadPolicy) {
+      RepositoryReadPolicy downloadPolicy) {
     this(
         assetDao,
         blobStorageRegistry,
@@ -85,7 +85,7 @@ public class NpmHostedService {
   public NpmHostedService(
       AssetDao assetDao, BlobStorageRegistry blobStorageRegistry, NpmAssetWriter writer,
       ObjectMapper mapper, AssetMetadataCache assetMetadataCache,
-      ArtifactDownloadPolicy downloadPolicy, TransientTransactionRetry publicationRetry) {
+      RepositoryReadPolicy downloadPolicy, TransientTransactionRetry publicationRetry) {
     this(assetDao, blobStorageRegistry, writer, mapper, assetMetadataCache, downloadPolicy,
         new NpmPublishParser(mapper), publicationRetry);
   }
@@ -96,7 +96,7 @@ public class NpmHostedService {
       NpmAssetWriter writer,
       ObjectMapper mapper,
       AssetMetadataCache assetMetadataCache,
-      ArtifactDownloadPolicy downloadPolicy,
+      RepositoryReadPolicy downloadPolicy,
       NpmPublishParser publishParser) {
     this(assetDao, blobStorageRegistry, writer, mapper, assetMetadataCache, downloadPolicy,
         publishParser, null);
@@ -105,7 +105,7 @@ public class NpmHostedService {
   NpmHostedService(
       AssetDao assetDao, BlobStorageRegistry blobStorageRegistry, NpmAssetWriter writer,
       ObjectMapper mapper, AssetMetadataCache assetMetadataCache,
-      ArtifactDownloadPolicy downloadPolicy, NpmPublishParser publishParser,
+      RepositoryReadPolicy downloadPolicy, NpmPublishParser publishParser,
       TransientTransactionRetry publicationRetry) {
     this.assetDao = assetDao;
     this.blobStorageRegistry = blobStorageRegistry;

@@ -30,7 +30,7 @@ import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -663,7 +663,7 @@ class NpmHostedServiceTest {
     NpmAssetWriter writer = mock(NpmAssetWriter.class);
     BlobStorage storage = mock(BlobStorage.class);
     AssetMetadataCache cache = mock(AssetMetadataCache.class);
-    ArtifactDownloadPolicy downloadPolicy = mock(ArtifactDownloadPolicy.class);
+    RepositoryReadPolicy downloadPolicy = mock(RepositoryReadPolicy.class);
     ObjectMapper mapper = new ObjectMapper();
     when(registry.forBlobStoreId(7L)).thenReturn(storage);
     NpmPublishParser publishParser = tempDirectory == null
@@ -708,7 +708,7 @@ class NpmHostedServiceTest {
       NpmAssetWriter writer,
       BlobStorage storage,
       AssetMetadataCache cache,
-      ArtifactDownloadPolicy downloadPolicy,
+      RepositoryReadPolicy downloadPolicy,
       ObjectMapper mapper,
       NpmHostedService service) {
   }

@@ -12,13 +12,28 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.cargo.CargoGroupService;
+import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
+import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
+import com.github.klboke.kkrepo.server.composer.ComposerGroupService;
+import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
+import com.github.klboke.kkrepo.server.composer.ComposerProxyService;
 import com.github.klboke.kkrepo.server.helm.HelmGroupService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmProxyService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.npm.NpmGroupService;
+import com.github.klboke.kkrepo.server.npm.NpmHostedService;
+import com.github.klboke.kkrepo.server.npm.NpmProxyService;
+import com.github.klboke.kkrepo.server.npm.NpmSearchService;
+import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.pub.PubGroupService;
+import com.github.klboke.kkrepo.server.pub.PubHostedService;
+import com.github.klboke.kkrepo.server.pub.PubProxyService;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
@@ -26,12 +41,16 @@ import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
@@ -62,20 +81,29 @@ class DedicatedProtocolHandlersTest {
   private final NugetService nuget = mock(NugetService.class);
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
-  private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.of(
-      RepositoryFormat.YUM, new YumProtocolHandler(mock(YumService.class), http),
-      RepositoryFormat.GITLFS, mock(GitLfsProtocolHandler.class, CALLS_REAL_METHODS),
-      RepositoryFormat.OHPM, mock(OhpmProtocolHandler.class, CALLS_REAL_METHODS),
-      RepositoryFormat.HELM, new HelmProtocolHandler(
-          mock(HelmHostedService.class), mock(HelmProxyService.class), mock(HelmGroupService.class), http),
-      RepositoryFormat.PYPI, new PypiProtocolHandler(
+  private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+      Map.entry(RepositoryFormat.NPM, new NpmProtocolHandler(
+          mock(NpmHostedService.class), mock(NpmProxyService.class), mock(NpmGroupService.class),
+          mock(NpmSearchService.class), mock(NpmTokenOperations.class), new ObjectMapper(), http)),
+      Map.entry(RepositoryFormat.CARGO, new CargoProtocolHandler(
+          mock(CargoHostedService.class), mock(CargoProxyService.class), mock(CargoGroupService.class), http)),
+      Map.entry(RepositoryFormat.PUB, new PubProtocolHandler(
+          mock(PubHostedService.class), mock(PubProxyService.class), mock(PubGroupService.class), http)),
+      Map.entry(RepositoryFormat.COMPOSER, new ComposerProtocolHandler(
+          mock(ComposerHostedService.class), mock(ComposerProxyService.class), mock(ComposerGroupService.class), http)),
+      Map.entry(RepositoryFormat.YUM, new YumProtocolHandler(mock(YumService.class), http)),
+      Map.entry(RepositoryFormat.GITLFS, mock(GitLfsProtocolHandler.class, CALLS_REAL_METHODS)),
+      Map.entry(RepositoryFormat.OHPM, mock(OhpmProtocolHandler.class, CALLS_REAL_METHODS)),
+      Map.entry(RepositoryFormat.HELM, new HelmProtocolHandler(
+          mock(HelmHostedService.class), mock(HelmProxyService.class), mock(HelmGroupService.class), http)),
+      Map.entry(RepositoryFormat.PYPI, new PypiProtocolHandler(
           mock(PypiHostedService.class), mock(PypiProxyService.class), mock(PypiGroupService.class),
-          (repository, path) -> Optional.empty(), http),
-      RepositoryFormat.NUGET, new NugetProtocolHandler(nuget, http),
-      RepositoryFormat.RAW, new RawProtocolHandler(
-          mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http),
-      RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http),
-      RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http));
+          (repository, path) -> Optional.empty(), http)),
+      Map.entry(RepositoryFormat.NUGET, new NugetProtocolHandler(nuget, http)),
+      Map.entry(RepositoryFormat.RAW, new RawProtocolHandler(
+          mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http)),
+      Map.entry(RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http)),
+      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
 
   @Test
   void builtinAndExtractedRubyHandlerBothRejectUnknownMethods() {

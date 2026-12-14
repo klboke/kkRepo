@@ -24,7 +24,7 @@ import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.server.conan.ConanAuthService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.npm.NpmTokenService;
+import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiRequestPath;
 import jakarta.servlet.FilterChain;
@@ -466,9 +466,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
 
   private boolean isNpmTokenRoute(String method, String path) {
     String normalizedMethod = method == null ? "" : method.toUpperCase();
-    return ("PUT".equals(normalizedMethod) && NpmTokenService.isLoginPath(path))
-        || ("POST".equals(normalizedMethod) && NpmTokenService.isWebLoginPath(path))
-        || ("DELETE".equals(normalizedMethod) && NpmTokenService.isLogoutPath(path));
+    return ("PUT".equals(normalizedMethod) && NpmTokenPaths.isLoginPath(path))
+        || ("POST".equals(normalizedMethod) && NpmTokenPaths.isWebLoginPath(path))
+        || ("DELETE".equals(normalizedMethod) && NpmTokenPaths.isLogoutPath(path));
   }
 
   private static List<PermissionAction> actionsForRepository(String method, String path, RepositoryFormat format) {
