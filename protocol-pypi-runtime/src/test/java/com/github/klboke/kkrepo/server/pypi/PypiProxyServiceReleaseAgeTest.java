@@ -484,9 +484,9 @@ class PypiProxyServiceReleaseAgeTest {
       String html = "<html><body>\n" + links + "</body></html>\n";
       CachedAssetMetadata cached = snapshot(INDEX, Instant.now(), Map.of("uploadTimes", "true"));
       when(cache.find(eq(10L), eq(INDEX), any())).thenReturn(Optional.of(cached));
-      when(reader.serveSnapshot(cached, false, INDEX)).thenReturn(RepositoryResponse.ok(
-          new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), html.length(),
-          "text/html", "etag", NOW));
+      byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+      when(reader.serveSnapshot(cached, false, INDEX)).thenAnswer(ignored -> RepositoryResponse.ok(
+          new ByteArrayInputStream(bytes), bytes.length, "text/html", "etag", NOW));
     }
   }
 }
