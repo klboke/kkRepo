@@ -6,11 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.runtime.CatalogCacheBroadcaster;
+import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
 import com.github.klboke.kkrepo.server.support.dao.BlobStoreDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.util.ArrayList;
@@ -22,23 +21,22 @@ import org.junit.jupiter.api.Test;
 class RepositoryCatalogCacheTest {
 
   @Test
-  void idlePollsRetryDurableQueueAndImmediatelyFollowCatalogChanges() {
+  void publicationHintsAvoidCatalogLoadsAndFollowRefreshes() {
     StubRepositoryDao repositories = new StubRepositoryDao();
     var cache = new RepositoryCatalogCache(repositories, new StubBlobStoreDao(), true);
     var poll = new PublicationPoll(cache, RepositoryFormat.NPM);
-    long start = System.nanoTime();
-    assertTrue(poll.due(start));
+    assertTrue(cache.mayContain(RepositoryFormat.NPM));
+    assertTrue(poll.due());
     assertEquals(0, repositories.listAllCalls);
     cache.warmUp();
-    assertTrue(poll.due(start));
-    assertFalse(poll.due(start + 500_000_000L));
-    assertTrue(poll.due(start + 5_000_000_000L));
-    assertFalse(poll.due(start + 5_500_000_000L));
+    assertFalse(cache.mayContain(RepositoryFormat.NPM));
+    assertTrue(poll.due());
     assertEquals(1, repositories.listAllCalls);
     repositories.add(hosted(1L, "npm-hosted"));
     cache.refreshAfterCommit();
-    assertTrue(poll.due(start + 6_000_000_000L));
-    assertTrue(poll.due(start + 6_500_000_000L));
+    assertTrue(cache.mayContain(RepositoryFormat.NPM));
+    assertTrue(poll.due());
+    assertTrue(poll.due());
   }
 
   @Test

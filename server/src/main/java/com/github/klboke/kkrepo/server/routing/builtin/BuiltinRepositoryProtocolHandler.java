@@ -3,14 +3,11 @@ package com.github.klboke.kkrepo.server.routing.builtin;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.server.alpine.AlpineService;
-import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
-import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -22,15 +19,12 @@ import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.Part;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -48,7 +42,8 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       Arrays.stream(RepositoryFormat.values())
           .filter(format -> switch (format) {
             case RAW, NUGET, RUBYGEMS, HUGGINGFACE, HELM, YUM, PYPI, GITLFS, OHPM,
-                NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT, CONDA, ANSIBLEGALAXY -> false;
+                NPM, CARGO, PUB, COMPOSER, GO, TERRAFORM, SWIFT, CONDA, ANSIBLEGALAXY,
+                APT, ALPINE, R -> false;
             default -> true;
           })
           .flatMap(format -> RepositoryProtocolRoute.forFormat(format, 1_000).stream())
@@ -58,30 +53,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   private final MavenProxyService proxy;
   private final MavenGroupService group;
   private ConanService conan;
-  private AptService apt;
-  private AlpineService alpine;
-  private RService r;
   private final RepositoryRouteSupport http;
   private final MavenPathParser parser = new MavenPathParser();
 
   @Autowired(required = false)
   public void setConanService(ConanService conan) {
     this.conan = conan;
-  }
-
-  @Autowired(required = false)
-  public void setAptService(AptService apt) {
-    this.apt = apt;
-  }
-
-  @Autowired(required = false)
-  public void setAlpineService(AlpineService alpine) {
-    this.alpine = alpine;
-  }
-
-  @Autowired(required = false)
-  public void setRService(RService r) {
-    this.r = r;
   }
 
   @Autowired
@@ -109,8 +86,8 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
           request.runtime(), request.repositoryName(), request.servletRequest(), request.contentType());
       case "DELETE" -> delete(
           request.runtime(), request.repositoryName(), request.servletRequest());
-      case "POST" -> post(
-          request.runtime(), request.repositoryName(), request.servletRequest());
+      case "POST" -> throw new RepositoryExceptions.MethodNotAllowed(
+          "POST is not supported for " + request.runtime().format() + " repositories");
       default -> throw new RepositoryExceptions.MethodNotAllowed(
           "Unsupported repository HTTP method: " + request.method());
     };
@@ -128,16 +105,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       return http.toHeadResponse(conan().get(
           runtime, raw, request.getQueryString(), true, requestAuthenticatedSubject(request)),
           request);
-    }
-    if (runtime.format() == RepositoryFormat.APT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      return http.toHeadResponse(apt().get(runtime, raw, true), request);
-    }
-    if (runtime.format() == RepositoryFormat.ALPINE) {
-      return http.toHeadResponse(dispatchAlpineGet(runtime, name, request, true), request);
-    }
-    if (runtime.format() == RepositoryFormat.R) {
-      return http.toHeadResponse(dispatchRGet(runtime, name, request, true), request);
     }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
@@ -175,36 +142,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       }
       return ResponseEntity.status(response.status()).build();
     }
-    if (runtime.format() == RepositoryFormat.APT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = apt().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status())
-          .header(HttpHeaders.LOCATION, response.headers().get(HttpHeaders.LOCATION))
-          .build();
-    }
-    if (runtime.format() == RepositoryFormat.ALPINE) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = alpine().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status())
-          .header(HttpHeaders.LOCATION, response.headers().get(HttpHeaders.LOCATION))
-          .build();
-    }
-    if (runtime.format() == RepositoryFormat.R) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response;
-      try (InputStream body = request.getInputStream()) {
-        response = r().put(runtime, raw, body, contentType, userId, ClientAddress.from(request));
-      }
-      return ResponseEntity.status(response.status())
-          .header(HttpHeaders.LOCATION, response.headers().get(HttpHeaders.LOCATION))
-          .build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("PUT is not supported for " + runtime.format() + " repositories");
     }
@@ -224,110 +161,12 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       RepositoryResponse response = conan().delete(runtime, raw);
       return ResponseEntity.status(response.status()).build();
     }
-    if (runtime.format() == RepositoryFormat.APT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = apt().delete(runtime, raw, "repository-content-delete", true);
-      return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.ALPINE) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = alpine().delete(
-          runtime, raw, "repository-content-delete", true);
-      return ResponseEntity.status(response.status()).build();
-    }
-    if (runtime.format() == RepositoryFormat.R) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = r().delete(runtime, raw, "repository-content-delete", true);
-      return ResponseEntity.status(response.status()).build();
-    }
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.MethodNotAllowed("DELETE is not supported for " + runtime.format() + " repositories");
     }
     RuntimeAndPath rp = resolve(runtime, name, request);
     RepositoryResponse resp = hosted.delete(rp.runtime(), rp.path());
     return ResponseEntity.status(resp.status()).build();
-  }
-
-  private ResponseEntity<?> post(
-      RepositoryRuntime runtime, String name, HttpServletRequest request) {
-    if (runtime.format() == RepositoryFormat.APT) {
-      if (!runtime.isHosted()) {
-        throw new RepositoryExceptions.MethodNotAllowed("APT upload is only valid on hosted repositories");
-      }
-      String raw = http.extractRepositoryPath(name, request, true);
-      if (!raw.isBlank()) {
-        throw new RepositoryExceptions.MethodNotAllowed("APT multipart upload is only valid at repository root");
-      }
-      if (!http.isMultipart(request.getContentType())) {
-        throw new RepositoryExceptions.BadRequestException("APT upload requires multipart/form-data");
-      }
-      try {
-        if (!http.hasMultipartBoundary(request.getContentType())) {
-          try (InputStream body = request.getInputStream()) {
-            AptService.PublishedPackage published = apt().publish(
-                runtime,
-                null,
-                body,
-                null,
-                null,
-                http.requestUserId(request),
-                ClientAddress.from(request));
-            return aptUploadResponse(published);
-          }
-        }
-        Part part = aptPackagePart(request);
-        Map<String, String> fields = http.multipartFields(request);
-        try (InputStream body = part.getInputStream()) {
-          AptService.PublishedPackage published = apt().publish(
-              runtime,
-              part.getSubmittedFileName(),
-              body,
-              firstNonBlank(fields.get("apt.distribution"), fields.get("distribution")),
-              firstNonBlank(fields.get("apt.component"), fields.get("component")),
-              http.requestUserId(request),
-              ClientAddress.from(request));
-          return aptUploadResponse(published);
-        }
-      } catch (IOException e) {
-        throw new RepositoryExceptions.BadRequestException("Unable to read APT multipart upload", e);
-      }
-    }
-    if (runtime.format() == RepositoryFormat.ALPINE) {
-      if (!runtime.isHosted()) {
-        throw new RepositoryExceptions.MethodNotAllowed(
-            "Alpine upload is only valid on hosted repositories");
-      }
-      String raw = http.extractRepositoryPath(name, request, true);
-      if (!raw.isBlank()) {
-        throw new RepositoryExceptions.MethodNotAllowed(
-            "Alpine multipart upload is only valid at repository root");
-      }
-      if (!http.isMultipart(request.getContentType())) {
-        throw new RepositoryExceptions.BadRequestException(
-            "Alpine upload requires multipart/form-data");
-      }
-      try {
-        Part part = alpinePackagePart(request);
-        Map<String, String> fields = http.multipartFields(request);
-        try (InputStream body = part.getInputStream()) {
-          AlpineService.PublishedPackage published = alpine().publish(
-              runtime,
-              firstNonBlank(fields.get("alpine.distribution"), fields.get("distribution")),
-              firstNonBlank(fields.get("alpine.channel"), fields.get("channel")),
-              firstNonBlank(
-                  fields.get("alpine.repositoryArchitecture"), fields.get("architecture")),
-              part.getSubmittedFileName(),
-              body,
-              http.requestUserId(request),
-              ClientAddress.from(request));
-          return alpineUploadResponse(published);
-        }
-      } catch (IOException error) {
-        throw new RepositoryExceptions.BadRequestException(
-            "Unable to read Alpine multipart upload", error);
-      }
-    }
-    throw new RepositoryExceptions.MethodNotAllowed("POST is not supported for " + runtime.format() + " repositories");
   }
 
   private ResponseEntity<StreamingResponseBody> serveBody(
@@ -345,21 +184,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
               || raw.endsWith("/conan_package.txz")
               || raw.endsWith("/conan_package.tzst"));
       return http.toStreamingResponse(response, request, packageResponse);
-    }
-    if (runtime.format() == RepositoryFormat.APT) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = apt().get(runtime, raw, headOnly);
-      return http.toStreamingResponse(response, request, !headOnly && raw.endsWith(".deb"));
-    }
-    if (runtime.format() == RepositoryFormat.ALPINE) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = dispatchAlpineGet(runtime, name, request, headOnly);
-      return http.toStreamingResponse(response, request, !headOnly && raw.endsWith(".apk"));
-    }
-    if (runtime.format() == RepositoryFormat.R) {
-      String raw = http.extractRepositoryPath(name, request, true);
-      RepositoryResponse response = dispatchRGet(runtime, name, request, headOnly);
-      return http.toStreamingResponse(response, request, !headOnly && raw.endsWith(".tar.gz"));
     }
     var dir = http.detectDirectory(name, request);
     if (dir != null) {
@@ -381,35 +205,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
     };
   }
 
-  private RepositoryResponse dispatchAlpineGet(
-      RepositoryRuntime runtime,
-      String name,
-      HttpServletRequest request,
-      boolean headOnly) {
-    var directory = http.detectDirectory(name, request);
-    if (directory != null && directory.path().isEmpty()) {
-      return directory.needsRedirect()
-          ? http.badRepositoryPath(headOnly)
-          : http.repositoryInfo(runtime, request, "alpine", headOnly);
-    }
-    String raw = http.extractRepositoryPath(name, request, true);
-    return alpine().get(runtime, raw, headOnly);
-  }
-
-  private RepositoryResponse dispatchRGet(
-      RepositoryRuntime runtime,
-      String name,
-      HttpServletRequest request,
-      boolean headOnly) {
-    var directory = http.detectDirectory(name, request);
-    if (directory != null && directory.path().isEmpty()) {
-      return directory.needsRedirect()
-          ? http.badRepositoryPath(headOnly)
-          : http.repositoryInfo(runtime, request, "r", headOnly);
-    }
-    return r().get(runtime, http.extractRepositoryPath(name, request, true), headOnly);
-  }
-
   private RuntimeAndPath resolve(RepositoryRuntime runtime, String name, HttpServletRequest request) {
     if (runtime.format() != RepositoryFormat.MAVEN2) {
       throw new RepositoryExceptions.NotFoundException("Repository is not Maven format: " + name);
@@ -424,27 +219,6 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
       throw new IllegalStateException("Conan repository service is unavailable");
     }
     return conan;
-  }
-
-  private AptService apt() {
-    if (apt == null) {
-      throw new IllegalStateException("APT repository service is unavailable");
-    }
-    return apt;
-  }
-
-  private AlpineService alpine() {
-    if (alpine == null) {
-      throw new IllegalStateException("Alpine repository service is unavailable");
-    }
-    return alpine;
-  }
-
-  private RService r() {
-    if (r == null) {
-      throw new IllegalStateException("R repository service is unavailable");
-    }
-    return r;
   }
 
   private RepositoryResponse mavenRepositoryInfo(
@@ -474,75 +248,4 @@ public class BuiltinRepositoryProtocolHandler implements RepositoryProtocolHandl
   }
 
   private record RuntimeAndPath(RepositoryRuntime runtime, MavenPath path) {}
-
-  private static Part aptPackagePart(HttpServletRequest request) {
-    try {
-      Part firstFile = null;
-      for (Part part : request.getParts()) {
-        if (part == null || part.getSize() <= 0) continue;
-        boolean namedPackage = "apt.asset".equals(part.getName())
-            || "asset".equals(part.getName()) || "file".equals(part.getName());
-        boolean hasFilename = part.getSubmittedFileName() != null
-            && !part.getSubmittedFileName().isBlank();
-        if (namedPackage && hasFilename) return part;
-        if (firstFile == null && hasFilename) firstFile = part;
-      }
-      if (firstFile != null) return firstFile;
-      throw new RepositoryExceptions.BadRequestException(
-          "APT multipart upload requires a .deb file part");
-    } catch (IOException | ServletException error) {
-      throw new RepositoryExceptions.BadRequestException("Invalid APT multipart upload", error);
-    }
-  }
-
-  private static Part alpinePackagePart(HttpServletRequest request) {
-    try {
-      Part firstFile = null;
-      for (Part part : request.getParts()) {
-        if (part == null || part.getSize() <= 0) continue;
-        boolean namedPackage = "alpine.asset".equals(part.getName())
-            || "asset".equals(part.getName()) || "file".equals(part.getName());
-        boolean hasFilename = part.getSubmittedFileName() != null
-            && !part.getSubmittedFileName().isBlank();
-        if (namedPackage && hasFilename) return part;
-        if (firstFile == null && hasFilename) firstFile = part;
-      }
-      if (firstFile != null) return firstFile;
-      throw new RepositoryExceptions.BadRequestException(
-          "Alpine multipart upload requires an .apk file part");
-    } catch (IOException | ServletException error) {
-      throw new RepositoryExceptions.BadRequestException("Invalid Alpine multipart upload", error);
-    }
-  }
-
-  private static ResponseEntity<?> aptUploadResponse(AptService.PublishedPackage published) {
-    return ResponseEntity.status(201)
-        .header(HttpHeaders.LOCATION, published.path())
-        .body(Map.of(
-            "path", published.path(),
-            "name", published.packageName(),
-            "version", published.version(),
-            "architecture", published.architecture(),
-            "sha256", published.sha256(),
-            "size", published.size()));
-  }
-
-  private static ResponseEntity<?> alpineUploadResponse(
-      AlpineService.PublishedPackage published) {
-    return ResponseEntity.status(201)
-        .header(HttpHeaders.LOCATION, published.path())
-        .body(Map.of(
-            "path", published.path(),
-            "name", published.packageName(),
-            "version", published.version(),
-            "architecture", published.architecture(),
-            "identity", published.identity(),
-            "sha256", published.sha256(),
-            "size", published.size()));
-  }
-
-  private static String firstNonBlank(String first, String second) {
-    if (first != null && !first.isBlank()) return first;
-    return second == null || second.isBlank() ? null : second;
-  }
 }

@@ -68,6 +68,9 @@
     <module>protocol-swift-runtime</module>
     <module>protocol-conda-runtime</module>
     <module>protocol-ansible-runtime</module>
+    <module>protocol-apt-runtime</module>
+    <module>protocol-alpine-runtime</module>
+    <module>protocol-r-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -478,6 +481,21 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-ansible-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-apt-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-alpine-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-r-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

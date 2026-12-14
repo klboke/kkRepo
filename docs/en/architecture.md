@@ -108,6 +108,9 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-swift-runtime` | Swift package services, GitHub proxy, upload workers and repository routes |
 | `protocol-conda-runtime` | Channel metadata, package transfers, inventory refresh, migration writer and repository routes |
 | `protocol-ansible-runtime` | Galaxy collections, multipart publication, import workers, migration writer and repository routes |
+| `protocol-apt-runtime` | Debian packages, repository signing, metadata publication, migration and APT upload routes |
+| `protocol-alpine-runtime` | APK packages, signed indexes, publication, migration and Alpine upload routes |
+| `protocol-r-runtime` | R package archives, indexes, group bindings, publication, migration and repository routes |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -121,9 +124,9 @@ keep controllers on the routing SPI and prevent protocol modules from referencin
 
 ### Repository runtime dependencies
 
-The application assembles eighteen protocol runtimes and the shared `repository-runtime`.
-NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda and
-Ansible Galaxy reuse Raw asset services. No runtime module depends on the application.
+The application assembles twenty-one protocol runtimes and the shared `repository-runtime`.
+NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
+Ansible Galaxy, APT, Alpine and R reuse Raw asset services. No runtime module depends on the application.
 The host provides storage backends, scan decisions, authentication, permission checks,
 directory listings, routing policy, cache tokens and download handoff.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
@@ -148,6 +151,18 @@ The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to class
 `RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
 and reads multipart fields for Pub, APT and Alpine uploads.
 
+APT, Alpine and R implement `PackageRepository`. Their handlers share GET, HEAD, PUT and DELETE
+response handling through `RepositoryRouteSupport`. Each format specifies its archive suffix.
+Alpine and R serve a repository information page at the root. APT delegates the root to its
+service. APT and Alpine handle hosted multipart uploads independently.
+
+Each publication worker has its own `PublicationPoll`. Its catalog hint never forces a load.
+A missing snapshot allows polling. When a format is absent, each replica still checks the
+durable queue every four to five seconds, subject to the configured worker interval.
+A catalog refresh that adds the format restores polling on the next tick.
+R uses `RepositoryGroupPolicy` to check whether routing rules affect the group for this request
+before serving a package from a saved member binding.
+
 Conda and Ansible Galaxy own the writers that import packages and collections.
 They share `MigrationSourceMetadata` with APT, Alpine and R through `repository-runtime`.
 Each writer chooses its checksum aliases and digest length. The host still schedules migrations.
@@ -158,8 +173,8 @@ Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before openi
 the current routing rules exclude that member. Swift and Terraform register their own
 JSON binding hints on their services.
 
-The built-in handler skips all eighteen formats. Git LFS registers hosted routes only. Each of
-the other seventeen registers a handler for every repository type and verb exposed by
+The built-in handler skips all twenty-one formats. Git LFS registers hosted routes only. Each of
+the other twenty registers a handler for every repository type and verb exposed by
 `RepositoryProtocolController` and rejects unsupported operations itself. The exact hosted
 Helm `POST api/charts` route takes precedence over the general Helm handler.
 

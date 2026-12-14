@@ -6,10 +6,12 @@ import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
 import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
+import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import jakarta.servlet.ServletException;
@@ -22,7 +24,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -145,6 +149,82 @@ public final class RepositoryRouteSupport {
     } catch (NumberFormatException e) {
       return fallback;
     }
+  }
+
+  /**
+   * Package routes with a status-only delete and a Location header on PUT.
+   * A null root label leaves the root to the service. Resolve the service lazily so root
+   * information and unsupported methods do not require a service call.
+   */
+  public ResponseEntity<?> packageContent(
+      RepositoryProtocolRequest context,
+      Supplier<PackageRepository> service,
+      String packageSuffix,
+      String rootLabel) throws IOException {
+    var runtime = context.runtime();
+    var request = context.servletRequest();
+    String name = context.repositoryName();
+    return switch (context.method().name()) {
+      case "GET", "HEAD" -> {
+        boolean headOnly = HttpMethod.HEAD.equals(context.method());
+        var directory = rootLabel == null ? null : detectDirectory(name, request);
+        if (directory != null && directory.path().isEmpty()) {
+          RepositoryResponse root = directory.needsRedirect()
+              ? badRepositoryPath(headOnly)
+              : repositoryInfo(runtime, request, rootLabel, headOnly);
+          yield headOnly ? toHeadResponse(root, request) : toStreamingResponse(root, request, false);
+        }
+        String raw = extractRepositoryPath(name, request, true);
+        RepositoryResponse response = service.get().get(runtime, raw, headOnly);
+        yield headOnly ? toHeadResponse(response, request)
+            : toStreamingResponse(response, request, raw.endsWith(packageSuffix));
+      }
+      case "PUT" -> {
+        String userId = requestUserId(request);
+        String raw = extractRepositoryPath(name, request, true);
+        RepositoryResponse response;
+        try (InputStream body = request.getInputStream()) {
+          response = service.get().put(
+              runtime, raw, body, context.contentType(), userId, ClientAddress.from(request));
+        }
+        yield ResponseEntity.status(response.status())
+            .header(HttpHeaders.LOCATION, response.headers().get(HttpHeaders.LOCATION))
+            .build();
+      }
+      case "DELETE" -> {
+        String raw = extractRepositoryPath(name, request, true);
+        RepositoryResponse response = service.get().delete(runtime, raw, "repository-content-delete", true);
+        yield ResponseEntity.status(response.status()).build();
+      }
+      case "POST" -> throw new RepositoryExceptions.MethodNotAllowed(
+          "POST is not supported for " + runtime.format() + " repositories");
+      default -> throw new RepositoryExceptions.MethodNotAllowed(
+          "Unsupported repository HTTP method: " + context.method());
+    };
+  }
+
+  /** Prefer a named asset part but accept the first nonempty file from older clients. */
+  public Part packagePart(
+      HttpServletRequest request, String preferredName, String missingMessage, String invalidMessage) {
+    try {
+      Part firstFile = null;
+      for (Part part : request.getParts()) {
+        if (part == null || part.getSize() <= 0 || part.getSubmittedFileName() == null
+            || part.getSubmittedFileName().isBlank()) continue;
+        if (preferredName.equals(part.getName()) || "asset".equals(part.getName())
+            || "file".equals(part.getName())) return part;
+        if (firstFile == null) firstFile = part;
+      }
+      if (firstFile != null) return firstFile;
+      throw new RepositoryExceptions.BadRequestException(missingMessage);
+    } catch (IOException | ServletException error) {
+      throw new RepositoryExceptions.BadRequestException(invalidMessage, error);
+    }
+  }
+
+  public static String firstNonBlank(String first, String second) {
+    if (first != null && !first.isBlank()) return first;
+    return second == null || second.isBlank() ? null : second;
   }
 
   public Map<String, String> multipartFields(HttpServletRequest request) {

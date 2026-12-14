@@ -13,8 +13,8 @@ import com.github.klboke.kkrepo.protocol.cargo.CargoIndexPath;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPathParser;
 import com.github.klboke.kkrepo.protocol.conda.CondaPath;
 import com.github.klboke.kkrepo.protocol.conda.CondaPathParser;
-import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.helm.HelmAssetKind;
+import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
 import com.github.klboke.kkrepo.protocol.pub.PubPackageName;
@@ -27,6 +27,7 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.server.cache.RepositoryCacheScope;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeProjection;
@@ -45,9 +46,9 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.PathContainer;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -61,7 +62,8 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @DependsOnDatabaseInitialization
-public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryPathPolicy, RepositoryCacheScope {
+public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryPathPolicy,
+    RepositoryCacheScope, RepositoryGroupPolicy {
   private static final Logger log = LoggerFactory.getLogger(RepositoryRoutingPolicy.class);
   private static final String CONTEXT = RepositoryRoutingPolicy.class.getName();
   private final RoutingRuleDao rules;
@@ -362,6 +364,11 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
     Context context = context();
     String fingerprint = context == null ? null : context.groupFingerprints.get(repositoryId);
     return fingerprint == null ? token : token + ":routing:" + fingerprint;
+  }
+
+  @Override
+  public boolean isGroupFiltered(long repositoryId) {
+    return filtersGroup(repositoryId);
   }
 
   public static boolean filtersGroup(long repositoryId) {

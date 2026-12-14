@@ -15,8 +15,10 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyMultipartReader;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
+import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.cargo.CargoGroupService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.cargo.CargoProxyService;
@@ -43,10 +45,13 @@ import com.github.klboke.kkrepo.server.pub.PubProxyService;
 import com.github.klboke.kkrepo.server.pypi.PypiGroupService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiProxyService;
+import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
+import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
@@ -61,6 +66,7 @@ import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.r.RProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
@@ -95,6 +101,9 @@ class DedicatedProtocolHandlersTest {
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
   private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+      Map.entry(RepositoryFormat.APT, new AptProtocolHandler(mock(AptService.class), http)),
+      Map.entry(RepositoryFormat.ALPINE, new AlpineProtocolHandler(mock(AlpineService.class), http)),
+      Map.entry(RepositoryFormat.R, new RProtocolHandler(mock(RService.class), http)),
       Map.entry(RepositoryFormat.CONDA, new CondaProtocolHandler(mock(CondaService.class), http)),
       Map.entry(RepositoryFormat.ANSIBLEGALAXY, new AnsibleGalaxyProtocolHandler(
           mock(AnsibleGalaxyService.class), mock(AnsibleGalaxyMultipartReader.class), http)),
@@ -124,6 +133,19 @@ class DedicatedProtocolHandlersTest {
           mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http)),
       Map.entry(RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http)),
       Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
+
+  @Test
+  void remainingBuiltInRoutesRejectPostWithoutReadingTheRequestBody() {
+    var builtin = mock(BuiltinRepositoryProtocolHandler.class, CALLS_REAL_METHODS);
+    builtin.routes().stream().map(RepositoryProtocolRoute::format).distinct().forEach(format -> {
+      var request = mock(HttpServletRequest.class);
+      var context = new RepositoryProtocolRequest(runtime(format), "repo", "", HttpMethod.POST,
+          request, null, null);
+      var failure = assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> builtin.handle(context));
+      assertEquals("POST is not supported for " + format + " repositories", failure.getMessage());
+      verifyNoInteractions(request);
+    });
+  }
 
   @Test
   void builtinAndExtractedRubyHandlerBothRejectUnknownMethods() {

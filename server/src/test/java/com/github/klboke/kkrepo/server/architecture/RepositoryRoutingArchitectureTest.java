@@ -7,8 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
+import com.github.klboke.kkrepo.server.alpine.AlpineRepositoryDataMigrationWriter;
+import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
+import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
+import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
@@ -22,9 +26,13 @@ import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
+import com.github.klboke.kkrepo.server.r.RRepositoryDataMigrationWriter;
+import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
@@ -39,6 +47,7 @@ import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
+import com.github.klboke.kkrepo.server.routing.r.RProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
@@ -46,6 +55,9 @@ import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandle
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.MigrationSourceMetadata;
+import com.github.klboke.kkrepo.server.runtime.PackageRepository;
+import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
+import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
@@ -62,7 +74,11 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(RepositoryProtocolController.class),
-        List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class),
+        List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class,
+            PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class),
+        List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
+        List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
+        List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
         List.of(CondaService.class, CondaProtocolHandler.class, CondaRepositoryDataMigrationWriter.class),
         List.of(AnsibleGalaxyService.class, AnsibleGalaxyProtocolHandler.class,
             AnsibleGalaxyRepositoryDataMigrationWriter.class),
