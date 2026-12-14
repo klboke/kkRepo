@@ -704,7 +704,7 @@ class MavenProxyServiceTest {
     private final BlobStorage storage;
 
     FixedBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 

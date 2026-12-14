@@ -2389,7 +2389,7 @@ class BrowseAssetDetailServiceTest {
     private final BlobStorage storage;
 
     private StubBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 

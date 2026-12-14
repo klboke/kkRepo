@@ -1158,7 +1158,7 @@ class RepositoryDataMigrationWriterTest {
     private final BlobStorage storage;
 
     private FixedBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, false);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 

@@ -348,7 +348,7 @@ class PypiHostedServiceTest {
 
   private static class FixedBlobStorageRegistry extends BlobStorageRegistry {
     FixedBlobStorageRegistry() {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
     }
 
     @Override

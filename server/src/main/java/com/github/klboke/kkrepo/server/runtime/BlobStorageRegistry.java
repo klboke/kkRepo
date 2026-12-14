@@ -6,20 +6,12 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.blobstore.BlobStoreDescriptor;
 import com.github.klboke.kkrepo.core.blobstore.BlobStoreProvider;
 import com.github.klboke.kkrepo.core.blobstore.BlobStoreProviders;
-import com.github.klboke.kkrepo.core.blobstore.BlobStoreTypes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.runtime.metrics.InstrumentedBlobStorage;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
-import com.github.klboke.kkrepo.storage.file.FileBlobStorageFactory;
-import com.github.klboke.kkrepo.storage.file.FileBlobStoreProvider;
-import com.github.klboke.kkrepo.storage.s3.S3BlobStorageFactory;
-import com.github.klboke.kkrepo.storage.s3.S3BlobStoreConfig;
-import com.github.klboke.kkrepo.storage.s3.S3BlobStoreProvider;
-import com.github.klboke.kkrepo.storage.s3.config.S3StorageProperties;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -79,65 +71,6 @@ public class BlobStorageRegistry {
     this.broadcaster = broadcasterProvider == null ? null : broadcasterProvider.getIfAvailable();
   }
 
-  public BlobStorageRegistry(
-      BlobStoreDao blobStoreDao,
-      S3BlobStorageFactory s3Factory,
-      FileBlobStorageFactory fileFactory,
-      S3StorageProperties fallback,
-      long recordTtlSeconds) {
-    this(blobStoreDao, s3Factory, fileFactory, fallback, recordTtlSeconds > 0,
-        (CatalogCacheBroadcaster) null, null);
-  }
-
-  public BlobStorageRegistry(
-      BlobStoreDao blobStoreDao,
-      S3BlobStorageFactory s3Factory,
-      FileBlobStorageFactory fileFactory,
-      S3StorageProperties fallback,
-      boolean catalogCacheEnabled) {
-    this(blobStoreDao, s3Factory, fileFactory, fallback, catalogCacheEnabled,
-        (CatalogCacheBroadcaster) null, null);
-  }
-
-  BlobStorageRegistry(
-      BlobStoreDao blobStoreDao,
-      S3BlobStorageFactory s3Factory,
-      FileBlobStorageFactory fileFactory,
-      S3StorageProperties fallback,
-      boolean catalogCacheEnabled,
-      CatalogCacheBroadcaster broadcaster) {
-    this(blobStoreDao, s3Factory, fileFactory, fallback, catalogCacheEnabled, broadcaster, null);
-  }
-
-  private BlobStorageRegistry(
-      BlobStoreDao blobStoreDao,
-      S3BlobStorageFactory s3Factory,
-      FileBlobStorageFactory fileFactory,
-      S3StorageProperties fallback,
-      boolean catalogCacheEnabled,
-      CatalogCacheBroadcaster broadcaster,
-      KkRepoMetrics metrics) {
-    this.blobStoreDao = blobStoreDao;
-    this.providers = new BlobStoreProviders(legacyProviders(s3Factory, fileFactory, fallback));
-    this.metrics = metrics;
-    this.catalogCacheEnabled = catalogCacheEnabled;
-    this.broadcaster = broadcaster;
-  }
-
-  /**
-   * Adapts the pre-SPI factory constructors, which callers and tests still use directly. Both
-   * providers are always registered so a row still resolves to the backend its type names; a
-   * missing factory surfaces when storage is actually built rather than changing dispatch.
-   */
-  private static List<BlobStoreProvider> legacyProviders(
-      S3BlobStorageFactory s3Factory, FileBlobStorageFactory fileFactory, S3StorageProperties fallback) {
-    List<BlobStoreProvider> providers = new ArrayList<>(2);
-    providers.add(new S3BlobStoreProvider(
-        s3Factory, fallback == null ? new S3StorageProperties() : fallback));
-    providers.add(new FileBlobStoreProvider(fileFactory));
-    return providers;
-  }
-
   @EventListener(ApplicationReadyEvent.class)
   public void warmUpBlobStoreCatalog() {
     if (!catalogCacheEnabled) {
@@ -164,7 +97,11 @@ public class BlobStorageRegistry {
   }
 
   public BlobStorage forBlobStoreId(long blobStoreId) {
-    return forRecord(catalogRecord(blobStoreId));
+    return forDescriptor(descriptorFor(blobStoreId));
+  }
+
+  BlobStoreDescriptor descriptorFor(long blobStoreId) {
+    return toDescriptor(catalogRecord(blobStoreId));
   }
 
   public List<BlobStoreRecord> records() {
@@ -386,11 +323,14 @@ public class BlobStorageRegistry {
   }
 
   public BlobStorage forRecord(BlobStoreRecord record) {
-    BlobStoreDescriptor descriptor = toDescriptor(record);
+    return forDescriptor(toDescriptor(record));
+  }
+
+  private BlobStorage forDescriptor(BlobStoreDescriptor descriptor) {
     BlobStoreProvider provider = providers.require(descriptor);
     return cache.get(new StorageCacheKey(descriptor.id(), signature(provider, descriptor)),
         key -> instrument(
-            provider.create(descriptor), record.name(), record.type(), provider.engine(descriptor)));
+            provider.create(descriptor), descriptor.name(), descriptor.type(), provider.engine(descriptor)));
   }
 
   /** The provider type participates so that retyping a store rebuilds its wrapper. */
@@ -437,19 +377,5 @@ public class BlobStorageRegistry {
       storage.close();
     } catch (RuntimeException ignored) {
     }
-  }
-
-  /**
-   * The store's row interpreted as S3 configuration, with {@code kkrepo.storage.s3.*} defaults
-   * applied. Only meaningful for stores the S3 provider owns; throws if no S3 provider is
-   * registered.
-   */
-  public S3BlobStoreConfig configFor(long blobStoreId) {
-    BlobStoreDescriptor descriptor = toDescriptor(catalogRecord(blobStoreId));
-    BlobStoreProvider provider = providers.byType(BlobStoreTypes.S3).orElse(null);
-    if (!(provider instanceof S3BlobStoreProvider s3Provider)) {
-      throw new IllegalStateException("No S3 blob store provider is registered");
-    }
-    return s3Provider.configFor(descriptor);
   }
 }

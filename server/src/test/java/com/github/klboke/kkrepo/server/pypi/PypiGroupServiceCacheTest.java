@@ -317,7 +317,7 @@ class PypiGroupServiceCacheTest {
     private final BlobStorage storage;
 
     SingleBlobStorageRegistry(BlobStorage storage) {
-      super(null, null, null, null, 0L);
+      super(null, java.util.List.of(), false, null, null);
       this.storage = storage;
     }
 
