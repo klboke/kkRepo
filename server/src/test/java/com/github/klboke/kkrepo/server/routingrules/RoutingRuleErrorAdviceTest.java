@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.routingrules;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +34,6 @@ class RoutingRuleErrorAdviceTest {
   @RestController
   static class BlockedEndpoint {
     @GetMapping({"/repository/raw/private/file", "/v2/image/manifests/latest"})
-    public void download() { throw new RepositoryRoutingPolicy.Blocked(); }
+    public void download() { throw new RepositoryPathPolicy.Blocked(); }
   }
 }

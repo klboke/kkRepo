@@ -8,6 +8,8 @@ public final class RepositoryRequestAttributes {
       "com.github.klboke.kkrepo.server.security.ManagementAuditFilter.OPERATION_DETAILS";
   public static final String NORMALIZED_REPOSITORY_PATH =
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH";
+  public static final String TERRAFORM_URL_TOKEN_SEGMENT =
+      "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.TERRAFORM_URL_TOKEN_SEGMENT";
   public static final String INTERNAL_SCANNER_REQUEST =
       "com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST";
 

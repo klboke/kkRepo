@@ -32,12 +32,15 @@ import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
@@ -78,16 +81,20 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var cargo = new CargoProtocolHandler(services.cargoHosted, null, null, http);
     var pub = new PubProtocolHandler(services.pubHosted, null, services.pubGroup, http);
     var composer = new ComposerProtocolHandler(services.composerHosted, null, null, http);
-    BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
-        services.hosted, null, null, services.goProxy, services.goGroup, http, services.terraform);
+    var go = new GoProtocolHandler(services.goHosted, services.goProxy, services.goGroup, http);
+    var terraform = new TerraformProtocolHandler(services.terraform, http);
+    var swift = new SwiftProtocolHandler(services.swift, http);
+    var handler = new BuiltinRepositoryProtocolHandler(services.hosted, null, null, http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
-            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer)), handler);
+            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer, go, terraform, swift)),
+        handler);
   }
 
   /** Only the services used by focused routing tests need to be provided. */
   public static final class Services {
     public MavenHostedService hosted;
+    public GoHostedService goHosted;
     public GoProxyService goProxy;
     public GoGroupService goGroup;
     public HelmHostedService helmHosted;
@@ -107,10 +114,7 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public RawProxyService rawProxy;
     public RawGroupService rawGroup;
     public TerraformService terraform;
-  }
-
-  void setSwiftService(SwiftService service) {
-    handler.setSwiftService(service);
+    public SwiftService swift;
   }
 
   void setAnsibleGalaxyService(AnsibleGalaxyService service) {
@@ -139,9 +143,5 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
 
   void setRService(RService service) {
     handler.setRService(service);
-  }
-
-  void setGoHostedService(GoHostedService service) {
-    handler.setGoHostedService(service);
   }
 }

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.routingrules;
 
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -13,8 +14,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class RoutingRuleErrorAdvice {
-  @ExceptionHandler(RepositoryRoutingPolicy.Blocked.class)
-  public ResponseEntity<?> blocked(RepositoryRoutingPolicy.Blocked failure, HttpServletRequest request) {
+  @ExceptionHandler(RepositoryPathPolicy.Blocked.class)
+  public ResponseEntity<?> blocked(RepositoryPathPolicy.Blocked failure, HttpServletRequest request) {
     var response = ResponseEntity.status(403).header("Cache-Control", "no-store");
     String path = request.getRequestURI().substring(request.getContextPath().length());
     if (path.startsWith("/v2/")) {

@@ -61,7 +61,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   public static final String NORMALIZED_REPOSITORY_PATH_ATTRIBUTE =
       RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH;
   public static final String TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE =
-      RepositorySecurityFilter.class.getName() + ".TERRAFORM_URL_TOKEN_SEGMENT";
+      RepositoryRequestAttributes.TERRAFORM_URL_TOKEN_SEGMENT;
   private static final AnsibleGalaxyPathParser ANSIBLE_GALAXY_PATH_PARSER =
       new AnsibleGalaxyPathParser();
   private static final PubPathParser PUB_PATH_PARSER = new PubPathParser();

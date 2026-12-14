@@ -329,10 +329,7 @@ class RepositoryContentControllerSwiftTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, SwiftService swift) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    controller.setSwiftService(swift);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.swift = swift);
   }
 }

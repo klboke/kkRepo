@@ -63,6 +63,9 @@
     <module>protocol-cargo-runtime</module>
     <module>protocol-pub-runtime</module>
     <module>protocol-composer-runtime</module>
+    <module>protocol-go-runtime</module>
+    <module>protocol-terraform-runtime</module>
+    <module>protocol-swift-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -448,6 +451,21 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-composer-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-go-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-terraform-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-swift-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

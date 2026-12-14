@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao.Rule;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao.Binding;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ class RepositoryRoutingPolicyTest {
     policy.initialize();
     when(rules.bindings()).thenReturn(List.of(binding("ALLOW", "/private/.*")));
     for (int i = 0; i < 1000; i++) {
-      assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
+      assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
       assertSame(proxy, policy.prepare(proxy, "public/a", request()));
     }
     verify(rules).bindings();
@@ -84,7 +85,7 @@ class RepositoryRoutingPolicyTest {
     for (int i = 0; i < 1000; i++) assertSame(proxy, policy.prepare(proxy, "private/a", request()));
     verify(rules).bindings();
     policy.syncDatabaseToMemory();
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
   }
 
   @Test void hostedReadsAndWritesDoNotLoadRules() {
@@ -116,7 +117,7 @@ class RepositoryRoutingPolicyTest {
         List<Future<?>> requests = new ArrayList<>();
         for (int i = 0; i < 32; i++) requests.add(executor.submit(() -> {
           try {
-            assertThrows(RepositoryRoutingPolicy.Blocked.class,
+            assertThrows(RepositoryPathPolicy.Blocked.class,
                 () -> policy.prepare(proxy, "private/a", request()));
           } finally { RequestContextHolder.resetRequestAttributes(); }
         }));
@@ -135,12 +136,12 @@ class RepositoryRoutingPolicyTest {
     policy.initialize();
     when(rules.bindings()).thenThrow(new DataAccessResourceFailureException("unavailable"));
     policy.syncDatabaseToMemory();
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
     assertSame(proxy, policy.prepare(proxy, "public/a", request()));
     doReturn(List.of(binding("ALLOW", "/private/.*"))).when(rules).bindings();
     policy.syncDatabaseToMemory();
     assertSame(proxy, policy.prepare(proxy, "private/a", request()));
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "public/a", request()));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "public/a", request()));
   }
 
   @Test void invalidRuleDuringRefreshCannotPublishAPartialSnapshot() {
@@ -150,7 +151,7 @@ class RepositoryRoutingPolicyTest {
     when(rules.bindings()).thenReturn(List.of(binding("ALLOW", "/private/.*"),
         new Binding(2, new Rule(20, "invalid", "", "BLOCK", List.of("[")))));
     policy.syncDatabaseToMemory();
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "private/a", request()));
     assertSame(proxy, policy.prepare(proxy, "public/a", request()));
   }
 
@@ -202,7 +203,7 @@ class RepositoryRoutingPolicyTest {
     policy.initialize();
     var request = request(); request.addParameter("x", "1");
     assertSame(proxy, policy.prepare(proxy, "b", request));
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "aa", request()));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "aa", request()));
     assertSame(runtime(2, RepositoryType.HOSTED).type(),
         policy.prepare(runtime(2, RepositoryType.HOSTED), "aa", request()).type());
     var put = request(); put.setMethod("PUT");
@@ -214,10 +215,10 @@ class RepositoryRoutingPolicyTest {
     when(rules.bindings()).thenReturn(List.of(binding("BLOCK", "/private/.*", "/a\\?b\\?x=1")));
     policy.initialize();
     var encoded = request(); encoded.setRequestURI("/repository/%74est/%70rivate/file");
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepareRepository(proxy, encoded));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepareRepository(proxy, encoded));
     assertSame(proxy, policy.prepare(proxy, "/%2570rivate/file", request()));
     var query = request(); query.addParameter("x", "1");
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, "/a%3Fb", query));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, "/a%3Fb", query));
     assertSame(proxy, policy.prepare(proxy, "/public/a+b", request()));
   }
 
@@ -228,7 +229,7 @@ class RepositoryRoutingPolicyTest {
     when(rules.bindings()).thenReturn(List.of(binding("BLOCK", "/private/.*")));
     policy.initialize();
     for (String path : List.of("//private/file", "/public/../private/file", "/public/%2e%2e/private/file", "/./private/file")) {
-      assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepare(proxy, path, request()), path);
+      assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepare(proxy, path, request()), path);
       assertEquals(List.of(hosted), policy.prepare(group, path, request()).members(), path);
     }
     var invalid = assertThrows(org.springframework.web.server.ResponseStatusException.class,
@@ -253,7 +254,7 @@ class RepositoryRoutingPolicyTest {
     RepositoryRuntime group = runtime(3, RepositoryType.GROUP).withMembers(List.of(proxy, hosted));
     when(rules.bindings()).thenReturn(List.of(binding("BLOCK", "/simple/private/.*")));
     policy.initialize();
-    assertThrows(RepositoryRoutingPolicy.Blocked.class,
+    assertThrows(RepositoryPathPolicy.Blocked.class,
         () -> policy.prepareCanonical(proxy, "simple/private/", request()));
     assertEquals(List.of(hosted), policy.prepareCanonical(group, "simple/private/", request()).members());
     assertSame(proxy, policy.prepareCanonical(proxy, "/simple/%70rivate/", request()));
@@ -271,7 +272,7 @@ class RepositoryRoutingPolicyTest {
     new com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix("/custom/repos")
         .onStartup(request.getServletContext());
     request.setRequestURI("/ctx/custom/%72epos/%74est/%70rivate/file");
-    assertThrows(RepositoryRoutingPolicy.Blocked.class, () -> policy.prepareRepository(proxy, request));
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.prepareRepository(proxy, request));
     var opaque = request();
     opaque.setRequestURI("/repository/test/%2570rivate/file");
     assertSame(proxy, policy.prepareRepository(proxy, opaque));
