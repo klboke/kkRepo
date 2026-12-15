@@ -1,5 +1,8 @@
 package com.github.klboke.kkrepo.persistence.jdbc.spi;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
+import java.util.List;
+
 /** Component full-text query preparation and SQL predicate generation. */
 public interface SearchPersistenceDialect {
   String componentSearchPredicate(String searchAlias);
@@ -7,11 +10,19 @@ public interface SearchPersistenceDialect {
   String prepareComponentQuery(String keyword);
 
   /**
-   * The full-text query of a Nexus {@code q} keyword: every word of the keyword, split like the
-   * indexed document, must start an indexed word. Empty when the keyword has no searchable word.
+   * Predicate selecting the {@code component_search} rows aliased {@code searchAlias} that match a
+   * Nexus {@code q} keyword with at least one word, with the semantics of {@link KeywordCriterion}.
    */
-  default String prepareComponentTokenQuery(String keyword) {
-    return prepareComponentQuery(keyword);
+  KeywordMatch matchKeyword(String searchAlias, KeywordCriterion keyword);
+
+  /**
+   * A keyword predicate and the values of its placeholders, in order. Without {@code indexed}, the
+   * full-text index cannot narrow it and every document of the repository has to be read.
+   */
+  record KeywordMatch(String sql, List<Object> arguments, boolean indexed) {
+    public KeywordMatch {
+      arguments = List.copyOf(arguments);
+    }
   }
 
   /** Stable newest-first order with null timestamps placed last. */

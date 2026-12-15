@@ -347,8 +347,9 @@ public class NexusComponentSearchService {
   /**
    * Raw request values. Blank values mean "no criterion", as in Nexus. {@code group}, {@code name}
    * and {@code version} match case-sensitively, and a single trailing {@code *} makes them a prefix.
-   * {@code q} is a {@code group:name[:version]} coordinate or a keyword whose words must each
-   * start a word of the component (see {@link KeywordCriterion}).
+   * {@code q} is a {@code group:name[:version]} coordinate or a keyword whose words must each be a
+   * word of the component, the last one a prefix with a trailing {@code *} (see
+   * {@link KeywordCriterion}).
    */
   public record SearchCriteria(
       String repository, String format, String group, String name, String version, String q) {
@@ -394,7 +395,10 @@ public class NexusComponentSearchService {
         } else if (query.indexOf('?') >= 0) {
           throw new InvalidSearchRequestException("The ? wildcard is not supported in q");
         } else if (!query.chars().allMatch(character -> character == '*')) {
-          // Every word already matches as a prefix, so * only separates words.
+          int wildcard = query.indexOf('*');
+          if (wildcard >= 0 && wildcard != query.length() - 1) {
+            throw new InvalidSearchRequestException("Only a single trailing * wildcard is supported in q");
+          }
           keyword = new KeywordCriterion(query);
           if (keyword.words().isEmpty()) {
             return new ParsedCriteria(blankToNull(repository), blankToNull(format), null);

@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.persistence.mysql;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.AlpinePersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.CondaPersistenceDialect;
@@ -21,7 +22,9 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -585,6 +588,7 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlSearchPersistenceDialect implements SearchPersistenceDialect {
     private static final int DEFAULT_INNODB_FT_MIN_TOKEN_SIZE = 3;
+    private static final int INNODB_FT_MAX_TOKEN_SIZE = 84;
     private static final Set<String> DEFAULT_INNODB_FT_STOPWORDS = Set.of(
         "a", "about", "an", "are", "as", "at", "be", "by", "com", "de", "en", "for",
         "from", "how", "i", "in", "is", "it", "la", "of", "on", "or", "that", "the",
@@ -624,21 +628,65 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     /**
-     * The built-in parser keeps underscores inside words, so {@code acme_widget} is one indexed word
-     * while {@code acme-widget} is two. A keyword with underscores therefore also matches as its
-     * underscore-separated words, the way the PostgreSQL document splits it.
+     * The full-text index narrows the documents, and a regular expression on the same document
+     * decides whether each word is whole. The index does not hold short words and stopwords, so
+     * such words are decided by the expression alone; LIKE discards most documents before the
+     * costlier expression runs.
      */
     @Override
-    public String prepareComponentTokenQuery(String keyword) {
-      String whole = prepareComponentQuery(keyword);
-      if (keyword == null || keyword.indexOf('_') < 0) {
-        return whole;
+    public KeywordMatch matchKeyword(String searchAlias, KeywordCriterion keyword) {
+      List<String> clauses = new ArrayList<>();
+      List<Object> arguments = new ArrayList<>();
+      List<KeywordCriterion.Word> words = keyword.words();
+      String indexQuery = indexedTerms(keyword.value(), words);
+      if (!indexQuery.isEmpty()) {
+        clauses.add(componentSearchPredicate(searchAlias));
+        arguments.add(indexQuery);
       }
-      String split = prepareComponentQuery(keyword.replace('_', ' '));
-      if (whole.isBlank() || split.isBlank()) {
-        return whole.isBlank() ? split : whole;
+      for (KeywordCriterion.Word word : words) {
+        clauses.add(searchAlias + ".keywords LIKE ?");
+        arguments.add("%" + word.text() + "%");
+        clauses.add("REGEXP_LIKE(" + searchAlias + ".keywords, ?, 'i')");
+        arguments.add("(^|[^[:alnum:]])" + word.text() + (word.prefix() ? "" : "([^[:alnum:]]|$)"));
       }
-      return "(" + whole + ") (" + split + ")";
+      return new KeywordMatch(String.join(" AND ", clauses), arguments, !indexQuery.isEmpty());
+    }
+
+    /**
+     * The required index terms of a keyword, empty when none of its words is indexed. The built-in
+     * parser keeps underscores inside words, so {@code acme_widget} is one indexed word while
+     * {@code acme-widget} is two: words joined by underscores are required in either form.
+     */
+    private static String indexedTerms(String keyword, List<KeywordCriterion.Word> words) {
+      List<String> terms = new ArrayList<>();
+      Iterator<KeywordCriterion.Word> remaining = words.iterator();
+      for (String joined : keyword.split("[^\\p{L}\\p{Nd}_]+")) {
+        List<String> separate = new ArrayList<>();
+        for (String part : joined.split("_")) {
+          if (!part.isEmpty()) {
+            KeywordCriterion.Word word = remaining.next();
+            if (indexed(word)) {
+              separate.add(word.prefix()
+                  ? "+" + word.text() + "*"
+                  : "+(" + word.text() + " " + word.text() + "_*)");
+            }
+          }
+        }
+        if (separate.isEmpty() || joined.length() > INNODB_FT_MAX_TOKEN_SIZE) {
+          continue;
+        }
+        String required = String.join(" ", separate);
+        terms.add(joined.indexOf('_') < 0 ? required : "+((+" + joined.toLowerCase(Locale.ROOT) + "*) (" + required + "))");
+      }
+      return String.join(" ", terms);
+    }
+
+    /** Whether the index holds every word that {@code word} accepts. */
+    private static boolean indexed(KeywordCriterion.Word word) {
+      String text = word.text();
+      return text.codePointCount(0, text.length()) >= DEFAULT_INNODB_FT_MIN_TOKEN_SIZE
+          && DEFAULT_INNODB_FT_STOPWORDS.stream().noneMatch(stopword ->
+              word.prefix() ? stopword.startsWith(text) : stopword.equals(text));
     }
 
     @Override

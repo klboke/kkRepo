@@ -1666,15 +1666,27 @@ public abstract class PersistenceApiContract {
     assertEquals(raw.subList(0, 2), searchAll(rawId, RepositoryFormat.RAW, keyword.apply("widget*")));
     assertEquals(5, referenceMatches(mavenId, RepositoryFormat.MAVEN2, keyword.apply("acme-widget-lib")));
 
-    // Keywords whose words both full-text parsers index alike: at least three letters, no
-    // underscore in the indexed words, no stopword.
+    // Indexed words hold no underscore here: the MySQL parser keeps it inside a word.
     for (ComponentSearchFilter filter : List.of(
         keyword.apply("acme-widget-lib"),
         keyword.apply("ACME-WIDGET-LIB"),
         keyword.apply("acme_widget_lib"),
         keyword.apply("Acme.Widget"),
         keyword.apply("widget*"),
+        keyword.apply("widge"),
+        keyword.apply("widge*"),
+        keyword.apply("acme-widge*"),
         keyword.apply("plugin"),
+        keyword.apply("com"),
+        keyword.apply("com*"),
+        keyword.apply("c*"),
+        keyword.apply("1.10"),
+        keyword.apply("1.1*"),
+        keyword.apply("com.acme.1"),
+        keyword.apply("x86_64"),
+        keyword.apply("gz-64"),
+        keyword.apply("zz"),
+        keyword.apply(longPrefix + "a"),
         keyword.apply("maven2"),
         keyword.apply("missing-word"),
         keyword.apply("---"),
@@ -1689,7 +1701,11 @@ public abstract class PersistenceApiContract {
         new ComponentSearchFilter(null, null, text.apply("1."),
             new ComponentSearchFilter.KeywordCriterion("widget")),
         new ComponentSearchFilter(text.apply("com."), null, null,
-            new ComponentSearchFilter.KeywordCriterion("acme")))) {
+            new ComponentSearchFilter.KeywordCriterion("acme")),
+        new ComponentSearchFilter(null, text.apply("acme-"), null,
+            new ComponentSearchFilter.KeywordCriterion("1.0")),
+        new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
+            new ComponentSearchFilter.KeywordCriterion("org")))) {
       assertSearchPagesMatchReference(mavenId, RepositoryFormat.MAVEN2, filter);
       assertSearchPagesMatchReference(pypiId, RepositoryFormat.PYPI, filter);
       assertSearchPagesMatchReference(rawId, RepositoryFormat.RAW, filter);
@@ -1785,6 +1801,43 @@ public abstract class PersistenceApiContract {
       long read = assetRowsReadBySearchPage(componentIds, cursor, 51);
       assertTrue(read <= 400, "rows read after " + cursor + ": " + read);
     }
+  }
+
+  /**
+   * Keyword results of ten coordinates. kkRepo requires every word of the keyword; Nexus 3.70.1
+   * requires one of them, so it also returns acme and widget for acme-widget.
+   */
+  @Test
+  void componentSearchKeywordMatchesWholeWordsUnlessItEndsWithAWildcard() {
+    long repositoryId = createRepository("component-search-words", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    List<String> names = List.of(
+        "Tool", "tool", "toolbox", "acme", "acme-widget", "widget", "go", "alpha", "beta", "gamma");
+    for (String name : names) {
+      stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.example", name, "1.0", Map.of(), now));
+    }
+    Map<String, List<String>> expected = new java.util.LinkedHashMap<>();
+    expected.put("tool", List.of("Tool", "tool"));
+    expected.put("TOOL", List.of("Tool", "tool"));
+    expected.put("tool*", List.of("Tool", "tool", "toolbox"));
+    expected.put("acme-widget", List.of("acme-widget"));
+    expected.put("acme_widget", List.of("acme-widget"));
+    expected.put("acme-widge", List.of());
+    expected.put("acme", List.of("acme", "acme-widget"));
+    expected.put("go", List.of("go"));
+    expected.put("g*", List.of("go", "gamma"));
+    expected.put("1.0", names);
+    expected.put("go-1.0", List.of("go"));
+    expected.put("1.2", List.of());
+    expected.put("com", names);
+    expected.put("of", List.of());
+    expected.forEach((keyword, matches) -> assertEquals(matches,
+        stores().components().listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+                new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion(keyword)),
+                0, 100).stream()
+            .map(ComponentRecord::name).toList(),
+        keyword));
   }
 
   private List<Long> searchAll(long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {

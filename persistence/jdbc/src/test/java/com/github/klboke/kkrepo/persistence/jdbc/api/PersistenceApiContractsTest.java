@@ -190,6 +190,40 @@ class PersistenceApiContractsTest {
   }
 
   @Test
+  void componentSearchPageDefaultAppliesTheReferenceFilterInIdOrder() {
+    ComponentRecord tool = searchComponent(3, RepositoryFormat.MAVEN2, "tool", Map.of("packaging", "jar", "size", 4));
+    ComponentRecord toolbox = searchComponent(2, RepositoryFormat.MAVEN2, "toolbox", Map.of());
+    ComponentRecord npm = searchComponent(4, RepositoryFormat.NPM, "tool", Map.of());
+    ComponentDao components = (ComponentDao) Proxy.newProxyInstance(ComponentDao.class.getClassLoader(),
+        new Class<?>[] {ComponentDao.class}, (proxy, method, arguments) ->
+            method.getName().equals("listByRepositoryId")
+                ? List.of(npm, tool, toolbox) : InvocationHandler.invokeDefault(proxy, method, arguments));
+
+    assertEquals(List.of(toolbox, tool), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 10));
+    assertEquals(List.of(toolbox), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 1));
+    assertEquals(List.of(tool), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 2, 10));
+    assertEquals(List.of(tool), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("tool"), 0, 10));
+    assertEquals(List.of(toolbox, tool), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("tool*"), 0, 10));
+    assertEquals(List.of(tool), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("packaging-jar"), 0, 10));
+    assertEquals(List.of(), components.listSearchPage(1, RepositoryFormat.MAVEN2, keyword("-*"), 0, 10));
+  }
+
+  private static ComponentSearchFilter keyword(String value) {
+    return new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion(value));
+  }
+
+  private static ComponentRecord searchComponent(
+      long id, RepositoryFormat format, String name, Map<String, Object> attributes) {
+    return new ComponentRecord(id, 1L, format, "com.acme", name, "1.0", null, null, attributes, null);
+  }
+
+  @Test
   void assetPageDefaultSkipsTheAssetsAlreadyReadInTheFirstComponentOnly() {
     Map<Long, List<AssetRecord>> stored = Map.of(
         4L, List.of(searchAsset(9, 4), searchAsset(5, 4), searchAsset(7, 4)),

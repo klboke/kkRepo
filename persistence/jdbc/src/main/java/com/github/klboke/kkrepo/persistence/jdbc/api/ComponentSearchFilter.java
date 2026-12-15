@@ -48,28 +48,46 @@ public record ComponentSearchFilter(
 
   /**
    * A Nexus {@code q} keyword, matched like the words of the Nexus {@code _all} field: every word
-   * of the keyword must start a word of the component's search document (namespace, name, version,
-   * kind, format and string attributes, as stored in {@code component_search}). A word is a run of
-   * letters and digits, compared lower-cased with {@link Locale#ROOT}, so {@code acme_widget},
-   * {@code Acme.Widget} and {@code acme-widget} all match a component named {@code acme-widget},
-   * and a raw component, whose name is its path, matches any segment of that path.
+   * of the keyword must be a word of the component's search document (namespace, name, version,
+   * kind, format and string attributes, as stored in {@code component_search}). Only a {@code *}
+   * at the end of the keyword makes its last word a prefix. A word is a run of letters and digits,
+   * compared lower-cased with {@link Locale#ROOT}, so {@code acme_widget}, {@code Acme.Widget} and
+   * {@code acme-widget} all match a component named {@code acme-widget}, {@code tool} does not
+   * match {@code toolbox} and {@code tool*} does. A raw component, whose name is its path, matches
+   * any segment of that path.
    *
-   * <p>{@link #matches} follows the PostgreSQL full-text index. The MySQL FULLTEXT parser keeps
-   * underscores inside words and does not index words shorter than its minimum token size or
-   * stopwords, so MySQL can return fewer components for such words.
+   * <p>Databases return the components {@link #matches} accepts, whatever the length of a word and
+   * also for full-text stopwords, with two exceptions on MySQL, whose FULLTEXT parser keeps
+   * underscores inside words and does not index words of more than 84 characters: a single word
+   * does not find the end of {@code acme_widget} ({@code widget}), and a prefix does not find the
+   * longer words it starts.
    */
   public record KeywordCriterion(String value) {
     public KeywordCriterion {
       java.util.Objects.requireNonNull(value, "value");
     }
 
+    /** One required word; with {@code prefix}, any word starting with it. */
+    public record Word(String text, boolean prefix) {
+      boolean matches(String candidate) {
+        return prefix ? candidate.startsWith(text) : candidate.equals(text);
+      }
+    }
+
     /** The lower-cased words of the keyword; a keyword without any word matches nothing. */
-    public List<String> words() {
-      return words(value);
+    public List<Word> words() {
+      List<String> texts = words(value);
+      boolean prefix = value.length() > 1 && value.endsWith("*")
+          && Character.isLetterOrDigit(value.codePointBefore(value.length() - 1));
+      List<Word> words = new ArrayList<>(texts.size());
+      for (int index = 0; index < texts.size(); index++) {
+        words.add(new Word(texts.get(index), prefix && index == texts.size() - 1));
+      }
+      return words;
     }
 
     public boolean matches(ComponentRecord component) {
-      List<String> required = words();
+      List<Word> required = words();
       if (required.isEmpty()) {
         return false;
       }
@@ -87,7 +105,7 @@ public record ComponentSearchFilter(
           }
         });
       }
-      return required.stream().allMatch(word -> document.stream().anyMatch(candidate -> candidate.startsWith(word)));
+      return required.stream().allMatch(word -> document.stream().anyMatch(word::matches));
     }
 
     private static List<String> words(String text) {

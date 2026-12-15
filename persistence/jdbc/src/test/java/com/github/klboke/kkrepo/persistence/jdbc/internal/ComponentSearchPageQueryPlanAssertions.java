@@ -58,11 +58,14 @@ public final class ComponentSearchPageQueryPlanAssertions {
     // MySQL reads its FULLTEXT index. PostgreSQL costs the GIN index against the repository's own
     // rows: on a repository this small it may walk them by index and recheck each document, so the
     // check accepts any index here (the GIN plans of large repositories are measured separately).
+    // Words missing from the FULLTEXT index walk the repository's search documents by index instead.
     // A trailing wildcard reads the name prefix index.
     record Expected(ComponentSearchFilter filter, List<String> indexes) {}
     for (Expected expected : List.of(
         new Expected(new ComponentSearchFilter(null, null, null, new KeywordCriterion(name.toUpperCase(Locale.ROOT))),
             postgres ? List.of() : List.of("ft_component_search")),
+        new Expected(new ComponentSearchFilter(null, null, null, new KeywordCriterion("1.0")),
+            postgres ? List.of() : List.of("idx_component_search_repository")),
         new Expected(new ComponentSearchFilter(null, new TextCriterion(name + "2", true), null, null),
             List.of(postgres ? "idx_component_repo_name_prefix" : "idx_component_repo_name")))) {
       recording.queries.clear();

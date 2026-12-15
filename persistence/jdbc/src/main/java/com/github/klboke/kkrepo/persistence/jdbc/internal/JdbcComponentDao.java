@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.TextMatchClause;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect.KeywordMatch;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -63,6 +64,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   private final String searchProjection;
   private final String searchSelect;
   private final String searchCrawlTable;
+  private final String searchDocumentWalkTable;
   private final List<String> cleanupFamilyOrder;
   private final RowMapper<ComponentRecord> rowMapper;
   // Advisory node-local cache only: both plans enforce identical repository predicates and
@@ -83,6 +85,8 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     // Its InnoDB key ends with the primary key, so MySQL walks it in id order without a filesort.
     this.searchCrawlTable = databaseDialect.tableReferenceWithPreferredIndex(
         "component", "idx_component_repository_format");
+    this.searchDocumentWalkTable = databaseDialect.tableReferenceWithPreferredIndex(
+        "component_search cs", "idx_component_search_repository");
     if (cleanupFamilyOrder.isEmpty()) {
       throw new IllegalStateException("cleanup family order must not be empty");
     }
@@ -278,20 +282,48 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
           .append(criteria.namespace() == null && criteria.name() == null ? searchCrawlTable : "component");
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     } else {
-      String query = searchDialect.prepareComponentTokenQuery(criteria.keyword().value());
-      if (query.isBlank()) {
+      if (criteria.keyword().words().isEmpty()) {
         return List.of();
+      }
+      KeywordMatch match = searchDialect.matchKeyword("cs", criteria.keyword());
+      if (!match.indexed() && criteria.namespace() == null && criteria.name() == null) {
+        return walkSearchDocuments(repositoryId, format, criteria, match, afterComponentId, maxItems);
       }
       // Keyword words come from the full-text index of the component_search documents. The derived
       // table exposes only component_id, so the unqualified predicates below still name component.
       sql = new StringBuilder("SELECT c.* FROM component c JOIN (SELECT cs.component_id FROM component_search cs")
-          .append(" WHERE cs.repository_id = ? AND ").append(searchDialect.componentSearchPredicate("cs"))
+          .append(" WHERE cs.repository_id = ? AND ").append(match.sql())
           .append(") matched ON matched.component_id = c.id");
       arguments.add(repositoryId);
-      arguments.add(query);
+      arguments.addAll(match.arguments());
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     }
     sql.append(" AND id > ? ORDER BY id LIMIT ?");
+    arguments.add(Math.max(0, afterComponentId));
+    arguments.add(Math.max(1, maxItems));
+    return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());
+  }
+
+  /**
+   * Reads the repository's search documents in component id order and stops at a full page: the
+   * path of keywords that neither the full-text index nor a name index can narrow. The documents
+   * repeat the component coordinates, so the remaining criteria apply before the limit.
+   */
+  private List<ComponentRecord> walkSearchDocuments(
+      long repositoryId,
+      RepositoryFormat format,
+      ComponentSearchFilter filter,
+      KeywordMatch match,
+      long afterComponentId,
+      int maxItems) {
+    List<Object> arguments = new ArrayList<>();
+    StringBuilder sql = new StringBuilder("SELECT c.* FROM component c JOIN (SELECT component_id FROM ")
+        .append(searchDocumentWalkTable);
+    appendSearchPredicates(sql, arguments, repositoryId, format, filter);
+    sql.append(" AND ").append(match.sql())
+        .append(" AND component_id > ? ORDER BY component_id LIMIT ?")
+        .append(") matched ON matched.component_id = c.id ORDER BY c.id");
+    arguments.addAll(match.arguments());
     arguments.add(Math.max(0, afterComponentId));
     arguments.add(Math.max(1, maxItems));
     return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());

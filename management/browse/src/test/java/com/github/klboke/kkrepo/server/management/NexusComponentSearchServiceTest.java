@@ -390,6 +390,9 @@ class NexusComponentSearchServiceTest {
         criteria(null, "maven2", "*acme", null, null),
         query("acme widget"),
         query("acme?"),
+        query("*acme"),
+        query("ac*me"),
+        query("acme**"),
         query("com.acme:tool:1.0:jar"))) {
       assertThrows(InvalidSearchRequestException.class, () -> service.search(unsupported, null, request),
           unsupported.toString());
@@ -423,6 +426,8 @@ class NexusComponentSearchServiceTest {
     assertEquals(all, ids(service.search(query("ACME_WIDGET_LIB"), null, request)));
     assertEquals(all, ids(service.search(query("Acme.Widget.Lib*"), null, request)));
     assertEquals(List.of(plugin), ids(service.search(query("plugin"), null, request)));
+    assertEquals(List.of(), ids(service.search(query("plug"), null, request)));
+    assertEquals(List.of(plugin), ids(service.search(query("plug*"), null, request)));
     assertEquals(List.of(rawFile, rawDocs, rawRelease), ids(service.search(
         new SearchCriteria(null, "raw", null, null, null, "widget*"), null, request)));
     assertEquals(List.of(rawDocs), ids(service.search(query("readme"), null, request)));

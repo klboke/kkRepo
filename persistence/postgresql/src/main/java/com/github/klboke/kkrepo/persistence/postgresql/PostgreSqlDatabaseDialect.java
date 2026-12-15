@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.persistence.postgresql;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.AlpinePersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.CondaPersistenceDialect;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.postgresql.util.PGobject;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -543,6 +545,16 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
       }
       addTerm(terms, token);
       return String.join(" & ", terms);
+    }
+
+    @Override
+    public KeywordMatch matchKeyword(String searchAlias, KeywordCriterion keyword) {
+      return new KeywordMatch(
+          componentSearchPredicate(searchAlias),
+          List.of(keyword.words().stream()
+              .map(word -> word.prefix() ? word.text() + ":*" : word.text())
+              .collect(Collectors.joining(" & "))),
+          true);
     }
 
     @Override
