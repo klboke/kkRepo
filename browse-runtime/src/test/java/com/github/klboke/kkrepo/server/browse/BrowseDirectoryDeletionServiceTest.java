@@ -11,8 +11,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.*;
 import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService.*;
 import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService.CleanupDeleteSubject;
-import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner;
-import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner.Subject;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.IntStream;
@@ -22,11 +20,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.server.ResponseStatusException;
 
 class BrowseDirectoryDeletionServiceTest {
+  private record Subject(long identityId, String kind, String key, String familyKey,
+                         String deletePath, List<Long> assetIds, String contentToken)
+      implements DeletionSubjectResolver.Subject {}
+
   final RepositoryDao repositories = mock(RepositoryDao.class);
   final BrowseNodeDao nodes = mock(BrowseNodeDao.class);
   final AssetDao assets = mock(AssetDao.class);
   final ComponentDao components = mock(ComponentDao.class);
-  final CleanupSubjectScanner scanner = mock(CleanupSubjectScanner.class);
+  final DeletionSubjectResolver scanner = mock(DeletionSubjectResolver.class);
   final RepositoryContentDeletionService deletion = mock(RepositoryContentDeletionService.class);
   final BrowseDirectoryDeletionService service = new BrowseDirectoryDeletionService(
       repositories, nodes, assets, components, scanner, deletion);
@@ -143,8 +145,10 @@ class BrowseDirectoryDeletionServiceTest {
     content.put(10L, asset(10, "@scope/pkg/-/pkg-1.tgz", 50L));
     content.put(11L, npmRoot(11, "@scope/pkg"));
     Subject subject = subject(50, List.of(10L));
-    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path())).thenReturn(Optional.of(subject));
-    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath())).thenReturn(Optional.of(subject));
+    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
+        .thenAnswer(call -> Optional.of(subject));
+    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath()))
+        .thenAnswer(call -> Optional.of(subject));
     Preview preview = service.preview("hosted", "@scope/pkg");
     assertEquals(1, preview.assetCount());
     assertEquals(1, preview.componentCount());
@@ -158,7 +162,7 @@ class BrowseDirectoryDeletionServiceTest {
     setup(RepositoryFormat.NUGET, "flat/package");
     content.put(10L, asset(10, "flat/package/a.nupkg", 50L));
     when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
-        .thenReturn(Optional.of(subject(50, List.of(10L, 99L))));
+        .thenAnswer(call -> Optional.of(subject(50, List.of(10L, 99L))));
     assertStatus(400, () -> service.preview("hosted", "flat/package"));
     verifyNoInteractions(deletion);
   }
@@ -168,7 +172,7 @@ class BrowseDirectoryDeletionServiceTest {
     setup(RepositoryFormat.PYPI, name);
     content.put(10L, asset(10, "packages/" + name + "/demo.whl", 50L));
     when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
-        .thenReturn(Optional.of(subject(50, List.of(10L))));
+        .thenAnswer(call -> Optional.of(subject(50, List.of(10L))));
     assertEquals(name + "/demo.whl", service.preview("hosted", name).items().getFirst().path());
     verify(nodes).findNode(1, "packages/" + name);
   }
@@ -236,11 +240,12 @@ class BrowseDirectoryDeletionServiceTest {
     setup(RepositoryFormat.NPM, "scope");
     for (long id : List.of(10L, 11L)) {
       content.put(id, asset(id, "scope/pkg" + id + "/pkg.tgz", id + 40));
-      Subject subject = new Subject(id + 40, "COMPONENT", "component:" + id, new byte[0],
-          "family:" + id, "pkg", "pkg@1", "1", content.get(id).path(), null,
-          Instant.now(), 1, 17, List.of(id), "v1", 0);
-      when(scanner.resolve(repository, "COMPONENT", id + 40, content.get(id).path())).thenReturn(Optional.of(subject));
-      when(scanner.resolveLocked(repository, "COMPONENT", id + 40, subject.deletePath())).thenReturn(Optional.of(subject));
+      Subject subject = new Subject(id + 40, "COMPONENT", "component:" + id,
+          "family:" + id, content.get(id).path(), List.of(id), "v1");
+      when(scanner.resolve(repository, "COMPONENT", id + 40, content.get(id).path()))
+          .thenAnswer(call -> Optional.of(subject));
+      when(scanner.resolveLocked(repository, "COMPONENT", id + 40, subject.deletePath()))
+          .thenAnswer(call -> Optional.of(subject));
     }
     var preview = service.preview("hosted", "scope");
     assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
@@ -252,8 +257,10 @@ class BrowseDirectoryDeletionServiceTest {
     content.put(10L, asset(10, "scope/a.tgz", 50L));
     content.put(11L, asset(11, "scope/root.json", null));
     var subject = subject(50, List.of(10L));
-    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path())).thenReturn(Optional.of(subject));
-    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath())).thenReturn(Optional.of(subject));
+    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
+        .thenAnswer(call -> Optional.of(subject));
+    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath()))
+        .thenAnswer(call -> Optional.of(subject));
     var preview = service.preview("hosted", "scope");
     when(assets.findAssetByIdForUpdate(11)).thenReturn(Optional.of(asset(11, "scope/replaced", null)));
     assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
@@ -264,12 +271,14 @@ class BrowseDirectoryDeletionServiceTest {
     setup(RepositoryFormat.NPM, "scope");
     content.put(10L, asset(10, "scope/a.tgz", 50L));
     var subject = subject(50, List.of(10L));
-    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path())).thenReturn(Optional.of(subject));
+    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
+        .thenAnswer(call -> Optional.of(subject));
     var preview = service.preview("hosted", "scope");
     assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
-    var changed = new Subject(50, "COMPONENT", subject.key(), new byte[0], "family", "pkg", "pkg@1", "1",
-        subject.deletePath(), null, Instant.now(), 1, 17, List.of(10L), "content-v2", 0);
-    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath())).thenReturn(Optional.of(changed));
+    var changed = new Subject(50, "COMPONENT", subject.key(), "family",
+        subject.deletePath(), List.of(10L), "content-v2");
+    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath()))
+        .thenAnswer(call -> Optional.of(changed));
     assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
     verifyNoInteractions(deletion);
   }
@@ -301,8 +310,10 @@ class BrowseDirectoryDeletionServiceTest {
     content.put(10L, asset(10, "@scope/pkg/-/pkg-1.tgz", 50L));
     content.put(11L, npmRoot(11, "@scope/pkg"));
     var subject = subject(50, List.of(10L));
-    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path())).thenReturn(Optional.of(subject));
-    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath())).thenReturn(Optional.of(subject));
+    when(scanner.resolve(repository, "COMPONENT", 50, content.get(10L).path()))
+        .thenAnswer(call -> Optional.of(subject));
+    when(scanner.resolveLocked(repository, "COMPONENT", 50, subject.deletePath()))
+        .thenAnswer(call -> Optional.of(subject));
     var preview = service.preview("hosted", "@scope/pkg/-");
     assertEquals(1, preview.assetCount());
     assertEquals(1, preview.metadataAssetCount());
@@ -360,9 +371,8 @@ class BrowseDirectoryDeletionServiceTest {
 
 
   Subject subject(long id, List<Long> assetIds) {
-    return new Subject(id, "COMPONENT", "component:" + id, new byte[0], "family", "pkg", "pkg@1", "1",
-        "@scope/pkg/-/pkg-1.tgz", null, Instant.now(), assetIds.size(), 17,
-        assetIds, "content-v1", 0);
+    return new Subject(id, "COMPONENT", "component:" + id, "family",
+        "@scope/pkg/-/pkg-1.tgz", assetIds, "content-v1");
   }
 
   void assertStatus(int expected, org.junit.jupiter.api.function.Executable action) {

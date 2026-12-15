@@ -118,6 +118,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `security-runtime` | Authentication, authorization, request filters, directory integration and security administration |
 | `repository-management-runtime` | Repository management, routing rules and index rebuild workers |
 | `migration-runtime` | Nexus migration endpoints, repository data workers and asset writes |
+| `browse-runtime` | Repository listings, component search, asset APIs and deletion previews |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -159,6 +160,12 @@ format writers in the protocol runtimes. The database remains the source of job
 progress, work claims and retries across replicas. The migration controller registers
 the request and result records for Native binding. Run `mvn -pl migration-runtime -am test`
 to test the workers and writers with their prerequisites.
+
+`browse-runtime` serves directory listings, component search, asset details, deletion
+previews and the Nexus asset API. Its controllers register the command and response
+records for Native binding. Run `mvn -pl browse-runtime -am test` to verify these APIs,
+including access filtering and the deletion contracts. The application tests the
+welcome page against the format catalog with the UI resources on its classpath.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to

@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+@RegisterReflectionForBinding({
+    BrowseDirectoryDeletionService.Command.class,
+    BrowseDirectoryDeletionService.Item.class,
+    BrowseDirectoryDeletionService.Preview.class,
+    BrowseDirectoryDeletionService.Result.class
+})
 @RestController
 @RequestMapping("/internal/browse/{repository}/directory-deletion")
 public class BrowseDirectoryDeletionController {

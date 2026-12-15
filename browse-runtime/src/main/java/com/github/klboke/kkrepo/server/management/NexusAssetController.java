@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.Un
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,6 +21,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@RegisterReflectionForBinding({
+    NexusAssetManagementService.AssetSummaryView.class,
+    NexusAssetManagementService.AssetDetailView.class,
+    NexusAssetManagementService.AssetPage.class
+})
 @RestController
 @RequestMapping("/service/rest/v1")
 public class NexusAssetController {
