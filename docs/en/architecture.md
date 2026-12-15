@@ -66,66 +66,87 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 
 ## Module Boundaries
 
-| Module | Responsibility |
+The root POM lists each module directly. The first column gives the directory to use with
+`mvn -pl`. Maven coordinates and Java packages are independent of these paths.
+
+Each format has a directory under `protocols/`. Its `spec` module defines the format rules
+and depends only on `core` in production. Its `runtime` module provides the services and HTTP
+routes. Raw only needs a runtime. For example, `mvn -pl protocols/apt/spec -am test` tests
+the APT rules. Use `mvn -pl protocols/apt/runtime -am test` to include the service layer.
+The artifact IDs remain `kkrepo-protocol-apt` and `kkrepo-protocol-apt-runtime`.
+
+`storage/` groups blob providers, `persistence/` groups JDBC and database adapters, and
+`management/` groups application services. Shared contracts and the Spring Boot entry
+point remain at the root.
+
+| Module directory | Responsibility |
 | --- | --- |
 | `core` | Repository, component, asset, blob, protocol abstractions, and shared auth contracts |
-| `storage-s3` | OSS/S3-compatible blob storage implementation |
-| `storage-file` | Local/test file blob storage implementation |
+| `storage/s3` | OSS/S3-compatible blob storage implementation |
+| `storage/azure` | Azure Blob Storage implementation |
+| `storage/file` | Local/test file blob storage implementation |
 | `cache` | Rebuildable in-process TTL cache abstractions |
-| `protocol-maven` | Maven parsing, metadata, layout, and policy helpers |
-| `protocol-npm` | npm path and metadata helpers |
-| `protocol-pypi` | PyPI name normalization, paths, simple index parsing/rendering, remote index path, request path decoding, and errors |
-| `protocol-go` | Go module path/version validation plus hosted, proxy, and group protocol helpers |
-| `protocol-helm` | Helm chart and index helpers |
-| `protocol-cargo` | Cargo sparse registry path, index, publish body, checksum, and error helpers |
-| `protocol-pub` | Dart Pub package name, hosted URL, path, archive, version metadata, and error helpers |
-| `protocol-composer` | Composer 2 package name, metadata, dist path, URL rewrite, and error helpers |
-| `protocol-terraform` | Terraform Module/Provider Registry paths, versions, platforms, metadata, checksum, and URL-token helpers |
-| `protocol-swift` | Swift Package Registry v1 paths, media types, SemVer, identities, release models, links, and problem details |
-| `protocol-ansible` | Ansible Galaxy v3 paths, collection coordinates, SemVer, pagination, metadata models, and errors |
-| `protocol-conda` | Conda channel/subdir paths, package identity, VersionOrder, archive/repodata models, hashes, and media types |
-| `protocol-docker` | Docker Registry V2 / OCI path, digest, manifest, media type, and error helpers |
-| `protocol-nuget` | NuGet path helpers |
-| `protocol-rubygems` | RubyGems Marshal specs/dependencies index codec and limits |
-| `protocol-yum` | RPM header parsing, RPM metadata/coordinate models, and Yum repodata depth scoping |
-| `persistence-jdbc` | Shared JDBC DAOs and database-dialect contracts |
-| `persistence-mysql` | MySQL dialect, driver, migrations, and contract suite |
-| `persistence-postgresql` | PostgreSQL dialect, driver, migrations, and contract suite |
+| `protocols/maven/spec` | Maven parsing, metadata, layout, and policy helpers |
+| `protocols/npm/spec` | npm path and metadata helpers |
+| `protocols/pypi/spec` | PyPI name normalization, paths, simple index parsing/rendering, remote index path, request path decoding, and errors |
+| `protocols/go/spec` | Go module path/version validation plus hosted, proxy, and group protocol helpers |
+| `protocols/helm/spec` | Helm chart and index helpers |
+| `protocols/cargo/spec` | Cargo sparse registry path, index, publish body, checksum, and error helpers |
+| `protocols/pub/spec` | Dart Pub package name, hosted URL, path, archive, version metadata, and error helpers |
+| `protocols/composer/spec` | Composer 2 package name, metadata, dist path, URL rewrite, and error helpers |
+| `protocols/terraform/spec` | Terraform Module/Provider Registry paths, versions, platforms, metadata, checksum, and URL-token helpers |
+| `protocols/swift/spec` | Swift Package Registry v1 paths, media types, SemVer, identities, release models, links, and problem details |
+| `protocols/ansible/spec` | Ansible Galaxy v3 paths, collection coordinates, SemVer, pagination, metadata models, and errors |
+| `protocols/conda/spec` | Conda channel/subdir paths, package identity, VersionOrder, archive/repodata models, hashes, and media types |
+| `protocols/ohpm/spec` | OHPM package identifiers, archive and metadata rules |
+| `protocols/apt/spec` | APT paths, Debian versions, Deb822 and Release metadata |
+| `protocols/alpine/spec` | APK package metadata, signatures and version ordering |
+| `protocols/r/spec` | R repository paths, package metadata and version ordering |
+| `protocols/conan/spec` | Conan package coordinates, paths and manifests |
+| `protocols/gitlfs/spec` | Git LFS protocol and request paths |
+| `protocols/huggingface/spec` | Hugging Face model paths and metadata |
+| `protocols/docker/spec` | Docker Registry V2 / OCI path, digest, manifest, media type, and error helpers |
+| `protocols/nuget/spec` | NuGet path helpers |
+| `protocols/rubygems/spec` | RubyGems Marshal specs/dependencies index codec and limits |
+| `protocols/yum/spec` | RPM header parsing, RPM metadata/coordinate models, and Yum repodata depth scoping |
+| `persistence/jdbc` | Shared JDBC DAOs and database-dialect contracts |
+| `persistence/mysql` | MySQL dialect, driver, migrations, and contract suite |
+| `persistence/postgresql` | PostgreSQL dialect, driver, migrations, and contract suite |
 | `migration-nexus` | Nexus metadata and security migration support |
 | `repository-runtime` | Repository snapshots, storage lookup, shared HTTP, cache and transfer services, routing SPI |
-| `protocol-raw-runtime` | Raw services and handler, including the asset read and write paths used by other formats |
-| `protocol-nuget-runtime`, `protocol-rubygems-runtime`, `protocol-huggingface-runtime` | Format services and their HTTP handlers |
-| `protocol-yum-runtime`, `protocol-ohpm-runtime` | Yum metadata and OHPM registry operations, including their HTTP handlers |
-| `protocol-gitlfs-runtime` | Git LFS hosted service, access checks and handler |
-| `protocol-helm-runtime` | Helm services, repository requests and exact chart upload route |
-| `protocol-pypi-runtime` | PyPI services, simple index controller, package downloads and legacy uploads |
-| `protocol-npm-runtime` | npm package, search and publishing services, HTTP handler and host login contract |
-| `protocol-cargo-runtime` | Cargo index, search, crate downloads, publishing and yank operations |
-| `protocol-pub-runtime` | Pub metadata, package downloads and upload sessions |
-| `protocol-composer-runtime` | Composer metadata, filters and distribution archives |
-| `protocol-go-runtime` | Go module reads, hosted publication and repository routes |
-| `protocol-terraform-runtime` | Terraform module and provider services, signing and repository routes |
-| `protocol-swift-runtime` | Swift package services, GitHub proxy, upload workers and repository routes |
-| `protocol-conda-runtime` | Channel metadata, package transfers, inventory refresh, migration writer and repository routes |
-| `protocol-ansible-runtime` | Galaxy collections, multipart publication, import workers, migration writer and repository routes |
-| `protocol-apt-runtime` | Debian packages, repository signing, metadata publication, migration and APT upload routes |
-| `protocol-alpine-runtime` | APK packages, signed indexes, publication, migration and Alpine upload routes |
-| `protocol-r-runtime` | R package archives, indexes, group bindings, publication, migration and repository routes |
-| `protocol-conan-runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
-| `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
-| `protocol-docker-runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
+| `protocols/raw/runtime` | Raw services and handler, including the asset read and write paths used by other formats |
+| `protocols/nuget/runtime`, `protocols/rubygems/runtime`, `protocols/huggingface/runtime` | Format services and their HTTP handlers |
+| `protocols/yum/runtime`, `protocols/ohpm/runtime` | Yum metadata and OHPM registry operations, including their HTTP handlers |
+| `protocols/gitlfs/runtime` | Git LFS hosted service, access checks and handler |
+| `protocols/helm/runtime` | Helm services, repository requests and exact chart upload route |
+| `protocols/pypi/runtime` | PyPI services, simple index controller, package downloads and legacy uploads |
+| `protocols/npm/runtime` | npm package, search and publishing services, HTTP handler and host login contract |
+| `protocols/cargo/runtime` | Cargo index, search, crate downloads, publishing and yank operations |
+| `protocols/pub/runtime` | Pub metadata, package downloads and upload sessions |
+| `protocols/composer/runtime` | Composer metadata, filters and distribution archives |
+| `protocols/go/runtime` | Go module reads, hosted publication and repository routes |
+| `protocols/terraform/runtime` | Terraform module and provider services, signing and repository routes |
+| `protocols/swift/runtime` | Swift package services, GitHub proxy, upload workers and repository routes |
+| `protocols/conda/runtime` | Channel metadata, package transfers, inventory refresh, migration writer and repository routes |
+| `protocols/ansible/runtime` | Galaxy collections, multipart publication, import workers, migration writer and repository routes |
+| `protocols/apt/runtime` | Debian packages, repository signing, metadata publication, migration and APT upload routes |
+| `protocols/alpine/runtime` | APK packages, signed indexes, publication, migration and Alpine upload routes |
+| `protocols/r/runtime` | R package archives, indexes, group bindings, publication, migration and repository routes |
+| `protocols/conan/runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
+| `protocols/maven/runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
+| `protocols/docker/runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
 | `repository-catalog` | Repository views, settings, read queries, catalog cache, asset visibility and storage usage snapshots |
-| `security-runtime` | Authentication, authorization, request filters, directory integration and security administration |
-| `repository-management-runtime` | Repository management, routing rules and index rebuild workers |
-| `migration-runtime` | Nexus migration endpoints, repository data workers and asset writes |
-| `browse-runtime` | Repository listings, component search, asset APIs and deletion previews |
-| `cleanup-runtime` | Retention policies, usage tracking, scanning, deletion and Quartz scheduling |
+| `management/security` | Authentication, authorization, request filters, directory integration and security administration |
+| `management/repository` | Repository management, routing rules and index rebuild workers |
+| `management/migration` | Nexus migration endpoints, repository data workers and asset writes |
+| `management/browse` | Repository listings, component search, asset APIs and deletion previews |
+| `management/cleanup` | Retention policies, usage tracking, scanning, deletion and Quartz scheduling |
 | `security-scan` | Scan domain model, policies and scanner contracts |
 | `scanner-adapter` | Separate service that runs scanner tools |
-| `security-scan-runtime` | Scan administration, scheduling, scanner client and download policy integration |
-| `component-upload-runtime` | Nexus component upload API, format dispatch and optional legacy UI upload endpoint |
-| `storage-management-runtime` | Blob store administration, file cleanup, download offload, client disconnect handling and metrics |
-| `application-management-runtime` | Console entry point, status endpoint, UI settings and release information |
+| `management/security-scan` | Scan administration, scheduling, scanner client and download policy integration |
+| `management/component-upload` | Nexus component upload API, format dispatch and optional legacy UI upload endpoint |
+| `management/storage` | Blob store administration, file cleanup, download offload, client disconnect handling and metrics |
+| `management/application` | Console entry point, status endpoint, UI settings and release information |
 | `server` | Spring Boot startup, configuration, runtime assembly and application-wide Native hints |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -156,52 +177,52 @@ Each replica can rebuild them from the database after the 30-second TTL. Callers
 the visible IDs on each request. `RepositoryCatalogHints` registers views, commands, nested
 settings and usage records.
 
-`repository-management-runtime` implements `RepositoryQueries`, repository mutations
+`management/repository` implements `RepositoryQueries`, repository mutations
 and routing policy. It calls the format services needed for administration, invalidation
 and index rebuilding. The index worker claims work through the shared database queue.
-Run `mvn -pl repository-management-runtime -am test` to test these services and their
+Run `mvn -pl management/repository -am test` to test these services and their
 prerequisites. The management controllers register their request and routing rule records
 for Native binding. The Composer proxy owns the binding for its cached distribution routes.
 
-`migration-runtime` coordinates Nexus preflight, dry runs, metadata discovery and
+`management/migration` coordinates Nexus preflight, dry runs, metadata discovery and
 package transfers. It uses the existing `migration-nexus` adapters and calls the
 format writers in the protocol runtimes. The database remains the source of job
 progress, work claims and retries across replicas. The migration controller registers
-the request and result records for Native binding. Run `mvn -pl migration-runtime -am test`
+the request and result records for Native binding. Run `mvn -pl management/migration -am test`
 to test the workers and writers with their prerequisites.
 
-`browse-runtime` serves directory listings, component search, asset details, deletion
+`management/browse` serves directory listings, component search, asset details, deletion
 previews and the Nexus asset API. Its controllers register the command and response
-records for Native binding. Run `mvn -pl browse-runtime -am test` to verify these APIs,
+records for Native binding. Run `mvn -pl management/browse -am test` to verify these APIs,
 including access filtering and the deletion contracts. The application tests the
 welcome page against the format catalog with the UI resources on its classpath.
 
-`cleanup-runtime` owns retention policies, protections, usage tracking, subject scans,
+`management/cleanup` owns retention policies, protections, usage tracking, subject scans,
 execution and run history. The worker still claims work in the shared database.
 Quartz uses the existing clustered JDBC job store. The persisted job class keeps its
 fully qualified name. The module provides Quartz reflection hints and registers the
-management payloads on the controller. Run `mvn -pl cleanup-runtime -am test` for the
+management payloads on the controller. Run `mvn -pl management/cleanup -am test` for the
 cleanup suite and its dependencies.
 
-`security-scan-runtime` integrates the `security-scan` domain with the application.
+`management/security-scan` integrates the `security-scan` domain with the application.
 It runs the management API, background work and download policy checks. It calls
 `scanner-adapter` over HTTP. The adapter remains a separate deployment. The scanner
 client owns its Native binding hints. The runtime switch still controls work after
 startup so the same Native image can run with scanning enabled or disabled.
-Run `mvn -pl security-scan-runtime -am test` to test this integration and its dependencies.
+Run `mvn -pl management/security-scan -am test` to test this integration and its dependencies.
 
-`component-upload-runtime` serves upload specifications, handles multipart requests
+`management/component-upload` serves upload specifications, handles multipart requests
 and delegates publication to format services. It retains the existing legacy UI switch
 and registers upload specification records with the controller.
 
-`storage-management-runtime` wires blob store administration to the S3, Azure and file
+`management/storage` wires blob store administration to the S3, Azure and file
 providers. It implements the shared download handoff and handles transfer metrics and
 client disconnects. Storage registration stays in `repository-runtime`.
 
-`application-management-runtime` serves the console entry point, internal status,
+`management/application` serves the console entry point, internal status,
 user interface settings and release information. The static resources still ship
 in their UI modules. Run the three application service suites together with
-`mvn -pl component-upload-runtime,storage-management-runtime,application-management-runtime -am test`.
+`mvn -pl management/component-upload,management/storage,management/application -am test`.
 
 Service entry points keep their public types and transaction boundaries. Swift publication
 metadata and Galaxy document projection live with their protocols. Repository proxy settings,
@@ -217,7 +238,7 @@ resolve a deletion target. Cleanup implements the resolver and revalidates the t
 under lock before deletion.
 
 Spring scans the `com.github.klboke.kkrepo` tree across the JARs. The application still ships as
-one server. Run `mvn -pl protocol-cargo-runtime -am test` to test Cargo and its prerequisites.
+one server. Run `mvn -pl protocols/cargo/runtime -am test` to test Cargo and its prerequisites.
 Run `mvn -pl server -am test` for the application, database and cross-module tests.
 The shared runtime test JAR exports `server.support` and `proxy.ProgressiveResponseFixture`.
 Conda and APT use this fixture to exercise validation before cache publication. The Yum and
@@ -250,7 +271,7 @@ to check the current identity and key generation, and listens for `ApiKeyRotated
 The management API and manifest policy share `RepositoryAttributes.ConanOverrides`.
 Each missing field inherits its own server default.
 
-`security-runtime` provides the authentication and authorization services, servlet filters,
+`management/security` provides the authentication and authorization services, servlet filters,
 security management endpoints and Nexus compatibility controllers. It uses the repository
 catalog and protocol parsers. The application configures Spring Session JDBC. Session data
 and cache invalidation watermarks remain shared between replicas. The security module
@@ -258,8 +279,8 @@ supplies Native hints for LDAP, session serialization and dynamic JSON bindings.
 The OHPM login service and authentication service use the same `OhpmLoginTokenPolicy`
 from `repository-runtime`.
 
-The npm handler delegates login and logout to `security-runtime` through `NpmTokenOperations`
-in `repository-runtime`. The handler and the filter use `NpmTokenPaths` from `protocol-npm`
+The npm handler delegates login and logout to `management/security` through `NpmTokenOperations`
+in `repository-runtime`. The handler and the filter use `NpmTokenPaths` from `protocols/npm/spec`
 to classify requests.
 `RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
 and reads multipart fields for Pub, APT and Alpine uploads.
@@ -278,7 +299,7 @@ before serving a package from a saved member binding.
 
 Conda and Ansible Galaxy own the writers that import packages and collections.
 They share `MigrationSourceMetadata` with APT, Alpine and R through `repository-runtime`.
-Each writer chooses its checksum aliases and digest length. `migration-runtime` schedules migrations.
+Each writer chooses its checksum aliases and digest length. `management/migration` schedules migrations.
 Ansible Galaxy registers JSON binding metadata for its version list cache.
 
 Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before opening a stored asset.

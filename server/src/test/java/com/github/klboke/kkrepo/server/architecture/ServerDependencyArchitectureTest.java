@@ -72,9 +72,7 @@ class ServerDependencyArchitectureTest {
   @Test
   void rawDoesNotImportOtherProtocolsEvenForInlinedConstants() throws IOException {
     // javac erases references to constant strings, so they are invisible to ArchUnit.
-    Path module = Path.of(System.getProperty("user.dir"));
-    if (!Files.isDirectory(module.resolve("protocol-raw-runtime"))) module = module.getParent();
-    module = module.resolve("protocol-raw-runtime");
+    Path module = ProjectModules.directory("kkrepo-protocol-raw-runtime");
     Path raw = module.resolve("src/main/java").resolve(SERVER.replace('.', '/')).resolve("raw");
     try (var sources = Files.walk(raw)) {
       for (Path file : sources.filter(path -> path.toString().endsWith(".java")).toList()) {

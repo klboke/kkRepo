@@ -233,6 +233,6 @@ interfaces later:
 - `core/src/main/java/com/github/klboke/kkrepo/core/blobstore/BlobStoreProviders.java`
 - `repository-runtime/src/main/java/com/github/klboke/kkrepo/server/runtime/BlobStorageRegistry.java`
 - `repository-runtime/src/main/java/com/github/klboke/kkrepo/server/runtime/proxy/HttpRemoteFetcher.java`
-- `persistence-jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/api/PersistenceStoreFactories.java`
+- `persistence/jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/api/PersistenceStoreFactories.java`
 - `scanner-adapter/` (out-of-process adapter pattern)
 - #508 (implementation) and the review of this ADR

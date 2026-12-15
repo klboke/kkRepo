@@ -41,5 +41,5 @@ for image in "${images[@]}"; do
 done
 
 cd "$PROJECT_ROOT"
-mvn -B -ntp -pl protocol-alpine -am \
+mvn -B -ntp -pl protocols/alpine/spec -am \
   -Dtest=AlpineVersionsTest -Dsurefire.failIfNoSpecifiedTests=false test

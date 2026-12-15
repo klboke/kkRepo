@@ -31,5 +31,5 @@ for image in "${images[@]}"; do
 done
 
 cd "$PROJECT_ROOT"
-mvn -B -ntp -pl protocol-r -am \
+mvn -B -ntp -pl protocols/r/spec -am \
   -Dtest=RVersionsTest -Dsurefire.failIfNoSpecifiedTests=false test

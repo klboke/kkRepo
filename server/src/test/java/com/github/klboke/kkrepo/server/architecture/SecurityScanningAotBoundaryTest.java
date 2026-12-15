@@ -16,10 +16,11 @@ class SecurityScanningAotBoundaryTest {
 
   @Test
   void runtimeSecurityScanningToggleDoesNotControlBeanPresence() throws IOException {
-    Path root = repositoryRoot();
+    Path root = ProjectModules.ROOT;
     String sources = "src/main/java/com/github/klboke/kkrepo/server/securityscan";
     Set<String> conditionalBeans = new LinkedHashSet<>();
-    checkSources(root, root.resolve("security-scan-runtime").resolve(sources), conditionalBeans);
+    Path runtime = ProjectModules.directory("kkrepo-security-scan-runtime");
+    checkSources(root, runtime.resolve(sources), conditionalBeans);
     Path host = root.resolve("server").resolve(sources);
     if (Files.exists(host)) {
       checkSources(root, host, conditionalBeans);
@@ -38,18 +39,5 @@ class SecurityScanningAotBoundaryTest {
         }
       }
     }
-  }
-
-  private static Path repositoryRoot() {
-    Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
-    while (current != null) {
-      if (Files.isDirectory(current.resolve("server"))
-          && Files.isDirectory(current.resolve("security-scan"))) {
-        return current;
-      }
-      current = current.getParent();
-    }
-    throw new IllegalStateException("Cannot locate the repository root from "
-        + System.getProperty("user.dir"));
   }
 }

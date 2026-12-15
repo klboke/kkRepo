@@ -50,7 +50,7 @@ def main():
                 time.sleep(1)
         else:
             raise SystemExit('Database did not become ready')
-        migrations=ROOT/('persistence-mysql' if backend=='mysql' else 'persistence-postgresql')/'src/main/resources/db/migration'/backend
+        migrations=ROOT/'persistence'/backend/'src/main/resources/db/migration'/backend
         for path in sorted(migrations.glob('V*.sql'),key=lambda p:int(p.name.split('__')[0][1:])):
             print('Applying',backend,path.name,flush=True)
             client(backend,name,path.read_text(),log)
