@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.swift;
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -113,10 +112,8 @@ final class SwiftResponseCache {
     }
 
     RepositoryResponse response(boolean headOnly) {
-      RepositoryResponse response = headOnly
-          ? RepositoryResponse.noBody(200, body.length, SwiftMediaTypes.JSON, etag, null)
-          : RepositoryResponse.ok(
-              new ByteArrayInputStream(body), body.length, SwiftMediaTypes.JSON, etag, null);
+      RepositoryResponse response = RepositoryResponse.bytes(
+          200, body, SwiftMediaTypes.JSON, etag, null, headOnly);
       headers.forEach(response::withHeader);
       return response;
     }

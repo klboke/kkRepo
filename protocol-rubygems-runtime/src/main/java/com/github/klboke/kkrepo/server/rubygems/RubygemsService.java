@@ -1026,10 +1026,7 @@ public class RubygemsService {
   }
 
   private static RepositoryResponse bytes(byte[] value, String contentType, boolean headOnly) {
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, value.length, contentType, null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(value), value.length, contentType, null, null);
+    return RepositoryResponse.bytes(200, value, contentType, null, null, headOnly);
   }
 
   private static RepositoryResponse text(String value, boolean headOnly) {

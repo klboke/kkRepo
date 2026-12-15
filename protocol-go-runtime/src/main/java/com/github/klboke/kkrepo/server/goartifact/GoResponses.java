@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.goartifact;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,11 +17,7 @@ final class GoResponses {
 
   static RepositoryResponse text(String body, Instant lastModified, boolean headOnly) {
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, "text/plain", null, lastModified);
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(bytes), bytes.length, "text/plain", null, lastModified);
+    return RepositoryResponse.bytes(200, bytes, "text/plain", null, lastModified, headOnly);
   }
 
   static RepositoryResponse info(
@@ -52,11 +47,7 @@ final class GoResponses {
       Instant lastModified,
       boolean headOnly) {
     String etag = sha256(body);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, body.length, contentType, etag, lastModified);
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(body), body.length, contentType, etag, lastModified);
+    return RepositoryResponse.bytes(200, body, contentType, etag, lastModified, headOnly);
   }
 
   private static String sha256(byte[] bytes) {

@@ -26,7 +26,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.MinimumReleaseAge;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -334,13 +333,8 @@ public class GoProxyService {
   }
 
   private static RepositoryResponse rebuild(RepositoryResponse original, byte[] body, boolean headOnly) {
-    if (headOnly) {
-      return RepositoryResponse.noBody(
-          200, body.length, original.contentType(), original.etag(), original.lastModified());
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(body), body.length, original.contentType(), original.etag(),
-        original.lastModified());
+    return RepositoryResponse.bytes(
+        200, body, original.contentType(), original.etag(), original.lastModified(), headOnly);
   }
 
   /**

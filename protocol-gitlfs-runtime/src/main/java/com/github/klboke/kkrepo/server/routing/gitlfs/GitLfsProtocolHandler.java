@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.routing.gitlfs;
 
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -113,13 +114,7 @@ public class GitLfsProtocolHandler implements RepositoryProtocolHandler {
       } else {
         body = storage.get(reference).orElseThrow(() -> new GitLfsException(404, "Object content is unavailable"));
       }
-      if (downloadOffload != null && downloadOffload.tryHandoff(request, status, headers, body)) {
-        return ResponseEntity.status(status).headers(headers).build();
-      }
-      StreamingResponseBody streaming = output -> {
-        try (body) { body.transferTo(output); }
-      };
-      return ResponseEntity.status(status).headers(headers).body(streaming);
+      return RepositoryRouteSupport.streamOrHandoff(request, status, headers, body, downloadOffload);
     } catch (GitLfsException error) {
       var builder = ResponseEntity.status(error.status()).contentType(MediaType.parseMediaType(GitLfsProtocol.MEDIA_TYPE))
           .header(HttpHeaders.CACHE_CONTROL, "no-store");

@@ -157,8 +157,21 @@ caching and the common response type. It has no dependency on protocol implement
 other `server` packages. Routing rules project a snapshot through `RepositoryRuntimeProjection`.
 PyPI uses `RepositoryResponse` for progressive downloads and buffered reads. Its package
 handler applies byte ranges before conditional responses. Directory listings and simple index
-pages do not apply ranges. The application keeps the exception advice for PyPI, npm, Cargo, Pub,
-Composer, Swift, Ansible Galaxy and Conan because it handles errors from the shared controller.
+pages do not apply ranges.
+
+`repository-runtime` owns the repository controller, dispatcher and ordinary JSON error
+handler. The dispatcher calls `RepositoryDispatchPolicy` before selecting a route. The
+policy uses the canonical path supplied by the filter when available. PyPI, npm, Cargo,
+Pub, Swift, Ansible Galaxy and Conan own their format-specific error handlers. Composer
+uses the shared bad-request exception. Component uploads map equivalent failures to the
+same status and error body across formats.
+
+`RepositoryResponse.bytes` keeps the status, length, content type and validators of buffered
+responses on HEAD without opening a stream. Each format still chooses its validators.
+Git LFS and OHPM use `RepositoryRouteSupport.streamOrHandoff` after preparing headers.
+The host owns the stream if it accepts the handoff. Otherwise the streaming callback closes
+the input even if the client disconnects. Docker retains its ordered headers, unknown-length
+sentinel and range-specific handoff for registry resources.
 
 The Conan runtime owns the repository routes, migration writer and repository-scoped bearer tokens.
 The host filter uses `ConanBearerAuthentication`. The runtime calls `StoredSubjectAuthenticator`

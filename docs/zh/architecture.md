@@ -151,7 +151,16 @@ Yum 和 OHPM 的测试 JAR 只提供应用集成测试所需的 RPM 和归档文
 不依赖具体协议实现或其他 `server` 包。路由规则通过 `RepositoryRuntimeProjection`
 对快照应用当前请求的限制。PyPI 的流式下载和缓冲读取统一返回 `RepositoryResponse`。
 包下载先处理 Range，再处理条件请求。目录列表和 Simple 索引不应用 Range。
-PyPI、npm、Cargo、Pub、Composer、Swift、Ansible Galaxy 和 Conan 的异常处理器需要处理公共控制器的请求，因此保留在应用模块。
+
+`repository-runtime` 负责仓库控制器、请求分派和通用 JSON 错误响应。分派器在选择路由前调用
+`RepositoryDispatchPolicy`，策略优先使用过滤器已规范化的路径。PyPI、npm、Cargo、Pub、Swift、
+Ansible Galaxy 和 Conan 的异常处理器随各自的协议运行时一起构建。Composer 复用通用的请求错误异常。
+组件上传接口将各格式中语义相同的错误映射到一致的状态码和响应体。
+
+对已缓冲的响应，`RepositoryResponse.bytes` 在 HEAD 请求中保留状态码、长度、内容类型和校验信息，
+无需打开输入流。各格式自行选择校验信息。Git LFS 和 OHPM 准备好响应头后调用
+`RepositoryRouteSupport.streamOrHandoff`。若宿主接管下载，输入流由宿主负责。否则由流式回调关闭，
+客户端断开时也会关闭。Docker 保留响应头顺序、未知长度标记和针对镜像层范围请求的下载处理。
 
 npm 处理器通过 `NpmTokenOperations` 将登录和退出交给应用处理。处理器和应用过滤器共用
 `protocol-npm` 的 `NpmTokenPaths` 识别请求路径。`RepositoryRouteSupport` 负责解析 npm

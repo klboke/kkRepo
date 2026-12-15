@@ -33,7 +33,6 @@ import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.releaseage.MinimumReleaseAge;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -304,11 +303,7 @@ public class MavenProxyService {
       contentType = "text/plain";
     }
     String etag = checksum(body, HashType.SHA1);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, body.length, contentType, etag, clock.instant());
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(body), body.length, contentType, etag, clock.instant());
+    return RepositoryResponse.bytes(200, body, contentType, etag, clock.instant(), headOnly);
   }
 
   /** {groupId, artifactId} for an artifact-level metadata path, or null for any other level. */

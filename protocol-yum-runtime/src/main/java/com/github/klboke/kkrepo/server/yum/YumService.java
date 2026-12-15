@@ -459,17 +459,11 @@ public class YumService {
         </body></html>
         """;
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, "text/html", null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, null);
+    return RepositoryResponse.bytes(200, bytes, "text/html", null, null, headOnly);
   }
 
   private static RepositoryResponse bytes(byte[] bytes, String contentType, boolean headOnly) {
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, contentType, null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, null, null);
+    return RepositoryResponse.bytes(200, bytes, contentType, null, null, headOnly);
   }
 
   private static String kindName(String xml) {

@@ -24,7 +24,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
@@ -339,9 +338,7 @@ public class OhpmHostedService {
     byte[] bytes = json.writeValueAsBytes(metadata);
     String etag = java.util.HexFormat.of().formatHex(PersistenceHashes.sha256(
         new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
-    return (head
-        ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, root.lastUpdatedAt())
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, root.lastUpdatedAt()))
+    return RepositoryResponse.bytes(200, bytes, "application/json", etag, root.lastUpdatedAt(), head)
         .withHeader("Cache-Control", "private, no-cache");
   }
 

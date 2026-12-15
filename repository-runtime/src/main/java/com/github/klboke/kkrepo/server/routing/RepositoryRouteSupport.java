@@ -102,6 +102,22 @@ public final class RepositoryRouteSupport {
     return ResponseEntity.status(resp.status()).headers(headers).body(body);
   }
 
+  /**
+   * Stream an open body with protocol-supplied status and headers. A successful handoff
+   * transfers ownership to the host. Otherwise the streaming callback closes the input.
+   */
+  public static ResponseEntity<StreamingResponseBody> streamOrHandoff(
+      HttpServletRequest request, int status, HttpHeaders headers, InputStream body, DownloadHandoff handoff) {
+    if (handoff != null && handoff.tryHandoff(request, status, headers, body)) {
+      return ResponseEntity.status(status).headers(headers).build();
+    }
+    return ResponseEntity.status(status).headers(headers).body(output -> {
+      try (body) {
+        body.transferTo(output);
+      }
+    });
+  }
+
   private HttpHeaders responseHeaders(RepositoryResponse resp, boolean includeEntityHeaders) {
     HttpHeaders headers = new HttpHeaders();
     if (includeEntityHeaders && resp.contentType() != null) {

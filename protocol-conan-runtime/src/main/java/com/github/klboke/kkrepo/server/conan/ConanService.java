@@ -23,7 +23,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
-import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -1034,9 +1033,7 @@ public class ConanService {
   private static RepositoryResponse bytes(
       byte[] bytes, boolean headOnly, String contentType, Instant modified) {
     String etag = sha1(bytes);
-    return headOnly
-        ? RepositoryResponse.noBody(200, bytes.length, contentType, etag, modified)
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, contentType, etag, modified);
+    return RepositoryResponse.bytes(200, bytes, contentType, etag, modified, headOnly);
   }
 
   private static Map<String, Object> revision(String value, Instant time) {

@@ -9,8 +9,11 @@ import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyExceptions;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
+import com.github.klboke.kkrepo.server.npm.NpmExceptions;
+import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.swift.SwiftExceptions;
 import java.util.Map;
@@ -43,7 +46,7 @@ class ComponentUploadErrorAdviceTest {
   @Test
   void cargoUploadBadRequestUsesUploadErrorBody() {
     ResponseEntity<Map<String, String>> response =
-        advice.cargoBadRequest(new CargoExceptions.BadRequestException("Invalid .crate upload"));
+        advice.invalidContent(new CargoExceptions.BadRequestException("Invalid .crate upload"));
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
     assertEquals("Invalid .crate upload", response.getBody().get("error"));
@@ -52,7 +55,7 @@ class ComponentUploadErrorAdviceTest {
   @Test
   void cargoUploadWritePolicyDeniedUsesBadRequest() {
     ResponseEntity<Map<String, String>> response =
-        advice.cargoBadRequest(new CargoExceptions.WritePolicyDenied("Cargo asset already exists"));
+        advice.invalidContent(new CargoExceptions.WritePolicyDenied("Cargo asset already exists"));
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
     assertEquals("Cargo asset already exists", response.getBody().get("error"));
@@ -61,7 +64,7 @@ class ComponentUploadErrorAdviceTest {
   @Test
   void cargoUploadMethodNotAllowedUsesMethodNotAllowed() {
     ResponseEntity<Map<String, String>> response =
-        advice.cargoMethod(new CargoExceptions.MethodNotAllowed("Operation is only valid on hosted Cargo repositories"));
+        advice.methodNotAllowed(new CargoExceptions.MethodNotAllowed("Operation is only valid on hosted Cargo repositories"));
 
     assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.getStatusCode());
     assertEquals("Operation is only valid on hosted Cargo repositories", response.getBody().get("error"));
@@ -70,7 +73,7 @@ class ComponentUploadErrorAdviceTest {
   @Test
   void terraformUploadBadRequestUsesUploadErrorBody() {
     ResponseEntity<Map<String, String>> response =
-        advice.mavenBadRequest(new RepositoryExceptions.BadRequestException("Invalid Terraform archive"));
+        advice.invalidContent(new RepositoryExceptions.BadRequestException("Invalid Terraform archive"));
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
     assertEquals("Invalid Terraform archive", response.getBody().get("error"));
@@ -120,6 +123,46 @@ class ComponentUploadErrorAdviceTest {
         .getContentAsString();
 
     assertEquals("{\"error\":\"" + failure.getMessage() + "\"}", responseBody);
+  }
+
+  @ParameterizedTest
+  @MethodSource("uploadFailures")
+  void mapsEachProtocolFailureThroughSpring(RuntimeException failure, int status) throws Exception {
+    ComponentUploadService service = mock(ComponentUploadService.class);
+    doThrow(failure).when(service).upload(anyString(), anyMap(), any(), any(), anyString());
+    var mvc = MockMvcBuilders.standaloneSetup(new ComponentUploadController(service))
+        .setControllerAdvice(advice).build();
+    var response = mvc.perform(multipart("/service/rest/v1/components").param("repository", "hosted"))
+        .andReturn().getResponse();
+    assertEquals(status, response.getStatus());
+    String message = failure.getMessage() == null ? HttpStatus.valueOf(status).getReasonPhrase() : failure.getMessage();
+    assertEquals("{\"error\":\"" + message + "\"}", response.getContentAsString());
+  }
+
+  private static Stream<Arguments> uploadFailures() {
+    return Stream.of(
+        Arguments.of(new RepositoryExceptions.LayoutPolicyViolation("layout"), 400),
+        Arguments.of(new RepositoryExceptions.VersionPolicyViolation("version"), 400),
+        Arguments.of(new RepositoryExceptions.BadRequestException("invalid archive"), 400),
+        Arguments.of(new RepositoryExceptions.WritePolicyDenied("exists"), 400),
+        Arguments.of(new RepositoryExceptions.NotFoundException(null), 404),
+        Arguments.of(new RepositoryExceptions.MethodNotAllowed("method"), 405),
+        Arguments.of(new NpmExceptions.BadRequestException("npm"), 400),
+        Arguments.of(new NpmExceptions.WritePolicyDenied("npm"), 400),
+        Arguments.of(new NpmExceptions.NpmNotFoundException("npm"), 404),
+        Arguments.of(new NpmExceptions.MethodNotAllowed("npm"), 405),
+        Arguments.of(new PypiExceptions.BadRequestException("PyPI"), 400),
+        Arguments.of(new PypiExceptions.WritePolicyDenied("PyPI"), 400),
+        Arguments.of(new PypiExceptions.PypiNotFoundException("PyPI"), 404),
+        Arguments.of(new PypiExceptions.MethodNotAllowed("PyPI"), 405),
+        Arguments.of(new CargoExceptions.BadRequestException("Cargo"), 400),
+        Arguments.of(new CargoExceptions.WritePolicyDenied("Cargo"), 400),
+        Arguments.of(new CargoExceptions.CargoNotFoundException("Cargo"), 404),
+        Arguments.of(new CargoExceptions.MethodNotAllowed("Cargo"), 405),
+        Arguments.of(new PubExceptions.BadRequestException("Pub"), 400),
+        Arguments.of(new PubExceptions.WritePolicyDenied("Pub"), 400),
+        Arguments.of(new PubExceptions.PubNotFoundException("Pub"), 404),
+        Arguments.of(new PubExceptions.MethodNotAllowed("Pub"), 405));
   }
 
   private static Stream<Arguments> ansibleUploadFailures() {
