@@ -490,9 +490,14 @@ public interface SecurityScanDao {
       Instant evaluatedAt,
       int maxItems);
 
+  /**
+   * Locks the asset and candidate in publication order before marking the observed run stale.
+   * Callers must enqueue the rematch in the same transaction and only when this returns true.
+   */
   boolean markAssetStateStale(
       long assetId,
       long profileId,
+      long expectedContentGeneration,
       long expectedScanRunId,
       Instant staleAt);
 

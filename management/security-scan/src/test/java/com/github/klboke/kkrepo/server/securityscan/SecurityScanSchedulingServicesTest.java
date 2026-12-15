@@ -522,6 +522,8 @@ class SecurityScanSchedulingServicesTest {
       when(scans.findCandidate(assetId))
           .thenReturn(Optional.of(
               new ScanCandidate(assetId, blobId, 1, 0, Instant.now(), Instant.now())));
+      when(scans.markAssetStateStale(eq(assetId), eq(3L), eq(1L), eq(100L + assetId), any()))
+          .thenReturn(true);
     }
 
     assertEquals(2, rematches.reconcileProfile(profile, snapshot));
@@ -538,6 +540,32 @@ class SecurityScanSchedulingServicesTest {
     verify(scans, org.mockito.Mockito.times(4))
         .reactivateSnapshotTask(eq(0L), eq(2L), any(), eq("security-scan-worker"));
     verify(scans).listAssetStatesNeedingSnapshot(3L, 2L, 12L, 1);
+  }
+
+  @Test
+  void snapshotRematchAdvancesPastAnAssetPublishedWhileWaitingForTheCandidate() {
+    SecurityScanDao scans = mock(SecurityScanDao.class);
+    AssetDao assets = mock(AssetDao.class);
+    MaintenanceCursorDao cursors = mock(MaintenanceCursorDao.class);
+    var rematches = new SecurityScannerSnapshotRematchService(
+        scans, assets, cursors, new SecurityScanningProperties());
+    String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
+    when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
+    when(cursors.updateLastSeenId(cursorName, 11L)).thenReturn(1);
+    when(scans.listAssetStatesNeedingSnapshot(eq(3L), eq(2L), eq(0L), anyInt()))
+        .thenReturn(List.of(state(11L, 3L, 4L, 111L)));
+    AssetWithBlob currentContent = content(11L, 7, 211L);
+    when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(currentContent));
+    when(scans.findCandidate(11L)).thenReturn(Optional.of(
+        new ScanCandidate(11L, 211L, 4, 4, Instant.now(), Instant.now())));
+    when(scans.markAssetStateStale(eq(11L), eq(3L), eq(4L), eq(111L), any())).thenReturn(false);
+
+    assertEquals(0, rematches.reconcileProfile(
+        profile(3L, true), snapshot(2L, true, "db-2", Instant.now(), "new")));
+
+    verify(scans).markAssetStateStale(eq(11L), eq(3L), eq(4L), eq(111L), any());
+    verify(scans, never()).createTask(any());
+    verify(cursors).updateLastSeenId(cursorName, 11L);
   }
 
   @Test

@@ -120,8 +120,10 @@ public class SecurityScannerSnapshotRematchService {
             "sha256:" + content.blob().sha256(), java.util.Map.of(), true)
         : classifier.subjectIdentity(content.asset(), content.blob());
     if (!identity.complete()) return false;
-    scans.markAssetStateStale(
-        state.assetId(), state.profileId(), state.latestScanRunId(), now);
+    if (!scans.markAssetStateStale(
+        state.assetId(), state.profileId(), state.contentGeneration(), state.latestScanRunId(), now)) {
+      return false;
+    }
     String requestUuid = snapshotRequestUuid(state, profile, snapshot);
     long taskId = scans.createTask(new TaskDraft(
         content.asset().repositoryId(),

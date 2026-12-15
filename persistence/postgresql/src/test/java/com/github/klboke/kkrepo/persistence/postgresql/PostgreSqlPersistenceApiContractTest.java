@@ -1,13 +1,16 @@
 package com.github.klboke.kkrepo.persistence.postgresql;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
 import com.github.klboke.kkrepo.persistence.jdbc.contract.PersistenceApiContract;
+import com.github.klboke.kkrepo.persistence.jdbc.internal.JdbcPersistenceStoreFactory;
 import com.github.klboke.kkrepo.persistence.postgresql.support.PostgreSqlIntegrationTestSupport;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInfo;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Runs the reusable public persistence contract against the minimum supported PostgreSQL 12. */
 class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
@@ -48,6 +51,11 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
   }
 
   @Override
+  protected SecurityScanDao scanReplayDao() {
+    return backend.scanReplayDao();
+  }
+
+  @Override
   protected <T> T inTransaction(Supplier<T> action) {
     return backend.transaction(action);
   }
@@ -78,6 +86,20 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
   }
 
   private static final class Backend extends PostgreSqlIntegrationTestSupport {
+    private SecurityScanDao scanReplayDao() {
+      // A savepoint can keep the transaction usable after a duplicate, but PostgreSQL has
+      // already logged 23505. Fail at translation time even if the DAO would recover.
+      JdbcTemplate strict = new JdbcTemplate(jdbc().getDataSource());
+      var delegate = strict.getExceptionTranslator();
+      strict.setExceptionTranslator((task, sql, failure) -> {
+        if ("23505".equals(failure.getSQLState())) {
+          throw new AssertionError("Expected scan replay raised a duplicate key", failure);
+        }
+        return delegate.translate(task, sql, failure);
+      });
+      return JdbcPersistenceStoreFactory.createStores(strict, dialect()).securityScanning();
+    }
+
     private void verifyCompletionPlans(long repositoryId, long taskId, long runId) {
       com.github.klboke.kkrepo.persistence.jdbc.internal.ScanCompletionQueryPlanAssertions.verify(
           jdbc(), dialect(), true, repositoryId, taskId, runId);
