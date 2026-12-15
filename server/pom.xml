@@ -80,6 +80,10 @@
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-component-upload-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-security-scan-runtime</artifactId>
     </dependency>
     <dependency>

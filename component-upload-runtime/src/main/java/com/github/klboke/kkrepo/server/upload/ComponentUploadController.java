@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +16,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
+@RegisterReflectionForBinding({
+    UploadDefinition.class,
+    UploadFieldDefinition.class
+})
 @RestController
 @RequestMapping("/service/rest")
 public class ComponentUploadController {

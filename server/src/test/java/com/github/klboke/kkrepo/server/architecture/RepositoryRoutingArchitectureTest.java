@@ -146,6 +146,10 @@ import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;
 import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadController;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadErrorAdvice;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadService;
+import com.github.klboke.kkrepo.server.upload.UploadDefinition;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import com.tngtech.archunit.lang.ArchRule;
 import java.security.CodeSource;
@@ -159,6 +163,8 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(ComponentUploadService.class, ComponentUploadController.class, ComponentUploadErrorAdvice.class,
+            UploadDefinition.class),
         List.of(SecurityScanManagementController.class, SecurityScanManagementService.class,
             ArtifactDownloadPolicy.class, SecurityScanTaskWorker.class, SecurityScanningConfiguration.class,
             HttpSecurityScannerAdapter.class, ScannerRuntimeHints.class),

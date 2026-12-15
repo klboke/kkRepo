@@ -123,6 +123,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `security-scan` | 扫描领域模型、策略和扫描器契约 |
 | `scanner-adapter` | 独立运行扫描工具的服务 |
 | `security-scan-runtime` | 扫描管理、任务调度、扫描器客户端和下载策略集成 |
+| `component-upload-runtime` | Nexus 组件上传接口、格式分发和可选的旧版 UI 上传入口 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -169,6 +170,9 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 它通过 HTTP 调用独立部署的 `scanner-adapter`。扫描器客户端负责注册 Native 绑定。
 开关仍在运行时控制任务执行，同一份 Native 镜像可用于启用或禁用扫描的环境。
 运行 `mvn -pl security-scan-runtime -am test` 可验证该模块及其依赖。
+
+`component-upload-runtime` 提供上传表单定义，处理 multipart 请求并将发布操作委托给各格式服务。
+旧版 UI 上传入口仍受原有开关控制。上传控制器负责注册上传表单的 Native 绑定。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
