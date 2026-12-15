@@ -80,6 +80,7 @@
     <module>migration-runtime</module>
     <module>browse-runtime</module>
     <module>cleanup-runtime</module>
+    <module>security-scan-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -550,6 +551,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-cleanup-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-security-scan-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

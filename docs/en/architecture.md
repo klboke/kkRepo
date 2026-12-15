@@ -120,6 +120,9 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `migration-runtime` | Nexus migration endpoints, repository data workers and asset writes |
 | `browse-runtime` | Repository listings, component search, asset APIs and deletion previews |
 | `cleanup-runtime` | Retention policies, usage tracking, scanning, deletion and Quartz scheduling |
+| `security-scan` | Scan domain model, policies and scanner contracts |
+| `scanner-adapter` | Separate service that runs scanner tools |
+| `security-scan-runtime` | Scan administration, scheduling, scanner client and download policy integration |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -174,6 +177,13 @@ Quartz uses the existing clustered JDBC job store. The persisted job class keeps
 fully qualified name. The module provides Quartz reflection hints and registers the
 management payloads on the controller. Run `mvn -pl cleanup-runtime -am test` for the
 cleanup suite and its dependencies.
+
+`security-scan-runtime` integrates the `security-scan` domain with the application.
+It runs the management API, background work and download policy checks. It calls
+`scanner-adapter` over HTTP. The adapter remains a separate deployment. The scanner
+client owns its Native binding hints. The runtime switch still controls work after
+startup so the same Native image can run with scanning enabled or disabled.
+Run `mvn -pl security-scan-runtime -am test` to test this integration and its dependencies.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
