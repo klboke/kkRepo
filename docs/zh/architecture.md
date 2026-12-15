@@ -125,7 +125,8 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `security-scan-runtime` | 扫描管理、任务调度、扫描器客户端和下载策略集成 |
 | `component-upload-runtime` | Nexus 组件上传接口、格式分发和可选的旧版 UI 上传入口 |
 | `storage-management-runtime` | Blob Store 管理、文件清理、下载卸载、客户端断连处理和指标 |
-| `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
+| `application-management-runtime` | 控制台入口、状态接口、界面设置和版本信息 |
+| `server` | Spring Boot 启动、配置、运行时装配和全局 Native 提示 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
 | `compat-test` | 黑盒和协议兼容性测试 |
@@ -138,8 +139,9 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 应用装配全部 24 个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
 Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpine、R 和 Conan 复用 Raw 的资产服务。
-所有运行时模块均不依赖应用模块。应用提供存储适配器、
-扫描判定、认证、权限检查、目录列表、路由策略、缓存令牌和下载卸载实现。
+所有运行时模块均不依赖应用模块。`server` 负责 Spring Boot 启动和装配、数据库连接、出站 TLS、
+Jackson 与 Tomcat 配置以及全局 Native 提示。运行时模块提供业务服务。
+验证整个应用、数据库和 UI 资源的集成测试保留在 `server`。
 共享运行时通过 `RepositoryRuntimeHints` 注册 JSON 绑定元数据。
 
 `repository-catalog` 负责仓库读模型，以及浏览和权限检查共用的资产可见性规则。
@@ -177,6 +179,11 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 
 `storage-management-runtime` 将 Blob Store 管理接口连接到 S3、Azure 和文件存储提供方，
 实现下载卸载接口，处理传输指标和客户端断连。运行时存储注册仍由 `repository-runtime` 负责。
+
+`application-management-runtime` 提供控制台入口、内部状态、界面设置和版本信息。
+静态资源仍由各 UI 模块打包。使用
+`mvn -pl component-upload-runtime,storage-management-runtime,application-management-runtime -am test`
+可以一起验证上述三个应用服务模块及其依赖。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
@@ -228,7 +235,7 @@ R 通过 `RepositoryGroupPolicy` 判断当前请求是否有组路由限制，�
 
 Conda 和 Ansible Galaxy 的运行时各自负责迁移时的包和集合写入。两个模块与 APT、Alpine、R
 共用 `repository-runtime` 中的 `MigrationSourceMetadata`，由各格式指定校验和字段的别名和摘要长度。
-应用仍负责调度迁移。Ansible Galaxy 运行时为版本列表缓存注册 JSON 绑定提示。
+`migration-runtime` 负责调度迁移。Ansible Galaxy 运行时为版本列表缓存注册 JSON 绑定提示。
 
 Go、Terraform、Swift 和 Ansible Galaxy 在打开已存储的资产前通过 `RepositoryReadPolicy` 检查读取策略。
 如果当前路由规则排除了之前绑定的组成员，Swift 会捕获 `RepositoryPathPolicy.Blocked`

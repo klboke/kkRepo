@@ -83,6 +83,7 @@
     <module>security-scan-runtime</module>
     <module>component-upload-runtime</module>
     <module>storage-management-runtime</module>
+    <module>application-management-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -568,6 +569,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-storage-management-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-application-management-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.UiSettingsDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.UiSettingsRecord;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +14,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+@RegisterReflectionForBinding({
+    UiSettingsController.UiSettingsCommand.class,
+    UiSettingsController.UiSettingsView.class
+})
 @RestController
 @RequestMapping("/internal/ui-settings")
 public class UiSettingsController {
