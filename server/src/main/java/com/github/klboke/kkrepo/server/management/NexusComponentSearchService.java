@@ -11,7 +11,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextC
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.browse.BrowseAssetVisibility;
+import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedAssetSearchContinuation;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedComponentContinuation;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchBackend.Candidate;
@@ -35,7 +37,8 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
- * Nexus-compatible component search ({@code GET /service/rest/v1/search}).
+ * Nexus-compatible component search ({@code GET /service/rest/v1/search}) and its asset variant
+ * ({@code GET /service/rest/v1/search/assets} with component criteria).
  *
  * <p>Components are enumerated repository by repository in ascending repository ID, and by
  * ascending component ID inside each repository. The continuation token carries only that
@@ -80,20 +83,92 @@ public class NexusComponentSearchService {
     ParsedCriteria parsed = criteria.parse();
     DecodedComponentContinuation start = continuationToken == null || continuationToken.isBlank()
         ? null : idCodec.decodeComponentContinuation(continuationToken);
-    if (parsed.filter() == null) {
+    Scope scope = scope(parsed, request);
+    if (scope == null) {
       return new ComponentPage(List.of(), null);
+    }
+    Cursor cursor = start == null ? null : new Cursor(start.repositoryId(), start.lastComponentId());
+    return searchPage(scope.filter(), scope.repositories(), scope.modes(), cursor, request);
+  }
+
+  /**
+   * Nexus-compatible filtered asset search ({@code GET /service/rest/v1/search/assets} with
+   * component criteria): the visible assets of the matching components, in component order and
+   * then ascending asset id. The token carries the component and the last asset returned in it.
+   */
+  public AssetPage searchAssets(SearchCriteria criteria, String continuationToken, HttpServletRequest request) {
+    if (criteria.listsOneRepository() && !isGroup(criteria.repository())) {
+      // Unchanged repository listing, in asset id order with its own token format.
+      return assetService.search(criteria.repository(), criteria.name(), continuationToken, request);
+    }
+    authorizer.requireSearch(request);
+    ParsedCriteria parsed = criteria.parse();
+    DecodedAssetSearchContinuation start = continuationToken == null || continuationToken.isBlank()
+        ? null : idCodec.decodeAssetSearchContinuation(continuationToken);
+    Scope scope = scope(parsed, request);
+    if (scope == null) {
+      return new AssetPage(List.of(), null);
+    }
+    List<SearchAssetView> items = new ArrayList<>(PAGE_SIZE);
+    Cursor cursor = start == null ? null : new Cursor(start.repositoryId(), start.componentId() - 1);
+    int scanned = 0;
+    while (true) {
+      if (scanned >= MAX_SCANNED_COMPONENTS) {
+        return new AssetPage(List.copyOf(items), idCodec.encodeAssetSearchContinuation(
+            cursor.repositoryId(), cursor.componentId() + 1, 0));
+      }
+      CandidatePage batch = backend.fetch(scope.repositories(), scope.filter(), cursor, FETCH_SIZE);
+      scanned += batch.items().size();
+      for (int position = 0; position < batch.items().size(); position++) {
+        Candidate candidate = batch.items().get(position);
+        RepositoryRecord repository = candidate.repository();
+        ComponentRecord component = candidate.component();
+        cursor = new Cursor(repository.id(), component.id());
+        long afterAssetId = start != null && start.repositoryId() == repository.id()
+            && start.componentId() == component.id() ? start.lastAssetId() : 0;
+        List<AssetWithBlob> visible = visibleAssets(candidate, scope.modes(), request).stream()
+            .filter(stored -> stored.asset().id() > afterAssetId)
+            .toList();
+        for (int index = 0; index < visible.size(); index++) {
+          items.add(assetService.toSearchAsset(repository, visible.get(index), component, request));
+          if (items.size() == PAGE_SIZE) {
+            boolean more = index + 1 < visible.size()
+                || position + 1 < batch.items().size()
+                || batch.next() != null;
+            return new AssetPage(List.copyOf(items), more
+                ? idCodec.encodeAssetSearchContinuation(
+                    repository.id(), component.id(), visible.get(index).asset().id())
+                : null);
+          }
+        }
+      }
+      if (batch.next() == null) {
+        return new AssetPage(List.copyOf(items), null);
+      }
+      cursor = batch.next();
+    }
+  }
+
+  private boolean isGroup(String repositoryName) {
+    return repositoryCatalog.snapshot().records().stream()
+        .anyMatch(record -> repositoryName.equals(record.name()) && record.type() == RepositoryType.GROUP);
+  }
+
+  /** The authorized leaf repositories to search, or null when the criteria cannot match anything. */
+  private Scope scope(ParsedCriteria parsed, HttpServletRequest request) {
+    if (parsed.filter() == null) {
+      return null;
     }
     List<RepositoryRecord> candidates = candidateRepositories(parsed);
     if (candidates.isEmpty()) {
-      return new ComponentPage(List.of(), null);
+      return null;
     }
     Map<Long, RepositoryAccessMode> modes = authorizer.repositoryBrowseModes(request, candidates);
     List<RepositoryRecord> repositories = candidates.stream()
         .filter(repository -> modes.getOrDefault(repository.id(), RepositoryAccessMode.DENIED)
             != RepositoryAccessMode.DENIED)
         .toList();
-    Cursor cursor = start == null ? null : new Cursor(start.repositoryId(), start.lastComponentId());
-    return searchPage(parsed.filter(), repositories, modes, cursor, request);
+    return new Scope(parsed.filter(), repositories, modes);
   }
 
   private ComponentPage searchPage(
@@ -114,11 +189,11 @@ public class NexusComponentSearchService {
       for (int position = 0; position < batch.items().size(); position++) {
         Candidate candidate = batch.items().get(position);
         cursor = new Cursor(candidate.repository().id(), candidate.component().id());
-        List<SearchAssetView> assets = visibleAssets(candidate, modes, request);
+        List<AssetWithBlob> assets = visibleAssets(candidate, modes, request);
         if (assets.isEmpty()) {
           continue;
         }
-        items.add(toView(candidate, assets));
+        items.add(toView(candidate, assets, request));
         if (items.size() == PAGE_SIZE) {
           boolean more = position + 1 < batch.items().size() || batch.next() != null;
           return page(items, more ? token(cursor) : null);
@@ -139,7 +214,7 @@ public class NexusComponentSearchService {
    * The assets of one candidate the caller may browse, in ascending id order. A component without
    * a visible asset is not listed, like in Nexus search.
    */
-  private List<SearchAssetView> visibleAssets(
+  private List<AssetWithBlob> visibleAssets(
       Candidate candidate, Map<Long, RepositoryAccessMode> modes, HttpServletRequest request) {
     RepositoryRecord repository = candidate.repository();
     ComponentRecord component = candidate.component();
@@ -147,14 +222,14 @@ public class NexusComponentSearchService {
       return List.of();
     }
     boolean fullAccess = modes.get(repository.id()) == RepositoryAccessMode.FULL;
-    List<SearchAssetView> visible = new ArrayList<>();
+    List<AssetWithBlob> visible = new ArrayList<>();
     for (AssetWithBlob stored : candidate.assets()) {
       String path = stored.asset().path();
       if (BrowseAssetVisibility.hidden(repository.format(), path)) {
         continue;
       }
       if (fullAccess || authorizer.repositoryActionAllowed(request, repository, path, PermissionAction.BROWSE)) {
-        visible.add(assetService.toSearchAsset(repository, stored, component, request));
+        visible.add(stored);
       }
     }
     return visible;
@@ -224,7 +299,7 @@ public class NexusComponentSearchService {
     }
   }
 
-  private ComponentView toView(Candidate candidate, List<SearchAssetView> assets) {
+  private ComponentView toView(Candidate candidate, List<AssetWithBlob> assets, HttpServletRequest request) {
     RepositoryRecord repository = candidate.repository();
     ComponentRecord component = candidate.component();
     return new ComponentView(
@@ -234,7 +309,7 @@ public class NexusComponentSearchService {
         component.namespace(),
         component.name(),
         component.version(),
-        List.copyOf(assets));
+        assets.stream().map(stored -> assetService.toSearchAsset(repository, stored, component, request)).toList());
   }
 
   private static ComponentPage page(List<ComponentView> items, String continuationToken) {
@@ -254,6 +329,16 @@ public class NexusComponentSearchService {
     private static final Pattern COORDINATE = Pattern.compile(
         "^(?<group>[^\\s:]+):(?<name>[^\\s:]+)(:(?<version>[^\\s:]+))?(:(?<extension>[^\\s:]+))?"
             + "(:(?<classifier>[^\\s:]+))?$");
+
+    /**
+     * True for the original {@code /v1/search/assets} request: one repository, optionally an exact
+     * component name, and nothing else.
+     */
+    boolean listsOneRepository() {
+      return blankToNull(repository) != null && blankToNull(format) == null && blankToNull(group) == null
+          && blankToNull(version) == null && blankToNull(q) == null
+          && (name == null || (name.indexOf('*') < 0 && name.indexOf('?') < 0));
+    }
 
     ParsedCriteria parse() {
       TextCriterion group = text("group", this.group);
@@ -322,6 +407,9 @@ public class NexusComponentSearchService {
 
   /** Validated criteria; a null {@code filter} means the criteria cannot match anything. */
   record ParsedCriteria(String repository, String format, ComponentSearchFilter filter) {}
+
+  private record Scope(
+      ComponentSearchFilter filter, List<RepositoryRecord> repositories, Map<Long, RepositoryAccessMode> modes) {}
 
   @JsonInclude(JsonInclude.Include.ALWAYS)
   public record ComponentView(

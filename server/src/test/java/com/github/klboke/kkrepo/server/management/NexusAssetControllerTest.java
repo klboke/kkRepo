@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
+import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.SearchCriteria;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,32 +23,40 @@ class NexusAssetControllerTest {
   @Test
   void searchDelegatesSupportedParametersAndRejectsUnsupportedParameters() {
     NexusAssetManagementService service = mock(NexusAssetManagementService.class);
-    NexusAssetController controller = new NexusAssetController(service);
+    NexusComponentSearchService searchService = mock(NexusComponentSearchService.class);
+    NexusAssetController controller = new NexusAssetController(service, searchService);
     MockHttpServletRequest request = new MockHttpServletRequest();
     AssetPage expected = new AssetPage(List.of(), null);
-    when(service.search("raw-hosted", "tool", "next", request)).thenReturn(expected);
+    SearchCriteria criteria = new SearchCriteria("raw-hosted", "raw", "/tool", "tool", "1.0*", "tool*");
+    when(searchService.searchAssets(criteria, "next", request)).thenReturn(expected);
 
     AssetPage actual = controller.search(Map.of(
         "repository", "raw-hosted",
+        "format", "raw",
+        "group", "/tool",
         "name", "tool",
+        "version", "1.0*",
+        "q", "tool*",
         "continuationToken", "next"), request);
 
     assertSame(expected, actual);
-    verify(service).search("raw-hosted", "tool", "next", request);
+    verify(searchService).searchAssets(criteria, "next", request);
 
     InvalidSearchRequestException failure = assertThrows(
         InvalidSearchRequestException.class,
         () -> controller.search(Map.of(
             "repository", "raw-hosted",
             "q", "tool",
-            "format", "raw"), request));
-    assertEquals("Unsupported asset search parameter: format", failure.getMessage());
+            "sort", "name"), request));
+    assertEquals("Unsupported asset search parameter: sort", failure.getMessage());
+    verifyNoInteractions(service);
   }
 
   @Test
   void getDeleteAndExceptionHandlersPreserveHttpContracts() {
     NexusAssetManagementService service = mock(NexusAssetManagementService.class);
-    NexusAssetController controller = new NexusAssetController(service);
+    NexusAssetController controller =
+        new NexusAssetController(service, mock(NexusComponentSearchService.class));
     MockHttpServletRequest request = new MockHttpServletRequest();
     when(service.delete("asset-id", request)).thenReturn(HttpStatus.NO_CONTENT.value());
 

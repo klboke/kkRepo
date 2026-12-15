@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.As
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.UnsupportedAssetDeleteException;
+import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.SearchCriteria;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
@@ -24,12 +25,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/service/rest/v1")
 public class NexusAssetController {
   private static final Set<String> SUPPORTED_SEARCH_PARAMETERS =
-      Set.of("repository", "name", "continuationToken");
+      Set.of("repository", "format", "group", "name", "version", "q", "continuationToken");
 
   private final NexusAssetManagementService service;
+  private final NexusComponentSearchService searchService;
 
-  public NexusAssetController(NexusAssetManagementService service) {
+  public NexusAssetController(NexusAssetManagementService service, NexusComponentSearchService searchService) {
     this.service = service;
+    this.searchService = searchService;
   }
 
   @GetMapping("/search/assets")
@@ -45,9 +48,14 @@ public class NexusAssetController {
       throw new InvalidSearchRequestException(
           "Unsupported asset search parameter: " + unsupported);
     }
-    return service.search(
-        parameters.get("repository"),
-        parameters.get("name"),
+    return searchService.searchAssets(
+        new SearchCriteria(
+            parameters.get("repository"),
+            parameters.get("format"),
+            parameters.get("group"),
+            parameters.get("name"),
+            parameters.get("version"),
+            parameters.get("q")),
         parameters.get("continuationToken"),
         request);
   }

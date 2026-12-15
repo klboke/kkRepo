@@ -95,6 +95,28 @@ class NexusAssetIdCodecTest {
   }
 
   @Test
+  void assetSearchContinuationsAreDistinctFromOtherTokens() {
+    String token = codec.encodeAssetSearchContinuation(7L, 42L, 0L);
+    assertEquals(base64("s1:0000000000000007:000000000000002a:0000000000000000"), token);
+    assertEquals(
+        new NexusAssetIdCodec.DecodedAssetSearchContinuation(7L, 42L, 0L),
+        codec.decodeAssetSearchContinuation(token));
+    assertEquals(
+        new NexusAssetIdCodec.DecodedAssetSearchContinuation(7L, 42L, 99L),
+        codec.decodeAssetSearchContinuation(codec.encodeAssetSearchContinuation(7L, 42L, 99L)));
+    assertThrows(InvalidContinuationTokenException.class, () -> codec.decodeContinuation(token));
+    assertThrows(InvalidContinuationTokenException.class, () -> codec.decodeComponentContinuation(token));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeAssetSearchContinuation(codec.encodeContinuation(7L, 99L)));
+    assertThrows(InvalidContinuationTokenException.class,
+        () -> codec.decodeAssetSearchContinuation(codec.encodeComponentContinuation(7L, 99L)));
+    assertThrows(InvalidContinuationTokenException.class, () -> codec.decodeAssetSearchContinuation(
+        base64("s1:0000000000000007:0000000000000000:0000000000000001")));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeAssetSearchContinuation(7L, 0L, 1L));
+    assertThrows(IllegalArgumentException.class, () -> codec.encodeAssetSearchContinuation(7L, 1L, -1L));
+  }
+
+  @Test
   void publicExceptionTypesPreserveMessages() {
     assertEquals("asset", new InvalidAssetIdException("asset").getMessage());
     assertEquals("continuation",

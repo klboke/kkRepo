@@ -19,6 +19,8 @@ public class NexusAssetIdCodec {
   private static final String COMPONENT_ID_MARKER = ":component:";
   private static final Pattern COMPONENT_CONTINUATION_PAYLOAD =
       Pattern.compile("c1:([0-9a-f]{16}):([0-9a-f]{16})");
+  private static final Pattern ASSET_SEARCH_CONTINUATION_PAYLOAD =
+      Pattern.compile("s1:([0-9a-f]{16}):([0-9a-f]{16}):([0-9a-f]{16})");
   private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
   private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
@@ -99,6 +101,33 @@ public class NexusAssetIdCodec {
     }
   }
 
+  /**
+   * Encodes a filtered asset search position: components of the repository before
+   * {@code componentId} are done, and so are the assets of {@code componentId} up to
+   * {@code lastAssetId} ({@code 0} when none of them is).
+   */
+  public String encodeAssetSearchContinuation(long repositoryId, long componentId, long lastAssetId) {
+    if (repositoryId <= 0 || componentId <= 0 || lastAssetId < 0) {
+      throw new IllegalArgumentException(
+          "Positive repository and component IDs and a non-negative asset ID are required");
+    }
+    return encode("s1:" + String.format("%016x", repositoryId) + ":" + String.format("%016x", componentId)
+        + ":" + String.format("%016x", lastAssetId));
+  }
+
+  public DecodedAssetSearchContinuation decodeAssetSearchContinuation(String encoded) {
+    try {
+      Matcher matcher = ASSET_SEARCH_CONTINUATION_PAYLOAD.matcher(decodeCanonical(encoded));
+      if (!matcher.matches()) {
+        throw new IllegalArgumentException("Invalid payload");
+      }
+      return new DecodedAssetSearchContinuation(
+          positiveLong(matcher.group(1)), positiveLong(matcher.group(2)), nonNegativeLong(matcher.group(3)));
+    } catch (IllegalArgumentException e) {
+      throw new InvalidContinuationTokenException("Invalid continuation token", e);
+    }
+  }
+
   private static String encode(String payload) {
     return ENCODER.encodeToString(payload.getBytes(StandardCharsets.UTF_8));
   }
@@ -144,6 +173,8 @@ public class NexusAssetIdCodec {
   public record DecodedContinuation(long repositoryId, long lastAssetId) {}
 
   public record DecodedComponentContinuation(long repositoryId, long lastComponentId) {}
+
+  public record DecodedAssetSearchContinuation(long repositoryId, long componentId, long lastAssetId) {}
 
   public static class InvalidAssetIdException extends RuntimeException {
     public InvalidAssetIdException(String message) {

@@ -33,6 +33,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.InvalidAssetIdException;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.InvalidContinuationTokenException;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.ComponentPage;
@@ -75,6 +76,7 @@ class NexusComponentSearchServiceTest {
 
   private ComponentDao componentDao;
   private AssetDao assetDao;
+  private RepositoryDao repositoryDao;
   private RepositoryCatalogCache catalog;
   private NexusAssetAuthorizer authorizer;
   private final NexusAssetIdCodec codec = new NexusAssetIdCodec();
@@ -90,12 +92,13 @@ class NexusComponentSearchServiceTest {
     request = new MockHttpServletRequest("GET", "/service/rest/v1/search");
     ForwardedHeaderPolicy forwarded = mock(ForwardedHeaderPolicy.class);
     when(forwarded.serverBaseUrl(request)).thenReturn("https://packages.example.test");
+    repositoryDao = mock(RepositoryDao.class);
+    NexusComponentSearchBackend backend = new NexusComponentSearchBackend(componentDao, assetDao);
     NexusAssetManagementService assetService = new NexusAssetManagementService(
-        mock(RepositoryDao.class), assetDao, componentDao, mock(BlobStoreDao.class),
+        repositoryDao, assetDao, componentDao, mock(BlobStoreDao.class),
         mock(RepositoryRuntimeRegistry.class), mock(RawHostedService.class), authorizer, codec,
-        forwarded);
-    service = new NexusComponentSearchService(
-        catalog, new NexusComponentSearchBackend(componentDao, assetDao), authorizer, codec, assetService);
+        forwarded, backend);
+    service = new NexusComponentSearchService(catalog, backend, authorizer, codec, assetService);
 
     when(catalog.snapshot()).thenAnswer(invocation -> new RepositoryCatalog(
         Instant.EPOCH, List.copyOf(repositories), Map.of(), Map.copyOf(members)));
@@ -434,6 +437,132 @@ class NexusComponentSearchServiceTest {
     assertEquals("jar", asset.path("maven2").path("extension").asText());
   }
 
+  /** The asset lookups of a documentation viewer, each over many unrelated components first. */
+  @Test
+  void filteredAssetSearchServesTheViewerCallsOnTheirFirstPage() {
+    RepositoryRecord snapshots = repository(2, "maven-snapshots", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord files = repository(4, "raw-files", RepositoryFormat.RAW, RepositoryType.HOSTED);
+    RepositoryRecord pypi = repository(5, "pypi-hosted", RepositoryFormat.PYPI, RepositoryType.HOSTED);
+    repositories.addAll(List.of(snapshots, releases, files, pypi));
+    for (int index = 0; index < 600; index++) {
+      componentWithAssets(index % 2 == 0 ? snapshots : releases, "com.acme", "lib" + index, "2.0");
+      rawComponent(files, "other/2.0/" + index + ".zip");
+    }
+    long snapshot = componentWithAssets(snapshots, "com.acme", "acme-widget-lib", "2.0-SNAPSHOT");
+    long first = componentWithAssets(releases, "com.acme", "acme-widget-lib", "1.0");
+    long second = componentWithAssets(releases, "com.acme", "acme-widget-lib", "2.0");
+    long plugin = componentWithAssets(releases, "com.acme", "acme-widget-lib-plugin", "2.0.1");
+    long later = componentWithAssets(releases, "com.acme", "acme-widget-lib", "20.0");
+    rawComponent(files, "com/acme/release/widget/0.5.0/widget-0.5.0-linux-x86_64.tar.gz");
+    rawComponent(files, "com/acme/release/widget/maven-metadata.xml");
+    rawComponent(files, "docs/other/readme.txt");
+    long sdist = component(pypi, null, "acme-widget-lib", "3.0.0");
+    asset(pypi, sdist, "packages/acme-widget-lib/3.0.0/acme_widget_lib-3.0.0.tar.gz");
+
+    // The product name with underscores finds the hyphen-named package next to the Maven artifacts.
+    assertEquals(List.of(snapshot, first, second, plugin, later, sdist),
+        ids(service.search(query("acme_widget_lib"), null, request)));
+
+    AssetPage releaseAssets = service.searchAssets(
+        new SearchCriteria("maven-releases", null, null, null, "2.0", "acme-widget-lib"), null, request);
+    assertEquals(List.of(
+            "com/acme/acme-widget-lib/2.0/acme-widget-lib-2.0.jar",
+            "com/acme/acme-widget-lib/2.0/acme-widget-lib-2.0.pom"),
+        paths(releaseAssets));
+    assertNull(releaseAssets.continuationToken());
+    SearchAssetView jar = releaseAssets.items().getFirst();
+    assertEquals("https://packages.example.test/repository/maven-releases/com/acme/acme-widget-lib/2.0/"
+        + "acme-widget-lib-2.0.jar", jar.downloadUrl());
+    assertEquals(4L, jar.fileSize());
+    assertEquals("maven2", jar.format());
+
+    AssetPage versionPrefix = service.searchAssets(
+        new SearchCriteria(null, null, null, null, "2.0*", "acme-widget-lib*"), null, request);
+    assertEquals(List.of(
+            "com/acme/acme-widget-lib/2.0-SNAPSHOT/acme-widget-lib-2.0-SNAPSHOT.jar",
+            "com/acme/acme-widget-lib/2.0-SNAPSHOT/acme-widget-lib-2.0-SNAPSHOT.pom",
+            "com/acme/acme-widget-lib/2.0/acme-widget-lib-2.0.jar",
+            "com/acme/acme-widget-lib/2.0/acme-widget-lib-2.0.pom",
+            "com/acme/acme-widget-lib-plugin/2.0.1/acme-widget-lib-plugin-2.0.1.jar",
+            "com/acme/acme-widget-lib-plugin/2.0.1/acme-widget-lib-plugin-2.0.1.pom"),
+        paths(versionPrefix));
+    assertNull(versionPrefix.continuationToken());
+
+    // A raw component's name is its path, so a word of the path finds it.
+    AssetPage rawFiles = service.searchAssets(
+        new SearchCriteria(null, "raw", null, null, null, "widget*"), null, request);
+    assertEquals(List.of(
+            "com/acme/release/widget/0.5.0/widget-0.5.0-linux-x86_64.tar.gz",
+            "com/acme/release/widget/maven-metadata.xml"),
+        paths(rawFiles));
+    assertTrue(rawFiles.items().stream().allMatch(item -> item.repository().equals("raw-files")));
+    assertNull(rawFiles.continuationToken());
+
+    assertEquals(List.of("packages/acme-widget-lib/3.0.0/acme_widget_lib-3.0.0.tar.gz"), paths(
+        service.searchAssets(new SearchCriteria(null, "pypi", null, null, null, "acme_widget_lib"), null, request)));
+  }
+
+  @Test
+  void filteredAssetSearchResumesInsideAComponentWithoutRepeatingAssets() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord central = repository(8, "maven-central", RepositoryFormat.MAVEN2, RepositoryType.PROXY);
+    repositories.addAll(List.of(releases, central));
+    List<String> inserted = new ArrayList<>();
+    for (RepositoryRecord repository : List.of(central, releases)) {
+      for (int index = 0; index < 10; index++) {
+        long id = component(repository, "com.acme", "tool", repository.name() + "-" + index);
+        for (String extension : List.of("jar", "pom", "module")) {
+          String path = "com/acme/tool/" + index + "/tool-" + repository.name() + "." + extension;
+          asset(repository, id, path);
+          inserted.add(path);
+        }
+      }
+    }
+    // Repositories are read in id order, releases (3) before maven-central (8); the first page
+    // ends on the second asset of a component.
+    List<String> expected = new ArrayList<>(inserted.subList(30, 60));
+    expected.addAll(inserted.subList(0, 30));
+
+    List<String> walked = new ArrayList<>();
+    List<Integer> sizes = new ArrayList<>();
+    String token = null;
+    do {
+      AssetPage page = service.searchAssets(
+          new SearchCriteria(null, "maven2", "com.acme", "tool", null, null), token, request);
+      walked.addAll(paths(page));
+      sizes.add(page.items().size());
+      token = page.continuationToken();
+    } while (token != null && sizes.size() < 5);
+
+    assertEquals(List.of(50, 10), sizes);
+    assertEquals(expected, walked);
+    assertThrows(InvalidContinuationTokenException.class, () -> service.searchAssets(
+        new SearchCriteria(null, "maven2", null, "tool", null, null),
+        codec.encodeComponentContinuation(3L, 1L), request));
+  }
+
+  @Test
+  void repositoryAndExactNameKeepTheOriginalAssetListing() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord group = repository(5, "maven-public", RepositoryFormat.MAVEN2, RepositoryType.GROUP);
+    repositories.addAll(List.of(releases, group));
+    members.put(5L, List.of("maven-releases"));
+    componentWithAssets(releases, "com.acme", "tool", "1.0");
+    when(repositoryDao.findByName("maven-releases")).thenReturn(java.util.Optional.of(releases));
+    when(assetDao.listAssetWithBlobPageByComponentName(3L, "tool", 0, 51)).thenReturn(List.of());
+
+    assertEquals(List.of(), service.searchAssets(
+        new SearchCriteria("maven-releases", null, null, "tool", null, null), null, request).items());
+    verify(assetDao).listAssetWithBlobPageByComponentName(3L, "tool", 0, 51);
+    verifyNoInteractions(componentDao);
+
+    // A group was rejected by the original listing; it now searches its members.
+    assertEquals(List.of("com/acme/tool/1.0/tool-1.0.jar", "com/acme/tool/1.0/tool-1.0.pom"),
+        paths(service.searchAssets(new SearchCriteria("maven-public", null, null, "tool", null, null),
+            null, request)));
+  }
+
   @Test
   void searchAuthenticatesOutsideAnyTransaction() throws Exception {
     // A Basic login may write security_user (profile sync, password re-hash): a read-only
@@ -514,6 +643,10 @@ class NexusComponentSearchServiceTest {
         .mapToLong(ComponentRecord::id)
         .findFirst()
         .orElseThrow();
+  }
+
+  private static List<String> paths(AssetPage page) {
+    return page.items().stream().map(SearchAssetView::path).toList();
   }
 
   private List<Long> ids(ComponentPage page) {

@@ -50,6 +50,7 @@ public class NexusAssetManagementService {
   private final NexusAssetAuthorizer authorizer;
   private final NexusAssetIdCodec idCodec;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
+  private final NexusComponentSearchBackend searchBackend;
   private com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService gitLfs;
 
   @org.springframework.beans.factory.annotation.Autowired
@@ -68,7 +69,8 @@ public class NexusAssetManagementService {
       RawHostedService rawHostedService,
       NexusAssetAuthorizer authorizer,
       NexusAssetIdCodec idCodec,
-      ForwardedHeaderPolicy forwardedHeaderPolicy) {
+      ForwardedHeaderPolicy forwardedHeaderPolicy,
+      NexusComponentSearchBackend searchBackend) {
     this.repositoryDao = repositoryDao;
     this.assetDao = assetDao;
     this.componentDao = componentDao;
@@ -78,6 +80,7 @@ public class NexusAssetManagementService {
     this.authorizer = authorizer;
     this.idCodec = idCodec;
     this.forwardedHeaderPolicy = forwardedHeaderPolicy;
+    this.searchBackend = searchBackend;
   }
 
   @Transactional(readOnly = true)
@@ -115,7 +118,7 @@ public class NexusAssetManagementService {
       String componentName,
       long afterAssetId,
       HttpServletRequest request) {
-    List<AssetSummaryView> items = new ArrayList<>(PAGE_SIZE);
+    List<AssetWithBlob> items = new ArrayList<>(PAGE_SIZE);
     long cursor = Math.max(0, afterAssetId);
     while (items.size() < PAGE_SIZE) {
       long batchStart = cursor;
@@ -133,29 +136,44 @@ public class NexusAssetManagementService {
         if (belongsTo(asset, repository)
             && authorizer.repositoryActionAllowed(
                 request, repository, asset.path(), PermissionAction.BROWSE)) {
-          items.add(toSummary(repository, candidate, request));
+          items.add(candidate);
         }
         if (items.size() == PAGE_SIZE) {
           long pageCursor = cursor;
           String next = hasVisibleAfter(
               repository, componentName, stored, index + 1, cursor, request)
                   ? idCodec.encodeContinuation(repository.id(), pageCursor) : null;
-          return new AssetPage(List.copyOf(items), next);
+          return new AssetPage(searchAssets(repository, items, request), next);
         }
       }
       if (cursor == batchStart || stored.size() < FETCH_SIZE) {
         break;
       }
     }
-    return new AssetPage(List.copyOf(items), null);
+    return new AssetPage(searchAssets(repository, items, request), null);
+  }
+
+  /** Search views of one repository page, reading the component attributes in one query. */
+  private List<SearchAssetView> searchAssets(
+      RepositoryRecord repository, List<AssetWithBlob> page, HttpServletRequest request) {
+    Map<Long, Map<String, Object>> componentAttributes =
+        repository.format() == RepositoryFormat.MAVEN2 || repository.format() == RepositoryFormat.RAW
+            ? Map.of()
+            : searchBackend.componentAttributes(page.stream()
+                .map(stored -> stored.asset().componentId())
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList());
+    return page.stream()
+        .map(stored -> searchAsset(repository, stored, formatAttributes(
+            repository, stored.asset(), null, stored.asset().componentId() == null
+                ? null : componentAttributes.get(stored.asset().componentId())), request))
+        .toList();
   }
 
   private List<AssetWithBlob> loadPage(
       RepositoryRecord repository, String componentName, long afterAssetId) {
-    return componentName == null
-        ? assetDao.listAssetWithBlobPage(repository.id(), afterAssetId, FETCH_SIZE)
-        : assetDao.listAssetWithBlobPageByComponentName(
-            repository.id(), componentName, afterAssetId, FETCH_SIZE);
+    return searchBackend.repositoryAssets(repository.id(), componentName, afterAssetId, FETCH_SIZE);
   }
 
   private boolean hasVisibleAfter(
@@ -275,6 +293,12 @@ public class NexusAssetManagementService {
   public SearchAssetView toSearchAsset(
       RepositoryRecord repository, AssetWithBlob stored, ComponentRecord component,
       HttpServletRequest request) {
+    return searchAsset(repository, stored, formatAttributes(repository, stored.asset(), component), request);
+  }
+
+  private SearchAssetView searchAsset(
+      RepositoryRecord repository, AssetWithBlob stored, Map<String, Object> formatAttributes,
+      HttpServletRequest request) {
     AssetRecord asset = stored.asset();
     AssetBlobRecord blob = stored.blob();
     AssetSummaryView summary = toSummary(repository, stored, request);
@@ -292,7 +316,7 @@ public class NexusAssetManagementService {
         blob == null ? null : blob.createdByIp(),
         asset.size() != null ? asset.size() : blob == null ? null : blob.size(),
         blob == null ? null : blob.blobCreatedAt(),
-        Map.of(repository.format().id(), formatAttributes(repository, asset, component)));
+        Map.of(repository.format().id(), formatAttributes));
   }
 
   private String blobStoreName(RepositoryRecord repository, AssetBlobRecord blob) {
@@ -316,15 +340,19 @@ public class NexusAssetManagementService {
     ComponentRecord component = stored != null
         && stored.repositoryId() == repository.id()
         && stored.format() == repository.format() ? stored : null;
+    return formatAttributes(repository, asset, component, component == null ? null : component.attributes());
+  }
+
+  private Map<String, Object> formatAttributes(
+      RepositoryRecord repository, AssetRecord asset, ComponentRecord component,
+      Map<String, Object> componentAttributes) {
     if (repository.format() == RepositoryFormat.MAVEN2) {
       return mavenAttributes(asset, component);
     }
     if (repository.format() == RepositoryFormat.RAW) {
       return Map.of();
     }
-    return component == null || component.attributes() == null
-        ? Map.of()
-        : Map.copyOf(component.attributes());
+    return componentAttributes == null ? Map.of() : Map.copyOf(componentAttributes);
   }
 
   private Map<String, Object> mavenAttributes(AssetRecord asset, ComponentRecord component) {
@@ -464,7 +492,7 @@ public class NexusAssetManagementService {
   }
 
   public record AssetPage(
-      List<AssetSummaryView> items,
+      List<SearchAssetView> items,
       @JsonInclude(JsonInclude.Include.ALWAYS) String continuationToken) {}
 
   public static final class InvalidSearchRequestException extends RuntimeException {

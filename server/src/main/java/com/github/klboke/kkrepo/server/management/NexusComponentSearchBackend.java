@@ -18,7 +18,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * The only query execution behind the Nexus search APIs ({@code /v1/search} and
- * {@code /v1/search/assets}): matching components and loading their assets.
+ * {@code /v1/search/assets}): matching components and loading their assets, and the plain
+ * repository asset listing.
  *
  * <p>Callers resolve and authorize the repositories, parse the request into a
  * {@link ComponentSearchFilter}, and apply permissions and response shaping themselves. This
@@ -61,6 +62,23 @@ public class NexusComponentSearchBackend {
       }
     }
     return new CandidatePage(withAssets(found), next);
+  }
+
+  /**
+   * One page of a repository's stored assets after {@code afterAssetId}, in ascending id order,
+   * optionally only those of the components named {@code componentName} exactly: the unfiltered
+   * {@code /v1/search/assets} listing, which also returns assets without a component.
+   */
+  public List<AssetWithBlob> repositoryAssets(
+      long repositoryId, String componentName, long afterAssetId, int limit) {
+    return componentName == null
+        ? assetDao.listAssetWithBlobPage(repositoryId, afterAssetId, limit)
+        : assetDao.listAssetWithBlobPageByComponentName(repositoryId, componentName, afterAssetId, limit);
+  }
+
+  /** The stored attributes of the given components, by component id, in one query. */
+  public Map<Long, Map<String, Object>> componentAttributes(List<Long> componentIds) {
+    return componentIds.isEmpty() ? Map.of() : componentDao.findAttributesByIds(componentIds);
   }
 
   /** Loads the assets of a batch in a bounded number of queries. */
