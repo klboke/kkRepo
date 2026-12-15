@@ -516,11 +516,11 @@ class AnsibleGalaxyServiceTest {
   void proxyDescriptionRetainsBoundsAndRejectsNonTextControls() {
     for (String description : List.of("x".repeat(16 * 1024 + 1), "bad\u0000", "bad\u0007", "bad\u007f")) {
       assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-          () -> AnsibleGalaxyService.projectProxyDocument("1.2.3",
+          () -> AnsibleGalaxyDocuments.projectProxyDocument("1.2.3",
               Map.of("metadata", Map.of("description", description))));
     }
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.projectProxyDocument("1.2.3",
+        () -> AnsibleGalaxyDocuments.projectProxyDocument("1.2.3",
             Map.of("download_url", "https://example.test/\nartifact")));
   }
 
@@ -543,7 +543,7 @@ class AnsibleGalaxyServiceTest {
             "description", "Ansible collection for core Windows plugins.\nSecond line\r\n\tIndented",
             "dependencies", Map.of("acme.base", ">=1.0.0")));
     Map<String, Object> projected =
-        AnsibleGalaxyService.projectProxyDocument("1.2.3", upstream);
+        AnsibleGalaxyDocuments.projectProxyDocument("1.2.3", upstream);
     AnsibleGalaxyRegistryDao.ProxyVersionState exact =
         new AnsibleGalaxyRegistryDao.ProxyVersionState(
             proxy.id(), "acme", "tools", "1.2.3", "acme-tools-1.2.3.tar.gz",
@@ -584,7 +584,7 @@ class AnsibleGalaxyServiceTest {
     RepositoryRuntime group = runtime(
         47L, "ansible-group", RepositoryType.GROUP, null, List.of(proxy));
     Instant now = Instant.now();
-    Map<String, Object> projected = AnsibleGalaxyService.projectProxyDocument(
+    Map<String, Object> projected = AnsibleGalaxyDocuments.projectProxyDocument(
         "1.2.3", Map.of(
             "namespace", Map.of("name", "acme"),
             "collection", Map.of("name", "tools"),
@@ -789,7 +789,7 @@ class AnsibleGalaxyServiceTest {
         "signatures", List.of(Map.of("signature", "z".repeat(512 * 1024))));
 
     Map<String, Object> projected =
-        AnsibleGalaxyService.projectProxyDocument("1.2.3", upstream);
+        AnsibleGalaxyDocuments.projectProxyDocument("1.2.3", upstream);
 
     assertEquals("1.2.3", projected.get("version"));
     assertEquals("bounded projection", map(projected.get("metadata")).get("description"));
