@@ -9,7 +9,12 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmLoginRequest;
 import com.github.klboke.kkrepo.server.security.OhpmLoginTokenPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
+import java.math.BigInteger;
+import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.spec.RSAKeyGenParameterSpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -28,9 +33,7 @@ class OhpmLoginServiceTest {
   void rotationLocksTheCurrentBindingBeforePreservingItsStateAndRevokingTokens() throws Exception {
     var generator = KeyPairGenerator.getInstance("RSA");
     generator.initialize(2048);
-    String pem = "-----BEGIN PUBLIC KEY-----\n"
-        + Base64.getEncoder().encodeToString(generator.generateKeyPair().getPublic().getEncoded())
-        + "\n-----END PUBLIC KEY-----\n";
+    String pem = publicKeyPem(generator.generateKeyPair().getPublic());
     when(transactions.execute(anyString(), any())).thenAnswer(invocation ->
         invocation.getArgument(1, Supplier.class).get());
     var service = new OhpmLoginService(keys, security, policy, transactions, true, 300, 300);
@@ -97,18 +100,27 @@ class OhpmLoginServiceTest {
 
   @Test
   void publicKeyRegistrationRejectsSmallRsaAndNonRsaKeys() throws Exception {
-    var rsa = KeyPairGenerator.getInstance("RSA");
-    rsa.initialize(1024);
+    // Exercise the size check using only public parameters, including the bit just below the limit.
+    var rsa = KeyFactory.getInstance("RSA");
+    for (int bits : List.of(1024, 2047)) {
+      var modulus = BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.ONE);
+      String pem = publicKeyPem(rsa.generatePublic(new RSAPublicKeySpec(modulus, RSAKeyGenParameterSpec.F4)));
+      var rejected = assertThrows(IllegalArgumentException.class, () -> OhpmLoginService.publicKey(pem));
+      assertEquals("RSA key must be 2048–8192 bits", rejected.getMessage());
+    }
+
     var elliptic = KeyPairGenerator.getInstance("EC");
     elliptic.initialize(256);
-    for (var generator : new KeyPairGenerator[] {rsa, elliptic}) {
-      String pem = "-----BEGIN PUBLIC KEY-----\n"
-          + Base64.getEncoder().encodeToString(generator.generateKeyPair().getPublic().getEncoded())
-          + "\n-----END PUBLIC KEY-----\n";
-      assertThrows(IllegalArgumentException.class, () -> OhpmLoginService.publicKey(pem));
-    }
+    String ecPem = publicKeyPem(elliptic.generateKeyPair().getPublic());
+    assertThrows(IllegalArgumentException.class, () -> OhpmLoginService.publicKey(ecPem));
     assertThrows(IllegalArgumentException.class, () -> OhpmLoginService.publicKey(null));
     assertThrows(IllegalArgumentException.class, () -> OhpmLoginService.publicKey("x".repeat(16385)));
+  }
+
+  private static String publicKeyPem(PublicKey key) {
+    return "-----BEGIN PUBLIC KEY-----\n"
+        + Base64.getEncoder().encodeToString(key.getEncoded())
+        + "\n-----END PUBLIC KEY-----\n";
   }
 
   @Test
