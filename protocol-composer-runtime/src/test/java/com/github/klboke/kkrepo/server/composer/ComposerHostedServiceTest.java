@@ -39,6 +39,28 @@ class ComposerHostedServiceTest {
   private static final ObjectMapper JSON = new ObjectMapper();
 
   @Test
+  void invalidFileNameAndUnsupportedTypeRemainBadRequestsBeforeStorage() {
+    var components = mock(ComponentDao.class);
+    var assets = mock(ComposerAssetSupport.class);
+    var inspector = mock(ComposerArchiveInspector.class);
+    var writer = mock(ComposerComponentWriter.class);
+    var service = new ComposerHostedService(JSON, components, assets, inspector, writer);
+    var hosted = runtime("hosted", RepositoryType.HOSTED, List.of());
+
+    var invalid = assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.uploadArchive(
+        hosted, new ByteArrayInputStream(new byte[0]), " ", null, null, null, "admin", "127.0.0.1"));
+    assertEquals("Invalid Composer archive filename", invalid.getMessage());
+    verifyNoInteractions(inspector, components);
+
+    when(inspector.inspect(any(), eq("package.bin"), eq(null), eq(null)))
+        .thenReturn(new ComposerArchiveInspector.Inspected("company/example", "1.0.0", Map.of()));
+    var unsupported = assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.uploadArchive(
+        hosted, new ByteArrayInputStream(new byte[0]), "package.bin", null, null, null, "admin", "127.0.0.1"));
+    assertEquals("Unsupported Composer archive: package.bin", unsupported.getMessage());
+    verifyNoInteractions(assets, writer);
+  }
+
+  @Test
   void existingCoordinatesRejectTheArchiveBeforeBlobStaging() throws Exception {
     var components = mock(ComponentDao.class);
     var assets = mock(ComposerAssetSupport.class);

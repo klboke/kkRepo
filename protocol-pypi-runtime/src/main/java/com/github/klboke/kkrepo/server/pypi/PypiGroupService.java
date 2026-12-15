@@ -12,7 +12,6 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.releaseage.ReleaseAgeDeniedException;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -248,10 +247,7 @@ public class PypiGroupService {
 
   private RepositoryResponse htmlResponse(String html, boolean headOnly, Instant lastModified) {
     byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, "text/html", null, lastModified);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "text/html", null, lastModified);
+    return RepositoryResponse.bytes(200, bytes, "text/html", null, lastModified, headOnly);
   }
 
   private void ensureGroup(RepositoryRuntime group) {

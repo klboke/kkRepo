@@ -108,10 +108,7 @@ class RepositoryContentControllerConanTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, ConanService conan) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    if (conan != null) controller.setConanService(conan);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.conan = conan);
   }
 }

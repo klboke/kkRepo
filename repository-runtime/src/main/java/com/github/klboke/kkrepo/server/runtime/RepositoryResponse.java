@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.runtime;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
@@ -58,6 +59,13 @@ public final class RepositoryResponse {
   public static RepositoryResponse ok(BodySupplier bodySupplier, long contentLength, String contentType,
       String etag, Instant lastModified) {
     return new RepositoryResponse(200, null, bodySupplier, contentLength, contentType, etag, lastModified, new HashMap<>());
+  }
+
+  /** Buffered metadata has the same length and validators on HEAD, without opening a stream. */
+  public static RepositoryResponse bytes(
+      int status, byte[] bytes, String contentType, String etag, Instant lastModified, boolean headOnly) {
+    return new RepositoryResponse(status, headOnly ? null : new ByteArrayInputStream(bytes),
+        bytes.length, contentType, etag, lastModified, new HashMap<>());
   }
 
   public static RepositoryResponse created() {

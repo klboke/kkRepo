@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsException;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.GitLfsAuthorization;
 import com.github.klboke.kkrepo.server.security.RepositoryAuthentication;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
@@ -33,7 +34,7 @@ import org.springframework.stereotype.Component;
 
 /** Authenticates Batch by operation; content-selector authorization is evaluated per object. */
 @Component
-public class GitLfsAccess {
+public class GitLfsAccess implements GitLfsAuthorization {
   public static final String ANONYMOUS_ATTRIBUTE = GitLfsAccess.class.getName() + ".anonymous";
   public static final String BATCH_ATTRIBUTE = GitLfsAccess.class.getName() + ".batch";
   private final RepositoryDao repositories;
@@ -56,6 +57,7 @@ public class GitLfsAccess {
 
   public long maxObjectBytes() { return maxObjectBytes; }
 
+  @Override
   public boolean authorize(HttpServletRequest request, HttpServletResponse response,
       RepositoryRecord repository, String path) throws IOException {
     try {

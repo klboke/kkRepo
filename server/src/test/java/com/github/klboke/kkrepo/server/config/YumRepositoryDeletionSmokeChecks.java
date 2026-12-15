@@ -8,7 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.*;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.yum.YumMetadataCleanup;

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -39,20 +38,12 @@ public final class PubResponses {
       boolean headOnly) {
     byte[] bytes = writeJson(objectMapper, value);
     String effectiveEtag = etag == null ? sha256(bytes) : etag;
-    if (headOnly) {
-      return RepositoryResponse.noBody(status, bytes.length, contentType, effectiveEtag, lastModified);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        contentType, effectiveEtag, lastModified).withStatus(status);
+    return RepositoryResponse.bytes(status, bytes, contentType, effectiveEtag, lastModified, headOnly);
   }
 
   static RepositoryResponse jsonBytes(byte[] bytes, int status, String etag, Instant lastModified, boolean headOnly) {
     String effectiveEtag = etag == null ? sha256(bytes) : etag;
-    if (headOnly) {
-      return RepositoryResponse.noBody(status, bytes.length, PubContentTypes.JSON, effectiveEtag, lastModified);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        PubContentTypes.JSON, effectiveEtag, lastModified).withStatus(status);
+    return RepositoryResponse.bytes(status, bytes, PubContentTypes.JSON, effectiveEtag, lastModified, headOnly);
   }
 
   public static Map<String, Object> errorBody(String message) {

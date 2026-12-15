@@ -109,10 +109,7 @@ class RepositoryContentControllerCondaTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, CondaService conda) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    controller.setCondaService(conda);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.conda = conda);
   }
 }

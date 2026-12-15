@@ -123,8 +123,7 @@ final class NugetUpstreamResources {
     rewriteLinks(document, endpoint, flatEndpoint, base, registrationPrefix, groupId, runtime);
     try {
       byte[] bytes = mapper.writeValueAsBytes(document);
-      return headOnly ? RepositoryResponse.noBody(200, bytes.length, "application/json", null, null)
-          : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return RepositoryResponse.bytes(200, bytes, "application/json", null, null, headOnly);
     } catch (IOException e) {
       throw new RepositoryExceptions.BadUpstreamException("Invalid NuGet registration");
     }

@@ -18,7 +18,7 @@ import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmSearchService;
-import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
+import com.github.klboke.kkrepo.server.security.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
@@ -29,15 +29,25 @@ import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
-import com.github.klboke.kkrepo.server.routing.builtin.BuiltinRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.maven.MavenProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.r.RProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
@@ -49,12 +59,8 @@ import java.util.function.Consumer;
 
 /** Keeps focused legacy routing tests readable while production controllers stay protocol-free. */
 public final class RepositoryProtocolControllerTestSupport extends RepositoryProtocolController {
-  private final BuiltinRepositoryProtocolHandler handler;
-
-  private RepositoryProtocolControllerTestSupport(
-      RepositoryProtocolDispatcher dispatcher, BuiltinRepositoryProtocolHandler handler) {
+  private RepositoryProtocolControllerTestSupport(RepositoryProtocolDispatcher dispatcher) {
     super(dispatcher);
-    this.handler = handler;
   }
 
   public static RepositoryProtocolControllerTestSupport controller(
@@ -78,16 +84,27 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     var cargo = new CargoProtocolHandler(services.cargoHosted, null, null, http);
     var pub = new PubProtocolHandler(services.pubHosted, null, services.pubGroup, http);
     var composer = new ComposerProtocolHandler(services.composerHosted, null, null, http);
-    BuiltinRepositoryProtocolHandler handler = new BuiltinRepositoryProtocolHandler(
-        services.hosted, null, null, services.goProxy, services.goGroup, http, services.terraform);
+    var go = new GoProtocolHandler(services.goHosted, services.goProxy, services.goGroup, http);
+    var terraform = new TerraformProtocolHandler(services.terraform, http);
+    var swift = new SwiftProtocolHandler(services.swift, http);
+    var conda = new CondaProtocolHandler(services.conda, http);
+    var ansible = new AnsibleGalaxyProtocolHandler(services.ansible, services.ansibleMultipart, http);
+    var apt = new AptProtocolHandler(services.apt, http);
+    var alpine = new AlpineProtocolHandler(services.alpine, http);
+    var r = new RProtocolHandler(services.r, http);
+    var conan = new ConanProtocolHandler(services.conan, http);
+    var maven = new MavenProtocolHandler(services.hosted, null, null, http);
+    var docker = new DockerRepositoryProtocolHandler(http);
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
-            List.of(handler, raw, helm, charts, pypi, yum, npm, cargo, pub, composer)), handler);
+            List.of(maven, docker, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
+                go, terraform, swift, conda, ansible, apt, alpine, r, conan)));
   }
 
   /** Only the services used by focused routing tests need to be provided. */
   public static final class Services {
     public MavenHostedService hosted;
+    public GoHostedService goHosted;
     public GoProxyService goProxy;
     public GoGroupService goGroup;
     public HelmHostedService helmHosted;
@@ -107,41 +124,13 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public RawProxyService rawProxy;
     public RawGroupService rawGroup;
     public TerraformService terraform;
-  }
-
-  void setSwiftService(SwiftService service) {
-    handler.setSwiftService(service);
-  }
-
-  void setAnsibleGalaxyService(AnsibleGalaxyService service) {
-    handler.setAnsibleGalaxyService(service);
-  }
-
-  void setAnsibleGalaxyMultipartReader(AnsibleGalaxyMultipartReader reader) {
-    handler.setAnsibleGalaxyMultipartReader(reader);
-  }
-
-  void setCondaService(CondaService service) {
-    handler.setCondaService(service);
-  }
-
-  void setConanService(ConanService service) {
-    handler.setConanService(service);
-  }
-
-  void setAptService(AptService service) {
-    handler.setAptService(service);
-  }
-
-  void setAlpineService(AlpineService service) {
-    handler.setAlpineService(service);
-  }
-
-  void setRService(RService service) {
-    handler.setRService(service);
-  }
-
-  void setGoHostedService(GoHostedService service) {
-    handler.setGoHostedService(service);
+    public SwiftService swift;
+    public CondaService conda;
+    public AnsibleGalaxyService ansible;
+    public AnsibleGalaxyMultipartReader ansibleMultipart;
+    public AptService apt;
+    public AlpineService alpine;
+    public RService r;
+    public ConanService conan;
   }
 }

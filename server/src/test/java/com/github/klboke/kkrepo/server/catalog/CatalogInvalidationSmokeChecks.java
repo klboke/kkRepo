@@ -13,7 +13,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidationSmokeChecks.Persistence;
 import com.github.klboke.kkrepo.server.cache.JdbcVersionWatermark;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache.AuthorizationSnapshot;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;

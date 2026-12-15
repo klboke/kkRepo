@@ -74,6 +74,7 @@
             <configuration>
               <includes>
                 <include>com/github/klboke/kkrepo/server/support/**</include>
+                <include>com/github/klboke/kkrepo/server/proxy/ProgressiveResponseFixture.class</include>
               </includes>
             </configuration>
           </execution>

@@ -140,10 +140,7 @@ class RepositoryContentControllerRTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, RService r) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    controller.setRService(r);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.r = r);
   }
 }

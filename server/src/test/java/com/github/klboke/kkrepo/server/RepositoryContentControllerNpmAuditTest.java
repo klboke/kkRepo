@@ -11,7 +11,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
-import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
+import com.github.klboke.kkrepo.server.security.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;

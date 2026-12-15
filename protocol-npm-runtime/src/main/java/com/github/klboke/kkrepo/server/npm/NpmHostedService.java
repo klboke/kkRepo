@@ -19,7 +19,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -487,22 +486,14 @@ public class NpmHostedService {
           metadata.assetId(), blob.id(), metadata.repositoryId());
     }
     Instant lastModified = metadata.lastUpdatedAt();
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        NpmResponseSupport.JSON, null, lastModified);
+    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, lastModified, headOnly);
   }
 
   RepositoryResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
     Map<String, Object> packageRoot = loadPackageRootMap(runtime, packageId)
         .orElseThrow(() -> new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found"));
     byte[] bytes = NpmResponseSupport.write(mapper, NpmMetadata.distTags(packageRoot));
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, Instant.now());
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        NpmResponseSupport.JSON, null, Instant.now());
+    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, Instant.now(), headOnly);
   }
 
   RepositoryResponse getTarball(

@@ -31,9 +31,8 @@ class PersistencePackageBoundaryTest {
         root.resolve("migration-nexus/src/main/java"),
         root.resolve("migration-nexus/src/test/java")));
     try (Stream<Path> modules = Files.list(root)) {
-      modules.filter(path -> path.getFileName().toString().startsWith("protocol-")
-              || path.getFileName().toString().equals("repository-runtime"))
-          .flatMap(path -> path.getFileName().toString().endsWith("-runtime")
+      modules.filter(path -> path.getFileName().toString().startsWith("protocol-") || isRuntime(path))
+          .flatMap(path -> isRuntime(path)
               ? Stream.of(path.resolve("src/main/java"), path.resolve("src/test/java"))
               : Stream.of(path.resolve("src/main/java")))
           .filter(Files::isDirectory)
@@ -51,6 +50,11 @@ class PersistencePackageBoundaryTest {
         sourceRoots,
         importName -> UPPER_LAYER_FORBIDDEN_IMPORTS.stream().anyMatch(importName::startsWith),
         bootstrapConfiguration::contains);
+  }
+
+  private static boolean isRuntime(Path module) {
+    String name = module.getFileName().toString();
+    return name.endsWith("-runtime") || name.equals("repository-catalog");
   }
 
   @Test
