@@ -29,6 +29,14 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
+import com.github.klboke.kkrepo.server.cleanup.CleanupExecutionService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupManagementController;
+import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupQuartzConfiguration;
+import com.github.klboke.kkrepo.server.cleanup.CleanupQuartzJob;
+import com.github.klboke.kkrepo.server.cleanup.CleanupRepositoryContentDeletionService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupRunService;
+import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.conan.ConanAuthService;
 import com.github.klboke.kkrepo.server.conan.ConanErrorAdvice;
@@ -54,6 +62,7 @@ import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
 import com.github.klboke.kkrepo.server.migration.NexusMigrationController;
 import com.github.klboke.kkrepo.server.nativeimage.LdapRuntimeHints;
+import com.github.klboke.kkrepo.server.nativeimage.QuartzRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecurityJsonRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecuritySessionRuntimeHints;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
@@ -143,6 +152,10 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(CleanupManagementController.class, CleanupPolicyService.class, CleanupRunService.class,
+            CleanupExecutionService.class, CleanupSubjectScanner.class,
+            CleanupRepositoryContentDeletionService.class, CleanupQuartzConfiguration.class,
+            CleanupQuartzJob.class, QuartzRuntimeHints.class),
         List.of(BrowseController.class, BrowseAssetDetailService.class, ComponentSearchController.class,
             BrowseDirectoryDeletionService.class, RepositoryHtmlListingService.class,
             DeletionSubjectResolver.class, RepositoryContentDeletionService.class, NexusAssetController.class,

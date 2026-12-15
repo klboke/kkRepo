@@ -119,6 +119,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `repository-management-runtime` | Repository management, routing rules and index rebuild workers |
 | `migration-runtime` | Nexus migration endpoints, repository data workers and asset writes |
 | `browse-runtime` | Repository listings, component search, asset APIs and deletion previews |
+| `cleanup-runtime` | Retention policies, usage tracking, scanning, deletion and Quartz scheduling |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -166,6 +167,13 @@ previews and the Nexus asset API. Its controllers register the command and respo
 records for Native binding. Run `mvn -pl browse-runtime -am test` to verify these APIs,
 including access filtering and the deletion contracts. The application tests the
 welcome page against the format catalog with the UI resources on its classpath.
+
+`cleanup-runtime` owns retention policies, protections, usage tracking, subject scans,
+execution and run history. The worker still claims work in the shared database.
+Quartz uses the existing clustered JDBC job store. The persisted job class keeps its
+fully qualified name. The module provides Quartz reflection hints and registers the
+management payloads on the controller. Run `mvn -pl cleanup-runtime -am test` for the
+cleanup suite and its dependencies.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
