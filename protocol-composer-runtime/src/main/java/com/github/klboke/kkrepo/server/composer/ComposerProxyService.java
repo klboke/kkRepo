@@ -31,9 +31,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.stereotype.Service;
 
 @Service
+@RegisterReflectionForBinding(ComposerProxyService.Route.class)
 public class ComposerProxyService {
   private static final int MAX_METADATA_BYTES = 64 * 1024 * 1024;
   private static final String ROUTE_PREFIX = "_composer/routes/";

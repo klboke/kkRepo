@@ -56,6 +56,8 @@ import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.r.RRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import com.github.klboke.kkrepo.server.repositories.RepositoriesController;
+import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
@@ -86,6 +88,9 @@ import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
+import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
+import com.github.klboke.kkrepo.server.routingrules.RoutingRuleController;
+import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.MigrationSourceMetadata;
 import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
@@ -110,6 +115,8 @@ import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
+import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
+import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;
 import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
@@ -141,7 +148,10 @@ class RepositoryRoutingArchitectureTest {
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),
         List.of(RepositoryCatalogCache.class, RepositoryQueries.class, RepositoryView.class,
-            RepositoryCommands.class, BrowseAssetVisibility.class),
+            RepositoryCommands.class, BrowseAssetVisibility.class,
+            StorageUsageResponse.class, StorageStatisticsService.class),
+        List.of(RepositoriesController.class, RepositoryService.class, RepositoryRoutingPolicy.class,
+            RoutingRuleService.class, RoutingRuleController.class),
         List.of(DockerRegistryController.class, DockerConnectorConfiguration.class,
             DockerAuthService.class, DockerManifestStore.class, DockerOperationsController.class,
             DockerRepositoryProtocolHandler.class),

@@ -114,8 +114,9 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-conan-runtime` | Conan 2 services, scoped bearer handling, manifests, migration and repository routes |
 | `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
 | `protocol-docker-runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
-| `repository-catalog` | Repository views, settings, read queries, catalog cache and shared asset visibility |
+| `repository-catalog` | Repository views, settings, read queries, catalog cache, asset visibility and storage usage snapshots |
 | `security-runtime` | Authentication, authorization, request filters, directory integration and security administration |
+| `repository-management-runtime` | Repository management, routing rules and index rebuild workers |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -139,7 +140,17 @@ The shared runtime registers JSON binding metadata through `RepositoryRuntimeHin
 by browse and permission checks. The Nexus compatibility controllers use `RepositoryQueries`
 to list and read repositories. The management service implements both queries. Each replica
 can rebuild its catalog snapshot from the database. The JDBC broadcaster still signals
-changes across replicas. `RepositoryCatalogHints` registers views, commands and nested settings.
+changes across replicas. Repository and blob store usage snapshots live in the same module.
+Each replica can rebuild them from the database after the 30-second TTL. Callers supply
+the visible IDs on each request. `RepositoryCatalogHints` registers views, commands, nested
+settings and usage records.
+
+`repository-management-runtime` implements `RepositoryQueries`, repository mutations
+and routing policy. It calls the format services needed for administration, invalidation
+and index rebuilding. The index worker claims work through the shared database queue.
+Run `mvn -pl repository-management-runtime -am test` to test these services and their
+prerequisites. The management controllers register their request and routing rule records
+for Native binding. The Composer proxy owns the binding for its cached distribution routes.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
