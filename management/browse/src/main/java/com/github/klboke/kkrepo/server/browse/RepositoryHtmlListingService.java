@@ -207,7 +207,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
             repo.name(), child,
             child.assetId() == null ? null : canonicalDownloadAssets.get(child.assetId())));
       } else {
-        entries.add(ListingEntry.fromChild(repo.name(), child));
+        entries.add(ListingEntry.fromChild(repo, child));
       }
     }
     return entries;
@@ -334,10 +334,10 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
       boolean leaf,
       Long assetSize,
       Instant assetLastUpdatedAt) {
-    static ListingEntry fromChild(String repoName, BrowseNodeDao.BrowseChild child) {
+    static ListingEntry fromChild(RepositoryRecord repo, BrowseNodeDao.BrowseChild child) {
       boolean leaf = child.leaf();
       String href = leaf
-          ? RepositoryUrlPrefix.currentPath() + repoName + "/" + child.path()
+          ? BrowseDownloadUrls.asset(repo, child.path())
           : child.displayName() + "/";
       return new ListingEntry(child.displayName(), href, leaf, child.assetSize(), child.assetLastUpdatedAt());
     }

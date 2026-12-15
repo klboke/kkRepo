@@ -36,7 +36,7 @@ class RepositoryHtmlListingServiceTest {
     String html = service.renderBrowse("maven-hosted", "").orElseThrow();
 
     assertTrue(html.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;.jar"));
-    assertTrue(html.contains("/repository/maven-hosted/com/example/&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;.jar"));
+    assertTrue(html.contains("/repository/maven-hosted/com/example/%3Cscript%3Ealert(%22x%22)%3C/script%3E.jar"));
     assertFalse(html.contains("<script>alert(\"x\")</script>"));
   }
 
