@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchRow;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.CleanupFamilyCursor;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.EnumColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
@@ -17,6 +18,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentSearchDocument;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentUpsert;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.TextMatchClause;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import java.sql.PreparedStatement;
@@ -263,25 +265,68 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   public List<ComponentRecord> listSearchPage(
       long repositoryId,
       RepositoryFormat format,
-      String namespace,
-      String name,
-      String version,
+      ComponentSearchFilter filter,
       long afterComponentId,
       int maxItems) {
-    // Name filters go to the name indexes; a crawl stays on the (repository, id) keyset.
-    String table = namespace == null && name == null ? searchCrawlTable : "component";
-    StringBuilder sql = new StringBuilder(
-        "SELECT * FROM " + table + " WHERE repository_id = ? AND format = ?");
+    java.util.Objects.requireNonNull(format, "format");
+    ComponentSearchFilter criteria = filter == null ? ComponentSearchFilter.NONE : filter;
     List<Object> arguments = new ArrayList<>();
-    arguments.add(repositoryId);
-    arguments.add(EnumColumns.write(java.util.Objects.requireNonNull(format, "format")));
-    appendExactCoordinate(sql, arguments, "namespace", namespace, true);
-    appendExactCoordinate(sql, arguments, "name", name, true);
-    appendExactCoordinate(sql, arguments, "version", version, false);
+    StringBuilder sql;
+    if (criteria.keyword() == null) {
+      // Name filters go to the name indexes; a crawl stays on the (repository, id) keyset.
+      sql = new StringBuilder("SELECT * FROM ")
+          .append(criteria.namespace() == null && criteria.name() == null ? searchCrawlTable : "component");
+      appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
+    } else {
+      String query = searchDialect.prepareComponentTokenQuery(criteria.keyword().value());
+      if (query.isBlank()) {
+        return List.of();
+      }
+      // Keyword words come from the full-text index of the component_search documents. The derived
+      // table exposes only component_id, so the unqualified predicates below still name component.
+      sql = new StringBuilder("SELECT c.* FROM component c JOIN (SELECT cs.component_id FROM component_search cs")
+          .append(" WHERE cs.repository_id = ? AND ").append(searchDialect.componentSearchPredicate("cs"))
+          .append(") matched ON matched.component_id = c.id");
+      arguments.add(repositoryId);
+      arguments.add(query);
+      appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
+    }
     sql.append(" AND id > ? ORDER BY id LIMIT ?");
     arguments.add(Math.max(0, afterComponentId));
     arguments.add(Math.max(1, maxItems));
     return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());
+  }
+
+  private void appendSearchPredicates(
+      StringBuilder sql,
+      List<Object> arguments,
+      long repositoryId,
+      RepositoryFormat format,
+      ComponentSearchFilter filter) {
+    sql.append(" WHERE repository_id = ? AND format = ?");
+    arguments.add(repositoryId);
+    arguments.add(EnumColumns.write(format));
+    appendTextCriterion(sql, arguments, "namespace", filter.namespace(), true);
+    appendTextCriterion(sql, arguments, "name", filter.name(), true);
+    appendTextCriterion(sql, arguments, "version", filter.version(), false);
+  }
+
+  private void appendTextCriterion(
+      StringBuilder sql,
+      List<Object> arguments,
+      String column,
+      ComponentSearchFilter.TextCriterion criterion,
+      boolean indexed) {
+    if (criterion == null) {
+      return;
+    }
+    if (!criterion.prefix()) {
+      appendExactCoordinate(sql, arguments, column, criterion.value(), indexed);
+      return;
+    }
+    TextMatchClause clause = componentDialect.caseSensitivePrefix(column, criterion.value());
+    sql.append(" AND ").append(clause.sql());
+    arguments.addAll(clause.arguments());
   }
 
   /**

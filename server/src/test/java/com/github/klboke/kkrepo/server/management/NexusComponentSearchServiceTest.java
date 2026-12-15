@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -33,6 +34,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.InvalidAssetIdException;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.InvalidContinuationTokenException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.ComponentPage;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.ComponentView;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.SearchCriteria;
@@ -93,7 +95,7 @@ class NexusComponentSearchServiceTest {
         mock(RepositoryRuntimeRegistry.class), mock(RawHostedService.class), authorizer, codec,
         forwarded);
     service = new NexusComponentSearchService(
-        catalog, componentDao, assetDao, authorizer, codec, assetService);
+        catalog, new NexusComponentSearchBackend(componentDao, assetDao), authorizer, codec, assetService);
 
     when(catalog.snapshot()).thenAnswer(invocation -> new RepositoryCatalog(
         Instant.EPOCH, List.copyOf(repositories), Map.of(), Map.copyOf(members)));
@@ -107,23 +109,18 @@ class NexusComponentSearchServiceTest {
     when(authorizer.repositoryActionAllowed(
         eq(request), any(RepositoryRecord.class), anyString(), eq(PermissionAction.BROWSE)))
         .thenAnswer(invocation -> selectorAllows.test(invocation.getArgument(2)));
-    when(componentDao.listSearchPage(
-        anyLong(), any(), any(), any(), any(), anyLong(), anyInt()))
+    when(componentDao.listSearchPage(anyLong(), any(), any(), anyLong(), anyInt()))
         .thenAnswer(invocation -> {
           long repositoryId = invocation.getArgument(0);
           RepositoryFormat format = invocation.getArgument(1);
-          String group = invocation.getArgument(2);
-          String name = invocation.getArgument(3);
-          String version = invocation.getArgument(4);
-          long after = invocation.getArgument(5);
-          int limit = invocation.getArgument(6);
+          ComponentSearchFilter filter = invocation.getArgument(2);
+          long after = invocation.getArgument(3);
+          int limit = invocation.getArgument(4);
           return components.stream()
               .filter(component -> component.repositoryId() == repositoryId
                   && component.format() == format
                   && component.id() > after
-                  && (group == null || group.equals(component.namespace()))
-                  && (name == null || name.equals(component.name()))
-                  && (version == null || version.equals(component.version())))
+                  && filter.matches(component))
               .sorted(Comparator.comparingLong(ComponentRecord::id))
               .limit(limit)
               .toList();
@@ -190,7 +187,7 @@ class NexusComponentSearchServiceTest {
     assertEquals("lib0", first.name());
     assertEquals("1.0", first.version());
     assertEquals(List.of("com/acme/lib0/1.0/lib0-1.0.jar", "com/acme/lib0/1.0/lib0-1.0.pom"),
-        first.assets().stream().map(NexusAssetManagementService.AssetSummaryView::path).toList());
+        first.assets().stream().map(SearchAssetView::path).toList());
     assertEquals(
         "https://packages.example.test/repository/maven-releases/com/acme/lib0/1.0/lib0-1.0.jar",
         first.assets().getFirst().downloadUrl());
@@ -213,7 +210,8 @@ class NexusComponentSearchServiceTest {
         criteria(null, "maven2", null, "tool", "1.0"), null, request)));
     assertEquals(List.of(first), ids(service.search(
         criteria(null, "maven2", "com.acme", "tool", "1.0"), null, request)));
-    verify(componentDao).listSearchPage(3L, RepositoryFormat.MAVEN2, null, "tool", null, 0L, 51);
+    verify(componentDao).listSearchPage(
+        3L, RepositoryFormat.MAVEN2, ComponentSearchFilter.exact(null, "tool", null), 0L, 51);
   }
 
   @Test
@@ -271,7 +269,7 @@ class NexusComponentSearchServiceTest {
     assertEquals(List.of(partial), ids(page));
     assertEquals(List.of("com/acme/partial/1.0/partial-1.0.jar"),
         page.items().getFirst().assets().stream()
-            .map(NexusAssetManagementService.AssetSummaryView::path).toList());
+            .map(SearchAssetView::path).toList());
   }
 
   @Test
@@ -312,21 +310,128 @@ class NexusComponentSearchServiceTest {
   }
 
   @Test
-  void invalidTokensAndWildcardsAreRejectedAfterTheSearchPermission() {
+  void invalidTokensAndUnsupportedWildcardsAreRejectedAfterTheSearchPermission() {
     repositories.add(repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED));
 
     assertThrows(InvalidContinuationTokenException.class, () -> service.search(
         criteria(null, null, null, null, null), "not-a-token", request));
     assertThrows(InvalidContinuationTokenException.class, () -> service.search(
         criteria(null, null, null, null, null), codec.encodeContinuation(3L, 10L), request));
-    assertThrows(InvalidSearchRequestException.class, () -> service.search(
-        criteria(null, "maven2", null, "tool*", null), null, request));
+    for (SearchCriteria unsupported : List.of(
+        criteria(null, "maven2", null, "to*ol", null),
+        criteria(null, "maven2", null, "tool?", null),
+        criteria(null, "maven2", "*acme", null, null),
+        query("acme widget"),
+        query("acme?"),
+        query("com.acme:tool:1.0:jar"))) {
+      assertThrows(InvalidSearchRequestException.class, () -> service.search(unsupported, null, request),
+          unsupported.toString());
+    }
     verifyNoInteractions(componentDao);
 
     doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(authorizer).requireSearch(request);
     assertThrows(ResponseStatusException.class, () -> service.search(
         criteria(null, null, null, null, null), "not-a-token", request));
     verifyNoInteractions(componentDao);
+  }
+
+  @Test
+  void keywordWordsMatchWordsOfNamesGroupsAndRawPathsWhateverTheSeparator() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord files = repository(4, "raw-files", RepositoryFormat.RAW, RepositoryType.HOSTED);
+    repositories.addAll(List.of(releases, files));
+    long exact = componentWithAssets(releases, "com.acme", "acme-widget-lib", "1.0");
+    long mixedCase = componentWithAssets(releases, "com.acme", "Acme-WIDGET-Lib", "2.0");
+    long plugin = componentWithAssets(releases, "com.acme", "acme-widget-lib-plugin", "1.0");
+    long byGroup = componentWithAssets(releases, "Acme-Widget-Lib", "other", "1.0");
+    componentWithAssets(releases, "org.example", "unrelated", "1.0");
+    long rawFile = rawComponent(files, "acme-widget-lib/1.2.3/acme-widget-lib-1.2.3.zip");
+    long rawDocs = rawComponent(files, "docs/acme-widget-lib/readme.txt");
+    long rawRelease = rawComponent(files, "com/acme/release/widget/0.5.0/widget-0.5.0-linux-x86_64.tar.gz");
+    List<Long> all = List.of(exact, mixedCase, plugin, byGroup, rawFile, rawDocs);
+
+    // Nexus matches the words of the keyword, so the separator and the case do not matter and a
+    // longer name holding the same words is a match too: clients filter the superset.
+    assertEquals(all, ids(service.search(query("acme-widget-lib"), null, request)));
+    assertEquals(all, ids(service.search(query("ACME_WIDGET_LIB"), null, request)));
+    assertEquals(all, ids(service.search(query("Acme.Widget.Lib*"), null, request)));
+    assertEquals(List.of(plugin), ids(service.search(query("plugin"), null, request)));
+    assertEquals(List.of(rawFile, rawDocs, rawRelease), ids(service.search(
+        new SearchCriteria(null, "raw", null, null, null, "widget*"), null, request)));
+    assertEquals(List.of(rawDocs), ids(service.search(query("readme"), null, request)));
+    assertEquals(List.of(exact, mixedCase, plugin), ids(service.search(
+        new SearchCriteria(null, null, "com.acme", null, null, "acme*"), null, request)));
+    assertEquals(List.of(), ids(service.search(query("---"), null, request)));
+    assertEquals(List.of(exact), ids(service.search(query("com.acme:acme-widget-lib:1.0"), null, request)));
+    assertEquals(List.of(exact, plugin), ids(service.search(
+        new SearchCriteria(null, null, "com.*", "acme-*", "1.0", null), null, request)));
+    assertEquals(List.of(), ids(service.search(
+        new SearchCriteria(null, null, null, "other", null, "com.acme:acme-widget-lib"), null, request)));
+    assertEquals(8, ids(service.search(query("*"), null, request)).size());
+  }
+
+  /**
+   * A documentation viewer reads at most ten pages of {@code q=<product>} over every repository and
+   * format: the matches must come first even behind many unrelated components.
+   */
+  @Test
+  void sparseKeywordOverAllRepositoriesReturnsItsMatchesOnTheFirstPage() {
+    RepositoryRecord snapshots = repository(2, "maven-snapshots", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord files = repository(4, "raw-files", RepositoryFormat.RAW, RepositoryType.HOSTED);
+    RepositoryRecord npm = repository(5, "npm-hosted", RepositoryFormat.NPM, RepositoryType.HOSTED);
+    repositories.addAll(List.of(snapshots, releases, files, npm));
+    for (int index = 0; index < 600; index++) {
+      componentWithAssets(index % 2 == 0 ? snapshots : releases, "com.acme", "lib" + index, "1.0");
+      rawComponent(files, "other/" + index + "/file.zip");
+    }
+    long snapshot = componentWithAssets(snapshots, "com.acme", "acme-widget-lib", "3.0-SNAPSHOT");
+    List<Long> released = new ArrayList<>();
+    for (String version : List.of("1.0", "1.1", "2.0")) {
+      released.add(componentWithAssets(releases, "com.acme", "acme-widget-lib", version));
+    }
+    long mixedCase = componentWithAssets(releases, "com.acme", "Acme-Widget-Lib", "2.1");
+    long plugin = componentWithAssets(releases, "com.acme", "acme-widget-lib-plugin", "1.0");
+    long rawFile = rawComponent(files, "acme-widget-lib/1.2.3/acme-widget-lib-1.2.3.zip");
+    componentWithAssets(npm, null, "unrelated", "1.0.0");
+
+    ComponentPage page = service.search(query("acme-widget-lib"), null, request);
+
+    List<Long> expected = new ArrayList<>(List.of(snapshot));
+    expected.addAll(released);
+    expected.addAll(List.of(mixedCase, plugin, rawFile));
+    assertEquals(expected, ids(page));
+    assertNull(page.continuationToken());
+    ComponentView raw = page.items().getLast();
+    assertEquals("raw-files", raw.repository());
+    assertEquals("raw", raw.format());
+    assertEquals("acme-widget-lib/1.2.3/acme-widget-lib-1.2.3.zip", raw.name());
+  }
+
+  @Test
+  void assetsUseTheNexusSearchAssetShape() throws Exception {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    componentWithAssets(releases, "com.acme", "tool", "1.0");
+    ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
+        .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+    var tree = mapper.readTree(mapper.writeValueAsString(service.search(query("tool"), null, request)));
+
+    var asset = tree.path("items").get(0).path("assets").get(0);
+    List<String> keys = new ArrayList<>();
+    asset.fieldNames().forEachRemaining(keys::add);
+    assertEquals(List.of("downloadUrl", "path", "id", "repository", "format", "checksum", "contentType",
+        "lastModified", "lastDownloaded", "uploader", "uploaderIp", "fileSize", "blobCreated", "maven2"), keys);
+    assertEquals(4, asset.path("fileSize").asLong());
+    assertEquals("application/java-archive", asset.path("contentType").asText());
+    assertEquals("1970-01-01T00:00:00Z", asset.path("lastModified").asText());
+    assertTrue(asset.path("lastDownloaded").isNull());
+    assertEquals("uploader", asset.path("uploader").asText());
+    assertEquals("127.0.0.1", asset.path("uploaderIp").asText());
+    assertEquals("sha1-1001", asset.path("checksum").path("sha1").asText());
+    assertEquals("tool", asset.path("maven2").path("artifactId").asText());
+    assertEquals("jar", asset.path("maven2").path("extension").asText());
   }
 
   @Test
@@ -358,7 +463,8 @@ class NexusComponentSearchServiceTest {
     repositories.add(npm);
     long id = component(npm, null, "left-pad", "1.3.0");
     asset(npm, id, "left-pad/-/left-pad-1.3.0.tgz");
-    ObjectMapper mapper = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
+        .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
     String json = mapper.writeValueAsString(
         service.search(criteria(null, "npm", null, null, null), null, request));
@@ -376,6 +482,13 @@ class NexusComponentSearchServiceTest {
         + name + "-" + version;
     asset(repository, id, base + ".jar");
     asset(repository, id, base + ".pom");
+    return id;
+  }
+
+  private long rawComponent(RepositoryRecord repository, String path) {
+    int slash = path.lastIndexOf('/');
+    long id = component(repository, slash < 0 ? "/" : "/" + path.substring(0, slash), path, null);
+    asset(repository, id, path);
     return id;
   }
 
@@ -409,7 +522,11 @@ class NexusComponentSearchServiceTest {
 
   private static SearchCriteria criteria(
       String repository, String format, String group, String name, String version) {
-    return new SearchCriteria(repository, format, group, name, version);
+    return new SearchCriteria(repository, format, group, name, version, null);
+  }
+
+  private static SearchCriteria query(String q) {
+    return new SearchCriteria(null, null, null, null, null, q);
   }
 
   private static RepositoryRecord repository(

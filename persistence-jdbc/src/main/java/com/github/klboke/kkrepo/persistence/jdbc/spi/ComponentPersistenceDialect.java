@@ -47,6 +47,20 @@ public interface ComponentPersistenceDialect {
         values);
   }
 
+  /**
+   * Case-sensitive leading-prefix match of a component text column, narrowed with an index on
+   * {@code (repository_id, column)} when possible. Its placeholders must stay usable by a generic
+   * (parameter-independent) plan.
+   */
+  TextMatchClause caseSensitivePrefix(String column, String prefix);
+
+  /** A SQL predicate and the values of its placeholders, in order. */
+  record TextMatchClause(String sql, List<Object> arguments) {
+    public TextMatchClause {
+      arguments = List.copyOf(arguments);
+    }
+  }
+
   record CleanupFamilyCursorClause(String sql, List<Object> arguments) {
     public CleanupFamilyCursorClause {
       arguments = List.copyOf(arguments);

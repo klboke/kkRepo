@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect
 import com.github.klboke.kkrepo.persistence.jdbc.spi.RPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -241,6 +242,7 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlComponentPersistenceDialect
       implements ComponentPersistenceDialect {
+    private static final Pattern COLUMN = Pattern.compile("[a-z_]+");
     private static final String UPSERT_RETURNING_ID_SQL = """
         INSERT INTO component
           (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -299,6 +301,25 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     @Override
     public String caseSensitiveText(String expression) {
       return "CAST(" + expression + " AS BINARY)";
+    }
+
+    /**
+     * The LIKE reaches the existing {@code (repository_id, column(191))} prefix indexes; the binary
+     * recheck makes the case-insensitive collation match case-sensitively.
+     */
+    @Override
+    public TextMatchClause caseSensitivePrefix(String column, String prefix) {
+      requireColumn(column);
+      return new TextMatchClause(
+          column + " LIKE ? ESCAPE '!' AND "
+              + caseSensitiveText("LEFT(" + column + ", ?)") + " = " + caseSensitiveText("?"),
+          List.<Object>of(TextPrefixes.likePrefixPattern(prefix), TextPrefixes.codePointLength(prefix), prefix));
+    }
+
+    private static void requireColumn(String column) {
+      if (!COLUMN.matcher(column).matches()) {
+        throw new IllegalArgumentException("Unsafe component column: " + column);
+      }
     }
 
     @Override
@@ -600,6 +621,24 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
       }
       addTerm(terms, token);
       return String.join(" ", terms);
+    }
+
+    /**
+     * The built-in parser keeps underscores inside words, so {@code acme_widget} is one indexed word
+     * while {@code acme-widget} is two. A keyword with underscores therefore also matches as its
+     * underscore-separated words, the way the PostgreSQL document splits it.
+     */
+    @Override
+    public String prepareComponentTokenQuery(String keyword) {
+      String whole = prepareComponentQuery(keyword);
+      if (keyword == null || keyword.indexOf('_') < 0) {
+        return whole;
+      }
+      String split = prepareComponentQuery(keyword.replace('_', ' '));
+      if (whole.isBlank() || split.isBlank()) {
+        return whole.isBlank() ? split : whole;
+      }
+      return "(" + whole + ") (" + split + ")";
     }
 
     @Override

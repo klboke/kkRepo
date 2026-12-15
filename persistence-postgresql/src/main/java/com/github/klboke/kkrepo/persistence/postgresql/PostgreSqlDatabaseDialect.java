@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect
 import com.github.klboke.kkrepo.persistence.jdbc.spi.RPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -221,6 +222,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlComponentPersistenceDialect
       implements ComponentPersistenceDialect {
+    private static final Pattern COLUMN = Pattern.compile("[a-z_]+");
     private static final String UPSERT_RETURNING_ID_SQL = """
         INSERT INTO component
           (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -277,6 +279,36 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     @Override
     public String caseSensitiveText(String expression) {
       return "(" + expression + ") COLLATE \"C\"";
+    }
+
+    /**
+     * Reaches the {@code (repository_id, left(column, 191) COLLATE "C", id)} indexes with explicit
+     * bounds rather than LIKE, which a generic plan of a server-prepared statement cannot turn into
+     * an index range. The recheck covers prefixes longer than the indexed 191 code points.
+     */
+    @Override
+    public TextMatchClause caseSensitivePrefix(String column, String prefix) {
+      if (!COLUMN.matcher(column).matches()) {
+        throw new IllegalArgumentException("Unsafe component column: " + column);
+      }
+      String key = caseSensitiveText("left(" + column + ", 191)");
+      String recheck = caseSensitiveText("left(" + column + ", ?)") + " = ?";
+      List<Object> arguments = new ArrayList<>();
+      String range;
+      if (TextPrefixes.codePointLength(prefix) >= 191) {
+        range = key + " = ?";
+        arguments.add(TextPrefixes.leftCodePoints(prefix, 191));
+      } else {
+        String upper = TextPrefixes.successor(prefix);
+        range = upper == null ? key + " >= ?" : key + " >= ? AND " + key + " < ?";
+        arguments.add(prefix);
+        if (upper != null) {
+          arguments.add(upper);
+        }
+      }
+      arguments.add(TextPrefixes.codePointLength(prefix));
+      arguments.add(prefix);
+      return new TextMatchClause(range + " AND " + recheck, arguments);
     }
 
     @Override

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/service/rest/v1")
 public class NexusComponentSearchController {
   private static final Set<String> SUPPORTED_SEARCH_PARAMETERS =
-      Set.of("repository", "format", "group", "name", "version", "continuationToken");
+      Set.of("repository", "format", "group", "name", "version", "q", "continuationToken");
 
   private final NexusComponentSearchService service;
 
@@ -45,7 +45,8 @@ public class NexusComponentSearchController {
             parameters.get("format"),
             parameters.get("group"),
             parameters.get("name"),
-            parameters.get("version")),
+            parameters.get("version"),
+            parameters.get("q")),
         parameters.get("continuationToken"),
         request);
   }

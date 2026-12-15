@@ -7,11 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
@@ -22,27 +29,58 @@ public final class ComponentSearchPageQueryPlanAssertions {
   public static void verify(
       JdbcTemplate jdbc, DatabaseDialect dialect, boolean postgres,
       long repositoryId, String namespace, String name) {
-    jdbc.execute(postgres ? "ANALYZE component" : "ANALYZE TABLE component");
+    jdbc.execute(postgres ? "ANALYZE component, component_search" : "ANALYZE TABLE component, component_search");
     RecordingJdbcTemplate recording = new RecordingJdbcTemplate(jdbc);
     var dao = new JdbcComponentDao(
         recording, new JsonColumns(new ObjectMapper(), dialect), dialect);
     String keysetIndex = postgres ? "idx_component_repository_id" : "idx_component_repository_format";
 
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, null, null, 0, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 51);
     long resumeAfter = jdbc.queryForObject(
         "SELECT MIN(id) FROM component WHERE repository_id = ?", Long.class, repositoryId);
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, null, null, resumeAfter, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, resumeAfter, 51);
     assertPlans(jdbc, recording, postgres, keysetIndex::equals, true);
 
     recording.queries.clear();
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, null, name, null, 0, 51);
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, namespace, name, "1.0", 0, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+        ComponentSearchFilter.exact(null, name, null), 0, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+        ComponentSearchFilter.exact(namespace, name, "1.0"), 0, 51);
     // Exact coordinates select a handful of rows, so sorting them is cheap; only the access path matters.
     // The optimizer may also look the name up across formats with (format, name, version).
     assertPlans(jdbc, recording, postgres,
         index -> index.equals("idx_component_repo_name") || index.equals("idx_component_repo_ns_name")
             || index.equals("idx_component_name_version"),
         false);
+
+    // A keyword never scans a whole table, also under a generic plan of a prepared statement.
+    // MySQL reads its FULLTEXT index. PostgreSQL costs the GIN index against the repository's own
+    // rows: on a repository this small it may walk them by index and recheck each document, so the
+    // check accepts any index here (the GIN plans of large repositories are measured separately).
+    // A trailing wildcard reads the name prefix index.
+    record Expected(ComponentSearchFilter filter, List<String> indexes) {}
+    for (Expected expected : List.of(
+        new Expected(new ComponentSearchFilter(null, null, null, new KeywordCriterion(name.toUpperCase(Locale.ROOT))),
+            postgres ? List.of() : List.of("ft_component_search")),
+        new Expected(new ComponentSearchFilter(null, new TextCriterion(name + "2", true), null, null),
+            List.of(postgres ? "idx_component_repo_name_prefix" : "idx_component_repo_name")))) {
+      recording.queries.clear();
+      dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, expected.filter(), 0, 51);
+      assertEquals(1, recording.queries.size());
+      Query query = recording.queries.getFirst();
+      List<String> plans = new ArrayList<>(List.of(explain(jdbc, postgres, query)));
+      if (postgres) {
+        plans.add(explainGeneric(jdbc, query));
+      }
+      for (String plan : plans) {
+        JsonNode tree = read(plan);
+        assertFalse(scansComponentTable(tree, postgres), query.sql() + "\n" + plan);
+        assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
+                .map(JsonNode::asText).anyMatch(index -> expected.indexes().isEmpty()
+                    || expected.indexes().contains(index)),
+            query.sql() + "\n" + plan);
+      }
+    }
   }
 
   private static void assertPlans(
@@ -50,23 +88,77 @@ public final class ComponentSearchPageQueryPlanAssertions {
       Predicate<String> expectedIndex, boolean rejectSort) {
     assertEquals(2, recording.queries.size());
     for (Query query : recording.queries) {
-      String plan = jdbc.queryForObject(
-          (postgres ? "EXPLAIN (FORMAT JSON) " : "EXPLAIN FORMAT=JSON ") + query.sql(),
-          String.class, query.args());
-      try {
-        JsonNode tree = new ObjectMapper().readTree(plan);
-        assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
-                .map(JsonNode::asText)
-                .anyMatch(expectedIndex),
+      String plan = explain(jdbc, postgres, query);
+      JsonNode tree = read(plan);
+      assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
+              .map(JsonNode::asText)
+              .anyMatch(expectedIndex),
+          query.sql() + "\n" + plan);
+      if (rejectSort) {
+        assertFalse(postgres ? sorts(tree.get(0).path("Plan"))
+                : tree.path("query_block").path("ordering_operation").path("using_filesort").asBoolean(),
             query.sql() + "\n" + plan);
-        if (rejectSort) {
-          assertFalse(postgres ? sorts(tree.get(0).path("Plan"))
-                  : tree.path("query_block").path("ordering_operation").path("using_filesort").asBoolean(),
-              query.sql() + "\n" + plan);
-        }
-      } catch (java.io.IOException exception) {
-        throw new AssertionError("Invalid EXPLAIN JSON", exception);
       }
+    }
+  }
+
+  private static String explain(JdbcTemplate jdbc, boolean postgres, Query query) {
+    return jdbc.queryForObject(
+        (postgres ? "EXPLAIN (FORMAT JSON) " : "EXPLAIN FORMAT=JSON ") + query.sql(),
+        String.class, query.args());
+  }
+
+  /**
+   * The plan PostgreSQL caches for a server-prepared statement once it stops planning per value,
+   * where a LIKE pattern parameter could no longer become an index range.
+   */
+  private static String explainGeneric(JdbcTemplate jdbc, Query query) {
+    StringBuilder numbered = new StringBuilder();
+    int parameter = 0;
+    for (char character : query.sql().toCharArray()) {
+      if (character == '?') {
+        numbered.append('$').append(++parameter);
+      } else {
+        numbered.append(character);
+      }
+    }
+    List<String> literals = new ArrayList<>();
+    for (Object value : query.args()) {
+      literals.add(value instanceof Number ? value.toString() : "'" + value.toString().replace("'", "''") + "'");
+    }
+    return jdbc.execute((ConnectionCallback<String>) connection -> {
+      try (Statement statement = connection.createStatement()) {
+        statement.execute("SET plan_cache_mode = force_generic_plan");
+        statement.execute("PREPARE component_search_plan AS " + numbered);
+        try (ResultSet result = statement.executeQuery(
+            "EXPLAIN (FORMAT JSON) EXECUTE component_search_plan(" + String.join(", ", literals) + ")")) {
+          result.next();
+          return result.getString(1);
+        } finally {
+          statement.execute("DEALLOCATE component_search_plan");
+          statement.execute("RESET plan_cache_mode");
+        }
+      }
+    });
+  }
+
+  private static boolean scansComponentTable(JsonNode tree, boolean postgres) {
+    if (postgres) {
+      return tree.findParents("Node Type").stream().anyMatch(node ->
+          node.path("Node Type").asText().equals("Seq Scan")
+              && node.path("Relation Name").asText().startsWith("component"));
+    }
+    return tree.findParents("table_name").stream().anyMatch(node ->
+        !node.path("table_name").asText().startsWith("<")
+            && !node.path("table_name").asText().equals("matched")
+            && node.path("access_type").asText().equals("ALL"));
+  }
+
+  private static JsonNode read(String plan) {
+    try {
+      return new ObjectMapper().readTree(plan);
+    } catch (java.io.IOException exception) {
+      throw new AssertionError("Invalid EXPLAIN JSON", exception);
     }
   }
 

@@ -25,7 +25,7 @@ class NexusComponentSearchControllerTest {
     NexusComponentSearchController controller = new NexusComponentSearchController(service);
     MockHttpServletRequest request = new MockHttpServletRequest();
     ComponentPage expected = new ComponentPage(List.of(), null);
-    SearchCriteria criteria = new SearchCriteria("maven-releases", "maven2", "com.acme", "tool", "1.0");
+    SearchCriteria criteria = new SearchCriteria("maven-releases", "maven2", "com.acme", "tool", "1.0", "tool*");
     when(service.search(criteria, "next", request)).thenReturn(expected);
 
     ComponentPage actual = controller.search(Map.of(
@@ -34,6 +34,7 @@ class NexusComponentSearchControllerTest {
         "group", "com.acme",
         "name", "tool",
         "version", "1.0",
+        "q", "tool*",
         "continuationToken", "next"), request);
 
     assertSame(expected, actual);
@@ -41,13 +42,12 @@ class NexusComponentSearchControllerTest {
   }
 
   @Test
-  void unsupportedParametersIncludingKeywordSearchAreRejected() {
+  void unsupportedParametersAreRejected() {
     NexusComponentSearchService service = mock(NexusComponentSearchService.class);
     NexusComponentSearchController controller = new NexusComponentSearchController(service);
     MockHttpServletRequest request = new MockHttpServletRequest();
 
     for (Map<String, String> parameters : List.of(
-        Map.of("q", "tool"),
         Map.of("format", "maven2", "sort", "version"),
         Map.of("format", "maven2", "maven.extension", "jar"))) {
       InvalidSearchRequestException failure = assertThrows(

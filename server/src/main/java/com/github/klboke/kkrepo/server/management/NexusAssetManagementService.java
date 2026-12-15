@@ -233,7 +233,7 @@ public class NexusAssetManagementService {
     return response.status();
   }
 
-  public AssetSummaryView toSummary(
+  private AssetSummaryView toSummary(
       RepositoryRecord repository, AssetWithBlob stored, HttpServletRequest request) {
     AssetRecord asset = stored.asset();
     return new AssetSummaryView(
@@ -268,6 +268,33 @@ public class NexusAssetManagementService {
         Map.of(repository.format().id(), formatAttributes(repository, asset)));
   }
 
+  /**
+   * The Nexus search asset shape, built from records the caller already loaded: no query per
+   * asset. It is the detail view without {@code blobStoreName}, which Nexus search omits.
+   */
+  public SearchAssetView toSearchAsset(
+      RepositoryRecord repository, AssetWithBlob stored, ComponentRecord component,
+      HttpServletRequest request) {
+    AssetRecord asset = stored.asset();
+    AssetBlobRecord blob = stored.blob();
+    AssetSummaryView summary = toSummary(repository, stored, request);
+    return new SearchAssetView(
+        summary.downloadUrl(),
+        summary.path(),
+        summary.id(),
+        summary.repository(),
+        summary.format(),
+        summary.checksum(),
+        firstNonBlank(asset.contentType(), blob == null ? null : blob.contentType()),
+        asset.lastUpdatedAt(),
+        asset.lastDownloadedAt(),
+        blob == null ? null : blob.createdBy(),
+        blob == null ? null : blob.createdByIp(),
+        asset.size() != null ? asset.size() : blob == null ? null : blob.size(),
+        blob == null ? null : blob.blobCreatedAt(),
+        Map.of(repository.format().id(), formatAttributes(repository, asset, component)));
+  }
+
   private String blobStoreName(RepositoryRecord repository, AssetBlobRecord blob) {
     Long blobStoreId = blob == null ? repository.blobStoreId() : blob.blobStoreId();
     if (blobStoreId == null) {
@@ -280,10 +307,15 @@ public class NexusAssetManagementService {
       RepositoryRecord repository, AssetRecord asset) {
     ComponentRecord component = asset.componentId() == null
         ? null
-        : componentDao.findById(asset.componentId())
-            .filter(candidate -> candidate.repositoryId() == repository.id()
-                && candidate.format() == repository.format())
-            .orElse(null);
+        : componentDao.findById(asset.componentId()).orElse(null);
+    return formatAttributes(repository, asset, component);
+  }
+
+  private Map<String, Object> formatAttributes(
+      RepositoryRecord repository, AssetRecord asset, ComponentRecord stored) {
+    ComponentRecord component = stored != null
+        && stored.repositoryId() == repository.id()
+        && stored.format() == repository.format() ? stored : null;
     if (repository.format() == RepositoryFormat.MAVEN2) {
       return mavenAttributes(asset, component);
     }
@@ -387,6 +419,36 @@ public class NexusAssetManagementService {
       Long fileSize,
       Instant blobCreated,
       String blobStoreName,
+      @JsonIgnore Map<String, Object> formatAttributes) {
+
+    @JsonIgnore
+    @Override
+    public Map<String, Object> formatAttributes() {
+      return formatAttributes;
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> formatSpecificAttributes() {
+      return formatAttributes;
+    }
+  }
+
+  /** {@link AssetDetailView} without {@code blobStoreName}, in Nexus search property order. */
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public record SearchAssetView(
+      String downloadUrl,
+      String path,
+      String id,
+      String repository,
+      String format,
+      Map<String, String> checksum,
+      String contentType,
+      Instant lastModified,
+      Instant lastDownloaded,
+      String uploader,
+      String uploaderIp,
+      Long fileSize,
+      Instant blobCreated,
       @JsonIgnore Map<String, Object> formatAttributes) {
 
     @JsonIgnore

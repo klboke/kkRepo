@@ -6,6 +6,14 @@ public interface SearchPersistenceDialect {
 
   String prepareComponentQuery(String keyword);
 
+  /**
+   * The full-text query of a Nexus {@code q} keyword: every word of the keyword, split like the
+   * indexed document, must start an indexed word. Empty when the keyword has no searchable word.
+   */
+  default String prepareComponentTokenQuery(String keyword) {
+    return prepareComponentQuery(keyword);
+  }
+
   /** Stable newest-first order with null timestamps placed last. */
   String componentSearchOrderBy(String componentAlias);
 
