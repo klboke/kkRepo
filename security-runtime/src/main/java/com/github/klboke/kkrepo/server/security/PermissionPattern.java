@@ -102,26 +102,4 @@ final class PermissionPattern {
       default -> normalized;
     };
   }
-
-  private static boolean globMatches(String pattern, String value) {
-    StringBuilder regex = new StringBuilder();
-    for (char c : defaultString(pattern, "*").toCharArray()) {
-      if (c == '*') {
-        regex.append(".*");
-      } else if (".[]{}()+-^$?|\\".indexOf(c) >= 0) {
-        regex.append('\\').append(c);
-      } else {
-        regex.append(c);
-      }
-    }
-    return defaultString(value, "").matches(regex.toString());
-  }
-
-  private static String stripLeadingSlashes(String value) {
-    String result = defaultString(value, "");
-    while (result.startsWith("/")) {
-      result = result.substring(1);
-    }
-    return result;
-  }
 }

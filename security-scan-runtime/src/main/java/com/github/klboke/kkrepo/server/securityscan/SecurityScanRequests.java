@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.securityscan;
 
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
 import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementService.CursorPage;
 import java.util.List;
 import java.util.function.Function;

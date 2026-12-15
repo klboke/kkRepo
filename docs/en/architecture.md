@@ -203,6 +203,14 @@ user interface settings and release information. The static resources still ship
 in their UI modules. Run the three application service suites together with
 `mvn -pl component-upload-runtime,storage-management-runtime,application-management-runtime -am test`.
 
+Service entry points keep their public types and transaction boundaries. Swift publication
+metadata and Galaxy document projection live with their protocols. Repository proxy settings,
+realm settings and permission patterns have separate helpers in their owning modules.
+Scan management delegates waiver operations, repository visibility and pagination to
+package-private collaborators. `ServerAssemblyArchitectureTest` checks the application
+output separately from the runtime JARs. It limits top-level classes to startup, Spring
+configuration, database connection support and Native hints.
+
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
 resolve a deletion target. Cleanup implements the resolver and revalidates the target

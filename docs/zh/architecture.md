@@ -185,6 +185,12 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 `mvn -pl component-upload-runtime,storage-management-runtime,application-management-runtime -am test`
 可以一起验证上述三个应用服务模块及其依赖。
 
+各服务的公开类型和事务边界保留在原入口。Swift 发布元数据和 Galaxy 文档投影由各自的协议模块处理。
+仓库代理配置、身份源设置和权限模式匹配分别在所属模块内独立实现。
+扫描管理服务将豁免操作、仓库可见性和分页委托给包内协作类。
+`ServerAssemblyArchitectureTest` 单独检查应用模块的编译输出，将顶层类限制在启动入口、
+Spring 配置、数据库连接支持和 Native 绑定注册范围内。
+
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
 

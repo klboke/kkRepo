@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.repositories;
 
-import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import java.util.ArrayList;
 import java.util.List;
 
