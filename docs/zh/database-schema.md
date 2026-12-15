@@ -5,10 +5,10 @@ kkrepo 维护一套同时由 MySQL 和 PostgreSQL 实现的逻辑关系 schema�
 ## 迁移目录
 
 ```text
-persistence-mysql/src/main/resources/db/migration/mysql/
+persistence/mysql/src/main/resources/db/migration/mysql/
   V1 ... V29       不可修改的 MySQL 历史
 
-persistence-postgresql/src/main/resources/db/migration/postgresql/
+persistence/postgresql/src/main/resources/db/migration/postgresql/
   V29              与逻辑 schema 等价的 PostgreSQL baseline
 ```
 

@@ -5,10 +5,10 @@ kkrepo owns one logical relational schema implemented for MySQL and PostgreSQL. 
 ## Migration Layout
 
 ```text
-persistence-mysql/src/main/resources/db/migration/mysql/
+persistence/mysql/src/main/resources/db/migration/mysql/
   V1 ... V29       immutable MySQL history
 
-persistence-postgresql/src/main/resources/db/migration/postgresql/
+persistence/postgresql/src/main/resources/db/migration/postgresql/
   V29              PostgreSQL baseline with the same logical schema
 ```
 

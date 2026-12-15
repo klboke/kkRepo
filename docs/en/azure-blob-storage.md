@@ -158,7 +158,7 @@ Blob service clients are cached per node and keyed by blob-store ID and configur
 Build and test the storage adapter with Java 25:
 
 ```bash
-mvn -pl storage-azure -am test
+mvn -pl storage/azure -am test
 mvn -pl server -am -Dtest=BlobStorageRegistryProviderTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
