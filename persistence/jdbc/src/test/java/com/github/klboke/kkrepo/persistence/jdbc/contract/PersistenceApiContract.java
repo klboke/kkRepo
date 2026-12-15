@@ -1696,6 +1696,41 @@ public abstract class PersistenceApiContract {
     }
   }
 
+  /** The repository listing and the filtered search must select the same components for a name. */
+  @Test
+  void assetListingByComponentNameIsCaseSensitiveInAssetIdOrder() {
+    long repositoryId = createRepository("asset-listing-name-case", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    Map<String, List<Long>> stored = new java.util.HashMap<>();
+    Map<String, Long> components = new java.util.HashMap<>();
+    for (String name : List.of("tool", "Tool", "toolbox", "tool ")) {
+      components.put(name, stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.acme", name, "1.0", Map.of(), now)));
+    }
+    for (int index = 0; index < 3; index++) {
+      for (String name : List.of("tool", "Tool", "toolbox", "tool ")) {
+        String path = "com/acme/" + name + "/1.0/" + index + ".jar";
+        stored.computeIfAbsent(name, ignored -> new ArrayList<>()).add(stores().assets().insertAsset(
+            new AssetRecord(null, repositoryId, components.get(name), null, RepositoryFormat.MAVEN2, path,
+                PersistenceHashes.pathHash(path), index + ".jar", "ARTIFACT", "application/java-archive", 1L,
+                null, now, Map.of())));
+      }
+    }
+
+    for (String name : List.of("tool", "Tool")) {
+      assertEquals(stored.get(name), stores().assets()
+          .listAssetWithBlobPageByComponentName(repositoryId, name, 0, 51).stream()
+          .map(row -> row.asset().id()).toList());
+      assertEquals(stored.get(name).subList(1, 2), stores().assets()
+          .listAssetWithBlobPageByComponentName(repositoryId, name, stored.get(name).getFirst(), 1).stream()
+          .map(row -> row.asset().id()).toList());
+      // The same request with a format goes through the component search.
+      assertEquals(List.of(components.get(name)), searchAll(repositoryId, RepositoryFormat.MAVEN2,
+          ComponentSearchFilter.exact(null, name, null)));
+    }
+    assertTrue(stores().assets().listAssetWithBlobPageByComponentName(repositoryId, "TOOL", 0, 51).isEmpty());
+  }
+
   @Test
   void assetPageByComponentsResumesInsideAComponentAndReadsOnlyThePage() {
     long repositoryId = createRepository("asset-page-by-components", RepositoryFormat.MAVEN2);

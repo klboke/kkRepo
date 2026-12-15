@@ -100,7 +100,8 @@ public interface AssetDao {
   }
 
   /**
-   * Returns a stable keyset page of assets whose owning component has the requested name.
+   * Returns a stable keyset page of assets whose owning component has exactly the requested name,
+   * compared case-sensitively.
    *
    * <p>Asset management search uses component coordinates rather than storage paths. Production
    * implementations override this with a bounded join; the default is intentionally empty because

@@ -97,6 +97,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   private final boolean artifactChangeEventsEnabled;
   private final String materializedCteModifier;
   private final String unboundAssetRepositoryExpression;
+  private final String caseSensitiveComponentName;
   private final RowMapper<AssetBlobRecord> blobRowMapper;
   private final RowMapper<AssetRecord> assetRowMapper;
 
@@ -107,7 +108,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         new JdbcArtifactChangeDao(jdbcTemplate),
         true,
         "",
-        "repository_id");
+        "repository_id",
+        "c.name");
   }
 
   public JdbcAssetDao(
@@ -118,7 +120,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         new JdbcArtifactChangeDao(jdbcTemplate),
         true,
         databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression());
+        databaseDialect.unboundAssetRepositoryExpression(),
+        databaseDialect.components().caseSensitiveText("c.name"));
   }
 
   @Autowired
@@ -134,7 +137,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         artifactChanges,
         artifactChangeEventMode.enabled(),
         databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression());
+        databaseDialect.unboundAssetRepositoryExpression(),
+        databaseDialect.components().caseSensitiveText("c.name"));
   }
 
   JdbcAssetDao(
@@ -148,7 +152,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         artifactChanges,
         artifactChangeEventsEnabled,
         "",
-        "repository_id");
+        "repository_id",
+        "c.name");
   }
 
   private JdbcAssetDao(
@@ -157,13 +162,15 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
       ArtifactChangeDao artifactChanges,
       boolean artifactChangeEventsEnabled,
       String materializedCteModifier,
-      String unboundAssetRepositoryExpression) {
+      String unboundAssetRepositoryExpression,
+      String caseSensitiveComponentName) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonColumns = jsonColumns;
     this.artifactChanges = artifactChanges;
     this.artifactChangeEventsEnabled = artifactChangeEventsEnabled;
     this.materializedCteModifier = materializedCteModifier;
     this.unboundAssetRepositoryExpression = unboundAssetRepositoryExpression;
+    this.caseSensitiveComponentName = caseSensitiveComponentName;
     this.blobRowMapper = (rs, rowNum) -> new AssetBlobRecord(
         rs.getLong("id"),
         rs.getLong("blob_store_id"),
@@ -484,6 +491,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   @Override
   public List<AssetWithBlob> listAssetWithBlobPageByComponentName(
       long repositoryId, String componentName, long afterAssetId, int maxItems) {
+    // The plain equality keeps the name index usable where the column collation ignores case.
     return jdbcTemplate.query("""
         SELECT a.*,
                b.id AS joined_blob_id,
@@ -507,10 +515,12 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         LEFT JOIN asset_blob b ON b.id = a.asset_blob_id
         WHERE c.repository_id = ?
           AND c.name = ?
+          AND %s = ?
           AND a.id > ?
         ORDER BY a.id
         LIMIT ?
-        """, this::mapAssetWithBlob, repositoryId, componentName,
+        """.formatted(caseSensitiveComponentName), this::mapAssetWithBlob,
+        repositoryId, componentName, componentName,
         Math.max(0, afterAssetId), Math.max(1, maxItems));
   }
 
