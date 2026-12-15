@@ -274,7 +274,7 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     List<String> names = List.of("tool-" + suffix, "Tool-" + suffix);
     try {
       putPoms(endpoints, repository, group, names);
-      for (Endpoint endpoint : endpoints) {
+      for (Endpoint endpoint : elasticsearchNexus(endpoints.getFirst()) ? endpoints : endpoints.subList(1, 2)) {
         for (String name : names) {
           String pom = pomPath(group, name);
           for (String format : List.of("", "&format=maven2")) {

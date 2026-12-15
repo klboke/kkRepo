@@ -291,8 +291,9 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   - Otherwise `q` is split into words (runs of letters and digits, compared case-insensitively),
     and a component matches when every word is a whole word of its namespace, name, version, kind,
     format or string attributes: `q=tool` finds `tool` and `Tool`, not `toolbox`. This approximates
-    the Nexus `_all` field: `q=acme_widget_lib`, `q=Acme.Widget.Lib` and `q=acme-widget-lib` all find a package named `acme-widget-lib`, and so
-    do longer names holding the same words, such as `acme-widget-lib-plugin`. A raw component's
+    the Nexus `_all` field: `q=acme_widget_lib`, `q=Acme.Widget.Lib` and `q=acme-widget-lib` all
+    find a package named `acme-widget-lib`, and so do longer names holding the same words, such as
+    `acme-widget-lib-plugin`. A raw component's
     name is its path, so `q=widget*&format=raw` finds `com/acme/release/widget/0.5.0/widget.tar.gz`.
     Results are a superset of exact name matches, as in Nexus; clients filter them.
   - Only a `*` at the end of `q` makes its last word a prefix: `q=tool*` also finds `toolbox`, and
@@ -384,9 +385,9 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
 `NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
 with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates, the keyword results of ten
 coordinates (including the difference above, asserted on each side) and the case-sensitive `name` of
-`/v1/search/assets`. The keyword results are compared with Elasticsearch-based Nexus releases (up to
-3.70); later releases search their SQL datastore with other keyword rules, and the test then checks
-kkRepo only. Paging, permissions and group expansion have not been compared against a running Nexus.
+`/v1/search/assets`. The last two are compared with Elasticsearch-based Nexus releases (up to 3.70);
+later releases search their SQL datastore with other rules, and the tests then check kkRepo only.
+Paging, permissions and group expansion have not been compared against a running Nexus.
 
 Recommendation: implement `/v1/search/repositories` next (the UI and automation use it for
 discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
