@@ -800,9 +800,11 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
     if (ids.isEmpty()) return List.of();
     int limit = Math.max(1, maxItems);
     // One index range per component: a single IN (...) range would read every asset of every
-    // listed component before sorting them.
+    // listed component before sorting them. Each range is a derived table so that the statement is
+    // also valid for one component, where no UNION separates the two ORDER BY clauses.
     String range = """
-        (SELECT component_id, id FROM asset WHERE component_id = ? AND id > ? ORDER BY id LIMIT ?)
+        SELECT * FROM (SELECT component_id, id FROM asset
+          WHERE component_id = ? AND id > ? ORDER BY id LIMIT ?) component_page
         """;
     List<Object> parameters = new ArrayList<>(ids.size() * 3 + 1);
     for (int index = 0; index < ids.size(); index++) {

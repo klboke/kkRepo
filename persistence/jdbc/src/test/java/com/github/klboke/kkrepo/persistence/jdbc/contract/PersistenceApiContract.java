@@ -1796,6 +1796,12 @@ public abstract class PersistenceApiContract {
     assertEquals(expected, walked);
     assertTrue(loaded <= expected.size() + expected.size() / 150 + 1, "rows loaded: " + loaded);
     assertTrue(stores().assets().listAssetPageByComponents(List.of(), 0, 10).isEmpty());
+    List<Long> single = stored.get(componentIds.get(1));
+    assertEquals(single, stores().assets().listAssetPageByComponents(List.of(componentIds.get(1)), 0, 51)
+        .stream().map(AssetRecord::id).toList());
+    assertEquals(single.subList(1, single.size()),
+        stores().assets().listAssetPageByComponents(List.of(componentIds.get(1)), single.getFirst(), 51)
+            .stream().map(AssetRecord::id).toList());
     // 51 index rows of the large component and the two of each other one, plus a few per-range probes.
     for (long cursor : List.of(0L, stored.get(large).get(1_500), stored.get(large).get(2_900))) {
       long read = assetRowsReadBySearchPage(componentIds, cursor, 51);
