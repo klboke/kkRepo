@@ -34,10 +34,13 @@ DEFAULT_URL = (
 )
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUT = os.path.join(ROOT, "docs/en/dev/nexus-rest-api-inventory.md")
-SOURCE_REL = "server/src/main/java"
+# Controllers live in several Maven modules, so every main source tree is read, except the scanner
+# adapter: it is a separate process whose API is not served by kkRepo.
+MAIN_SOURCES = "src/main/java/"
+OTHER_SERVER = "scanner-adapter"
 # This repository's own source tree. Anything else, including a NEXUS_INVENTORY_SOURCE override, is an
 # alternate tree that must be named in the baseline header and the regeneration command.
-DEFAULT_SOURCE = os.path.join(ROOT, SOURCE_REL)
+DEFAULT_SOURCE = ROOT
 SOURCE = os.environ.get("NEXUS_INVENTORY_SOURCE", DEFAULT_SOURCE)
 
 
@@ -76,7 +79,10 @@ def annotations_to_endpoints(texts):
 
 def kkrepo_endpoints_in_tree(source):
     texts = []
-    for dirpath, _, files in os.walk(source):
+    for dirpath, directories, files in os.walk(source):
+        # Skip tests, build output and hidden directories such as nested worktrees.
+        directories[:] = [name for name in directories
+                          if name not in ("test", "target", "node_modules", OTHER_SERVER) and not name.startswith(".")]
         for name in files:
             path = os.path.join(dirpath, name)
             with open(path, encoding="utf-8", errors="ignore") as handle:
@@ -90,8 +96,9 @@ def git(*args):
 
 
 def kkrepo_endpoints_from_git_ref(ref):
-    files = [name for name in git("ls-tree", "-r", "--name-only", ref, "--", SOURCE_REL).split()
-             if name.endswith(".java")]
+    files = [name for name in git("ls-tree", "-r", "--name-only", ref).splitlines()
+             if MAIN_SOURCES in name and name.endswith(".java")
+             and not name.startswith(OTHER_SERVER + "/")]
     texts = [(name, git("show", f"{ref}:{name}")) for name in files]
     return annotations_to_endpoints(texts)
 
@@ -179,7 +186,7 @@ def command_line(git_ref, output, client_url, source):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--git-ref", help="read server sources from this git ref instead of the tree")
+    parser.add_argument("--git-ref", help="read the sources from this git ref instead of the tree")
     parser.add_argument("--source", default=SOURCE, help="Java source root for the working-tree mode")
     parser.add_argument("--output", default=OUTPUT, help="markdown output path")
     parser.add_argument("--client-url", default=os.environ.get("NEXUS_API_CLIENT_URL", DEFAULT_URL),
