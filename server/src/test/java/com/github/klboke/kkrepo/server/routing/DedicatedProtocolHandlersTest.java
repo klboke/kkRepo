@@ -40,7 +40,7 @@ import com.github.klboke.kkrepo.server.npm.NpmGroupService;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.npm.NpmProxyService;
 import com.github.klboke.kkrepo.server.npm.NpmSearchService;
-import com.github.klboke.kkrepo.server.npm.NpmTokenOperations;
+import com.github.klboke.kkrepo.server.security.NpmTokenOperations;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
