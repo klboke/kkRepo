@@ -784,6 +784,32 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   }
 
   @Override
+  public List<AssetRecord> listAssetPageByComponents(
+      Collection<Long> componentIds, long afterAssetId, int maxItems) {
+    List<Long> ids = distinctPositiveIds(componentIds).stream().sorted().toList();
+    if (ids.isEmpty()) return List.of();
+    int limit = Math.max(1, maxItems);
+    // One index range per component: a single IN (...) range would read every asset of every
+    // listed component before sorting them.
+    String range = """
+        (SELECT component_id, id FROM asset WHERE component_id = ? AND id > ? ORDER BY id LIMIT ?)
+        """;
+    List<Object> parameters = new ArrayList<>(ids.size() * 3 + 1);
+    for (int index = 0; index < ids.size(); index++) {
+      parameters.add(ids.get(index));
+      parameters.add(index == 0 ? Math.max(0, afterAssetId) : 0L);
+      parameters.add(limit);
+    }
+    parameters.add(limit);
+    return jdbcTemplate.query(
+        "SELECT a.* FROM ("
+            + String.join("UNION ALL ", Collections.nCopies(ids.size(), range))
+            + "ORDER BY component_id, id LIMIT ?) matched JOIN asset a ON a.id = matched.id"
+            + " ORDER BY a.component_id, a.id",
+        assetRowMapper, parameters.toArray());
+  }
+
+  @Override
   public Map<Long, AssetRecord> findAssetsByIds(Collection<Long> assetIds) {
     List<Long> ids = distinctPositiveIds(assetIds);
     if (ids.isEmpty()) return Map.of();

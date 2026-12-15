@@ -19,6 +19,7 @@ import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.In
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchBackend.Candidate;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchBackend.CandidatePage;
+import com.github.klboke.kkrepo.server.management.NexusComponentSearchBackend.ComponentAsset;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchBackend.Cursor;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache.RepositoryCatalog;
@@ -53,6 +54,8 @@ public class NexusComponentSearchService {
   static final int PAGE_SIZE = 50;
   /** Bounds the rows one request reads when permissions hide most components of a repository. */
   static final int MAX_SCANNED_COMPONENTS = 50 * PAGE_SIZE;
+  /** The same bound for one filtered asset search, counted in components and assets. */
+  static final int MAX_SCANNED_ASSET_ROWS = 100 * PAGE_SIZE;
 
   private final RepositoryCatalogCache repositoryCatalog;
   private final NexusComponentSearchBackend backend;
@@ -109,53 +112,65 @@ public class NexusComponentSearchService {
     if (scope == null) {
       return new AssetPage(List.of(), null);
     }
-    List<FoundAsset> found = new ArrayList<>(PAGE_SIZE);
+    List<ComponentAsset> found = new ArrayList<>(PAGE_SIZE);
     Cursor cursor = start == null ? null : new Cursor(start.repositoryId(), start.componentId() - 1);
     int scanned = 0;
     while (true) {
-      if (scanned >= MAX_SCANNED_COMPONENTS) {
-        return assetPage(found, request, idCodec.encodeAssetSearchContinuation(
-            cursor.repositoryId(), cursor.componentId() + 1, 0));
-      }
       CandidatePage batch = backend.fetch(scope.repositories(), scope.filter(), cursor, PAGE_SIZE);
       scanned += batch.items().size();
-      for (int position = 0; position < batch.items().size(); position++) {
-        Candidate candidate = batch.items().get(position);
-        RepositoryRecord repository = candidate.repository();
-        ComponentRecord component = candidate.component();
-        cursor = new Cursor(repository.id(), component.id());
-        long afterAssetId = start != null && start.repositoryId() == repository.id()
-            && start.componentId() == component.id() ? start.lastAssetId() : 0;
-        List<AssetRecord> visible = visibleAssets(candidate, scope.modes(), request).stream()
-            .filter(asset -> asset.id() > afterAssetId)
-            .toList();
-        for (int index = 0; index < visible.size(); index++) {
-          found.add(new FoundAsset(repository, component, visible.get(index)));
-          if (found.size() == PAGE_SIZE) {
-            boolean more = index + 1 < visible.size()
-                || position + 1 < batch.items().size()
-                || batch.next() != null;
-            return assetPage(found, request, more
-                ? idCodec.encodeAssetSearchContinuation(
-                    repository.id(), component.id(), visible.get(index).id())
-                : null);
+      List<Candidate> pending = batch.items();
+      long afterAssetId = start != null && !pending.isEmpty() && isAt(pending.getFirst(), start)
+          ? start.lastAssetId() : 0;
+      while (!pending.isEmpty()) {
+        List<ComponentAsset> stored = backend.assets(pending, afterAssetId, PAGE_SIZE + 1);
+        scanned += stored.size();
+        for (ComponentAsset candidate : stored) {
+          if (!visible(candidate.owner(), candidate.asset(), scope.modes(), request)) {
+            continue;
           }
+          if (found.size() == PAGE_SIZE) {
+            return assetPage(found, request, assetToken(found.getLast()));
+          }
+          found.add(candidate);
         }
+        if (stored.size() <= PAGE_SIZE) {
+          break;
+        }
+        ComponentAsset last = stored.getLast();
+        if (scanned >= MAX_SCANNED_ASSET_ROWS) {
+          return assetPage(found, request, assetToken(last));
+        }
+        pending = pending.subList(pending.indexOf(last.owner()), pending.size());
+        afterAssetId = last.asset().id();
       }
       if (batch.next() == null) {
         return assetPage(found, request, null);
       }
       cursor = batch.next();
+      if (scanned >= MAX_SCANNED_ASSET_ROWS) {
+        return assetPage(found, request, idCodec.encodeAssetSearchContinuation(
+            cursor.repositoryId(), cursor.componentId() + 1, 0));
+      }
     }
   }
 
+  private static boolean isAt(Candidate candidate, DecodedAssetSearchContinuation start) {
+    return candidate.repository().id() == start.repositoryId() && candidate.component().id() == start.componentId();
+  }
+
+  private String assetToken(ComponentAsset last) {
+    return idCodec.encodeAssetSearchContinuation(
+        last.owner().repository().id(), last.owner().component().id(), last.asset().id());
+  }
+
   /** Shapes one page; blob metadata is read for the returned assets only. */
-  private AssetPage assetPage(List<FoundAsset> found, HttpServletRequest request, String continuationToken) {
-    List<AssetWithBlob> stored = backend.withBlobs(found.stream().map(FoundAsset::asset).toList());
+  private AssetPage assetPage(
+      List<ComponentAsset> found, HttpServletRequest request, String continuationToken) {
+    List<AssetWithBlob> stored = backend.withBlobs(found.stream().map(ComponentAsset::asset).toList());
     List<SearchAssetView> items = new ArrayList<>(found.size());
     for (int index = 0; index < found.size(); index++) {
-      FoundAsset at = found.get(index);
-      items.add(assetService.toSearchAsset(at.repository(), stored.get(index), at.component(), request));
+      Candidate owner = found.get(index).owner();
+      items.add(assetService.toSearchAsset(owner.repository(), stored.get(index), owner.component(), request));
     }
     return new AssetPage(List.copyOf(items), continuationToken);
   }
@@ -188,7 +203,7 @@ public class NexusComponentSearchService {
       Map<Long, RepositoryAccessMode> modes,
       Cursor start,
       HttpServletRequest request) {
-    List<Candidate> found = new ArrayList<>(PAGE_SIZE);
+    List<FoundComponent> found = new ArrayList<>(PAGE_SIZE);
     int scanned = 0;
     Cursor cursor = start;
     while (true) {
@@ -197,14 +212,18 @@ public class NexusComponentSearchService {
       }
       CandidatePage batch = backend.fetch(repositories, filter, cursor, PAGE_SIZE);
       scanned += batch.items().size();
+      Map<Long, List<AssetRecord>> stored = backend.assetsByComponent(batch.items());
       for (int position = 0; position < batch.items().size(); position++) {
         Candidate candidate = batch.items().get(position);
         cursor = new Cursor(candidate.repository().id(), candidate.component().id());
-        List<AssetRecord> assets = visibleAssets(candidate, modes, request);
+        // A component without a visible asset is not listed, like in Nexus search.
+        List<AssetRecord> assets = stored.getOrDefault(candidate.component().id(), List.of()).stream()
+            .filter(asset -> visible(candidate, asset, modes, request))
+            .toList();
         if (assets.isEmpty()) {
           continue;
         }
-        found.add(new Candidate(candidate.repository(), candidate.component(), assets));
+        found.add(new FoundComponent(candidate, assets));
         if (found.size() == PAGE_SIZE) {
           boolean more = position + 1 < batch.items().size() || batch.next() != null;
           return page(found, request, more ? token(cursor) : null);
@@ -221,29 +240,16 @@ public class NexusComponentSearchService {
     return cursor == null ? null : idCodec.encodeComponentContinuation(cursor.repositoryId(), cursor.componentId());
   }
 
-  /**
-   * The assets of one candidate the caller may browse, in ascending id order. A component without
-   * a visible asset is not listed, like in Nexus search.
-   */
-  private List<AssetRecord> visibleAssets(
-      Candidate candidate, Map<Long, RepositoryAccessMode> modes, HttpServletRequest request) {
-    RepositoryRecord repository = candidate.repository();
-    ComponentRecord component = candidate.component();
-    if (BrowseAssetVisibility.hidden(repository.format(), component.name())) {
-      return List.of();
-    }
-    boolean fullAccess = modes.get(repository.id()) == RepositoryAccessMode.FULL;
-    List<AssetRecord> visible = new ArrayList<>();
-    for (AssetRecord asset : candidate.assets()) {
-      String path = asset.path();
-      if (BrowseAssetVisibility.hidden(repository.format(), path)) {
-        continue;
-      }
-      if (fullAccess || authorizer.repositoryActionAllowed(request, repository, path, PermissionAction.BROWSE)) {
-        visible.add(asset);
-      }
-    }
-    return visible;
+  /** Whether the caller may browse an asset of this component. */
+  private boolean visible(
+      Candidate owner, AssetRecord asset, Map<Long, RepositoryAccessMode> modes, HttpServletRequest request) {
+    RepositoryRecord repository = owner.repository();
+    return asset.repositoryId() == repository.id()
+        && asset.format() == repository.format()
+        && !BrowseAssetVisibility.hidden(repository.format(), owner.component().name())
+        && !BrowseAssetVisibility.hidden(repository.format(), asset.path())
+        && (modes.get(repository.id()) == RepositoryAccessMode.FULL
+            || authorizer.repositoryActionAllowed(request, repository, asset.path(), PermissionAction.BROWSE));
   }
 
   private List<RepositoryRecord> candidateRepositories(ParsedCriteria criteria) {
@@ -324,14 +330,15 @@ public class NexusComponentSearchService {
   }
 
   /** Shapes one page; blob metadata is read for the returned assets only. */
-  private ComponentPage page(List<Candidate> found, HttpServletRequest request, String continuationToken) {
+  private ComponentPage page(
+      List<FoundComponent> found, HttpServletRequest request, String continuationToken) {
     List<AssetWithBlob> stored =
-        backend.withBlobs(found.stream().flatMap(candidate -> candidate.assets().stream()).toList());
+        backend.withBlobs(found.stream().flatMap(component -> component.assets().stream()).toList());
     List<ComponentView> items = new ArrayList<>(found.size());
     int offset = 0;
-    for (Candidate candidate : found) {
-      int end = offset + candidate.assets().size();
-      items.add(toView(candidate, stored.subList(offset, end), request));
+    for (FoundComponent component : found) {
+      int end = offset + component.assets().size();
+      items.add(toView(component.candidate(), stored.subList(offset, end), request));
       offset = end;
     }
     return new ComponentPage(List.copyOf(items), continuationToken);
@@ -429,7 +436,7 @@ public class NexusComponentSearchService {
   /** Validated criteria; a null {@code filter} means the criteria cannot match anything. */
   record ParsedCriteria(String repository, String format, ComponentSearchFilter filter) {}
 
-  private record FoundAsset(RepositoryRecord repository, ComponentRecord component, AssetRecord asset) {}
+  private record FoundComponent(Candidate candidate, List<AssetRecord> assets) {}
 
   private record Scope(
       ComponentSearchFilter filter, List<RepositoryRecord> repositories, Map<Long, RepositoryAccessMode> modes) {}

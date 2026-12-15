@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -186,6 +187,27 @@ class PersistenceApiContractsTest {
   private static ComponentRecord cleanupComponent(long id, long repositoryId, String kind) {
     return new ComponentRecord(id, repositoryId, RepositoryFormat.GO, null, "example.com/demo",
         "v1.0." + id, kind, new byte[32], Map.of(), Instant.EPOCH);
+  }
+
+  @Test
+  void assetPageDefaultSkipsTheAssetsAlreadyReadInTheFirstComponentOnly() {
+    Map<Long, List<AssetRecord>> stored = Map.of(
+        4L, List.of(searchAsset(9, 4), searchAsset(5, 4), searchAsset(7, 4)),
+        8L, List.of(searchAsset(6, 8), searchAsset(2, 8)));
+    AssetDao assets = (AssetDao) Proxy.newProxyInstance(AssetDao.class.getClassLoader(),
+        new Class<?>[] {AssetDao.class}, (proxy, method, arguments) ->
+            method.getName().equals("listAssetsByComponent")
+                ? stored.get(arguments[0]) : InvocationHandler.invokeDefault(proxy, method, arguments));
+
+    assertEquals(List.of(7L, 9L, 2L), assets.listAssetPageByComponents(List.of(8L, 4L), 5, 3).stream()
+        .map(AssetRecord::id).toList());
+    assertEquals(List.of(), assets.listAssetPageByComponents(List.of(), 0, 3));
+  }
+
+  private static AssetRecord searchAsset(long id, long componentId) {
+    String path = "com/acme/" + id + ".jar";
+    return new AssetRecord(id, 1L, componentId, null, RepositoryFormat.MAVEN2, path, null, path,
+        null, null, null, null, null, Map.of());
   }
 
   @Test

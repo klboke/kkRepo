@@ -423,6 +423,9 @@ public abstract class PersistenceApiContract {
   protected abstract void verifyComponentSearchPagePlans(
       long repositoryId, String namespace, String name);
 
+  /** Rows of the asset table read by one filtered asset search page, after refreshing statistics. */
+  protected abstract long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems);
+
   protected abstract int seedHelmProxyLegacyCacheFence(long repositoryId, long assetId);
 
   protected abstract int activateHelmProxyLegacyCacheFence(long repositoryId);
@@ -1690,6 +1693,62 @@ public abstract class PersistenceApiContract {
       assertSearchPagesMatchReference(mavenId, RepositoryFormat.MAVEN2, filter);
       assertSearchPagesMatchReference(pypiId, RepositoryFormat.PYPI, filter);
       assertSearchPagesMatchReference(rawId, RepositoryFormat.RAW, filter);
+    }
+  }
+
+  @Test
+  void assetPageByComponentsResumesInsideAComponentAndReadsOnlyThePage() {
+    long repositoryId = createRepository("asset-page-by-components", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    List<Long> componentIds = new ArrayList<>();
+    for (int index = 0; index < 22; index++) {
+      componentIds.add(stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.acme", "tool" + index, "1.0-SNAPSHOT", Map.of(), now)));
+    }
+    long unrelated = componentIds.removeLast();
+    long large = componentIds.getFirst();
+    Map<Long, List<Long>> stored = new java.util.TreeMap<>();
+    java.util.function.LongConsumer insert = componentId -> {
+      String path = "com/acme/" + componentId + "/" + stored.getOrDefault(componentId, List.of()).size() + ".jar";
+      stored.computeIfAbsent(componentId, ignored -> new ArrayList<>())
+          .add(stores().assets().insertAsset(new AssetRecord(
+              null, repositoryId, componentId, null, RepositoryFormat.MAVEN2, path,
+              PersistenceHashes.pathHash(path), "tool.jar", "ARTIFACT", "application/java-archive", 1L,
+              null, now, Map.of())));
+    };
+    // Asset ids of the components interleave, so ordering by asset id alone would show.
+    for (int index = 0; index < 3_000; index++) {
+      insert.accept(large);
+      insert.accept(unrelated);
+      if (index < 40) {
+        insert.accept(componentIds.get(1 + index % 20));
+      }
+    }
+    List<Long> expected = componentIds.stream().flatMap(id -> stored.get(id).stream()).toList();
+
+    List<Long> walked = new ArrayList<>();
+    List<Long> pending = componentIds;
+    long after = 0;
+    long loaded = 0;
+    while (true) {
+      List<AssetRecord> page = stores().assets().listAssetPageByComponents(pending, after, 151);
+      loaded += page.size();
+      page.stream().limit(150).map(AssetRecord::id).forEach(walked::add);
+      if (page.size() <= 150) {
+        break;
+      }
+      AssetRecord last = page.get(149);
+      pending = pending.subList(pending.indexOf(last.componentId()), pending.size());
+      after = last.id();
+    }
+
+    assertEquals(expected, walked);
+    assertTrue(loaded <= expected.size() + expected.size() / 150 + 1, "rows loaded: " + loaded);
+    assertTrue(stores().assets().listAssetPageByComponents(List.of(), 0, 10).isEmpty());
+    // 51 index rows of the large component and the two of each other one, plus a few per-range probes.
+    for (long cursor : List.of(0L, stored.get(large).get(1_500), stored.get(large).get(2_900))) {
+      long read = assetRowsReadBySearchPage(componentIds, cursor, 51);
+      assertTrue(read <= 400, "rows read after " + cursor + ": " + read);
     }
   }
 

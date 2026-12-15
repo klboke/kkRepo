@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /** Explains the Nexus component search page queries against a migrated, skewed component table. */
 public final class ComponentSearchPageQueryPlanAssertions {
@@ -81,6 +82,41 @@ public final class ComponentSearchPageQueryPlanAssertions {
             query.sql() + "\n" + plan);
       }
     }
+  }
+
+  /** Index rows of {@code asset} that one page of the filtered asset search reads before its limit. */
+  public static long assetRowsRead(
+      JdbcTemplate jdbc, DatabaseDialect dialect, boolean postgres,
+      List<Long> componentIds, long afterAssetId, int maxItems) {
+    if (postgres) {
+      RecordingJdbcTemplate recording = new RecordingJdbcTemplate(jdbc);
+      new JdbcAssetDao(recording, new JsonColumns(new ObjectMapper(), dialect), dialect)
+          .listAssetPageByComponents(componentIds, afterAssetId, maxItems);
+      Query query = recording.queries.getFirst();
+      // The outer lookup of the page rows is aliased "a"; the per-component ranges keep the table name.
+      return read(jdbc.queryForObject(
+              "EXPLAIN (ANALYZE, FORMAT JSON) " + query.sql(), String.class, query.args()))
+          .findParents("Relation Name").stream()
+          .filter(node -> node.path("Alias").asText().startsWith("asset"))
+          .mapToLong(node -> node.path("Actual Loops").asLong()
+              * (node.path("Actual Rows").asLong() + node.path("Rows Removed by Filter").asLong()))
+          .sum();
+    }
+    return jdbc.execute((ConnectionCallback<Long>) connection -> {
+      JdbcTemplate session = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+      long before = indexReads(session);
+      new JdbcAssetDao(session, new JsonColumns(new ObjectMapper(), dialect), dialect)
+          .listAssetPageByComponents(componentIds, afterAssetId, maxItems);
+      return indexReads(session) - before;
+    });
+  }
+
+  private static long indexReads(JdbcTemplate session) {
+    return session.query(
+            "SHOW SESSION STATUS WHERE Variable_name IN"
+                + " ('Handler_read_key', 'Handler_read_next', 'Handler_read_prev')",
+            (row, index) -> row.getLong(2))
+        .stream().mapToLong(Long::longValue).sum();
   }
 
   private static void assertPlans(

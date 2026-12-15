@@ -74,6 +74,8 @@ class NexusComponentSearchServiceTest {
   private Predicate<String> selectorAllows = path -> true;
   private long nextComponentId = 1;
   private long nextAssetId = 1;
+  private int assetRowsLoaded;
+  private int blobRowsLoaded;
 
   private ComponentDao componentDao;
   private AssetDao assetDao;
@@ -133,7 +135,20 @@ class NexusComponentSearchServiceTest {
       Set<Long> ids = new HashSet<>(invocation.<Collection<Long>>getArgument(0));
       return assets.stream().filter(asset -> ids.contains(asset.componentId())).toList();
     });
+    when(assetDao.listAssetPageByComponents(any(), anyLong(), anyInt())).thenAnswer(invocation -> {
+      List<Long> ids = invocation.<Collection<Long>>getArgument(0).stream().sorted().toList();
+      long after = invocation.getArgument(1);
+      List<AssetRecord> page = assets.stream()
+          .filter(asset -> ids.contains(asset.componentId()))
+          .filter(asset -> !ids.getFirst().equals(asset.componentId()) || asset.id() > after)
+          .sorted(Comparator.comparing(AssetRecord::componentId).thenComparing(AssetRecord::id))
+          .limit(invocation.<Integer>getArgument(2))
+          .toList();
+      assetRowsLoaded += page.size();
+      return page;
+    });
     when(assetDao.findBlobsByIds(any())).thenAnswer(invocation -> {
+      blobRowsLoaded += invocation.<Collection<Long>>getArgument(0).size();
       Map<Long, AssetBlobRecord> blobs = new LinkedHashMap<>();
       for (Long id : invocation.<Collection<Long>>getArgument(0)) {
         blobs.put(id, new AssetBlobRecord(
@@ -589,6 +604,92 @@ class NexusComponentSearchServiceTest {
     assertThrows(InvalidContinuationTokenException.class, () -> service.searchAssets(
         new SearchCriteria(null, "maven2", null, "tool", null, null),
         codec.encodeComponentContinuation(3L, 1L), request));
+  }
+
+  /** Each page reads its own rows only, also while a crawl stays inside one large component. */
+  @Test
+  void filteredAssetCrawlOfALargeComponentLoadsEveryRowOnce() {
+    RepositoryRecord snapshots = repository(4, "maven-snapshots", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord central = repository(8, "maven-central", RepositoryFormat.MAVEN2, RepositoryType.PROXY);
+    repositories.addAll(List.of(snapshots, central));
+    // Component ids of the second repository are lower than those of the first one.
+    long proxied = component(central, "com.acme", "tool", "0.9");
+    long large = component(snapshots, "com.acme", "tool", "1.0-SNAPSHOT");
+    long small = component(snapshots, "com.acme", "tool", "1.1-SNAPSHOT");
+    Map<Long, List<String>> paths = new HashMap<>();
+    for (int index = 0; index < 5_000; index++) {
+      String path = "com/acme/tool/1.0-SNAPSHOT/tool-" + index + ".jar";
+      asset(snapshots, large, path);
+      paths.computeIfAbsent(large, ignored -> new ArrayList<>()).add(path);
+      if (index % 100 == 0) {
+        for (long id : List.of(small, proxied)) {
+          String other = "com/acme/tool/" + id + "/tool-" + index + ".jar";
+          asset(id == small ? snapshots : central, id, other);
+          paths.computeIfAbsent(id, ignored -> new ArrayList<>()).add(other);
+        }
+      }
+    }
+    List<String> expected = new ArrayList<>(paths.get(large));
+    expected.addAll(paths.get(small));
+    expected.addAll(paths.get(proxied));
+
+    List<String> walked = new ArrayList<>();
+    int pages = 0;
+    String token = null;
+    do {
+      AssetPage page = service.searchAssets(criteria(null, "maven2", null, "tool", null), token, request);
+      walked.addAll(paths(page));
+      token = page.continuationToken();
+      pages++;
+    } while (token != null && pages < 200);
+
+    assertEquals(expected, walked);
+    assertEquals(102, pages);
+    assertEquals(5_100, blobRowsLoaded);
+    // One more row per page tells whether another page follows.
+    assertTrue(assetRowsLoaded <= 5_100 + pages, "asset rows loaded: " + assetRowsLoaded);
+    verify(assetDao, never()).listAssetsByComponents(any());
+  }
+
+  @Test
+  void hiddenAssetsOfALargeComponentEndThePageWithAResumableToken() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    modes.put(3L, RepositoryAccessMode.CONTENT_SELECTOR);
+    selectorAllows = path -> path.endsWith(".pom");
+    long id = component(releases, "com.acme", "tool", "1.0");
+    asset(releases, id, "com/acme/tool/1.0/first.pom");
+    for (int index = 0; index < NexusComponentSearchService.MAX_SCANNED_ASSET_ROWS; index++) {
+      asset(releases, id, "com/acme/tool/1.0/tool-" + index + ".jar");
+    }
+    asset(releases, id, "com/acme/tool/1.0/last.pom");
+
+    AssetPage first = service.searchAssets(query("tool"), null, request);
+
+    assertEquals(List.of("com/acme/tool/1.0/first.pom"), paths(first));
+    assertTrue(assetRowsLoaded <= NexusComponentSearchService.MAX_SCANNED_ASSET_ROWS + 51);
+    AssetPage second = service.searchAssets(query("tool"), first.continuationToken(), request);
+    assertEquals(List.of("com/acme/tool/1.0/last.pom"), paths(second));
+    assertNull(second.continuationToken());
+    assertEquals(2, blobRowsLoaded);
+  }
+
+  @Test
+  void assetScanBudgetResumesAfterComponentsWithoutVisibleAssets() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    for (int index = 0; index < NexusComponentSearchService.MAX_SCANNED_ASSET_ROWS + 10; index++) {
+      component(releases, "com.acme", "empty" + index, "1.0");
+    }
+    componentWithAssets(releases, "com.acme", "tool", "1.0");
+
+    AssetPage first = service.searchAssets(criteria(null, "maven2", null, null, null), null, request);
+
+    assertEquals(List.of(), first.items());
+    AssetPage second = service.searchAssets(
+        criteria(null, "maven2", null, null, null), first.continuationToken(), request);
+    assertEquals(List.of("com/acme/tool/1.0/tool-1.0.jar", "com/acme/tool/1.0/tool-1.0.pom"), paths(second));
+    assertNull(second.continuationToken());
   }
 
   @Test

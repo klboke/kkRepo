@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.persistence.postgresql;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.contract.PersistenceApiContract;
 import com.github.klboke.kkrepo.persistence.postgresql.support.PostgreSqlIntegrationTestSupport;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
@@ -82,10 +83,21 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
     backend.verifyComponentSearchPagePlans(repositoryId, namespace, name);
   }
 
+  @Override
+  protected long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems) {
+    return backend.assetRowsReadBySearchPage(componentIds, afterAssetId, maxItems);
+  }
+
   private static final class Backend extends PostgreSqlIntegrationTestSupport {
     private void verifyCompletionPlans(long repositoryId, long taskId, long runId) {
       com.github.klboke.kkrepo.persistence.jdbc.internal.ScanCompletionQueryPlanAssertions.verify(
           jdbc(), dialect(), true, repositoryId, taskId, runId);
+    }
+
+    private long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems) {
+      jdbc().execute("ANALYZE asset");
+      return com.github.klboke.kkrepo.persistence.jdbc.internal.ComponentSearchPageQueryPlanAssertions
+          .assetRowsRead(jdbc(), dialect(), true, componentIds, afterAssetId, maxItems);
     }
 
     private void verifyComponentSearchPagePlans(long repositoryId, String namespace, String name) {

@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.persistence.mysql;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.contract.PersistenceApiContract;
 import com.github.klboke.kkrepo.persistence.mysql.support.MySqlIntegrationTestSupport;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
@@ -82,10 +83,21 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
     backend.verifyComponentSearchPagePlans(repositoryId, namespace, name);
   }
 
+  @Override
+  protected long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems) {
+    return backend.assetRowsReadBySearchPage(componentIds, afterAssetId, maxItems);
+  }
+
   private static final class Backend extends MySqlIntegrationTestSupport {
     private void verifyCompletionPlans(long repositoryId, long taskId, long runId) {
       com.github.klboke.kkrepo.persistence.jdbc.internal.ScanCompletionQueryPlanAssertions.verify(
           jdbc(), dialect(), false, repositoryId, taskId, runId);
+    }
+
+    private long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems) {
+      jdbc().execute("ANALYZE TABLE asset");
+      return com.github.klboke.kkrepo.persistence.jdbc.internal.ComponentSearchPageQueryPlanAssertions
+          .assetRowsRead(jdbc(), dialect(), false, componentIds, afterAssetId, maxItems);
     }
 
     private void verifyComponentSearchPagePlans(long repositoryId, String namespace, String name) {

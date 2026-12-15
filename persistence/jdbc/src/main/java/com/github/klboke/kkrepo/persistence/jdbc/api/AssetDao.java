@@ -178,6 +178,23 @@ public interface AssetDao {
         .toList();
   }
 
+  /**
+   * Returns the first {@code maxItems} assets of the given components, ordered by component id and
+   * then asset id, skipping the assets of the first (lowest) component up to {@code afterAssetId}.
+   *
+   * <p>Production implementations read at most {@code maxItems} index entries per component. The
+   * default preserves source compatibility for lightweight adapters and reads whole components.
+   */
+  default List<AssetRecord> listAssetPageByComponents(
+      Collection<Long> componentIds, long afterAssetId, int maxItems) {
+    java.util.OptionalLong first = componentIds.stream().mapToLong(Long::longValue).min();
+    return listAssetsByComponents(componentIds).stream()
+        .filter(asset -> asset.componentId() != first.orElseThrow() || asset.id() > afterAssetId)
+        .sorted(java.util.Comparator.comparing(AssetRecord::componentId).thenComparing(AssetRecord::id))
+        .limit(Math.max(1, maxItems))
+        .toList();
+  }
+
   record CleanupWitnessAsset(long componentId, String kind, String path) {}
 
   /** Only path-based formats need individual paths to establish that a retained version is cleanable. */

@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,13 +39,12 @@ public class NexusComponentSearchBackend {
 
   /**
    * Returns up to {@code limit} matching components after {@code after} (null: from the start),
-   * each with its stored assets in ascending id order. One more component is looked up to set
-   * {@link CandidatePage#next()}, which is null when no further component matches; the assets of
-   * that component are not read.
+   * without their assets. One more component is looked up to set {@link CandidatePage#next()},
+   * which is null when no further component matches.
    */
   public CandidatePage fetch(
       List<RepositoryRecord> repositories, ComponentSearchFilter filter, Cursor after, int limit) {
-    List<ComponentAt> found = new ArrayList<>(limit + 1);
+    List<Candidate> found = new ArrayList<>(limit + 1);
     for (RepositoryRecord repository : repositories) {
       if (after != null && repository.id() < after.repositoryId()) {
         continue;
@@ -52,14 +52,14 @@ public class NexusComponentSearchBackend {
       long cursor = after != null && repository.id() == after.repositoryId() ? after.componentId() : 0;
       componentDao.listSearchPage(
               repository.id(), repository.format(), filter, cursor, limit + 1 - found.size())
-          .forEach(component -> found.add(new ComponentAt(repository, component)));
+          .forEach(component -> found.add(new Candidate(repository, component)));
       if (found.size() > limit) {
-        List<ComponentAt> page = found.subList(0, limit);
-        ComponentAt last = page.getLast();
-        return new CandidatePage(withAssets(page), new Cursor(last.repository().id(), last.component().id()));
+        Candidate last = found.get(limit - 1);
+        return new CandidatePage(
+            List.copyOf(found.subList(0, limit)), new Cursor(last.repository().id(), last.component().id()));
       }
     }
-    return new CandidatePage(withAssets(found), null);
+    return new CandidatePage(List.copyOf(found), null);
   }
 
   /**
@@ -92,37 +92,47 @@ public class NexusComponentSearchBackend {
         .toList();
   }
 
-  /** Loads the assets of a batch in a bounded number of queries. */
-  private List<Candidate> withAssets(List<ComponentAt> found) {
-    if (found.isEmpty()) {
-      return List.of();
-    }
-    Map<Long, List<AssetRecord>> byComponent = new LinkedHashMap<>();
-    for (AssetRecord asset : assetDao.listAssetsByComponents(
-        found.stream().map(at -> at.component().id()).toList())) {
-      if (asset.id() != null && asset.componentId() != null) {
-        byComponent.computeIfAbsent(asset.componentId(), ignored -> new ArrayList<>()).add(asset);
-      }
-    }
-    List<Candidate> candidates = new ArrayList<>(found.size());
-    for (ComponentAt at : found) {
-      List<AssetRecord> assets = byComponent.getOrDefault(at.component().id(), List.of()).stream()
-          .filter(asset -> asset.repositoryId() == at.repository().id()
-              && asset.format() == at.repository().format())
+  /** The stored assets of each component, by component id and in ascending asset id order. */
+  public Map<Long, List<AssetRecord>> assetsByComponent(List<Candidate> components) {
+    Map<Long, List<AssetRecord>> byComponent = new HashMap<>();
+    if (!components.isEmpty()) {
+      assetDao.listAssetsByComponents(components.stream().map(at -> at.component().id()).toList()).stream()
           .sorted(Comparator.comparingLong(AssetRecord::id))
-          .toList();
-      candidates.add(new Candidate(at.repository(), at.component(), assets));
+          .forEach(asset -> byComponent.computeIfAbsent(asset.componentId(), ignored -> new ArrayList<>())
+              .add(asset));
     }
-    return candidates;
+    return byComponent;
   }
 
-  private record ComponentAt(RepositoryRecord repository, ComponentRecord component) {}
+  /**
+   * The next stored assets of the given components, in the order of the list and by ascending id
+   * inside each component, skipping those of the first component up to {@code afterAssetId}.
+   * Fewer than {@code limit} assets mean that no listed component has more.
+   */
+  public List<ComponentAsset> assets(List<Candidate> components, long afterAssetId, int limit) {
+    List<ComponentAsset> found = new ArrayList<>(limit);
+    long after = afterAssetId;
+    int from = 0;
+    while (from < components.size() && found.size() < limit) {
+      // Component ids ascend within one repository only.
+      long repositoryId = components.get(from).repository().id();
+      Map<Long, Candidate> sameRepository = new LinkedHashMap<>();
+      for (; from < components.size() && components.get(from).repository().id() == repositoryId; from++) {
+        sameRepository.put(components.get(from).component().id(), components.get(from));
+      }
+      assetDao.listAssetPageByComponents(sameRepository.keySet(), after, limit - found.size())
+          .forEach(asset -> found.add(new ComponentAsset(sameRepository.get(asset.componentId()), asset)));
+      after = 0;
+    }
+    return found;
+  }
 
   /** A position in the walk: the last component returned and its repository. */
   public record Cursor(long repositoryId, long componentId) {}
 
-  public record Candidate(
-      RepositoryRecord repository, ComponentRecord component, List<AssetRecord> assets) {}
+  public record Candidate(RepositoryRecord repository, ComponentRecord component) {}
+
+  public record ComponentAsset(Candidate owner, AssetRecord asset) {}
 
   public record CandidatePage(List<Candidate> items, Cursor next) {}
 }
