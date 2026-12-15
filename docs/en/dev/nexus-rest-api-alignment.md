@@ -344,6 +344,23 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   repositories after a cursor and load their assets); request parsing, permissions and response
   shaping stay in `NexusComponentSearchService`, so another search backend can replace it.
 
+`GET /v1/search/assets` accepts `repository`, `format`, `group`, `name`, `version`, `q` and
+`continuationToken`, with the same meaning as on `/v1/search`; any other parameter returns `400`.
+
+- `repository` alone, or with an exact `name`, on a hosted or proxy repository keeps the original
+  listing: every browsable asset of that repository, including assets without a component, in
+  ascending asset ID, with a token bound to that repository.
+- Any other combination, including no `repository` or a group repository (rejected with `400`
+  before), lists the visible assets of the components `/v1/search` would return, in the same
+  repository and component order, then by asset ID. Assets without a component are not returned,
+  as in Nexus, which searches components. The token carries the repository, the component and the
+  last asset returned, so a page can end inside a component; it is not interchangeable with the
+  listing token or the `/v1/search` token (`400`).
+- Both return the Nexus search asset fields listed above. The listing reads the component format
+  attributes of a page in one query.
+- The original listing still runs in a read-only transaction around the search permission check;
+  the filtered search does not (see #645).
+
 `NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
 with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates. Paging, permissions and
 group expansion have not been compared against a running Nexus.
