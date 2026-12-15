@@ -117,6 +117,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `repository-catalog` | Repository views, settings, read queries, catalog cache, asset visibility and storage usage snapshots |
 | `security-runtime` | Authentication, authorization, request filters, directory integration and security administration |
 | `repository-management-runtime` | Repository management, routing rules and index rebuild workers |
+| `migration-runtime` | Nexus migration endpoints, repository data workers and asset writes |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -151,6 +152,13 @@ and index rebuilding. The index worker claims work through the shared database q
 Run `mvn -pl repository-management-runtime -am test` to test these services and their
 prerequisites. The management controllers register their request and routing rule records
 for Native binding. The Composer proxy owns the binding for its cached distribution routes.
+
+`migration-runtime` coordinates Nexus preflight, dry runs, metadata discovery and
+package transfers. It uses the existing `migration-nexus` adapters and calls the
+format writers in the protocol runtimes. The database remains the source of job
+progress, work claims and retries across replicas. The migration controller registers
+the request and result records for Native binding. Run `mvn -pl migration-runtime -am test`
+to test the workers and writers with their prerequisites.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to

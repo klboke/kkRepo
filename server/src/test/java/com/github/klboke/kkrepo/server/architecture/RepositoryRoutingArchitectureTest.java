@@ -43,6 +43,7 @@ import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
+import com.github.klboke.kkrepo.server.migration.NexusMigrationController;
 import com.github.klboke.kkrepo.server.nativeimage.LdapRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecurityJsonRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecuritySessionRuntimeHints;
@@ -133,6 +134,7 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(NexusMigrationController.class),
         List.of(RepositoryProtocolController.class, RepositoryProtocolDispatcher.class, RepositoryErrorAdvice.class,
             RepositoryDispatchPolicy.class, RepositoryRuntime.class, RepositoryProtocolHandler.class,
             MigrationSourceMetadata.class, PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,

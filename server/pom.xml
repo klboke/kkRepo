@@ -88,6 +88,10 @@
     </dependency>
     <dependency>
       <groupId>com.github.klboke</groupId>
+      <artifactId>kkrepo-migration-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-repository-management-runtime</artifactId>
     </dependency>
     <dependency>
@@ -309,10 +313,6 @@
     <dependency>
       <groupId>com.github.klboke</groupId>
       <artifactId>kkrepo-protocol-yum</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>com.github.klboke</groupId>
-      <artifactId>kkrepo-migration-nexus</artifactId>
     </dependency>
     <dependency>
       <groupId>commons-io</groupId>
