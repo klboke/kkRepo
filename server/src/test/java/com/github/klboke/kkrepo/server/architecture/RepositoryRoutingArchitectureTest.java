@@ -134,6 +134,13 @@ import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
+import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
+import com.github.klboke.kkrepo.server.securityscan.HttpSecurityScannerAdapter.ScannerRuntimeHints;
+import com.github.klboke.kkrepo.server.securityscan.HttpSecurityScannerAdapter;
+import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementController;
+import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementService;
+import com.github.klboke.kkrepo.server.securityscan.SecurityScanTaskWorker;
+import com.github.klboke.kkrepo.server.securityscan.SecurityScanningConfiguration;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;
 import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
@@ -152,6 +159,9 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(SecurityScanManagementController.class, SecurityScanManagementService.class,
+            ArtifactDownloadPolicy.class, SecurityScanTaskWorker.class, SecurityScanningConfiguration.class,
+            HttpSecurityScannerAdapter.class, ScannerRuntimeHints.class),
         List.of(CleanupManagementController.class, CleanupPolicyService.class, CleanupRunService.class,
             CleanupExecutionService.class, CleanupSubjectScanner.class,
             CleanupRepositoryContentDeletionService.class, CleanupQuartzConfiguration.class,
