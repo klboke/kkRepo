@@ -279,12 +279,45 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
 
 `GET /v1/search` (component search) is implemented after the baseline. Its behavior:
 
-- Parameters: `repository`, `format`, `group`, `name`, `version` and `continuationToken`. Any other
-  parameter returns `400`, including `q` (Nexus keyword search is tokenized and cannot be served by
-  the bounded keyset query), `sort`, `direction`, `timeout`, checksum and format-specific
-  parameters such as `maven.extension`. Blank values are ignored, as in Nexus.
-- `group`, `name` and `version` match exactly and case-sensitively on MySQL and PostgreSQL. A `*`
-  wildcard returns `400`; Nexus trailing and positional wildcards are not supported.
+- Parameters: `repository`, `format`, `group`, `name`, `version`, `q` and `continuationToken`. Any
+  other parameter returns `400`, including `sort`, `direction`, `timeout`, checksum and
+  format-specific parameters such as `maven.extension`. Blank values are ignored, as in Nexus.
+- `group`, `name` and `version` match case-sensitively, like the Nexus `group.raw`, `name.raw` and
+  `version` fields. A single trailing `*` makes the value a prefix (`name=acme-*`) and a lone `*`
+  matches anything; any other `*` or `?` position returns `400`.
+- `q` follows `KeywordElasticSearchContribution` of Nexus 3.70:
+  - `group:name[:version]` is an exact coordinate search, combined with the explicit parameters;
+    the `:extension[:classifier]` forms return `400`.
+  - Otherwise `q` is split into words (runs of letters and digits, compared case-insensitively),
+    and a component matches when every word starts a word of its namespace, name, version, kind,
+    format or string attributes. This approximates the Nexus `_all` field: `q=acme_widget_lib`,
+    `q=Acme.Widget.Lib` and `q=acme-widget-lib` all find a package named `acme-widget-lib`, and so
+    do longer names holding the same words, such as `acme-widget-lib-plugin`. A raw component's
+    name is its path, so `q=widget*&format=raw` finds `com/acme/release/widget/0.5.0/widget.tar.gz`.
+    Results are a superset of exact name matches, as in Nexus; clients filter them.
+  - Every word already matches as a prefix, so `*` only separates words. `?` and a `q` with
+    whitespace-separated terms return `400`: Nexus joins such terms with OR, and requiring all of
+    them would hide components.
+  - The words come from the `component_search` table that the UI search already maintains, through
+    its full-text index (PostgreSQL GIN over `search_vector`, MySQL FULLTEXT). Its documents hold
+    the component coordinates, kind, format and attributes, not asset paths, and this change does
+    not index more.
+  - Known gaps: Nexus ranks results by relevance and also matches words of asset paths and asset
+    attributes; kkRepo keeps the repository/component order below and only finds path words for
+    raw components, whose name is the path. Nexus joins the words of one term with OR, kkRepo
+    requires all of them, so a component holding only some words of `q` is not returned.
+  - MySQL uses the InnoDB FULLTEXT parser: words shorter than `innodb_ft_min_token_size` (3 by
+    default) and stopwords (for example `com`) are not indexed, so they cannot be required and are
+    ignored in `q`, and words longer than 84 characters are not indexed. The parser keeps `_` inside
+    a word, so a keyword with underscores is also matched as its underscore-separated words.
+    PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and has none of these limits.
+  - Each page reads one repository's matches from the full-text index and keeps the
+    `(repository, component id)` keyset order, so a sparse keyword over every repository returns
+    its matches on the first pages.
+- `group` and `name` prefixes use `(repository_id, name)` and `(repository_id, namespace)`
+  indexes: MySQL's existing prefix indexes, and on PostgreSQL the `"C"` collation indexes added by
+  V76. The search migrations (V75, V76) use the same version numbers as #455; whichever change
+  merges second renumbers its migrations.
 - Pages hold 50 components. Repositories are read in ascending ID and components in ascending ID
   inside each repository. The `continuationToken` is an opaque, self-contained position (repository
   ID and last component ID), so any replica can serve the next page; a malformed token or a
@@ -299,14 +332,17 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   its assets in the component's own repository, and only those assets are listed. Unlike Nexus, a
   browse grant held only on a containing group does not reveal member components; this is the same
   rule as `/v1/search/assets`.
-- Items carry `id`, `repository`, `format`, `group`, `name`, `version` and `assets`. Assets use the
-  `/v1/search/assets` item shape (`downloadUrl`, `path`, `id`, `repository`, `format`, `checksum`);
-  Nexus search assets also carry `contentType`, `lastModified`, `lastDownloaded`, `uploader`,
-  `uploaderIp`, `fileSize`, `blobCreated` and format attributes, which kkRepo does not emit yet.
-  Component IDs are opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is
-  still absent.
-- Results come from kkRepo's component table. Content whose format runtime does not record
-  components (for example Docker images) is not returned.
+- Items carry `id`, `repository`, `format`, `group`, `name`, `version` and `assets`. Assets have the
+  Nexus search shape: `downloadUrl`, `path`, `id`, `repository`, `format`, `checksum`,
+  `contentType`, `lastModified`, `lastDownloaded`, `uploader`, `uploaderIp`, `fileSize`,
+  `blobCreated` and the format attributes under the format name (for example `maven2`), with the
+  values `GET /v1/assets/{id}` reports; a value kkRepo did not record is `null`. Component IDs are
+  opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is still absent.
+- Results come from kkRepo's component table and its `component_search` documents. Content whose
+  format runtime does not record components (for example Docker images) is not returned.
+- Query execution sits behind `NexusComponentSearchBackend` (match components of authorized
+  repositories after a cursor and load their assets); request parsing, permissions and response
+  shaping stay in `NexusComponentSearchService`, so another search backend can replace it.
 
 `NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
 with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates. Paging, permissions and
