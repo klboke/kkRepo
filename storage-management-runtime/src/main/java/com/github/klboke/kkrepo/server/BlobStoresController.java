@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -47,6 +48,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+@RegisterReflectionForBinding({
+    BlobStoresController.BlobStoresResponse.class,
+    BlobStoresController.BlobStoreView.class,
+    BlobStoresController.BlobStoreRequest.class,
+    BlobStoresController.BlobStoreSummary.class,
+    BlobStoresController.BlobStoreProbeResult.class
+})
 @RestController
 @RequestMapping("/internal/blob-stores")
 public class BlobStoresController {

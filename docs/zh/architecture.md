@@ -124,6 +124,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `scanner-adapter` | 独立运行扫描工具的服务 |
 | `security-scan-runtime` | 扫描管理、任务调度、扫描器客户端和下载策略集成 |
 | `component-upload-runtime` | Nexus 组件上传接口、格式分发和可选的旧版 UI 上传入口 |
+| `storage-management-runtime` | Blob Store 管理、文件清理、下载卸载、客户端断连处理和指标 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -173,6 +174,9 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 
 `component-upload-runtime` 提供上传表单定义，处理 multipart 请求并将发布操作委托给各格式服务。
 旧版 UI 上传入口仍受原有开关控制。上传控制器负责注册上传表单的 Native 绑定。
+
+`storage-management-runtime` 将 Blob Store 管理接口连接到 S3、Azure 和文件存储提供方，
+实现下载卸载接口，处理传输指标和客户端断连。运行时存储注册仍由 `repository-runtime` 负责。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。

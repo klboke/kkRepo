@@ -124,6 +124,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `scanner-adapter` | Separate service that runs scanner tools |
 | `security-scan-runtime` | Scan administration, scheduling, scanner client and download policy integration |
 | `component-upload-runtime` | Nexus component upload API, format dispatch and optional legacy UI upload endpoint |
+| `storage-management-runtime` | Blob store administration, file cleanup, download offload, client disconnect handling and metrics |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -189,6 +190,10 @@ Run `mvn -pl security-scan-runtime -am test` to test this integration and its de
 `component-upload-runtime` serves upload specifications, handles multipart requests
 and delegates publication to format services. It retains the existing legacy UI switch
 and registers upload specification records with the controller.
+
+`storage-management-runtime` wires blob store administration to the S3, Azure and file
+providers. It implements the shared download handoff and handles transfer metrics and
+client disconnects. Storage registration stays in `repository-runtime`.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
