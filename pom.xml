@@ -78,6 +78,7 @@
     <module>security-runtime</module>
     <module>repository-management-runtime</module>
     <module>migration-runtime</module>
+    <module>browse-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -538,6 +539,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-migration-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-browse-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

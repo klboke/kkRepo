@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -44,6 +45,11 @@ import org.springframework.web.bind.annotation.RestController;
  * Read-only browse API backing the /browse UI. Returns one level of the browse_node tree per
  * call so the UI can render directories incrementally without loading the whole repository.
  */
+@RegisterReflectionForBinding({
+    BrowseController.BrowseListing.class,
+    BrowseController.BrowseEntry.class,
+    BrowseAssetDetailService.BrowseAssetDetail.class
+})
 @RestController
 @RequestMapping("/internal/browse")
 public class BrowseController {

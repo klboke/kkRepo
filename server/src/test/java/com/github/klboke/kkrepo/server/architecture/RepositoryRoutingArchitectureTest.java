@@ -15,6 +15,13 @@ import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyRepositoryDataMigrat
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.browse.BrowseAssetDetailService;
+import com.github.klboke.kkrepo.server.browse.BrowseController;
+import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService;
+import com.github.klboke.kkrepo.server.browse.ComponentSearchController;
+import com.github.klboke.kkrepo.server.browse.DeletionSubjectResolver;
+import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService;
+import com.github.klboke.kkrepo.server.browse.RepositoryHtmlListingService;
 import com.github.klboke.kkrepo.server.cargo.CargoErrorAdvice;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
@@ -38,6 +45,8 @@ import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
+import com.github.klboke.kkrepo.server.management.NexusAssetController;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService;
 import com.github.klboke.kkrepo.server.maven.MavenGroupService;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
@@ -134,6 +143,10 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(BrowseController.class, BrowseAssetDetailService.class, ComponentSearchController.class,
+            BrowseDirectoryDeletionService.class, RepositoryHtmlListingService.class,
+            DeletionSubjectResolver.class, RepositoryContentDeletionService.class, NexusAssetController.class,
+            NexusAssetManagementService.class),
         List.of(NexusMigrationController.class),
         List.of(RepositoryProtocolController.class, RepositoryProtocolDispatcher.class, RepositoryErrorAdvice.class,
             RepositoryDispatchPolicy.class, RepositoryRuntime.class, RepositoryProtocolHandler.class,
