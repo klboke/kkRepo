@@ -659,7 +659,8 @@ class NexusComponentSearchServiceTest {
     selectorAllows = path -> path.endsWith(".pom");
     long id = component(releases, "com.acme", "tool", "1.0");
     asset(releases, id, "com/acme/tool/1.0/first.pom");
-    for (int index = 0; index < NexusComponentSearchService.MAX_SCANNED_ASSET_ROWS; index++) {
+    // The last read of a page may exceed the budget by one batch.
+    for (int index = 0; index < NexusComponentSearchService.MAX_SCANNED_ASSET_ROWS + 100; index++) {
       asset(releases, id, "com/acme/tool/1.0/tool-" + index + ".jar");
     }
     asset(releases, id, "com/acme/tool/1.0/last.pom");
