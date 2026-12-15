@@ -30,7 +30,6 @@ import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -104,8 +103,7 @@ public class OhpmProxyService {
     MetadataEntry entry = metadata(runtime, packageId);
     byte[] bytes = json.writeValueAsBytes(entry.value().rewritten(repositoryBaseUrl));
     String etag = hash(new String(bytes, StandardCharsets.UTF_8));
-    return (head ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, entry.modified())
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, entry.modified()))
+    return RepositoryResponse.bytes(200, bytes, "application/json", etag, entry.modified(), head)
         .withHeader("Cache-Control", "private, no-cache");
   }
 

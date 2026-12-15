@@ -225,12 +225,11 @@ class RepositoryContentControllerAnsibleTest {
       RepositoryRuntimeRegistry runtimes,
       AnsibleGalaxyService ansible,
       AnsibleGalaxyMultipartReader multipart) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    if (ansible != null) controller.setAnsibleGalaxyService(ansible);
-    if (multipart != null) controller.setAnsibleGalaxyMultipartReader(multipart);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> {
+          services.ansible = ansible;
+          services.ansibleMultipart = multipart;
+        });
   }
 
   private static RepositoryRuntimeRegistry runtimes(RepositoryRuntime runtime) {

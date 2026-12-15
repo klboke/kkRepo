@@ -18,8 +18,8 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.AdminBootstrapCommand;
@@ -319,14 +319,14 @@ class OhpmHostedRuntimeTest {
     assertEquals("@kkrepo/managed", detail.path("ohpm").path("name").asText());
     assertEquals("beta", detail.path("ohpm").path("dist-tags").get(0).asText());
     assertEquals(128, detail.path("checksum").path("sha512").asText().length());
-    second.getBean(com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache.class).syncDatabaseToMemory();
+    second.getBean(com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache.class).syncDatabaseToMemory();
     var search = assertStatus(client, "GET", secondBase + "/internal/search/components?format=ohpm",
         managementToken, null, 200);
     assertTrue(search.body().contains("\"browsePath\":\"@kkrepo/managed/1.0.0\""), search.body());
     assertStatus(client, "POST", firstBase + "/internal/repositories", managementToken,
         JSON.writeValueAsString(new CreateCommand("ohpm-managed-group", "ohpm-group", true,
         "default", false, null, null, null, null, null,
-        new com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings(List.of("ohpm")))), 201);
+        new com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings(List.of("ohpm")))), 201);
     assertStatus(client, "PUT", firstBase + "/internal/repositories/ohpm-managed-group/members", managementToken,
         "{\"memberNames\":[\"ohpm\"]}", 200);
     var groupListing = JSON.readTree(assertStatus(client, "GET",

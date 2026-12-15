@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.routing.ohpm;
 
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -239,15 +240,7 @@ public class OhpmProtocolHandler implements RepositoryProtocolHandler {
     }
     headers.setContentLength(response.contentLength());
     if (head) return ResponseEntity.status(response.status()).headers(headers).build();
-    RepositoryResponse materialized = response.materializeBody();
-    if (downloadOffload != null
-        && downloadOffload.tryHandoff(request, response.status(), headers, materialized.body())) {
-      return ResponseEntity.status(response.status()).headers(headers).build();
-    }
-    return ResponseEntity.status(response.status()).headers(headers).body((StreamingResponseBody) output -> {
-      try (var body = materialized.body()) {
-        body.transferTo(output);
-      }
-    });
+    return RepositoryRouteSupport.streamOrHandoff(
+        request, response.status(), headers, response.materializeBody().body(), downloadOffload);
   }
 }

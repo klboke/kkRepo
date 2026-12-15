@@ -10,7 +10,6 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPackageMetadata;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -39,8 +38,7 @@ public class OhpmGroupService {
     Snapshot snapshot = snapshot(runtime, packageId, base);
     byte[] bytes = json.writeValueAsBytes(snapshot.metadata().rewritten(base));
     String etag = HexFormat.of().formatHex(PersistenceHashes.sha256(new String(bytes, StandardCharsets.UTF_8)));
-    return (head ? RepositoryResponse.noBody(200, bytes.length, "application/json", etag, null)
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, null))
+    return RepositoryResponse.bytes(200, bytes, "application/json", etag, null, head)
         .withHeader("Cache-Control", "private, no-cache");
   }
 

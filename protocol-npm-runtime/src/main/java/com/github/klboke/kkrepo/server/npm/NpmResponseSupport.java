@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.npm;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
@@ -21,8 +20,7 @@ final class NpmResponseSupport {
 
   static RepositoryResponse json(ObjectMapper mapper, int status, Object value) {
     byte[] bytes = write(mapper, value);
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, JSON, null, Instant.now())
-        .withStatus(status);
+    return RepositoryResponse.bytes(status, bytes, JSON, null, Instant.now(), false);
   }
 
   static RepositoryResponse success(ObjectMapper mapper) {

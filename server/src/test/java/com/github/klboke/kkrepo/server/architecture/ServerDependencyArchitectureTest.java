@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -26,7 +25,7 @@ class ServerDependencyArchitectureTest {
   private static final String SERVER = ROOT + ".server.";
 
   @Test
-  void onlyExistingServerDependenciesMayParticipateInCycles() throws IOException {
+  void serverPackagesMustStayAcyclic() {
     Map<String, Set<String>> graph = new HashMap<>();
     for (JavaClass origin : ALL_PROJECT_CLASSES) {
       String source = slice(origin);
@@ -39,13 +38,8 @@ class ServerDependencyArchitectureTest {
       }
     }
 
-    // Store each directed edge once, even if it participates in thousands of cycles.
-    // Delete obsolete exceptions as dependencies disappear. Do not regenerate on failure.
-    try (var baseline = getClass().getResourceAsStream("/architecture/server-cycles.txt")) {
-      var expected = new String(baseline.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
-      assertEquals(expected, cyclicEdges(graph),
-          "Remove new cyclic dependencies or trim obsolete entries in server-cycles.txt");
-    }
+    assertEquals(List.of(), cyclicEdges(graph),
+        "Server packages must stay acyclic across all modules");
   }
 
   @Test

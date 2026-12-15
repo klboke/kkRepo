@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.composer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
-import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -23,10 +22,7 @@ final class ComposerResponses {
       throw new IllegalStateException("Failed to serialize Composer metadata", e);
     }
     String etag = sha256(bytes);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, JSON, etag, lastModified);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, JSON, etag, lastModified);
+    return RepositoryResponse.bytes(200, bytes, JSON, etag, lastModified, headOnly);
   }
 
   static String sha256(byte[] value) {
