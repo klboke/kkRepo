@@ -40,8 +40,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.util.HtmlUtils;
@@ -49,6 +51,8 @@ import org.springframework.web.util.HtmlUtils;
 /** Follows the links Browse generates through the security filter, back to the stored Maven path. */
 class MavenBrowseLinkTest {
   private static final Pattern FILE_LINK = Pattern.compile("href=\"(/repository/[^\"]+)\"");
+  private static final Pattern DIRECTORY_LINK = Pattern.compile("href=\"([^/\"]+/)\">(?!Parent)");
+  private static final String BROWSE_ROOT = "/service/rest/repository/browse/maven/";
   private static final RepositoryRecord MAVEN = new RepositoryRecord(
       1L, "maven", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, "maven2-hosted", true, 1L,
       null, null, null, null, null, true, Map.of());
@@ -80,13 +84,62 @@ class MavenBrowseLinkTest {
   void fileLinksLeadBackToTheStoredPath(String name) throws Exception {
     String directory = "com/acme/app/1.0";
     String stored = directory + "/" + name;
-    when(nodes.listChildren(1L, directory)).thenReturn(List.of(new BrowseNodeDao.BrowseChild(
-        2L, stored, name, 4, 3L, null, 20L, "application/java-archive", null, Instant.EPOCH, false, true)));
+    directory(directory, name);
     Matcher link = FILE_LINK.matcher(listing.renderBrowse("maven", directory).orElseThrow());
     assertEquals(true, link.find());
 
     assertEquals(stored, storedPathOf(HtmlUtils.htmlUnescape(link.group(1))));
     assertEquals(stored, storedPathOf(BrowseDownloadUrls.asset(MAVEN, stored)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1.0+build.7", "1.0%2Bbuild.7"})
+  void bothSpellingsOfADirectoryReturnTheSameListing(String spelling) throws Exception {
+    directory("com/acme/app/1.0+build.7", "app-1.0+build.7.jar");
+
+    ResponseEntity<String> response = browse(BROWSE_ROOT + "com/acme/app/" + spelling + "/");
+
+    assertEquals(200, response.getStatusCode().value());
+    assertEquals(listing.renderBrowse("maven", "com/acme/app/1.0+build.7").orElseThrow(), response.getBody());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1.0+build.7", "1.0%2Bbuild.7", "1.0#build", "1.0?build", "1.0 build"})
+  void directoryLinksLeadToTheListingOfTheStoredDirectory(String name) throws Exception {
+    when(nodes.listChildren(1L, "com/acme/app")).thenReturn(List.of(new BrowseNodeDao.BrowseChild(
+        2L, "com/acme/app/" + name, name, 3, null, null, null, null, null, null, true, true)));
+    directory("com/acme/app/" + name, "app.jar");
+    String parent = BROWSE_ROOT + "com/acme/app/";
+    Matcher link = DIRECTORY_LINK.matcher(browse(parent).getBody());
+    assertEquals(true, link.find());
+
+    ResponseEntity<String> response = browse(
+        URI.create(parent).resolve(HtmlUtils.htmlUnescape(link.group(1))).toString());
+
+    assertEquals(200, response.getStatusCode().value());
+    assertEquals(listing.renderBrowse("maven", "com/acme/app/" + name).orElseThrow(), response.getBody());
+  }
+
+  @Test
+  void redirectToTheSlashFormKeepsTheRequestedSpelling() throws Exception {
+    ResponseEntity<String> response = browse(BROWSE_ROOT + "com/acme/app/1.0%2Bbuild.7");
+
+    assertEquals(303, response.getStatusCode().value());
+    assertEquals("http://localhost" + BROWSE_ROOT + "com/acme/app/1.0%2Bbuild.7/",
+        response.getHeaders().getLocation().toString());
+  }
+
+  private void directory(String path, String file) {
+    when(nodes.listChildren(1L, path)).thenReturn(List.of(new BrowseNodeDao.BrowseChild(
+        3L, path + "/" + file, file, 4, 4L, null, 20L, "application/java-archive", null,
+        Instant.EPOCH, false, true)));
+  }
+
+  private ResponseEntity<String> browse(String link) throws Exception {
+    RepositoryBrowseHtmlController controller = new RepositoryBrowseHtmlController(listing);
+    AtomicReference<ResponseEntity<String>> result = new AtomicReference<>();
+    open(link, (request, response) -> result.set(controller.browse("maven", (HttpServletRequest) request)));
+    return result.get();
   }
 
   /** The Maven path the hosted repository is asked for when a client opens this link. */

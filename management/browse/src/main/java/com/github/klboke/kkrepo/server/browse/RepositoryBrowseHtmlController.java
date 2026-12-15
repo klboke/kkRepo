@@ -1,5 +1,8 @@
 package com.github.klboke.kkrepo.server.browse;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +48,12 @@ public class RepositoryBrowseHtmlController {
   }
 
   private static String extractPath(String repository, HttpServletRequest request) {
+    // Maven directories are stored under the decoded path that the security filter authorized.
+    if (request.getAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD) instanceof RepositoryRecord record
+        && record.format() == RepositoryFormat.MAVEN2
+        && request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH) instanceof String path) {
+      return path;
+    }
     String uri = request.getRequestURI();
     String base = request.getContextPath() + "/service/rest/repository/browse/" + repository;
     if (uri.equals(base)) {

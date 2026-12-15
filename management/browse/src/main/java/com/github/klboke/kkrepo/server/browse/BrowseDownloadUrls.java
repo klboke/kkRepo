@@ -19,7 +19,7 @@ final class BrowseDownloadUrls {
    * Maven requests are percent-decoded once, so a link must encode the stored path. The other
    * formats keep the stored path as is: most of them look assets up by the raw request path.
    */
-  private static String encodePath(RepositoryFormat format, String path) {
+  static String encodePath(RepositoryFormat format, String path) {
     return format == RepositoryFormat.MAVEN2 ? UriUtils.encodePath(path, StandardCharsets.UTF_8) : path;
   }
 }

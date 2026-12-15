@@ -338,7 +338,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
       boolean leaf = child.leaf();
       String href = leaf
           ? BrowseDownloadUrls.asset(repo, child.path())
-          : child.displayName() + "/";
+          : BrowseDownloadUrls.encodePath(repo.format(), child.displayName()) + "/";
       return new ListingEntry(child.displayName(), href, leaf, child.assetSize(), child.assetLastUpdatedAt());
     }
 
