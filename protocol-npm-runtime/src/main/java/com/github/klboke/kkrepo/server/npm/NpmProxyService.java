@@ -26,7 +26,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.proxy.ProxyRequestAudit;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -277,12 +276,8 @@ public class NpmProxyService {
               mapper,
               resolved.analysis().filteredDistTags(
                   resolved.root().get(), resolved.evaluatedAt())));
-      if (headOnly) {
-        return RepositoryResponse.noBody(
-            200, bytes.length, NpmResponseSupport.JSON, null, resolved.lastModified());
-      }
-      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-          NpmResponseSupport.JSON, null, resolved.lastModified());
+      return RepositoryResponse.bytes(
+          200, bytes, NpmResponseSupport.JSON, null, resolved.lastModified(), headOnly);
     }
     getPackage(runtime, packageId, runtime.name(), true);
     return hosted.getDistTags(runtime, packageId, headOnly);
@@ -478,11 +473,8 @@ public class NpmProxyService {
             variant,
             packageId,
             repositoryBaseUrl));
-    RepositoryResponse response = headOnly
-        ? RepositoryResponse.noBody(
-            200, bytes.length, NpmResponseSupport.JSON, null, resolved.lastModified())
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-            NpmResponseSupport.JSON, null, resolved.lastModified());
+    RepositoryResponse response = RepositoryResponse.bytes(
+        200, bytes, NpmResponseSupport.JSON, null, resolved.lastModified(), headOnly);
     return response.withInternalAttribute(
         POLICY_VALID_UNTIL_CONTEXT,
         resolved.analysis().nextMaturityAfter(resolved.evaluatedAt()).orElse(null));
@@ -901,11 +893,7 @@ public class NpmProxyService {
         variant,
         packageId,
         repositoryBaseUrl);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, stored.lastModified());
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        NpmResponseSupport.JSON, null, stored.lastModified());
+    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, stored.lastModified(), headOnly);
   }
 
   private record CachedPackage(

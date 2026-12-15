@@ -2,8 +2,10 @@ package com.github.klboke.kkrepo.server.composer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,16 @@ import org.junit.jupiter.api.io.TempDir;
 class ComposerArchiveInspectorTest {
   @TempDir
   Path tempDir;
+
+  @Test
+  void invalidMetadataKeepsTheParsingFailureAsTheBadRequestCause() throws IOException {
+    Path archive = zip("composer.json", "{");
+    var inspector = new ComposerArchiveInspector(new ObjectMapper());
+    var failure = assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> inspector.inspect(archive, "example.zip", null, null));
+    assertInstanceOf(IOException.class, failure.getCause());
+    assertEquals("Invalid Composer archive: " + failure.getCause().getMessage(), failure.getMessage());
+  }
 
   @Test
   void readsComposerJsonFromSingleTopLevelDirectory() throws Exception {
@@ -39,7 +51,7 @@ class ComposerArchiveInspectorTest {
     Path archive = zip("composer.json", "{\"name\":\"company/example\"}");
     ComposerArchiveInspector inspector = new ComposerArchiveInspector(new ObjectMapper());
 
-    assertThrows(ComposerExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> inspector.inspect(archive, "example.zip", null, null));
     assertEquals("2.0.0", inspector.inspect(archive, "example.zip", null, "2.0.0").version());
   }
@@ -47,7 +59,7 @@ class ComposerArchiveInspectorTest {
   @Test
   void rejectsTraversalEntries() throws Exception {
     Path archive = zip("../composer.json", "{\"name\":\"company/example\",\"version\":\"1.0.0\"}");
-    assertThrows(ComposerExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> new ComposerArchiveInspector(new ObjectMapper()).inspect(archive, "example.zip", null, null));
   }
 
@@ -57,7 +69,7 @@ class ComposerArchiveInspectorTest {
         "package/composer.json", "{\"name\":\"company/example\",\"version\":\"1.0.0\"}",
         "other/readme.md", "unexpected");
 
-    assertThrows(ComposerExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> new ComposerArchiveInspector(new ObjectMapper()).inspect(archive, "example.zip", null, null));
   }
 
@@ -65,7 +77,7 @@ class ComposerArchiveInspectorTest {
   void rejectsUppercasePublishedPackageName() throws Exception {
     Path archive = zip("composer.json", "{\"name\":\"Company/Example\",\"version\":\"1.0.0\"}");
 
-    assertThrows(ComposerExceptions.BadRequestException.class,
+    assertThrows(RepositoryExceptions.BadRequestException.class,
         () -> new ComposerArchiveInspector(new ObjectMapper()).inspect(archive, "example.zip", null, null));
   }
 

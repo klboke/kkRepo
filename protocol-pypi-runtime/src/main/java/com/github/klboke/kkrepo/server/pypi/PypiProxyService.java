@@ -341,9 +341,7 @@ public class PypiProxyService {
     }
     byte[] html = PypiIndex.buildProject(normalized, kept, false).getBytes(StandardCharsets.UTF_8);
     String etag = sha256(html);
-    return headOnly
-        ? RepositoryResponse.noBody(200, html.length, "text/html", etag, now)
-        : RepositoryResponse.ok(new ByteArrayInputStream(html), html.length, "text/html", etag, now);
+    return RepositoryResponse.bytes(200, html, "text/html", etag, now, headOnly);
   }
 
   private void enforcePackageAge(RepositoryRuntime runtime, String path) {

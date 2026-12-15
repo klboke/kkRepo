@@ -12,7 +12,6 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
@@ -606,11 +605,7 @@ public class HelmGroupService {
 
   private static RepositoryResponse indexResponse(
       byte[] body, boolean headOnly, String etag, Instant lastModified) {
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, body.length, HelmIndex.CONTENT_TYPE, etag, lastModified);
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(body), body.length, HelmIndex.CONTENT_TYPE, etag, lastModified);
+    return RepositoryResponse.bytes(200, body, HelmIndex.CONTENT_TYPE, etag, lastModified, headOnly);
   }
 
   private static Optional<HelmIndex.Release> selectedRelease(

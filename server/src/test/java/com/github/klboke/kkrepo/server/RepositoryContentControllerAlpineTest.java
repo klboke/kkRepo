@@ -274,10 +274,7 @@ class RepositoryContentControllerAlpineTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, AlpineService alpine) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""));
-    controller.setAlpineService(alpine);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.alpine = alpine);
   }
 }

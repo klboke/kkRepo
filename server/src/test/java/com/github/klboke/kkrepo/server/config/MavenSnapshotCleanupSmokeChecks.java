@@ -9,7 +9,7 @@ import com.github.klboke.kkrepo.server.cleanup.*;
 import com.github.klboke.kkrepo.server.maven.*;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.*;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;

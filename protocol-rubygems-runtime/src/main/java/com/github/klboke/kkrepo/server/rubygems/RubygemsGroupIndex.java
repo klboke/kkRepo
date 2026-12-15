@@ -4,7 +4,6 @@ import com.github.klboke.kkrepo.protocol.rubygems.RubygemsIndexMarshal;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
@@ -84,8 +83,7 @@ final class RubygemsGroupIndex {
       }
       if (body == null) return RepositoryResponse.noBody(404);
       String etag = '"' + md5(body) + '"';
-      return headOnly ? RepositoryResponse.noBody(200, body.length, contentType, etag, null)
-          : RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, contentType, etag, null);
+      return RepositoryResponse.bytes(200, body, contentType, etag, null, headOnly);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return RepositoryResponse.noBody(503).withHeader("Retry-After", "1");

@@ -13,8 +13,6 @@ import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.cargo.CargoErrorAdvice;
 import com.github.klboke.kkrepo.server.cargo.CargoExceptions;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
-import com.github.klboke.kkrepo.server.composer.ComposerErrorAdvice;
-import com.github.klboke.kkrepo.server.composer.ComposerExceptions;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmExceptions;
 import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
@@ -68,19 +66,19 @@ class RepositoryErrorAdviceTest {
   void dispatcherFailuresKeepTheirProtocolSpecificHttpContracts() throws Exception {
     var dispatcher = mock(RepositoryProtocolDispatcher.class);
     var mvc = MockMvcBuilders.standaloneSetup(new RepositoryProtocolController(dispatcher))
-        .setControllerAdvice(new RepositoryErrorAdvice(), new ComposerErrorAdvice(),
+        .setControllerAdvice(new RepositoryErrorAdvice(),
             new NpmErrorAdvice(), new CargoErrorAdvice(), new PubErrorAdvice())
         .build();
     var json = new ObjectMapper();
-    doThrow(new ComposerExceptions.BadRequestException("invalid"))
+    doThrow(new RepositoryExceptions.BadRequestException("invalid"))
         .doThrow(new NpmExceptions.ReleaseAgeDenied("quarantined"))
         .doThrow(new CargoExceptions.CargoIndexNotFoundException("missing"))
         .doThrow(new PubExceptions.BadRequestException("invalid"))
         .when(dispatcher).dispatchRead(eq("packages"), any(), eq(HttpMethod.GET));
-    var composer = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
-    assertEquals(400, composer.getStatus());
-    assertEquals(MediaType.APPLICATION_JSON_VALUE, composer.getContentType());
-    assertEquals("invalid", json.readTree(composer.getContentAsByteArray()).path("message").asText());
+    var badRequest = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
+    assertEquals(400, badRequest.getStatus());
+    assertEquals(MediaType.APPLICATION_JSON_VALUE, badRequest.getContentType());
+    assertEquals("invalid", json.readTree(badRequest.getContentAsByteArray()).path("message").asText());
     var npm = mvc.perform(get("/repository/packages/index")).andReturn().getResponse();
     assertEquals(404, npm.getStatus());
     assertEquals("no-store", npm.getHeader(HttpHeaders.CACHE_CONTROL));
@@ -101,7 +99,7 @@ class RepositoryErrorAdviceTest {
     var dispatcher = mock(RepositoryProtocolDispatcher.class);
     doThrow(failure).when(dispatcher).dispatchRead(eq("packages"), any(), eq(HttpMethod.GET));
     var mvc = MockMvcBuilders.standaloneSetup(new RepositoryProtocolController(dispatcher))
-        .setControllerAdvice(new RepositoryErrorAdvice(), new ComposerErrorAdvice(),
+        .setControllerAdvice(new RepositoryErrorAdvice(),
             new NpmErrorAdvice(), new CargoErrorAdvice(), new PubErrorAdvice())
         .build();
     var response = mvc.perform(get("/repository/packages/file")).andReturn().getResponse();

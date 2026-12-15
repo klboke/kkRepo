@@ -14,7 +14,6 @@ import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
@@ -230,10 +229,8 @@ public class NpmGroupService {
       Instant lastModified,
       boolean headOnly,
       Instant minimumReleaseAgeValidUntil) {
-    RepositoryResponse response = headOnly
-        ? RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, lastModified)
-        : RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-            NpmResponseSupport.JSON, null, lastModified);
+    RepositoryResponse response = RepositoryResponse.bytes(
+        200, bytes, NpmResponseSupport.JSON, null, lastModified, headOnly);
     return response.withInternalAttribute(
         NpmProxyService.POLICY_VALID_UNTIL_CONTEXT, minimumReleaseAgeValidUntil);
   }
@@ -244,11 +241,8 @@ public class NpmGroupService {
         in -> mapper.readValue(in, MAP_TYPE))
         .orElseGet(() -> buildPackageRoot(group, packageId, NpmPackumentVariant.FULL, now));
     byte[] bytes = NpmResponseSupport.write(mapper, NpmMetadata.distTags(packageRoot.value()));
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, NpmResponseSupport.JSON, null, packageRoot.lastModified());
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        NpmResponseSupport.JSON, null, packageRoot.lastModified());
+    return RepositoryResponse.bytes(
+        200, bytes, NpmResponseSupport.JSON, null, packageRoot.lastModified(), headOnly);
   }
 
   private RepositoryResponse firstWin(

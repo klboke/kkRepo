@@ -120,15 +120,12 @@ class RepositoryContentControllerGoTest {
       RepositoryRuntimeRegistry runtimes, GoHostedService hosted) {
     GoProxyService proxy = mock(GoProxyService.class);
     GoGroupService group = mock(GoGroupService.class);
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes, new ForwardedHeaderPolicy(""),
-        services -> {
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> {
+          services.goHosted = hosted;
           services.goProxy = proxy;
           services.goGroup = group;
         });
-    if (hosted != null) controller.setGoHostedService(hosted);
-    return controller;
   }
 
   private static final class BufferSizeRecordingInputStream extends ByteArrayInputStream {

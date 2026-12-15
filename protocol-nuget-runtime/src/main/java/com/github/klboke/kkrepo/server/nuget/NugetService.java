@@ -588,11 +588,7 @@ public class NugetService {
     } catch (IOException e) {
       throw new IllegalStateException("Failed to serialize NuGet response", e);
     }
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, MediaType.APPLICATION_JSON_VALUE, null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        MediaType.APPLICATION_JSON_VALUE, null, null);
+    return RepositoryResponse.bytes(200, bytes, MediaType.APPLICATION_JSON_VALUE, null, null, headOnly);
   }
 
   private static Map<String, Object> resource(String id, String type) {

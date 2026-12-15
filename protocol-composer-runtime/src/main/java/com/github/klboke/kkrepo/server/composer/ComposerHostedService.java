@@ -261,7 +261,7 @@ public class ComposerHostedService {
     int slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
     if (slash >= 0) value = value.substring(slash + 1);
     if (value.isBlank() || value.equals(".") || value.equals("..") || value.length() > 255) {
-      throw new ComposerExceptions.BadRequestException("Invalid Composer archive filename");
+      throw new RepositoryExceptions.BadRequestException("Invalid Composer archive filename");
     }
     return value;
   }
@@ -280,7 +280,7 @@ public class ComposerHostedService {
     if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "tar";
     if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) return "tar";
     if (lower.endsWith(".tar")) return "tar";
-    throw new ComposerExceptions.BadRequestException("Unsupported Composer archive: " + fileName);
+    throw new RepositoryExceptions.BadRequestException("Unsupported Composer archive: " + fileName);
   }
 
   private static String contentType(String hint, String fileName) {
