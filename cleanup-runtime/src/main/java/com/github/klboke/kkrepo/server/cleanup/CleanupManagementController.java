@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,6 +36,20 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+@RegisterReflectionForBinding({
+    FormatCapability.class,
+    PolicyCommand.class,
+    PolicyPage.class,
+    PolicyView.class,
+    ScheduleCommand.class,
+    SchedulePreview.class,
+    RunCommand.class,
+    CleanupRunService.RunPage.class,
+    RunView.class,
+    RunDetailView.class,
+    ProtectionCommand.class,
+    ProtectionView.class
+})
 @RestController
 @RequestMapping("/internal/cleanup")
 public class CleanupManagementController {

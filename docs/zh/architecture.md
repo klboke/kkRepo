@@ -119,6 +119,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `repository-management-runtime` | 仓库管理、路由规则和索引重建任务 |
 | `migration-runtime` | Nexus 迁移接口、仓库数据迁移任务和制品写入 |
 | `browse-runtime` | 仓库目录、组件搜索、资产接口和删除预览 |
+| `cleanup-runtime` | 保留策略、用量跟踪、扫描、删除和 Quartz 调度 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -155,6 +156,11 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 `browse-runtime` 提供目录列表、组件搜索、资产详情、删除预览和 Nexus 资产接口。
 各控制器负责注册请求和响应记录的 Native 绑定。运行 `mvn -pl browse-runtime -am test`
 可验证这些接口、权限过滤和删除契约。欢迎页与仓库格式目录的一致性仍由加载了 UI 资源的应用层测试验证。
+
+`cleanup-runtime` 负责保留策略、保护规则、用量跟踪、清理对象扫描、执行和历史记录。
+工作线程继续通过共享数据库领取任务。Quartz 仍使用集群 JDBC JobStore，已持久化的任务类全名不变。
+该模块提供 Quartz 反射提示，管理控制器注册请求和响应的 Native 绑定。
+运行 `mvn -pl cleanup-runtime -am test` 可验证清理模块及其依赖。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
