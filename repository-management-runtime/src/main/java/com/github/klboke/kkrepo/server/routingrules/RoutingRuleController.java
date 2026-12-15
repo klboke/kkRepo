@@ -4,10 +4,16 @@ import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService.Configura
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService.Preview;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService.PreviewResult;
 import java.util.List;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@RegisterReflectionForBinding({
+    RoutingRuleService.Configuration.class,
+    RoutingRuleService.Preview.class,
+    RoutingRuleService.PreviewResult.class
+})
 public class RoutingRuleController {
   private final RoutingRuleService rules;
   public RoutingRuleController(RoutingRuleService rules) { this.rules = rules; }

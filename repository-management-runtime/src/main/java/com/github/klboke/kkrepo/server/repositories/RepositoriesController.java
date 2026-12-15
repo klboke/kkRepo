@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.io.IOException;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,6 +55,13 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/internal/repositories")
+@RegisterReflectionForBinding({
+    RepositoriesController.MembersRequest.class,
+    RepositoriesController.AptRebuildRequest.class,
+    RepositoriesController.AptSigningKeyRequest.class,
+    RepositoriesController.AlpineRebuildRequest.class,
+    RepositoriesController.AlpineSigningKeyRequest.class
+})
 public class RepositoriesController {
   private final RepositoryService service;
   private final SecurityAuthenticationService authenticationService;

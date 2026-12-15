@@ -114,8 +114,9 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-conan-runtime` | Conan 2 服务、仓库令牌、清单、迁移和仓库路由 |
 | `protocol-maven-runtime` | Maven 托管、代理和组仓库服务、快照与元数据后台任务和仓库路由 |
 | `protocol-docker-runtime` | 注册表 API、令牌、清单、blob、连接器、传输和 Docker 运维接口 |
-| `repository-catalog` | 仓库视图、配置、只读查询、目录缓存和共享的资产可见性规则 |
+| `repository-catalog` | 仓库视图、配置、只读查询、目录缓存、资产可见性和存储用量快照 |
 | `security-runtime` | 认证、授权、请求过滤器、目录服务集成和安全管理 |
+| `repository-management-runtime` | 仓库管理、路由规则和索引重建任务 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -136,7 +137,13 @@ Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpin
 `repository-catalog` 负责仓库读模型，以及浏览和权限检查共用的资产可见性规则。
 Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓库，两个方法均由仓库管理服务实现。
 各副本可以从数据库重建本地目录快照，跨副本变更通知仍由 JDBC 广播器负责。
-`RepositoryCatalogHints` 注册仓库视图、命令和嵌套配置的绑定元数据。
+仓库和 Blob Store 的用量快照也由该模块提供。各副本在 30 秒 TTL 到期后可以从数据库重建快照，
+调用方每次请求都传入当前可见的 ID。`RepositoryCatalogHints` 注册仓库视图、命令、嵌套配置和用量记录的绑定元数据。
+
+`repository-management-runtime` 实现 `RepositoryQueries`、仓库变更和路由策略，调用管理操作、
+缓存失效和索引重建所需的格式服务。索引重建任务仍从共享数据库队列领取。
+运行 `mvn -pl repository-management-runtime -am test` 可以验证这些服务及其上游模块。
+管理控制器负责注册请求和路由规则记录的 Native 绑定，Composer 代理负责注册缓存的分发路由。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。

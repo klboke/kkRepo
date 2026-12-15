@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server;
 import com.github.klboke.kkrepo.cache.CaffeineRuntimeHints;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogHints;
 import com.github.klboke.kkrepo.server.nativeimage.ApolloRuntimeHints;
-import com.github.klboke.kkrepo.server.nativeimage.JacksonRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.LdapRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.QuartzRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.RepositoryRuntimeHints;
@@ -25,7 +24,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @ImportRuntimeHints({
     ApolloRuntimeHints.class,
     CaffeineRuntimeHints.class,
-    JacksonRuntimeHints.class,
     LdapRuntimeHints.class,
     QuartzRuntimeHints.class,
     RepositoryCatalogHints.class,
