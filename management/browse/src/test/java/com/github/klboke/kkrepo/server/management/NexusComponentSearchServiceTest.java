@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -195,6 +196,54 @@ class NexusComponentSearchServiceTest {
         "https://packages.example.test/repository/maven-releases/com/acme/lib0/1.0/lib0-1.0.jar",
         first.assets().getFirst().downloadUrl());
     verify(authorizer, never()).repositoryActionAllowed(any(), any(), anyString(), any());
+  }
+
+  /** 51 snapshot components of 1,300 assets each: the 51st only decides that a page follows. */
+  @Test
+  void largeComponentsAreReadForTheirOwnPageOnlyAndReturnedExactlyOnce() {
+    RepositoryRecord snapshots = repository(4, "maven-snapshots", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(snapshots);
+    List<Long> expected = new ArrayList<>();
+    for (int index = 0; index <= NexusComponentSearchService.PAGE_SIZE; index++) {
+      long id = component(snapshots, "com.acme", "bulk" + index, "1.0-SNAPSHOT");
+      for (int asset = 0; asset < 1_300; asset++) {
+        asset(snapshots, id, "com/acme/bulk" + index + "/1.0-SNAPSHOT/bulk" + index + "-" + asset + ".jar");
+      }
+      expected.add(id);
+    }
+    SearchCriteria bulk = criteria("maven-snapshots", null, null, "bulk*", null);
+
+    ComponentPage first = service.search(bulk, null, request);
+
+    assertEquals(expected.subList(0, 50), ids(first));
+    assertEquals(50 * 1_300, first.items().stream().mapToInt(item -> item.assets().size()).sum());
+    assertNotNull(first.continuationToken());
+    verify(assetDao).listAssetsByComponents(expected.subList(0, 50));
+    long firstLookaheadBlob = assets.get(50 * 1_300).assetBlobId();
+    verify(assetDao).findBlobsByIds(argThat(
+        ids -> ids.size() == 50 * 1_300 && ids.stream().allMatch(id -> id < firstLookaheadBlob)));
+
+    ComponentPage second = service.search(bulk, first.continuationToken(), request);
+
+    assertEquals(expected.subList(50, 51), ids(second));
+    assertEquals(1_300, second.items().getFirst().assets().size());
+    assertNull(second.continuationToken());
+  }
+
+  @Test
+  void blobMetadataIsReadForVisibleAssetsOnly() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    modes.put(3L, RepositoryAccessMode.CONTENT_SELECTOR);
+    selectorAllows = path -> path.endsWith(".pom");
+    componentWithAssets(releases, "com.acme", "tool", "1.0");
+    long visibleBlob = assets.getLast().assetBlobId();
+
+    assertEquals("sha1-" + visibleBlob, service.search(query("tool"), null, request)
+        .items().getFirst().assets().getFirst().checksum().get("sha1"));
+    assertEquals(1, service.searchAssets(query("tool"), null, request).items().size());
+    verify(assetDao, org.mockito.Mockito.times(2)).findBlobsByIds(List.of(visibleBlob));
+    verify(assetDao, org.mockito.Mockito.times(2)).findBlobsByIds(any());
   }
 
   @Test

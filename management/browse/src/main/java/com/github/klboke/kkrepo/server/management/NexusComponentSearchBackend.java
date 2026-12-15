@@ -38,30 +38,28 @@ public class NexusComponentSearchBackend {
 
   /**
    * Returns up to {@code limit} matching components after {@code after} (null: from the start),
-   * each with its stored assets in ascending id order. {@link CandidatePage#next()} is null when
-   * no repository can hold a further match.
+   * each with its stored assets in ascending id order. One more component is looked up to set
+   * {@link CandidatePage#next()}, which is null when no further component matches; the assets of
+   * that component are not read.
    */
   public CandidatePage fetch(
       List<RepositoryRecord> repositories, ComponentSearchFilter filter, Cursor after, int limit) {
-    List<ComponentAt> found = new ArrayList<>(limit);
-    Cursor next = null;
-    for (int index = 0; index < repositories.size(); index++) {
-      RepositoryRecord repository = repositories.get(index);
+    List<ComponentAt> found = new ArrayList<>(limit + 1);
+    for (RepositoryRecord repository : repositories) {
       if (after != null && repository.id() < after.repositoryId()) {
         continue;
       }
       long cursor = after != null && repository.id() == after.repositoryId() ? after.componentId() : 0;
-      int wanted = limit - found.size();
-      List<ComponentRecord> batch =
-          componentDao.listSearchPage(repository.id(), repository.format(), filter, cursor, wanted);
-      batch.forEach(component -> found.add(new ComponentAt(repository, component)));
-      if (found.size() == limit) {
-        // A full page cannot tell whether a match follows, so it always offers a next position.
-        next = new Cursor(repository.id(), found.getLast().component().id());
-        break;
+      componentDao.listSearchPage(
+              repository.id(), repository.format(), filter, cursor, limit + 1 - found.size())
+          .forEach(component -> found.add(new ComponentAt(repository, component)));
+      if (found.size() > limit) {
+        List<ComponentAt> page = found.subList(0, limit);
+        ComponentAt last = page.getLast();
+        return new CandidatePage(withAssets(page), new Cursor(last.repository().id(), last.component().id()));
       }
     }
-    return new CandidatePage(withAssets(found), next);
+    return new CandidatePage(withAssets(found), null);
   }
 
   /**
@@ -81,6 +79,19 @@ public class NexusComponentSearchBackend {
     return componentIds.isEmpty() ? Map.of() : componentDao.findAttributesByIds(componentIds);
   }
 
+  /** Adds the stored blob metadata of the given assets, in the same order. */
+  public List<AssetWithBlob> withBlobs(List<AssetRecord> assets) {
+    Map<Long, AssetBlobRecord> blobs = assetDao.findBlobsByIds(assets.stream()
+        .map(AssetRecord::assetBlobId)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList());
+    return assets.stream()
+        .map(asset -> new AssetWithBlob(
+            asset, asset.assetBlobId() == null ? null : blobs.get(asset.assetBlobId())))
+        .toList();
+  }
+
   /** Loads the assets of a batch in a bounded number of queries. */
   private List<Candidate> withAssets(List<ComponentAt> found) {
     if (found.isEmpty()) {
@@ -93,20 +104,12 @@ public class NexusComponentSearchBackend {
         byComponent.computeIfAbsent(asset.componentId(), ignored -> new ArrayList<>()).add(asset);
       }
     }
-    Map<Long, AssetBlobRecord> blobs = assetDao.findBlobsByIds(byComponent.values().stream()
-        .flatMap(List::stream)
-        .map(AssetRecord::assetBlobId)
-        .filter(Objects::nonNull)
-        .distinct()
-        .toList());
     List<Candidate> candidates = new ArrayList<>(found.size());
     for (ComponentAt at : found) {
-      List<AssetWithBlob> assets = byComponent.getOrDefault(at.component().id(), List.of()).stream()
+      List<AssetRecord> assets = byComponent.getOrDefault(at.component().id(), List.of()).stream()
           .filter(asset -> asset.repositoryId() == at.repository().id()
               && asset.format() == at.repository().format())
           .sorted(Comparator.comparingLong(AssetRecord::id))
-          .map(asset -> new AssetWithBlob(
-              asset, asset.assetBlobId() == null ? null : blobs.get(asset.assetBlobId())))
           .toList();
       candidates.add(new Candidate(at.repository(), at.component(), assets));
     }
@@ -119,7 +122,7 @@ public class NexusComponentSearchBackend {
   public record Cursor(long repositoryId, long componentId) {}
 
   public record Candidate(
-      RepositoryRecord repository, ComponentRecord component, List<AssetWithBlob> assets) {}
+      RepositoryRecord repository, ComponentRecord component, List<AssetRecord> assets) {}
 
   public record CandidatePage(List<Candidate> items, Cursor next) {}
 }
