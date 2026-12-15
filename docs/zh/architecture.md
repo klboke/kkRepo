@@ -117,6 +117,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `repository-catalog` | 仓库视图、配置、只读查询、目录缓存、资产可见性和存储用量快照 |
 | `security-runtime` | 认证、授权、请求过滤器、目录服务集成和安全管理 |
 | `repository-management-runtime` | 仓库管理、路由规则和索引重建任务 |
+| `migration-runtime` | Nexus 迁移接口、仓库数据迁移任务和制品写入 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -144,6 +145,11 @@ Nexus 兼容控制器通过 `RepositoryQueries` 列出仓库和读取单个仓�
 缓存失效和索引重建所需的格式服务。索引重建任务仍从共享数据库队列领取。
 运行 `mvn -pl repository-management-runtime -am test` 可以验证这些服务及其上游模块。
 管理控制器负责注册请求和路由规则记录的 Native 绑定，Composer 代理负责注册缓存的分发路由。
+
+`migration-runtime` 负责 Nexus 迁移预检、试运行、元数据发现和包传输，
+复用 `migration-nexus` 适配器并调用协议运行时中的格式写入器。
+各副本通过共享数据库记录进度、领取任务和重试。迁移控制器注册请求与结果记录的 Native 绑定。
+运行 `mvn -pl migration-runtime -am test` 可以验证迁移任务、写入器及其上游模块。
 
 仓库过滤器通过共享接口调用 Git LFS 和 OHPM 的授权逻辑，响应仍由各协议生成。
 浏览模块通过 `DeletionSubjectResolver` 查找待删除对象，清理模块实现该接口，并在删除前加锁复核。
