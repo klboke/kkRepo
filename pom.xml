@@ -14,76 +14,76 @@
 
   <modules>
     <module>core</module>
-    <module>storage-s3</module>
-    <module>storage-file</module>
-    <module>storage-azure</module>
+    <module>storage/s3</module>
+    <module>storage/file</module>
+    <module>storage/azure</module>
     <module>cache</module>
-    <module>protocol-maven</module>
-    <module>protocol-npm</module>
-    <module>protocol-ohpm</module>
-    <module>protocol-pypi</module>
-    <module>protocol-cargo</module>
-    <module>protocol-pub</module>
-    <module>protocol-composer</module>
-    <module>protocol-terraform</module>
-    <module>protocol-swift</module>
-    <module>protocol-ansible</module>
-    <module>protocol-conda</module>
-    <module>protocol-conan</module>
-    <module>protocol-apt</module>
-    <module>protocol-alpine</module>
-    <module>protocol-r</module>
-    <module>protocol-huggingface</module>
-    <module>protocol-gitlfs</module>
-    <module>protocol-go</module>
-    <module>protocol-helm</module>
-    <module>protocol-docker</module>
-    <module>protocol-nuget</module>
-    <module>protocol-rubygems</module>
-    <module>protocol-yum</module>
+    <module>protocols/maven/spec</module>
+    <module>protocols/npm/spec</module>
+    <module>protocols/ohpm/spec</module>
+    <module>protocols/pypi/spec</module>
+    <module>protocols/cargo/spec</module>
+    <module>protocols/pub/spec</module>
+    <module>protocols/composer/spec</module>
+    <module>protocols/terraform/spec</module>
+    <module>protocols/swift/spec</module>
+    <module>protocols/ansible/spec</module>
+    <module>protocols/conda/spec</module>
+    <module>protocols/conan/spec</module>
+    <module>protocols/apt/spec</module>
+    <module>protocols/alpine/spec</module>
+    <module>protocols/r/spec</module>
+    <module>protocols/huggingface/spec</module>
+    <module>protocols/gitlfs/spec</module>
+    <module>protocols/go/spec</module>
+    <module>protocols/helm/spec</module>
+    <module>protocols/docker/spec</module>
+    <module>protocols/nuget/spec</module>
+    <module>protocols/rubygems/spec</module>
+    <module>protocols/yum/spec</module>
     <module>migration-nexus</module>
     <module>security-scan</module>
     <module>scanner-adapter</module>
-    <module>persistence-jdbc</module>
-    <module>persistence-mysql</module>
-    <module>persistence-postgresql</module>
+    <module>persistence/jdbc</module>
+    <module>persistence/mysql</module>
+    <module>persistence/postgresql</module>
     <module>admin-ui</module>
     <module>browse-ui</module>
     <module>repository-runtime</module>
-    <module>protocol-raw-runtime</module>
-    <module>protocol-nuget-runtime</module>
-    <module>protocol-rubygems-runtime</module>
-    <module>protocol-huggingface-runtime</module>
-    <module>protocol-yum-runtime</module>
-    <module>protocol-gitlfs-runtime</module>
-    <module>protocol-ohpm-runtime</module>
-    <module>protocol-helm-runtime</module>
-    <module>protocol-pypi-runtime</module>
-    <module>protocol-npm-runtime</module>
-    <module>protocol-cargo-runtime</module>
-    <module>protocol-pub-runtime</module>
-    <module>protocol-composer-runtime</module>
-    <module>protocol-go-runtime</module>
-    <module>protocol-terraform-runtime</module>
-    <module>protocol-swift-runtime</module>
-    <module>protocol-conda-runtime</module>
-    <module>protocol-ansible-runtime</module>
-    <module>protocol-apt-runtime</module>
-    <module>protocol-alpine-runtime</module>
-    <module>protocol-r-runtime</module>
-    <module>protocol-conan-runtime</module>
-    <module>protocol-maven-runtime</module>
-    <module>protocol-docker-runtime</module>
+    <module>protocols/raw/runtime</module>
+    <module>protocols/nuget/runtime</module>
+    <module>protocols/rubygems/runtime</module>
+    <module>protocols/huggingface/runtime</module>
+    <module>protocols/yum/runtime</module>
+    <module>protocols/gitlfs/runtime</module>
+    <module>protocols/ohpm/runtime</module>
+    <module>protocols/helm/runtime</module>
+    <module>protocols/pypi/runtime</module>
+    <module>protocols/npm/runtime</module>
+    <module>protocols/cargo/runtime</module>
+    <module>protocols/pub/runtime</module>
+    <module>protocols/composer/runtime</module>
+    <module>protocols/go/runtime</module>
+    <module>protocols/terraform/runtime</module>
+    <module>protocols/swift/runtime</module>
+    <module>protocols/conda/runtime</module>
+    <module>protocols/ansible/runtime</module>
+    <module>protocols/apt/runtime</module>
+    <module>protocols/alpine/runtime</module>
+    <module>protocols/r/runtime</module>
+    <module>protocols/conan/runtime</module>
+    <module>protocols/maven/runtime</module>
+    <module>protocols/docker/runtime</module>
     <module>repository-catalog</module>
-    <module>security-runtime</module>
-    <module>repository-management-runtime</module>
-    <module>migration-runtime</module>
-    <module>browse-runtime</module>
-    <module>cleanup-runtime</module>
-    <module>security-scan-runtime</module>
-    <module>component-upload-runtime</module>
-    <module>storage-management-runtime</module>
-    <module>application-management-runtime</module>
+    <module>management/security</module>
+    <module>management/repository</module>
+    <module>management/migration</module>
+    <module>management/browse</module>
+    <module>management/cleanup</module>
+    <module>management/security-scan</module>
+    <module>management/component-upload</module>
+    <module>management/storage</module>
+    <module>management/application</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>

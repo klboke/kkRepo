@@ -49,7 +49,7 @@ jobs:
         run: mvn -B -ntp -pl compat-test -am -Dtest=MavenMetadataMergeCompatibilityTest,MavenWritePolicyCompatibilityTest,NpmProtocolCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false verify
 
       - name: Run OHPM protocol tests
-        run: mvn -B -ntp -pl protocol-ohpm -am verify
+        run: mvn -B -ntp -pl protocols/ohpm/spec -am verify
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
@@ -78,10 +78,10 @@ jobs:
       matrix:
         include:
           - database: mysql
-            module: persistence-mysql
+            module: persistence/mysql
             test: MySqlPersistenceApiContractTest
           - database: postgresql
-            module: persistence-postgresql
+            module: persistence/postgresql
             test: PostgreSqlPersistenceApiContractTest
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +93,7 @@ jobs:
       - run: mvn -B -ntp -pl ${{ matrix.module }} -am -Dtest=${{ matrix.test }} -Dsurefire.failIfNoSpecifiedTests=false test
       - name: Test Docker catalog and tag pagination on PostgreSQL 16
         if: matrix.database == 'postgresql'
-        run: mvn -B -ntp -pl persistence-postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination+tagsSupportCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
+        run: mvn -B -ntp -pl persistence/postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination+tagsSupportCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
 
   server-smoke:
     name: server-smoke (${{ matrix.database }})
@@ -132,7 +132,7 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - run: mvn -B -ntp -pl persistence-mysql -am -Dtest=MySqlV29MigrationCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false test
+      - run: mvn -B -ntp -pl persistence/mysql -am -Dtest=MySqlV29MigrationCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false test
 
   flyway-version-parity:
     name: flyway-version-parity

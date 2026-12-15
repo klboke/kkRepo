@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-MYSQL_DIR="$ROOT_DIR/persistence-mysql/src/main/resources/db/migration/mysql"
-POSTGRESQL_DIR="$ROOT_DIR/persistence-postgresql/src/main/resources/db/migration/postgresql"
+MYSQL_DIR="$ROOT_DIR/persistence/mysql/src/main/resources/db/migration/mysql"
+POSTGRESQL_DIR="$ROOT_DIR/persistence/postgresql/src/main/resources/db/migration/postgresql"
 
 versions() {
   local directory=$1

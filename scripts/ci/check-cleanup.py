@@ -179,7 +179,7 @@ def main():
         cached_requests = dict(upstream_requests)
         legacy_hashes = sql("SELECT md5 || ':' || sha1 || ':' || sha256 FROM apt_package_record")
         migration = pathlib.Path(__file__).resolve().parents[2] / (
-            "persistence-postgresql/src/main/resources/db/migration/postgresql/"
+            "persistence/postgresql/src/main/resources/db/migration/postgresql/"
             "V65__apt_optional_legacy_checksums.sql")
         sql(migration.read_text())
         assert sql("SELECT md5 || ':' || sha1 || ':' || sha256 FROM apt_package_record") == legacy_hashes
