@@ -11,8 +11,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService.CleanupDeleteSubject;
-import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner;
-import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner.Subject;
+import com.github.klboke.kkrepo.server.browse.DeletionSubjectResolver.Subject;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -41,12 +40,12 @@ public class BrowseDirectoryDeletionService {
   private final BrowseNodeDao nodes;
   private final AssetDao assets;
   private final ComponentDao components;
-  private final CleanupSubjectScanner subjects;
+  private final DeletionSubjectResolver subjects;
   private final RepositoryContentDeletionService deletion;
 
   public BrowseDirectoryDeletionService(
       RepositoryDao repositories, BrowseNodeDao nodes, AssetDao assets, ComponentDao components,
-      CleanupSubjectScanner subjects, RepositoryContentDeletionService deletion) {
+      DeletionSubjectResolver subjects, RepositoryContentDeletionService deletion) {
     this.repositories = repositories;
     this.nodes = nodes;
     this.assets = assets;

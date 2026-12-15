@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.repositories;
+package com.github.klboke.kkrepo.server.catalog;
 
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
@@ -6,8 +6,7 @@ import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 import java.util.List;
 
 /**
- * Plain request payloads used by {@link RepositoryService}. Kept in one file because they
- * are tiny and only meaningful together.
+ * Repository creation and update requests. The read model reuses the settings records.
  */
 public final class RepositoryCommands {
   private RepositoryCommands() {

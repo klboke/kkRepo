@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
-import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.security.ContentSelectorPreviewService.PreviewRequest;
 import com.github.klboke.kkrepo.server.security.ContentSelectorPreviewService.PreviewResult;
 import jakarta.servlet.http.HttpServletRequest;

@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao.CleanupAl
 import com.github.klboke.kkrepo.protocol.nuget.NugetPath;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
+import com.github.klboke.kkrepo.server.browse.DeletionSubjectResolver;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,7 +36,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
-public class CleanupSubjectScanner {
+public class CleanupSubjectScanner implements DeletionSubjectResolver {
   private static final NugetPathParser NUGET_PATHS = new NugetPathParser();
 
   private final ComponentDao componentDao;
@@ -1057,6 +1058,7 @@ public class CleanupSubjectScanner {
         null);
   }
 
+  @Override
   public java.util.Optional<Subject> resolve(
       RepositoryRecord repository, String subjectKind, long identityId, String deletePath) {
     if ("DOCKER_TAG".equals(subjectKind)) return resolveTag(repository, identityId, deletePath, false);
@@ -1137,6 +1139,7 @@ public class CleanupSubjectScanner {
         .forEach(root -> assetDao.findAssetByIdForUpdate(root.id()));
   }
 
+  @Override
   public java.util.Optional<Subject> resolveLocked(
       RepositoryRecord repository, String subjectKind, long identityId, String deletePath) {
     if ("DOCKER_TAG".equals(subjectKind)) return resolveTag(repository, identityId, deletePath, true);
@@ -1425,7 +1428,7 @@ public class CleanupSubjectScanner {
       List<Long> assetIds,
       String contentToken,
       long usageRevision,
-      ManifestAliases manifest) {
+      ManifestAliases manifest) implements DeletionSubjectResolver.Subject {
     public Subject(long identityId, String kind, String key, byte[] keyHash, String familyKey,
         String simpleName, String displayName, String version, String deletePath, Instant lastDownloadedAt,
         Instant publishedAt, int assetCount, long estimatedBytes, List<Long> assetIds,

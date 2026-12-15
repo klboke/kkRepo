@@ -13,7 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCatalogCache;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.security.ContentSelectorPreviewService.PreviewRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;

@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.browse;
+package com.github.klboke.kkrepo.server.catalog;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

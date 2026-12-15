@@ -12,6 +12,8 @@ import com.github.klboke.kkrepo.protocol.ohpm.OhpmPath;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.OhpmAuthentication;
+import com.github.klboke.kkrepo.server.security.OhpmAuthorization;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,7 +23,7 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 @Component
-public class OhpmAccess {
+public class OhpmAccess implements OhpmAuthorization {
   public static final String PATH_ATTRIBUTE = OhpmAccess.class.getName() + ".path";
   private final OhpmAuthentication authentication;
   private final AccessDecisionService permissions;
@@ -43,6 +45,7 @@ public class OhpmAccess {
     this.json = json;
   }
 
+  @Override
   public boolean authorize(HttpServletRequest request, HttpServletResponse response,
       RepositoryRecord repository, String rawPath) throws IOException {
     try {
@@ -113,6 +116,7 @@ public class OhpmAccess {
     if (existingPackage) require(subject, repository, packageId, PermissionAction.EDIT, 403);
   }
 
+  @Override
   public boolean authorizeManagementUpload(HttpServletRequest request, HttpServletResponse response) throws IOException {
     var subject = authentication.authenticateFresh(request);
     if (subject.isEmpty()) {

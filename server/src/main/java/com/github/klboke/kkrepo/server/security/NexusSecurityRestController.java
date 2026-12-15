@@ -2,9 +2,9 @@ package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.server.repositories.RepositoryNotFoundException;
-import com.github.klboke.kkrepo.server.repositories.RepositoryService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryView;
+import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
+import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusAnonymousSettings;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusApiKey;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusApiKeyCommand;
@@ -72,16 +72,16 @@ public class NexusSecurityRestController {
       .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
   private final SecurityManagementService securityService;
-  private final RepositoryService repositoryService;
+  private final RepositoryQueries repositoryQueries;
 
   public NexusSecurityRestController(SecurityManagementService securityService) {
     this(securityService, null);
   }
 
   @Autowired
-  public NexusSecurityRestController(SecurityManagementService securityService, RepositoryService repositoryService) {
+  public NexusSecurityRestController(SecurityManagementService securityService, RepositoryQueries repositoryQueries) {
     this.securityService = securityService;
-    this.repositoryService = repositoryService;
+    this.repositoryQueries = repositoryQueries;
   }
 
   @GetMapping("/users")
@@ -591,12 +591,12 @@ public class NexusSecurityRestController {
     if (!SUPPORTED_REPOSITORY_FORMATS.contains(normalizedFormat)) {
       throw new SecurityValidationException("\"Invalid format '" + format + "' supplied.\"");
     }
-    if ("*".equals(repository) || repositoryService == null) {
+    if ("*".equals(repository) || repositoryQueries == null) {
       return;
     }
     RepositoryView repositoryView;
     try {
-      repositoryView = repositoryService.get(repository);
+      repositoryView = repositoryQueries.get(repository);
     } catch (RepositoryNotFoundException e) {
       throw new SecurityValidationException("\"Invalid repository '" + repository + "' supplied.\"");
     }

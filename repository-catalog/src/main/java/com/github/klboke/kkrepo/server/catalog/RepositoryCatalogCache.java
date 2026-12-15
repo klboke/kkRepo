@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.repositories;
+package com.github.klboke.kkrepo.server.catalog;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
@@ -31,7 +31,7 @@ import org.springframework.stereotype.Service;
  * In-memory snapshot of the full repository catalog (records + blob-store names + group members)
  * for the admin/browse repository listing path.
  *
- * <p>Mirrors {@link com.github.klboke.kkrepo.server.security.SecurityCatalogCache}: the snapshot
+ * <p>As with the security catalog, the snapshot
  * is loaded in a bounded number of queries (repository list + blob-store list + a single batched
  * group-member query) so {@code GET /internal/repositories} no longer fans out one
  * {@code listMembers} query per group repository. Mutations refresh the local snapshot after commit
