@@ -251,7 +251,7 @@ public class SecurityCatalogCache {
   }
 
   private static String subjectKey(String source, String userId) {
-    return SecurityManagementService.normalizeSource(source) + "\u0000" + defaultString(userId, "");
+    return SecurityRealmSettings.normalizeSource(source) + "\u0000" + defaultString(userId, "");
   }
 
   private static String defaultString(String value, String fallback) {

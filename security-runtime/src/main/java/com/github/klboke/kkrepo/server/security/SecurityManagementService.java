@@ -1,5 +1,28 @@
 package com.github.klboke.kkrepo.server.security;
 
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.asInteger;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.asString;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.blankToNull;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.copyMap;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.defaultString;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.firstNonBlank;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.firstNonNull;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.firstPresent;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.normalizeList;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.putInteger;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.putText;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.requireText;
+import static com.github.klboke.kkrepo.server.security.SecurityAttributeValues.stringList;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.DEFAULT_SOURCE;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.LDAP_REALM;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.LDAP_REALM_ID;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.NEXUS_AUTHENTICATING_REALM;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.NEXUS_AUTHORIZING_REALM;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.OIDC_REALM;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.PASSWORD_PLACEHOLDER;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.SUPPORTED_REALMS;
+import static com.github.klboke.kkrepo.server.security.SecurityRealmSettings.normalizeSource;
+
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter;
 import com.github.klboke.kkrepo.auth.AccessDecision;
@@ -44,7 +67,6 @@ import com.github.klboke.kkrepo.server.security.SecurityPayloads.SecuritySummary
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.UserCommand;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.UserView;
 import java.security.SecureRandom;
-import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -75,19 +97,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class SecurityManagementService implements AccessDecisionService, FreshPermissionCheck,
     ManagementPermissionCheck {
-  private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ADMIN_USER_ID = "admin";
   private static final String ADMIN_ROLE_ID = "nx-admin";
   private static final String DEFAULT_ANONYMOUS_USER_ID = "anonymous";
   private static final int ADMIN_BOOTSTRAP_MIN_PASSWORD_LENGTH = 8;
   private static final String DEFAULT_ANONYMOUS_REALM_NAME = "NexusAuthorizingRealm";
-  private static final String PASSWORD_PLACEHOLDER = "********";
-  private static final String NEXUS_AUTHENTICATING_REALM = "NexusAuthenticatingRealm";
-  private static final String NEXUS_AUTHORIZING_REALM = "NexusAuthorizingRealm";
-  private static final String LDAP_REALM_ID = "ldap";
-  private static final String LDAP_REALM = "LdapRealm";
-  private static final String OIDC_REALM = "OidcRealm";
-  private static final Set<String> SUPPORTED_REALMS = Set.of("local", "ldap", "oidc");
   private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
   private final SecurityDao securityDao;
@@ -512,7 +526,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     return securityDao.listRealms().stream()
         .filter(SecurityRealmRecord::enabled)
         .sorted((left, right) -> Integer.compare(left.priority(), right.priority()))
-        .flatMap(record -> nexusRealmNames(record).stream())
+        .flatMap(record -> SecurityRealmSettings.nexusRealmNames(record).stream())
         .toList();
   }
 
@@ -527,7 +541,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
         }
         case "ldap" -> references.add(new RealmReference(LDAP_REALM, "LDAP Realm"));
         case "oidc" -> references.add(new RealmReference(OIDC_REALM, "OIDC Realm"));
-        default -> references.add(new RealmReference(nexusRealmName(record), record.name()));
+        default -> references.add(new RealmReference(SecurityRealmSettings.nexusRealmName(record), record.name()));
       }
     }
     return references.stream()
@@ -577,7 +591,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
   @Transactional
   public List<String> saveActiveNexusRealmNames(List<String> nexusRealmNames) {
     List<String> realmIds = normalizeList(nexusRealmNames).stream()
-        .map(SecurityManagementService::internalRealmIdForNexusRealm)
+        .map(SecurityRealmSettings::internalRealmIdForNexusRealm)
         .filter(realmId -> realmId != null)
         .distinct()
         .toList();
@@ -600,7 +614,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       Map<String, Object> attributes = existing == null || existing.attributes() == null
           ? new LinkedHashMap<>() : new LinkedHashMap<>(existing.attributes());
       // Older clients echo the displayed attributes when toggling or reordering realms.
-      attributes.putAll(realmListAttributes(command.attributes()));
+      attributes.putAll(SecurityRealmSettings.realmListAttributes(command.attributes()));
       SecurityRealmRecord record = new SecurityRealmRecord(
           existing == null ? null : existing.id(),
           realmId,
@@ -644,22 +658,22 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
             false,
             20,
             Map.of("source", "OIDC", "nexusRealm", OIDC_REALM)));
-      return toOidcSettingsView(record);
+      return SecurityRealmSettings.toOidcSettingsView(record);
     }
 
     @Transactional(readOnly = true)
     public LdapSettingsView ldapSettings() {
       SecurityRealmRecord record = ldapRealmRecord().orElseGet(this::defaultLdapRealm);
-      return toLdapSettingsView(record);
+      return SecurityRealmSettings.toLdapSettingsView(record);
     }
 
     @Transactional
     public LdapSettingsView saveLdapSettings(LdapSettingsCommand command) {
       if (command == null) {
-        command = emptyLdapSettingsCommand();
+        command = SecurityRealmSettings.emptyLdapSettingsCommand();
       }
       SecurityRealmRecord existing = securityDao.findRealmForUpdate(LDAP_REALM_ID).orElseGet(this::defaultLdapRealm);
-      Map<String, Object> attributes = ldapAttributes(command, existing.attributes());
+      Map<String, Object> attributes = SecurityRealmSettings.ldapAttributes(command, existing.attributes());
       String name = firstNonBlank(
           command.name(),
           asString(attributes.get("name")),
@@ -672,7 +686,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       int priority = command.priority() == null ? existing.priority() : command.priority();
       var updated = new SecurityRealmRecord(existing.id(), LDAP_REALM_ID, "LDAP", name, enabled, priority, attributes);
       saveProviderRealm(updated);
-      return toLdapSettingsView(updated);
+      return SecurityRealmSettings.toLdapSettingsView(updated);
     }
 
     @Transactional
@@ -691,7 +705,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       attributes.putAll(command.attributes());
     }
     Map<String, Object> previous = existing == null ? Map.of() : ExternalRoleMappings.attributes(existing);
-    preserveRoleMappingSettings(attributes, previous, firstPresent(previous, "issuer", "issuerUri", "jwksUri", "jwks_url", "jwkSetUri") != null);
+    SecurityRealmSettings.preserveRoleMappingSettings(attributes, previous, firstPresent(previous, "issuer", "issuerUri", "jwksUri", "jwks_url", "jwkSetUri") != null);
 
     attributes.put("source", normalizeSource(defaultString(
         command.source(),
@@ -764,7 +778,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     var updated = new SecurityRealmRecord(existing == null ? null : existing.id(), "oidc", "OIDC", "OIDC",
         enabled, priority, attributes);
     saveProviderRealm(updated);
-    return toOidcSettingsView(updated);
+    return SecurityRealmSettings.toOidcSettingsView(updated);
   }
 
   @Transactional(readOnly = true)
@@ -807,7 +821,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       command = new AnonymousSettingsCommand(null, null, null, null);
     }
     String realmName = defaultString(command.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
-    validateAnonymousRealmName(realmName);
+    SecurityRealmSettings.validateAnonymousRealmName(realmName);
     String userSource = DEFAULT_SOURCE;
     String userId = defaultString(command.userId(), DEFAULT_ANONYMOUS_USER_ID);
     securityDao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
@@ -1196,7 +1210,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     if (subject == null || requested == null) return result;
     AuthorizationSnapshot snapshot = authorizationSnapshot(subject);
     for (SecurityPrivilegeRecord privilege : snapshot.privileges()) {
-      if (wildcardMatches(toPermission(privilege), repositoryPermissionString(requested))) return all;
+      if (PermissionPattern.wildcardMatches(toPermission(privilege), repositoryPermissionString(requested))) return all;
       if (repositoryContentSelectorApplies(privilege, requested, snapshot.repositoryTargets())) {
         var selector = snapshot.repositoryTargets().get(contentSelectorName(privilege.properties()));
         var filter = ContentSelectorExpressionEvaluator.candidateFilter(selector.contentExpression(),
@@ -1276,7 +1290,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       Map<String, SecurityRepositoryTargetRecord> repositoryTargets = catalog.repositoryTargets();
       return catalog.privileges().stream()
           .map(this::toPermission)
-          .map(SecurityManagementService::blankToNull)
+          .map(SecurityAttributeValues::blankToNull)
           .filter(permission -> permission != null)
           .map(permission -> permission.toLowerCase(Locale.ROOT))
           .flatMap(permission -> effectivePermissionCandidates(permission).stream())
@@ -1287,7 +1301,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     }
     return securityDao.listPrivileges().stream()
         .map(this::toPermission)
-        .map(SecurityManagementService::blankToNull)
+        .map(SecurityAttributeValues::blankToNull)
         .filter(permission -> permission != null)
         .map(permission -> permission.toLowerCase(Locale.ROOT))
         .flatMap(permission -> effectivePermissionCandidates(permission).stream())
@@ -1304,7 +1318,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     candidates.add(permission);
     String[] parts = permission.split(":");
     for (int i = 0; i < parts.length; i++) {
-      if (isActionSegment(parts, parts, i) && parts[i].contains(",")) {
+      if (PermissionPattern.isActionSegment(parts, parts, i) && parts[i].contains(",")) {
         for (String action : parts[i].split(",")) {
           String[] expanded = parts.clone();
           expanded[i] = action.trim();
@@ -1340,7 +1354,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       Map<String, SecurityRepositoryTargetRecord> repositoryTargets) {
     for (SecurityPrivilegeRecord privilege : privileges) {
       String granted = toPermission(privilege);
-      if (wildcardMatches(granted, requestedPermission)) {
+      if (PermissionPattern.wildcardMatches(granted, requestedPermission)) {
         return true;
       }
       if (repositoryPermission != null
@@ -1360,7 +1374,7 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     String requestedPermission = repositoryPermissionString(permission);
     boolean selectorApplies = false;
     for (SecurityPrivilegeRecord privilege : snapshot.privileges()) {
-      if (wildcardMatches(toPermission(privilege), requestedPermission)) {
+      if (PermissionPattern.wildcardMatches(toPermission(privilege), requestedPermission)) {
         return RepositoryAccessMode.FULL;
       }
       selectorApplies |= repositoryContentSelectorApplies(
@@ -1431,18 +1445,6 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
       }
     }
     return result;
-  }
-
-  private static void preserveRoleMappingSettings(Map<String, Object> attributes,
-      Map<String, Object> previous, boolean configured) {
-    attributes.remove(ExternalRoleMappings.MAPPINGS);
-    if (previous.containsKey(ExternalRoleMappings.MAPPINGS)) {
-      attributes.put(ExternalRoleMappings.MAPPINGS, previous.get(ExternalRoleMappings.MAPPINGS));
-    }
-    attributes.putIfAbsent(ExternalRoleMappings.LEGACY_MATCHING, configured);
-    if (!(attributes.get(ExternalRoleMappings.LEGACY_MATCHING) instanceof Boolean)) {
-      throw new SecurityValidationException("legacyRoleMatching must be a boolean");
-    }
   }
 
   private Set<String> definedRoleIds() {
@@ -1567,117 +1569,10 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
         record.name(),
         record.enabled(),
         record.priority(),
-        realmListAttributes(record.attributes()));
+        SecurityRealmSettings.realmListAttributes(record.attributes()));
   }
 
-  private static Map<String, Object> realmListAttributes(Map<String, Object> attributes) {
-    Map<String, Object> visible = new LinkedHashMap<>();
-    if (attributes != null) {
-      for (String key : List.of("source", "nexusRealm")) {
-        if (attributes.get(key) instanceof String value) {
-          visible.put(key, value);
-        }
-      }
-    }
-    return visible;
-  }
-
-    private OidcSettingsView toOidcSettingsView(SecurityRealmRecord record) {
-      Map<String, Object> attributes = copyMap(record.attributes());
-      String clientSecret = firstNonBlank(asString(firstPresent(attributes, "clientSecret", "client_secret"))) == null
-          ? null
-          : PASSWORD_PLACEHOLDER;
-      attributes.remove("clientSecret");
-      attributes.remove("client_secret");
-      attributes.remove(ExternalRoleMappings.MAPPINGS);
-      return new OidcSettingsView(
-          record.realmId(),
-        record.type(),
-        record.name(),
-        record.enabled(),
-        record.priority(),
-        normalizeSource(defaultString(asString(attributes.get("source")), "OIDC")),
-        asString(firstPresent(attributes, "issuer", "issuerUri")),
-        asString(firstPresent(attributes, "issuerUri", "issuer")),
-        asString(firstPresent(attributes, "jwksUri", "jwks_url", "jwkSetUri")),
-        asString(firstPresent(attributes, "audience", "clientId")),
-        asString(firstPresent(attributes, "clientId", "audience")),
-        clientSecret,
-        asString(firstPresent(attributes, "authorizationEndpoint", "authorizationEndpointUri", "authorization_endpoint")),
-        asString(firstPresent(attributes, "tokenEndpoint", "tokenEndpointUri", "token_endpoint")),
-        asString(firstPresent(attributes, "redirectUri", "redirect_uri")),
-        asString(firstPresent(attributes, "scopes", "scope")),
-        asString(attributes.get("userIdClaim")),
-        asString(attributes.get("firstNameClaim")),
-        asString(attributes.get("lastNameClaim")),
-        asString(attributes.get("emailClaim")),
-        asString(attributes.get("groupsClaim")),
-        asString(attributes.get("rolesClaim")),
-        asInteger(attributes.get("clockSkewSeconds")),
-          asInteger(attributes.get("jwksCacheSeconds")),
-          attributes);
-    }
-
-    private LdapSettingsView toLdapSettingsView(SecurityRealmRecord record) {
-      Map<String, Object> attributes = copyMap(record.attributes());
-      attributes.remove(ExternalRoleMappings.MAPPINGS);
-      Map<String, Object> urlParts = ldapUrlParts(asString(attributes.get("url")));
-      String protocol = firstNonBlank(asString(attributes.get("protocol")), asString(urlParts.get("protocol")), "ldap");
-      Integer port = asInteger(firstPresent(attributes, "port"));
-      if (port == null) {
-        port = asInteger(urlParts.get("port"));
-      }
-      String authPassword = firstNonBlank(asString(firstPresent(
-          attributes,
-          "authPassword",
-          "managerPassword",
-          "systemPassword",
-          "bindPassword"))) == null ? null : PASSWORD_PLACEHOLDER;
-      attributes.remove("authPassword");
-      attributes.remove("managerPassword");
-      attributes.remove("systemPassword");
-      attributes.remove("bindPassword");
-      return new LdapSettingsView(
-          record.realmId(),
-          record.type(),
-          record.name(),
-          record.enabled(),
-          record.priority(),
-          normalizeSource(defaultString(asString(attributes.get("source")), "LDAP")),
-          asString(attributes.get("url")),
-          protocol,
-          firstNonBlank(asString(attributes.get("host")), asString(urlParts.get("host"))),
-          port,
-          asBoolean(attributes.get("useTrustStore")),
-          firstNonBlank(asString(attributes.get("searchBase")), asString(urlParts.get("searchBase"))),
-          asString(attributes.get("authScheme")),
-          asString(attributes.get("authRealm")),
-          asString(firstPresent(attributes, "authUsername", "managerDn", "systemUsername", "bindDn")),
-          authPassword,
-          asInteger(attributes.get("connectionTimeout")),
-          asInteger(attributes.get("connectionRetryDelay")),
-          asInteger(attributes.get("maxIncidentsCount")),
-          asString(firstPresent(attributes, "userBaseDn", "userSearchBase")),
-          asBoolean(attributes.get("userSubtree")),
-          asString(attributes.get("userObjectClass")),
-          asString(attributes.get("userLdapFilter")),
-          asString(firstPresent(attributes, "userIdAttribute", "externalIdAttribute")),
-          asString(firstPresent(attributes, "userRealNameAttribute", "firstNameAttribute")),
-          asString(attributes.get("userMemberOfAttribute")),
-          asString(firstPresent(attributes, "userEmailAddressAttribute", "emailAttribute")),
-          asString(attributes.get("userPasswordAttribute")),
-          asBoolean(attributes.get("ldapGroupsAsRoles")),
-          asString(attributes.get("groupType")),
-          asString(firstPresent(attributes, "groupBaseDn", "groupSearchBase")),
-          asBoolean(attributes.get("groupSubtree")),
-          asString(firstPresent(attributes, "groupIdAttribute", "groupNameAttribute")),
-          asString(attributes.get("groupMemberAttribute")),
-          asString(attributes.get("groupMemberFormat")),
-          asString(attributes.get("groupObjectClass")),
-          attributes);
-    }
-
-    private RepositoryTargetView toRepositoryTargetView(SecurityRepositoryTargetRecord record) {
+  private RepositoryTargetView toRepositoryTargetView(SecurityRepositoryTargetRecord record) {
     return new RepositoryTargetView(
         record.id(),
         record.targetId(),
@@ -1858,18 +1753,18 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     String requestedFormat = requested.format() == null
         ? "*"
         : ContentSelectorExpressionEvaluator.nexusFormat(requested.format().name());
-    if (!formatPartMatches(contentSelector.format(), requestedFormat)) {
+    if (!PermissionPattern.formatPartMatches(contentSelector.format(), requestedFormat)) {
       return false;
     }
     RepositorySelectorParts repositorySelector = repositorySelector(properties);
-    if (!formatPartMatches(repositorySelector.format(), requestedFormat)) {
+    if (!PermissionPattern.formatPartMatches(repositorySelector.format(), requestedFormat)) {
       return false;
     }
-    if (!partMatches(repositorySelector.repository(), defaultString(requested.repository(), "*"))) {
+    if (!PermissionPattern.partMatches(repositorySelector.repository(), defaultString(requested.repository(), "*"))) {
       return false;
     }
     PermissionAction action = requested.action() == null ? PermissionAction.READ : requested.action();
-    if (!partMatches(actions(properties), action.nexusAction())) {
+    if (!PermissionPattern.partMatches(actions(properties), action.nexusAction())) {
       return false;
     }
     return true;
@@ -1934,123 +1829,6 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     }
   }
 
-  private static boolean wildcardMatches(String granted, String requested) {
-    String[] grantedParts = granted.split(":");
-    String[] requestedParts = requested.split(":");
-    int max = Math.max(grantedParts.length, requestedParts.length);
-    for (int i = 0; i < max; i++) {
-      String grantedPart = i < grantedParts.length ? grantedParts[i] : "*";
-      String requestedPart = i < requestedParts.length ? requestedParts[i] : "*";
-      boolean matches;
-      if (isFormatSegment(grantedParts, requestedParts, i)) {
-        matches = formatPartMatches(grantedPart, requestedPart);
-      } else if (isActionSegment(grantedParts, requestedParts, i)) {
-        matches = actionPartMatches(grantedPart, requestedPart);
-      } else {
-        matches = partMatches(grantedPart, requestedPart);
-      }
-      if (!matches) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static boolean isFormatSegment(String[] grantedParts, String[] requestedParts, int index) {
-    String grantedDomain = grantedParts.length > 1 ? grantedParts[1] : "";
-    String requestedDomain = requestedParts.length > 1 ? requestedParts[1] : "";
-    String domain = grantedDomain.equals(requestedDomain) ? grantedDomain : requestedDomain;
-    return switch (domain) {
-      case "repository-view", "repository-admin" -> index == 2;
-      case "repository-content-selector" -> index == 3;
-      default -> false;
-    };
-  }
-
-  private static boolean isActionSegment(String[] grantedParts, String[] requestedParts, int index) {
-    String grantedDomain = grantedParts.length > 1 ? grantedParts[1] : "";
-    String requestedDomain = requestedParts.length > 1 ? requestedParts[1] : "";
-    String domain = grantedDomain.equals(requestedDomain) ? grantedDomain : requestedDomain;
-    return switch (domain) {
-      case "repository-view", "repository-admin" -> index == 4;
-      case "repository-content-selector" -> index == 5;
-      default -> index == 2 && "nexus".equals(grantedParts.length > 0 ? grantedParts[0] : "")
-          && "nexus".equals(requestedParts.length > 0 ? requestedParts[0] : "");
-    };
-  }
-
-  private static boolean partMatches(String grantedPart, String requestedPart) {
-    String requested = defaultString(requestedPart, "*").toLowerCase(Locale.ROOT);
-    for (String option : defaultString(grantedPart, "*").split(",")) {
-      String normalized = option.trim().toLowerCase(Locale.ROOT);
-      if ("*".equals(normalized) || normalized.equals(requested)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static boolean formatPartMatches(String grantedPart, String requestedPart) {
-    String requested = ContentSelectorExpressionEvaluator.nexusFormat(defaultString(requestedPart, "*"));
-    for (String option : defaultString(grantedPart, "*").split(",")) {
-      String normalized = ContentSelectorExpressionEvaluator.nexusFormat(option);
-      if ("*".equals(normalized) || normalized.equals(requested)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static boolean actionPartMatches(String grantedPart, String requestedPart) {
-    String requested = normalizeActionPart(requestedPart);
-    boolean requestedWildcard = "*".equals(defaultString(requestedPart, "*").trim());
-    for (String option : defaultString(grantedPart, "*").split(",")) {
-      String normalized = normalizeActionPart(option);
-      if (requestedWildcard) {
-        if ("*".equals(option.trim())) {
-          return true;
-        }
-        continue;
-      }
-      if ("*".equals(normalized) || normalized.equals(requested)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static String normalizeActionPart(String action) {
-    String normalized = defaultString(action, "*").trim().toLowerCase(Locale.ROOT);
-    return switch (normalized) {
-      case "all" -> "*";
-      case "create" -> "add";
-      case "update" -> "edit";
-      default -> normalized;
-    };
-  }
-
-  private static boolean globMatches(String pattern, String value) {
-    StringBuilder regex = new StringBuilder();
-    for (char c : defaultString(pattern, "*").toCharArray()) {
-      if (c == '*') {
-        regex.append(".*");
-      } else if (".[]{}()+-^$?|\\".indexOf(c) >= 0) {
-        regex.append('\\').append(c);
-      } else {
-        regex.append(c);
-      }
-    }
-    return defaultString(value, "").matches(regex.toString());
-  }
-
-  private static String stripLeadingSlashes(String value) {
-    String result = defaultString(value, "");
-    while (result.startsWith("/")) {
-      result = result.substring(1);
-    }
-    return result;
-  }
-
   private String resolvePasswordHash(UserCommand command) {
     if (command == null) {
       return null;
@@ -2087,36 +1865,6 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
   private record RepositorySelectorParts(String format, String repository) {
   }
 
-  private static Object firstPresent(Map<String, Object> properties, String... keys) {
-    if (properties == null) {
-      return null;
-    }
-    for (String key : keys) {
-      Object value = properties.get(key);
-      if (value != null) {
-        return value;
-      }
-    }
-    return null;
-  }
-
-  private static String firstNonBlank(String... values) {
-    if (values == null) {
-      return null;
-    }
-    for (String value : values) {
-      String normalized = blankToNull(value);
-      if (normalized != null) {
-        return normalized;
-      }
-    }
-    return null;
-  }
-
-  private static <T> T firstNonNull(T first, T second) {
-    return first == null ? second : first;
-  }
-
   private static String repositoryName(Map<String, Object> properties) {
     return asString(firstPresent(properties, "repository", "name", "repositoryId", "repositoryName"));
   }
@@ -2127,385 +1875,6 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
 
   private static String formatName(Map<String, Object> properties) {
     return asString(firstPresent(properties, "format", "repositoryFormat", "formatId"));
-  }
-
-  private static String asString(Object value) {
-    if (value instanceof Collection<?> values) {
-      return String.join(",", values.stream().map(String::valueOf).toList());
-    }
-    return value == null ? null : String.valueOf(value);
-  }
-
-    private static Integer asInteger(Object value) {
-      if (value instanceof Number number) {
-        return number.intValue();
-      }
-    String text = blankToNull(asString(value));
-    if (text == null) {
-      return null;
-    }
-    try {
-      return Integer.parseInt(text);
-    } catch (NumberFormatException ignored) {
-      return null;
-      }
-    }
-
-    private static Boolean asBoolean(Object value) {
-      if (value instanceof Boolean bool) {
-        return bool;
-      }
-      if (value instanceof Number number) {
-        return number.intValue() != 0;
-      }
-      String text = blankToNull(asString(value));
-      if (text == null) {
-        return null;
-      }
-      return Boolean.parseBoolean(text);
-    }
-
-    private static void putText(Map<String, Object> values, String key, String value) {
-      String normalized = blankToNull(value);
-      if (normalized == null) {
-      values.remove(key);
-      return;
-    }
-    values.put(key, normalized);
-  }
-
-  private static void putInteger(Map<String, Object> values, String key, Integer value) {
-    if (value == null) {
-      values.remove(key);
-      return;
-      }
-      values.put(key, value);
-    }
-
-    private static void putObject(Map<String, Object> values, String key, Object value) {
-      if (value != null) {
-        values.put(key, value);
-      }
-    }
-
-    private static void alias(Map<String, Object> values, String key, Object value) {
-      String text = blankToNull(asString(value));
-      if (text != null) {
-        values.put(key, text);
-      }
-    }
-
-    private static Map<String, Object> ldapAttributes(
-        LdapSettingsCommand command,
-        Map<String, Object> existing) {
-      Map<String, Object> attributes = new LinkedHashMap<>();
-      if (existing != null) {
-        attributes.putAll(existing);
-      }
-      if (command.attributes() != null) {
-        attributes.putAll(command.attributes());
-      }
-      attributes.put("source", normalizeSource(defaultString(command.source(), "LDAP")));
-      attributes.put("nexusRealm", LDAP_REALM);
-      Map<String, Object> previous = existing == null ? Map.of() : existing;
-      preserveRoleMappingSettings(attributes, previous,
-          firstPresent(previous, "url", "providerUrl", "host", "ldapConfigured") != null);
-      attributes.put("ldapConfigured", true);
-      putObject(attributes, "name", blankToNull(command.name()));
-      putObject(attributes, "protocol", blankToNull(command.protocol()));
-      putObject(attributes, "host", blankToNull(command.host()));
-      putObject(attributes, "port", command.port());
-      putObject(attributes, "useTrustStore", command.useTrustStore());
-      putObject(attributes, "searchBase", blankToNull(command.searchBase()));
-      putObject(attributes, "authScheme", blankToNull(command.authScheme()));
-      putObject(attributes, "authRealm", blankToNull(command.authRealm()));
-      putObject(attributes, "authUsername", blankToNull(command.authUsername()));
-      putObject(attributes, "connectionTimeout", command.connectionTimeout());
-      putObject(attributes, "connectionRetryDelay", command.connectionRetryDelay());
-      putObject(attributes, "maxIncidentsCount", command.maxIncidentsCount());
-      putObject(attributes, "userBaseDn", blankToNull(command.userBaseDn()));
-      putObject(attributes, "userSubtree", command.userSubtree());
-      putObject(attributes, "userObjectClass", blankToNull(command.userObjectClass()));
-      putObject(attributes, "userLdapFilter", blankToNull(command.userLdapFilter()));
-      putObject(attributes, "userIdAttribute", blankToNull(command.userIdAttribute()));
-      putObject(attributes, "userRealNameAttribute", blankToNull(command.userRealNameAttribute()));
-      putObject(attributes, "userMemberOfAttribute", blankToNull(command.userMemberOfAttribute()));
-      putObject(attributes, "userEmailAddressAttribute", blankToNull(command.userEmailAddressAttribute()));
-      putObject(attributes, "userPasswordAttribute", blankToNull(command.userPasswordAttribute()));
-      putObject(attributes, "ldapGroupsAsRoles", command.ldapGroupsAsRoles());
-      putObject(attributes, "groupType", blankToNull(command.groupType()));
-      putObject(attributes, "groupBaseDn", blankToNull(command.groupBaseDn()));
-      putObject(attributes, "groupSubtree", command.groupSubtree());
-      putObject(attributes, "groupIdAttribute", blankToNull(command.groupIdAttribute()));
-      putObject(attributes, "groupMemberAttribute", blankToNull(command.groupMemberAttribute()));
-      putObject(attributes, "groupMemberFormat", blankToNull(command.groupMemberFormat()));
-      putObject(attributes, "groupObjectClass", blankToNull(command.groupObjectClass()));
-
-      String authPassword = blankToNull(command.authPassword());
-      if (authPassword != null && !PASSWORD_PLACEHOLDER.equals(authPassword)) {
-        attributes.put("authPassword", authPassword);
-        attributes.put("managerPassword", authPassword);
-        attributes.put("systemPassword", authPassword);
-        attributes.put("bindPassword", authPassword);
-      }
-
-      boolean endpointChanged = command.protocol() != null
-          || command.host() != null
-          || command.port() != null
-          || command.searchBase() != null;
-      String url = blankToNull(command.url());
-      if (url == null) {
-        url = endpointChanged
-            ? ldapUrl(attributes)
-            : firstNonBlank(asString(attributes.get("url")), ldapUrl(attributes));
-      }
-      putText(attributes, "url", url);
-      alias(attributes, "managerDn", firstPresent(attributes, "authUsername", "managerDn", "systemUsername", "bindDn"));
-      alias(attributes, "systemUsername", firstPresent(attributes, "authUsername", "managerDn", "systemUsername", "bindDn"));
-      alias(attributes, "bindDn", firstPresent(attributes, "authUsername", "managerDn", "systemUsername", "bindDn"));
-      alias(attributes, "userSearchBase", firstPresent(attributes, "userBaseDn", "userSearchBase"));
-      alias(attributes, "externalIdAttribute", firstPresent(attributes, "userIdAttribute", "externalIdAttribute"));
-      alias(attributes, "firstNameAttribute", firstPresent(attributes, "userRealNameAttribute", "firstNameAttribute"));
-      alias(attributes, "emailAttribute", firstPresent(attributes, "userEmailAddressAttribute", "emailAttribute"));
-      alias(attributes, "groupSearchBase", firstPresent(attributes, "groupBaseDn", "groupSearchBase"));
-      alias(attributes, "groupNameAttribute", firstPresent(attributes, "groupIdAttribute", "groupNameAttribute"));
-      String filter = ldapUserSearchFilter(attributes);
-      if (filter != null) {
-        attributes.put("userSearchFilter", filter);
-      }
-      String groupFilter = ldapGroupSearchFilter(attributes);
-      if (groupFilter != null) {
-        attributes.put("groupSearchFilter", groupFilter);
-      }
-      Integer timeoutSeconds = asInteger(attributes.get("connectionTimeout"));
-      if (timeoutSeconds != null) {
-        attributes.put("timeoutMs", timeoutSeconds < 1000 ? timeoutSeconds * 1000 : timeoutSeconds);
-      }
-      if (blankToNull(asString(attributes.get("id"))) == null) {
-        attributes.put("id", LDAP_REALM_ID);
-      }
-      if (blankToNull(asString(attributes.get("name"))) == null) {
-        attributes.put("name", "LDAP");
-      }
-      return attributes;
-    }
-
-    private static String ldapUrl(Map<String, Object> attributes) {
-      String host = blankToNull(asString(attributes.get("host")));
-      if (host == null) {
-        return null;
-      }
-      String protocol = defaultString(asString(attributes.get("protocol")), "ldap");
-      Integer port = asInteger(attributes.get("port"));
-      String searchBase = blankToNull(asString(attributes.get("searchBase")));
-      return protocol + "://" + host + (port == null ? "" : ":" + port) + (searchBase == null ? "" : "/" + searchBase);
-    }
-
-    private static Map<String, Object> ldapUrlParts(String url) {
-      if (blankToNull(url) == null) {
-        return Map.of();
-      }
-      try {
-        java.net.URI uri = java.net.URI.create(url);
-        Map<String, Object> parts = new LinkedHashMap<>();
-        putObject(parts, "protocol", uri.getScheme());
-        putObject(parts, "host", uri.getHost());
-        if (uri.getPort() > 0) {
-          parts.put("port", uri.getPort());
-        }
-        String path = blankToNull(uri.getPath());
-        if (path != null) {
-          parts.put("searchBase", path.startsWith("/") ? path.substring(1) : path);
-        }
-        return parts;
-      } catch (IllegalArgumentException e) {
-        return Map.of();
-      }
-    }
-
-    private static String ldapUserSearchFilter(Map<String, Object> attributes) {
-      String idAttribute = defaultString(asString(firstPresent(attributes, "userIdAttribute", "externalIdAttribute")), "uid");
-      String objectClass = blankToNull(asString(attributes.get("userObjectClass")));
-      String extra = blankToNull(asString(attributes.get("userLdapFilter")));
-      String userFilter = "(" + idAttribute + "={0})";
-      if (objectClass == null && extra == null) {
-        return userFilter;
-      }
-      StringBuilder filter = new StringBuilder("(&");
-      if (objectClass != null) {
-        filter.append("(objectClass=").append(objectClass).append(")");
-      }
-      filter.append(userFilter);
-      if (extra != null) {
-        filter.append(extra);
-      }
-      filter.append(")");
-      return filter.toString();
-    }
-
-    private static String ldapGroupSearchFilter(Map<String, Object> attributes) {
-      if (!Boolean.TRUE.equals(asBoolean(attributes.get("ldapGroupsAsRoles")))) {
-        return null;
-      }
-      if (!"static".equalsIgnoreCase(defaultString(asString(attributes.get("groupType")), "static"))) {
-        return null;
-      }
-      String memberAttribute = defaultString(asString(attributes.get("groupMemberAttribute")), "member");
-      String objectClass = blankToNull(asString(attributes.get("groupObjectClass")));
-      String memberFilter = "(" + memberAttribute + "={1})";
-      if (objectClass == null) {
-        return memberFilter;
-      }
-      return "(&(objectClass=" + objectClass + ")" + memberFilter + ")";
-    }
-
-  private static Map<String, Object> copyMap(Map<String, Object> map) {
-    return map == null ? Map.of() : new LinkedHashMap<>(map);
-  }
-
-  private static List<String> normalizeList(List<String> values) {
-    if (values == null) {
-      return List.of();
-    }
-    return values.stream()
-        .map(SecurityManagementService::blankToNull)
-        .filter(value -> value != null)
-        .distinct()
-        .toList();
-  }
-
-  private static List<String> stringList(Object value) {
-    if (value instanceof Collection<?> collection) {
-      return collection.stream()
-          .map(String::valueOf)
-          .filter(item -> !item.isBlank())
-          .toList();
-    }
-    if (value instanceof String text && !text.isBlank()) {
-      return java.util.Arrays.stream(text.split(",")).map(String::trim).filter(item -> !item.isBlank()).toList();
-    }
-    return List.of();
-  }
-
-  private static List<String> nexusRealmNames(SecurityRealmRecord record) {
-    if ("local".equals(record.realmId())) {
-      return List.of(NEXUS_AUTHENTICATING_REALM, NEXUS_AUTHORIZING_REALM);
-    }
-    return List.of(nexusRealmName(record));
-  }
-
-  private static String nexusRealmName(SecurityRealmRecord record) {
-    Object configured = record.attributes() == null ? null : record.attributes().get("nexusRealm");
-    String nexusRealm = configured == null ? null : blankToNull(String.valueOf(configured));
-    if (nexusRealm != null) {
-      return nexusRealm;
-    }
-    return switch (record.realmId()) {
-      case "local" -> NEXUS_AUTHENTICATING_REALM;
-      case "ldap" -> LDAP_REALM;
-      case "oidc" -> OIDC_REALM;
-      default -> record.realmId();
-    };
-  }
-
-  private static String internalRealmIdForNexusRealm(String realmName) {
-    String normalized = blankToNull(realmName);
-    if (normalized == null) {
-      return null;
-    }
-    if ("local".equalsIgnoreCase(normalized)
-        || NEXUS_AUTHENTICATING_REALM.equals(normalized)
-        || NEXUS_AUTHORIZING_REALM.equals(normalized)) {
-      return "local";
-    }
-    if ("ldap".equalsIgnoreCase(normalized) || LDAP_REALM.equals(normalized)) {
-      return "ldap";
-    }
-    if ("oidc".equalsIgnoreCase(normalized) || OIDC_REALM.equals(normalized)) {
-      return "oidc";
-    }
-    return normalized.toLowerCase(Locale.ROOT);
-  }
-
-  private static String requireText(String value, String field) {
-    String normalized = blankToNull(value);
-    if (normalized == null) {
-      throw new SecurityValidationException(field + " is required");
-    }
-    return normalized;
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isBlank() ? null : value.trim();
-  }
-
-  private static String defaultString(String value, String fallback) {
-    String normalized = blankToNull(value);
-    return normalized == null ? fallback : normalized;
-  }
-
-  static String normalizeSource(String source) {
-    String normalized = defaultString(source, DEFAULT_SOURCE);
-    if ("nexus".equalsIgnoreCase(normalized)
-        || "local".equalsIgnoreCase(normalized)
-        || "default".equalsIgnoreCase(normalized)
-        || NEXUS_AUTHENTICATING_REALM.equalsIgnoreCase(normalized)
-        || NEXUS_AUTHORIZING_REALM.equalsIgnoreCase(normalized)) {
-      return DEFAULT_SOURCE;
-    }
-    if ("ldap".equalsIgnoreCase(normalized) || LDAP_REALM.equalsIgnoreCase(normalized)) {
-      return "LDAP";
-    }
-    if ("oidc".equalsIgnoreCase(normalized) || OIDC_REALM.equalsIgnoreCase(normalized)) {
-      return "OIDC";
-    }
-    return normalized;
-  }
-
-  private static void validateAnonymousRealmName(String realmName) {
-    String realmId = internalRealmIdForNexusRealm(realmName);
-    if (realmId == null || !SUPPORTED_REALMS.contains(realmId)) {
-      throw new SecurityValidationException("Realm does not exist: " + realmName);
-    }
-  }
-
-  private static LdapSettingsCommand emptyLdapSettingsCommand() {
-    return new LdapSettingsCommand(
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null);
   }
 
   private static String randomToken() {
