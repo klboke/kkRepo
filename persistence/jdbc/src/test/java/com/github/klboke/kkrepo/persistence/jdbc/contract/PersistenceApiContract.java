@@ -1690,6 +1690,9 @@ public abstract class PersistenceApiContract {
         keyword.apply("maven2"),
         keyword.apply("missing-word"),
         keyword.apply("---"),
+        keyword.apply("_acme__widget_"),
+        keyword.apply("acme-\uD840\uDC00"),
+        keyword.apply("\u0130stanbul-widget*"),
         new ComponentSearchFilter(null, text.apply("acme-widget"), null, null),
         new ComponentSearchFilter(null, text.apply("Acme"), null, null),
         new ComponentSearchFilter(null, text.apply("x%y_"), null, null),
@@ -1705,7 +1708,12 @@ public abstract class PersistenceApiContract {
         new ComponentSearchFilter(null, text.apply("acme-"), null,
             new ComponentSearchFilter.KeywordCriterion("1.0")),
         new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
-            new ComponentSearchFilter.KeywordCriterion("org")))) {
+            new ComponentSearchFilter.KeywordCriterion("org")),
+        // No indexed word and no name criterion: MySQL walks the documents with the version applied.
+        new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
+            new ComponentSearchFilter.KeywordCriterion("com")),
+        new ComponentSearchFilter(null, null, text.apply("1.1"),
+            new ComponentSearchFilter.KeywordCriterion("c*")))) {
       assertSearchPagesMatchReference(mavenId, RepositoryFormat.MAVEN2, filter);
       assertSearchPagesMatchReference(pypiId, RepositoryFormat.PYPI, filter);
       assertSearchPagesMatchReference(rawId, RepositoryFormat.RAW, filter);

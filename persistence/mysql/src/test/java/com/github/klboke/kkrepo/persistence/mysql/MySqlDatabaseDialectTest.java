@@ -108,6 +108,12 @@ class MySqlDatabaseDialectTest {
         "%x86%", "(^|[^[:alnum:]])x86([^[:alnum:]]|$)",
         "%64%", "(^|[^[:alnum:]])64([^[:alnum:]]|$)",
         "%arm%", "(^|[^[:alnum:]])arm");
+    // Keywords are split like the stored words, also outside ASCII and around repeated underscores.
+    assertKeyword("_acme__\uD840\uDC00-\u00C9t\u00E9_", true,
+        "+((+_acme__\uD840\uDC00*) (+(acme acme_*))) +((+\u00E9t\u00E9_*) (+(\u00E9t\u00E9 \u00E9t\u00E9_*)))",
+        "%acme%", "(^|[^[:alnum:]])acme([^[:alnum:]]|$)",
+        "%\uD840\uDC00%", "(^|[^[:alnum:]])\uD840\uDC00([^[:alnum:]]|$)",
+        "%\u00E9t\u00E9%", "(^|[^[:alnum:]])\u00E9t\u00E9([^[:alnum:]]|$)");
     String unindexed = "x".repeat(85);
     assertKeyword(unindexed, false,
         "%" + unindexed + "%", "(^|[^[:alnum:]])" + unindexed + "([^[:alnum:]]|$)");
