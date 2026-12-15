@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class MavenProxyServiceReleaseAgeTest {
   private static final Instant NOW = Instant.parse("2026-01-10T12:00:00Z");
@@ -325,6 +326,23 @@ class MavenProxyServiceReleaseAgeTest {
         "jar-bytes",
         body(fixture.service.get(
             runtime(FORTY_EIGHT_HOURS), path("com/acme/demo/1.1/demo-1.1.jar"), false)));
+  }
+
+  @Test
+  void publishTimeIsReadFromTheUpstreamPomOfTheSameName() throws Exception {
+    Fixture fixture = fixture();
+    String version = "1.0%2Bbuild.7";
+    String jar = "com/acme/demo/" + version + "/demo-" + version + ".jar";
+    fixture.cached(jar, "jar bytes");
+    fixture.pom(version, NOW.minus(Duration.ofHours(100)));
+
+    assertEquals("jar bytes", body(fixture.service.get(runtime(FORTY_EIGHT_HOURS), path(jar), false)));
+
+    ArgumentCaptor<HttpRemoteFetcher.Request> head = ArgumentCaptor.forClass(HttpRemoteFetcher.Request.class);
+    verify(fixture.fetcher).fetchWithBodyRetry(head.capture(), any(), any());
+    assertEquals(
+        "https://repo.example/maven2/com/acme/demo/1.0%252Bbuild.7/demo-1.0%252Bbuild.7.pom",
+        head.getValue().url());
   }
 
   @Test

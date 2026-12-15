@@ -33,6 +33,7 @@ import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.core.http.UriPathDecoder;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
@@ -208,6 +209,50 @@ class MavenProxyServiceTest {
     assertEquals(1, proxyState.successCount);
     assertNotNull(fetcher.request);
     assertNull(fetcher.request.timeout());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1.0+build.7", "1.0%2Bbuild.7"})
+  void decodedPathReachesTheUpstreamFileOfTheSameName(String version) throws Exception {
+    String directory = "com/acme/demo/" + version + "/";
+    for (String file : List.of(
+        directory + "demo-" + version + ".jar",
+        directory + "demo-" + version + ".jar.sha1",
+        directory + "maven-metadata.xml")) {
+      DecodingUpstream upstream = new DecodingUpstream(
+          Map.of(file.replace("%2B", "+"), "plus file", file.replace("+", "%2B"), "literal percent file"));
+      TempFileWriter writer = new TempFileWriter();
+      MavenProxyService proxy = new MavenProxyService(
+          new EmptyAssetDao(), new FixedBlobStorageRegistry(new CountingBlobStorage()), writer,
+          new RecordingProxyStateDao(), upstream, null,
+          new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0));
+      MavenGroupService group = new MavenGroupService(
+          null, proxy, null, null, null, null, null, null, id -> false);
+      RepositoryRuntime member = runtime();
+      RepositoryRuntime groupRuntime = new RepositoryRuntime(
+          11, "maven-group", RepositoryFormat.MAVEN2, RepositoryType.GROUP, "maven2-group", true, 1L, null,
+          "MIXED", "PERMISSIVE", true, null, 1440, 1440, true, null, List.of(member));
+      String url = REMOTE + "/" + file.replace("%", "%25");
+      String expected = version.contains("%") ? "literal percent file" : "plus file";
+
+      try (InputStream body = proxy.get(member, path(file), false).body()) {
+        assertEquals(expected, new String(body.readAllBytes(), StandardCharsets.UTF_8));
+      }
+      assertEquals(url, upstream.lastUrl);
+      assertEquals(file, writer.writtenPath.path());
+
+      assertEquals(expected.length(), proxy.get(member, path(file), true).contentLength());
+      assertEquals(url, upstream.lastUrl);
+
+      if (!file.endsWith("maven-metadata.xml")) {
+        writer.writtenPath = null;
+        try (InputStream body = group.get(groupRuntime, path(file), false).body()) {
+          assertEquals(expected, new String(body.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        assertEquals(url, upstream.lastUrl);
+        assertEquals(file, writer.writtenPath.path());
+      }
+    }
   }
 
   @Test
@@ -697,6 +742,28 @@ class MavenProxyServiceTest {
         fail("unexpected upstream fetch");
       }
       return results.remove();
+    }
+  }
+
+  /** Decodes the request path once, as an HTTP server does, and serves the file of that name. */
+  private static class DecodingUpstream extends HttpRemoteFetcher {
+    private final Map<String, String> files;
+    private String lastUrl;
+
+    DecodingUpstream(Map<String, String> files) {
+      super(null);
+      this.files = files;
+    }
+
+    @Override
+    public HttpRemoteFetcher.Result fetch(HttpRemoteFetcher.Request req) {
+      lastUrl = req.url();
+      String file = UriPathDecoder.decodePath(
+          URI.create(req.url()).getRawPath().substring(URI.create(REMOTE).getRawPath().length() + 1));
+      byte[] body = files.get(file).getBytes(StandardCharsets.UTF_8);
+      return new HttpRemoteFetcher.Result(
+          200, Map.of("Content-Length", String.valueOf(body.length)),
+          req.headOnly() ? InputStream.nullInputStream() : new java.io.ByteArrayInputStream(body));
     }
   }
 

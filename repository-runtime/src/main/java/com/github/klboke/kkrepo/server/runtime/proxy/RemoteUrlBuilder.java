@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.runtime.proxy;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import org.springframework.web.util.UriUtils;
 
 public final class RemoteUrlBuilder {
   private RemoteUrlBuilder() {
@@ -23,6 +24,14 @@ public final class RemoteUrlBuilder {
 
   public static String repositoryPathString(String base, String path) {
     return repositoryPath(base, path).toString();
+  }
+
+  /**
+   * For a path that was already percent-decoded: every literal {@code %} becomes {@code %25}, so an
+   * upstream that decodes once sees the same path. {@link #repositoryPath} keeps {@code %XX} as is.
+   */
+  public static String decodedRepositoryPathString(String base, String decodedPath) {
+    return repositoryPathString(base, UriUtils.encodePath(decodedPath, StandardCharsets.UTF_8));
   }
 
   public static String repositoryPathWithQueryString(String base, String path, String query) {

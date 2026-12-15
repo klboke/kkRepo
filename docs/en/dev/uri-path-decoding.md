@@ -28,7 +28,7 @@ decoded. Whole-URI inspection with `URI.getPath()` is separate from repository p
 | Area | Boundary and retained semantics |
 | --- | --- |
 | Go | Security filter decodes before permission checks; dispatcher and all three recipes reuse the same path. Go `!a` case decoding remains in `GoModulePaths` / `GoVersions`. |
-| Maven | Security filter decodes before permission checks, as Nexus does, so `+` and `%2B` address the same asset; the Maven handler reuses that path and decodes the raw URI once only when the filter did not run. Assets stored earlier under a literal `%XX` name are not renamed. |
+| Maven | Security filter decodes before permission checks, as Nexus does, so `+` and `%2B` address the same asset; the Maven handler reuses that path and decodes the raw URI once only when the filter did not run. Proxy repositories encode the decoded path once for the upstream URL (`RemoteUrlBuilder.decodedRepositoryPathString`), so a literal `%2B` is requested as `%252B`. Assets stored earlier under a literal `%XX` name are not renamed. |
 | PyPI, Composer | Existing normalization before permission checks uses the shared helper; downstream parsing uses the already decoded path. Literal percent signs in filenames survive one pass. |
 | Cargo, Pub | Protocol parser decodes segments; malformed input remains an unknown protocol route. |
 | Swift, Ansible, Conda, Conan, APT, Alpine, R | Existing strict protocol parsers reuse the helper and retain their rejection of decoded percent signs. Swift/Ansible query plus handling is preserved; Conan query values retain form-style plus handling. |
