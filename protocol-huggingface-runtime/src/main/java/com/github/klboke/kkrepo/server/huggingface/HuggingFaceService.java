@@ -683,11 +683,8 @@ public class HuggingFaceService {
       boolean headOnly,
       HttpRemoteFetcher.Result upstream) {
     byte[] safe = bytes == null || bytes.length > MAX_ERROR_BYTES ? new byte[0] : bytes;
-    RepositoryResponse response = headOnly || safe.length == 0
-        ? RepositoryResponse.noBody(status, safe.length, jsonContentType(contentType), null, null)
-        : RepositoryResponse.ok(
-            new ByteArrayInputStream(safe), safe.length, jsonContentType(contentType), null, null)
-            .withStatus(status);
+    RepositoryResponse response = RepositoryResponse.bytes(
+        status, safe, jsonContentType(contentType), null, null, headOnly || safe.length == 0);
     copySafeUpstreamHeaders(response, upstream);
     // huggingface_hub uses this header to cache a missing file against its immutable commit.
     String commit = upstream.header(HuggingFaceHeaders.REPO_COMMIT);

@@ -23,7 +23,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
@@ -190,10 +189,7 @@ public final class NpmProtocolHandler implements RepositoryProtocolHandler {
     } catch (IOException e) {
       throw new IllegalStateException("Failed to serialize npm JSON", e);
     }
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, "application/json", null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+    return RepositoryResponse.bytes(200, bytes, "application/json", null, null, headOnly);
   }
 
   private String extractRepositoryPath(String name, HttpServletRequest request) {

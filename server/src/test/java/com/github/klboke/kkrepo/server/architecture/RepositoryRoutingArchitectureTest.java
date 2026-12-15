@@ -6,13 +6,16 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.KkRepoApplication;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.alpine.AlpineRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
+import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyErrorAdvice;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.cargo.CargoErrorAdvice;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
@@ -21,6 +24,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
 import com.github.klboke.kkrepo.server.conan.ConanAuthService;
+import com.github.klboke.kkrepo.server.conan.ConanErrorAdvice;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanService;
 import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
@@ -39,14 +43,18 @@ import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
+import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
+import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
 import com.github.klboke.kkrepo.server.r.RRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
@@ -66,6 +74,7 @@ import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pub.PubProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.pypi.PypiErrorAdvice;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.pypi.PypiRepositoryController;
 import com.github.klboke.kkrepo.server.routing.r.RProtocolHandler;
@@ -79,6 +88,7 @@ import com.github.klboke.kkrepo.server.runtime.MigrationSourceMetadata;
 import com.github.klboke.kkrepo.server.runtime.OciReadPolicy;
 import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.PublicationPoll;
+import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
@@ -89,6 +99,7 @@ import com.github.klboke.kkrepo.server.security.OhpmAuthentication;
 import com.github.klboke.kkrepo.server.security.OhpmAuthorization;
 import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
+import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
 import com.github.klboke.kkrepo.server.yum.YumService;
@@ -103,9 +114,10 @@ class RepositoryRoutingArchitectureTest {
   void importsTheServerAndEveryRuntimeFromSeparateBuildOutputs() {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
-        List.of(RepositoryProtocolController.class),
-        List.of(RepositoryRuntime.class, RepositoryProtocolHandler.class, MigrationSourceMetadata.class,
-            PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
+        List.of(KkRepoApplication.class),
+        List.of(RepositoryProtocolController.class, RepositoryProtocolDispatcher.class, RepositoryErrorAdvice.class,
+            RepositoryDispatchPolicy.class, RepositoryRuntime.class, RepositoryProtocolHandler.class,
+            MigrationSourceMetadata.class, PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
             ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class,
             RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class,
             OhpmAuthentication.class, OhpmAuthorization.class, GitLfsAuthorization.class),
@@ -119,10 +131,10 @@ class RepositoryRoutingArchitectureTest {
             DockerRepositoryProtocolHandler.class),
         List.of(MavenHostedService.class, MavenGroupService.class, MavenProxyService.class,
             MavenProtocolHandler.class, MavenSnapshotBackfillWorker.class, MetadataRebuildWorker.class),
-        List.of(ConanService.class, ConanAuthService.class, ConanProtocolHandler.class,
+        List.of(ConanService.class, ConanAuthService.class, ConanProtocolHandler.class, ConanErrorAdvice.class,
             ConanRepositoryDataMigrationWriter.class),
         List.of(CondaService.class, CondaProtocolHandler.class, CondaRepositoryDataMigrationWriter.class),
-        List.of(AnsibleGalaxyService.class, AnsibleGalaxyProtocolHandler.class,
+        List.of(AnsibleGalaxyService.class, AnsibleGalaxyProtocolHandler.class, AnsibleGalaxyErrorAdvice.class,
             AnsibleGalaxyRepositoryDataMigrationWriter.class),
         List.of(RawHostedService.class, RawProtocolHandler.class),
         List.of(NugetService.class, NugetProtocolHandler.class),
@@ -131,14 +143,15 @@ class RepositoryRoutingArchitectureTest {
         List.of(GitLfsHostedService.class, GitLfsProtocolHandler.class),
         List.of(OhpmHostedService.class, OhpmProtocolHandler.class),
         List.of(HelmHostedService.class, HelmProtocolHandler.class, HelmChartUploadProtocolHandler.class),
-        List.of(PypiHostedService.class, PypiProtocolHandler.class, PypiRepositoryController.class),
-        List.of(NpmHostedService.class, NpmProtocolHandler.class),
-        List.of(CargoHostedService.class, CargoProtocolHandler.class),
-        List.of(PubHostedService.class, PubProtocolHandler.class),
+        List.of(PypiHostedService.class, PypiProtocolHandler.class, PypiErrorAdvice.class,
+            PypiRepositoryController.class),
+        List.of(NpmHostedService.class, NpmProtocolHandler.class, NpmErrorAdvice.class),
+        List.of(CargoHostedService.class, CargoProtocolHandler.class, CargoErrorAdvice.class),
+        List.of(PubHostedService.class, PubProtocolHandler.class, PubErrorAdvice.class),
         List.of(ComposerHostedService.class, ComposerProtocolHandler.class),
         List.of(GoHostedService.class, GoProtocolHandler.class),
         List.of(TerraformService.class, TerraformProtocolHandler.class),
-        List.of(SwiftService.class, SwiftProtocolHandler.class),
+        List.of(SwiftService.class, SwiftProtocolHandler.class, SwiftErrorAdvice.class),
         List.of(HuggingFaceService.class, HuggingFaceProtocolHandler.class));
     var outputs = new HashSet<CodeSource>();
     for (var module : modules) {

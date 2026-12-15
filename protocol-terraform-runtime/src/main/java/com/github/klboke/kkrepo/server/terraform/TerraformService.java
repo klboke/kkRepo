@@ -17,7 +17,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -1111,9 +1110,7 @@ public class TerraformService {
   }
 
   private static RepositoryResponse bytes(byte[] body, String contentType, boolean headOnly) {
-    return headOnly
-        ? RepositoryResponse.noBody(200, body.length, contentType, null, null)
-        : RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, contentType, null, null);
+    return RepositoryResponse.bytes(200, body, contentType, null, null, headOnly);
   }
 
   private byte[] jsonBytes(Object value) {

@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.composer;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPackageName;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,7 +60,7 @@ final class ComposerArchiveInspector {
       normalized.remove("config");
       return new Inspected(
           effectiveName, version, Collections.unmodifiableMap(new LinkedHashMap<>(normalized)));
-    } catch (ComposerExceptions.BadRequestException e) {
+    } catch (RepositoryExceptions.BadRequestException e) {
       throw e;
     } catch (IOException | RuntimeException e) {
       throw bad("Invalid Composer archive: " + e.getMessage(), e);
@@ -208,12 +209,12 @@ final class ComposerArchiveInspector {
     return value instanceof String s && !s.isBlank() ? s.trim() : null;
   }
 
-  private static ComposerExceptions.BadRequestException bad(String message) {
-    return new ComposerExceptions.BadRequestException(message);
+  private static RepositoryExceptions.BadRequestException bad(String message) {
+    return new RepositoryExceptions.BadRequestException(message);
   }
 
-  private static ComposerExceptions.BadRequestException bad(String message, Throwable cause) {
-    return new ComposerExceptions.BadRequestException(message, cause);
+  private static RepositoryExceptions.BadRequestException bad(String message, Throwable cause) {
+    return new RepositoryExceptions.BadRequestException(message, cause);
   }
 
   record Inspected(String name, String version, Map<String, Object> metadata) {

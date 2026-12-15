@@ -33,7 +33,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import jakarta.servlet.http.Part;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -1905,11 +1904,7 @@ public class SwiftService {
   private RepositoryResponse json(
       byte[] bytes, int status, boolean headOnly, String validatorState) {
     String etag = sha256Hex(bytes, validatorState);
-    return headOnly
-        ? RepositoryResponse.noBody(status, bytes.length, SwiftMediaTypes.JSON, etag, null)
-        : RepositoryResponse.ok(
-            new ByteArrayInputStream(bytes), bytes.length, SwiftMediaTypes.JSON, etag, null)
-            .withStatus(status);
+    return RepositoryResponse.bytes(status, bytes, SwiftMediaTypes.JSON, etag, null, headOnly);
   }
 
   private byte[] jsonBytes(Object value) {

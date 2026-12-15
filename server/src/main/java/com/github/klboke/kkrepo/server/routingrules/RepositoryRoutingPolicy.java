@@ -27,8 +27,10 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.server.cache.RepositoryCacheScope;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeProjection;
 import jakarta.annotation.PostConstruct;
@@ -62,8 +64,8 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @DependsOnDatabaseInitialization
-public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryPathPolicy,
-    RepositoryCacheScope, RepositoryGroupPolicy {
+public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, RepositoryDispatchPolicy,
+    RepositoryPathPolicy, RepositoryCacheScope, RepositoryGroupPolicy {
   private static final Logger log = LoggerFactory.getLogger(RepositoryRoutingPolicy.class);
   private static final String CONTEXT = RepositoryRoutingPolicy.class.getName();
   private final RoutingRuleDao rules;
@@ -97,6 +99,19 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
       bindings.put(binding.repositoryId(), compiled);
     }
     return Map.copyOf(bindings);
+  }
+
+  @Override
+  public RepositoryRuntime prepareForDispatch(
+      RepositoryRuntime runtime, String path, HttpServletRequest request) {
+    if (request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH) instanceof String) {
+      return prepareCanonical(runtime, path, request);
+    }
+    return switch (runtime.format()) {
+      case HELM, NPM, SWIFT, PUB, CARGO, NUGET, R, APT, ALPINE, CONDA, YUM, RUBYGEMS, ANSIBLEGALAXY ->
+          prepare(runtime, path, request);
+      default -> prepareRepository(runtime, request);
+    };
   }
 
   /** Manual protocol handlers retain semicolons in asset paths. */

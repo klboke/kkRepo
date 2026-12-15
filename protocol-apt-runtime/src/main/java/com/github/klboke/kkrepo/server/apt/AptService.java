@@ -17,7 +17,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -322,11 +321,7 @@ public class AptService implements PackageRepository {
     if (armor.isEmpty()) armor.append(key.publicArmor());
     byte[] bytes = armor.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     String etag = '"' + sha256(bytes) + '"';
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, AptMediaTypes.PGP_KEYS, etag, null);
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(bytes), bytes.length, AptMediaTypes.PGP_KEYS, etag, null);
+    return RepositoryResponse.bytes(200, bytes, AptMediaTypes.PGP_KEYS, etag, null, headOnly);
   }
 
   public AptRegistryDao.SigningKey rotateKey(

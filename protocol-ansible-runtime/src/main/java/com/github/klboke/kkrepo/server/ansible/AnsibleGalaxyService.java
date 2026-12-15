@@ -23,7 +23,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.RepositoryOutboundBlock.Blocked;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -1789,12 +1788,7 @@ public class AnsibleGalaxyService {
       throw new IllegalStateException("Failed serializing Galaxy v3 response", e);
     }
     String etag = HexFormat.of().formatHex(sha256().digest(bytes));
-    if (headOnly) {
-      return RepositoryResponse.noBody(status, bytes.length, "application/json", etag, lastModified);
-    }
-    return RepositoryResponse.ok(
-        new ByteArrayInputStream(bytes), bytes.length, "application/json", etag, lastModified)
-        .withStatus(status);
+    return RepositoryResponse.bytes(status, bytes, "application/json", etag, lastModified, headOnly);
   }
 
   Map<String, Object> readProjectedJsonBounded(InputStream input, String stateKey)

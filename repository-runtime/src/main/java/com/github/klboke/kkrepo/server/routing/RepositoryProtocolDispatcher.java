@@ -1,14 +1,14 @@
 package com.github.klboke.kkrepo.server.routing;
 
-import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -32,10 +32,10 @@ public class RepositoryProtocolDispatcher {
           .thenComparingInt(route -> route.route().order())
           .thenComparing(route -> route.handler().getClass().getName());
 
-  private RepositoryRoutingPolicy routingPolicy;
+  private RepositoryDispatchPolicy routingPolicy;
 
   @org.springframework.beans.factory.annotation.Autowired
-  void setRoutingPolicy(RepositoryRoutingPolicy policy) {
+  void setRoutingPolicy(RepositoryDispatchPolicy policy) {
     this.routingPolicy = policy;
   }
 
@@ -96,14 +96,7 @@ public class RepositoryProtocolDispatcher {
     RepositoryRuntime runtime = resolveRuntime(repositoryName, request);
     String path = routePath(repositoryName, request);
     if (routingPolicy != null) {
-      if (request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE) instanceof String) {
-        runtime = routingPolicy.prepareCanonical(runtime, path, request);
-      } else {
-        runtime = switch (runtime.format()) {
-          case HELM, NPM, SWIFT, PUB, CARGO, NUGET, R, APT, ALPINE, CONDA, YUM, RUBYGEMS, ANSIBLEGALAXY -> routingPolicy.prepare(runtime, path, request);
-          default -> routingPolicy.prepareRepository(runtime, request);
-        };
-      }
+      runtime = routingPolicy.prepareForDispatch(runtime, path, request);
     }
     RouteKey key = new RouteKey(runtime.format(), runtime.type(), method);
     for (RegisteredRoute candidate : routes.getOrDefault(key, List.of())) {
@@ -117,7 +110,7 @@ public class RepositoryProtocolDispatcher {
   }
 
   private RepositoryRuntime resolveRuntime(String name, HttpServletRequest request) {
-    Object record = request.getAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE);
+    Object record = request.getAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD);
     if (record instanceof RepositoryRecord repository) {
       if (!name.equals(repository.name())) {
         throw new RepositoryExceptions.NotFoundException("Repository not found: " + name);
@@ -133,7 +126,7 @@ public class RepositoryProtocolDispatcher {
 
   private static String routePath(String name, HttpServletRequest request) {
     Object normalized = request.getAttribute(
-        RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE);
+        RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
     if (normalized instanceof String path) return path;
     String uri = request.getRequestURI();
     String root = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;

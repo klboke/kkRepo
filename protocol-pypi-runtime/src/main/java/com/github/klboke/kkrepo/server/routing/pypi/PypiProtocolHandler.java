@@ -20,7 +20,6 @@ import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -138,11 +137,7 @@ public final class PypiProtocolHandler implements RepositoryProtocolHandler {
     String html = listing.render(repository, listingPath)
         .orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path));
     byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
-    }
-    return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
-        MediaType.TEXT_HTML_VALUE, null, null);
+    return RepositoryResponse.bytes(200, bytes, MediaType.TEXT_HTML_VALUE, null, null, headOnly);
   }
 
   private static String trimTrailingSlashes(String path) {

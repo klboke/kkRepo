@@ -1566,11 +1566,8 @@ public class CondaService {
         + escapeHtml(runtime.name())
         + "</h1><p>Use this URL as a Conda channel.</p></body></html>";
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    return headOnly
-        ? RepositoryResponse.noBody(200, bytes.length, "text/html;charset=UTF-8", sha256(bytes), null)
-        : RepositoryResponse.ok(
-            new ByteArrayInputStream(bytes), bytes.length, "text/html;charset=UTF-8", sha256(bytes),
-            null);
+    return RepositoryResponse.bytes(
+        200, bytes, "text/html;charset=UTF-8", sha256(bytes), null, headOnly);
   }
 
   private static RepositoryResponse rendered(
