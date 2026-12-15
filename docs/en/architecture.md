@@ -123,7 +123,10 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `security-scan` | Scan domain model, policies and scanner contracts |
 | `scanner-adapter` | Separate service that runs scanner tools |
 | `security-scan-runtime` | Scan administration, scheduling, scanner client and download policy integration |
-| `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
+| `component-upload-runtime` | Nexus component upload API, format dispatch and optional legacy UI upload endpoint |
+| `storage-management-runtime` | Blob store administration, file cleanup, download offload, client disconnect handling and metrics |
+| `application-management-runtime` | Console entry point, status endpoint, UI settings and release information |
+| `server` | Spring Boot startup, configuration, runtime assembly and application-wide Native hints |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
 | `compat-test` | Black-box and protocol compatibility tests |
@@ -138,8 +141,10 @@ protocol modules from referencing `server`.
 The application assembles all 24 protocol runtimes and the shared `repository-runtime`.
 NuGet, RubyGems, Hugging Face, Yum, OHPM, Composer, Terraform, Swift, Conda,
 Ansible Galaxy, APT, Alpine, R and Conan reuse Raw asset services. No runtime module depends on the application.
-The host provides storage backends, scan decisions, authentication, permission checks,
-directory listings, routing policy, cache tokens and download handoff.
+`server` owns Spring Boot startup and assembly, database connections, outbound TLS,
+Jackson and Tomcat configuration, and application-wide Native hints. Runtime modules
+supply the business services. The host keeps integration tests that exercise the
+assembled application, its databases and the UI resources.
 The shared runtime registers JSON binding metadata through `RepositoryRuntimeHints`.
 
 `repository-catalog` owns the repository read model and the asset visibility rules used
@@ -184,6 +189,27 @@ It runs the management API, background work and download policy checks. It calls
 client owns its Native binding hints. The runtime switch still controls work after
 startup so the same Native image can run with scanning enabled or disabled.
 Run `mvn -pl security-scan-runtime -am test` to test this integration and its dependencies.
+
+`component-upload-runtime` serves upload specifications, handles multipart requests
+and delegates publication to format services. It retains the existing legacy UI switch
+and registers upload specification records with the controller.
+
+`storage-management-runtime` wires blob store administration to the S3, Azure and file
+providers. It implements the shared download handoff and handles transfer metrics and
+client disconnects. Storage registration stays in `repository-runtime`.
+
+`application-management-runtime` serves the console entry point, internal status,
+user interface settings and release information. The static resources still ship
+in their UI modules. Run the three application service suites together with
+`mvn -pl component-upload-runtime,storage-management-runtime,application-management-runtime -am test`.
+
+Service entry points keep their public types and transaction boundaries. Swift publication
+metadata and Galaxy document projection live with their protocols. Repository proxy settings,
+realm settings and permission patterns have separate helpers in their owning modules.
+Scan management delegates waiver operations, repository visibility and pagination to
+package-private collaborators. `ServerAssemblyArchitectureTest` checks the application
+output separately from the runtime JARs. It limits top-level classes to startup, Spring
+configuration, database connection support and Native hints.
 
 The repository filter invokes Git LFS and OHPM authorization through shared interfaces.
 Each protocol still writes its own response. Browse uses `DeletionSubjectResolver` to
@@ -252,7 +278,7 @@ before serving a package from a saved member binding.
 
 Conda and Ansible Galaxy own the writers that import packages and collections.
 They share `MigrationSourceMetadata` with APT, Alpine and R through `repository-runtime`.
-Each writer chooses its checksum aliases and digest length. The host still schedules migrations.
+Each writer chooses its checksum aliases and digest length. `migration-runtime` schedules migrations.
 Ansible Galaxy registers JSON binding metadata for its version list cache.
 
 Go, Terraform, Swift and Ansible Galaxy call `RepositoryReadPolicy` before opening a stored asset.

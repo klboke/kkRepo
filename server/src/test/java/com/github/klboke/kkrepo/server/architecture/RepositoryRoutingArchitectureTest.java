@@ -6,6 +6,10 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.AdminUiController;
+import com.github.klboke.kkrepo.server.BlobStoreDeletionService;
+import com.github.klboke.kkrepo.server.BlobStoresController;
+import com.github.klboke.kkrepo.server.InternalStatusController;
 import com.github.klboke.kkrepo.server.KkRepoApplication;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.alpine.AlpineRepositoryDataMigrationWriter;
@@ -15,6 +19,7 @@ import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyRepositoryDataMigrat
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.blob.RepositoryClientAbortFilter;
 import com.github.klboke.kkrepo.server.browse.BrowseAssetDetailService;
 import com.github.klboke.kkrepo.server.browse.BrowseController;
 import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService;
@@ -60,6 +65,7 @@ import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
+import com.github.klboke.kkrepo.server.metrics.RepositoryRequestMetricsFilter;
 import com.github.klboke.kkrepo.server.migration.NexusMigrationController;
 import com.github.klboke.kkrepo.server.nativeimage.LdapRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.QuartzRuntimeHints;
@@ -68,6 +74,8 @@ import com.github.klboke.kkrepo.server.nativeimage.SecuritySessionRuntimeHints;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.offload.DownloadOffload;
+import com.github.klboke.kkrepo.server.offload.DownloadOffloadController;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
 import com.github.klboke.kkrepo.server.pub.PubErrorAdvice;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
@@ -141,11 +149,17 @@ import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementContro
 import com.github.klboke.kkrepo.server.securityscan.SecurityScanManagementService;
 import com.github.klboke.kkrepo.server.securityscan.SecurityScanTaskWorker;
 import com.github.klboke.kkrepo.server.securityscan.SecurityScanningConfiguration;
+import com.github.klboke.kkrepo.server.settings.UiSettingsController;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;
 import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadController;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadErrorAdvice;
+import com.github.klboke.kkrepo.server.upload.ComponentUploadService;
+import com.github.klboke.kkrepo.server.upload.UploadDefinition;
+import com.github.klboke.kkrepo.server.version.VersionUpdateController;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import com.tngtech.archunit.lang.ArchRule;
 import java.security.CodeSource;
@@ -159,6 +173,12 @@ class RepositoryRoutingArchitectureTest {
     // Check both reactor class directories and packaged JARs without relying on their filenames.
     var modules = List.of(
         List.of(KkRepoApplication.class),
+        List.of(AdminUiController.class, InternalStatusController.class, UiSettingsController.class,
+            VersionUpdateController.class),
+        List.of(BlobStoresController.class, BlobStoreDeletionService.class, DownloadOffloadController.class,
+            DownloadOffload.class, RepositoryRequestMetricsFilter.class, RepositoryClientAbortFilter.class),
+        List.of(ComponentUploadService.class, ComponentUploadController.class, ComponentUploadErrorAdvice.class,
+            UploadDefinition.class),
         List.of(SecurityScanManagementController.class, SecurityScanManagementService.class,
             ArtifactDownloadPolicy.class, SecurityScanTaskWorker.class, SecurityScanningConfiguration.class,
             HttpSecurityScannerAdapter.class, ScannerRuntimeHints.class),

@@ -74,11 +74,11 @@ class AnsibleGalaxyServiceSupportTest {
         "collection", Map.of("name", "tools"),
         "version", "1.2.3",
         "artifact", Map.of("sha256", SHA256));
-    AnsibleGalaxyService.validateUpstreamDetail("acme", "tools", "1.2.3", valid);
+    AnsibleGalaxyDocuments.validateUpstreamDetail("acme", "tools", "1.2.3", valid);
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.validateUpstreamDetail("other", "tools", "1.2.3", valid));
+        () -> AnsibleGalaxyDocuments.validateUpstreamDetail("other", "tools", "1.2.3", valid));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.validateUpstreamDetail(
+        () -> AnsibleGalaxyDocuments.validateUpstreamDetail(
             "acme", "tools", "1.2.3", Map.of("artifact", Map.of("sha256", "bad"))));
 
     RepositoryRuntime proxy = runtime(
@@ -103,14 +103,14 @@ class AnsibleGalaxyServiceSupportTest {
 
   @Test
   void projectsDiscoveryVersionPagesAndBoundedVersionDetails() {
-    assertEquals(Map.of(), AnsibleGalaxyService.projectProxyDocument(
+    assertEquals(Map.of(), AnsibleGalaxyDocuments.projectProxyDocument(
         "@v3-root", Map.of("available_versions", Map.of())));
     assertEquals(
         Map.of("available_versions", Map.of("v3", "api/v3/")),
-        AnsibleGalaxyService.projectProxyDocument(
+        AnsibleGalaxyDocuments.projectProxyDocument(
             "@v3-root", Map.of("available_versions", Map.of("v3", "api/v3/"))));
 
-    Map<String, Object> page = AnsibleGalaxyService.projectProxyDocument(
+    Map<String, Object> page = AnsibleGalaxyDocuments.projectProxyDocument(
         "@versions", Map.of(
             "results", List.of(Map.of("version", "2.0.0"), Map.of()),
             "next", "/next"));
@@ -121,9 +121,9 @@ class AnsibleGalaxyServiceSupportTest {
     List<Map<String, Object>> tooMany = new ArrayList<>();
     for (int i = 0; i < 1001; i++) tooMany.add(Map.of("version", "1.0.0"));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.projectProxyDocument("@versions-next", Map.of("data", tooMany)));
+        () -> AnsibleGalaxyDocuments.projectProxyDocument("@versions-next", Map.of("data", tooMany)));
 
-    Map<String, Object> detail = AnsibleGalaxyService.projectProxyDocument(
+    Map<String, Object> detail = AnsibleGalaxyDocuments.projectProxyDocument(
         "1.2.3", Map.of(
             "namespace", Map.of("name", "acme"),
             "collection", Map.of("name", "tools"),
@@ -136,33 +136,33 @@ class AnsibleGalaxyServiceSupportTest {
     assertEquals(SHA256, map(detail.get("artifact")).get("sha256"));
 
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.boundedUpstreamText(1, 3, "field"));
+        () -> AnsibleGalaxyDocuments.boundedUpstreamText(1, 3, "field"));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.boundedUpstreamText("long", 3, "field"));
+        () -> AnsibleGalaxyDocuments.boundedUpstreamText("long", 3, "field"));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.boundedUpstreamText("bad\n", 10, "field"));
-    assertNull(AnsibleGalaxyService.boundedUpstreamText(null, 10, "field"));
-    assertEquals("ok", AnsibleGalaxyService.boundedUpstreamText("ok", 10, "field"));
+        () -> AnsibleGalaxyDocuments.boundedUpstreamText("bad\n", 10, "field"));
+    assertNull(AnsibleGalaxyDocuments.boundedUpstreamText(null, 10, "field"));
+    assertEquals("ok", AnsibleGalaxyDocuments.boundedUpstreamText("ok", 10, "field"));
   }
 
   @Test
   void parsesResultArraysAndPaginationDefensively() {
-    assertEquals("1.0.0", AnsibleGalaxyService.resultItems(
+    assertEquals("1.0.0", AnsibleGalaxyDocuments.resultItems(
         Map.of("data", List.of(Map.of("version", "1.0.0")))).getFirst().get("version"));
-    assertEquals("2.0.0", AnsibleGalaxyService.resultItems(
+    assertEquals("2.0.0", AnsibleGalaxyDocuments.resultItems(
         Map.of("results", List.of(Map.of("version", "2.0.0")))).getFirst().get("version"));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.resultItems(Map.of()));
+        () -> AnsibleGalaxyDocuments.resultItems(Map.of()));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.resultItems(Map.of("data", List.of("bad"))));
+        () -> AnsibleGalaxyDocuments.resultItems(Map.of("data", List.of("bad"))));
 
-    assertEquals("/next", AnsibleGalaxyService.nextLink(Map.of("links", Map.of("next", "/next"))));
-    assertEquals("legacy", AnsibleGalaxyService.nextLink(Map.of("next", "legacy")));
-    assertNull(AnsibleGalaxyService.nextLink(Map.of("next", "")));
+    assertEquals("/next", AnsibleGalaxyDocuments.nextLink(Map.of("links", Map.of("next", "/next"))));
+    assertEquals("legacy", AnsibleGalaxyDocuments.nextLink(Map.of("next", "legacy")));
+    assertNull(AnsibleGalaxyDocuments.nextLink(Map.of("next", "")));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.nextLink(Map.of("next", "x".repeat(4097))));
+        () -> AnsibleGalaxyDocuments.nextLink(Map.of("next", "x".repeat(4097))));
     assertThrows(AnsibleGalaxyExceptions.BadUpstream.class,
-        () -> AnsibleGalaxyService.nextLink(Map.of("next", "bad\n")));
+        () -> AnsibleGalaxyDocuments.nextLink(Map.of("next", "bad\n")));
     assertTrue(AnsibleGalaxyService.pageStateKey("https://example/next").startsWith("@versions-"));
     assertEquals("v3/", AnsibleGalaxyService.ensureSlash("v3"));
     assertEquals("v3/", AnsibleGalaxyService.ensureSlash("v3/"));
@@ -194,9 +194,9 @@ class AnsibleGalaxyServiceSupportTest {
     assertEquals("", map(((List<?>) signatures).getFirst()).get("key_fingerprint"));
 
     Map<String, Object> target = new LinkedHashMap<>();
-    AnsibleGalaxyService.copyMetadataValue(Map.of(), target, "description");
+    AnsibleGalaxyDocuments.copyMetadataValue(Map.of(), target, "description");
     assertTrue(target.isEmpty());
-    AnsibleGalaxyService.copyMetadataValue(Map.of("description", "value"), target, "description");
+    AnsibleGalaxyDocuments.copyMetadataValue(Map.of("description", "value"), target, "description");
     assertEquals("value", target.get("description"));
 
     assertEquals("kkrepo", service.discovery().get("server_version"));
@@ -338,9 +338,9 @@ class AnsibleGalaxyServiceSupportTest {
     AnsibleGalaxyService.requireRuntime(hosted);
     AnsibleGalaxyService.requireHostedWritable(hosted);
     AnsibleGalaxyService.requireExpectedSha(SHA256);
-    assertTrue(AnsibleGalaxyService.validSha(SHA256.toUpperCase()));
-    assertFalse(AnsibleGalaxyService.validSha(null));
-    assertFalse(AnsibleGalaxyService.validSha("bad"));
+    assertTrue(AnsibleGalaxyDocuments.validSha(SHA256.toUpperCase()));
+    assertFalse(AnsibleGalaxyDocuments.validSha(null));
+    assertFalse(AnsibleGalaxyDocuments.validSha("bad"));
 
     assertThrows(AnsibleGalaxyExceptions.NotFound.class, () -> AnsibleGalaxyService.requireRuntime(
         runtime(2L, RepositoryFormat.MAVEN2, RepositoryType.HOSTED, true, 3L,
@@ -414,12 +414,12 @@ class AnsibleGalaxyServiceSupportTest {
     assertEquals(2048, AnsibleGalaxyService.safeDetail(
         new RuntimeException("x".repeat(3000))).length());
 
-    assertEquals("3", AnsibleGalaxyService.text(3));
-    assertNull(AnsibleGalaxyService.text(null));
-    assertTrue(AnsibleGalaxyService.map("not-map").isEmpty());
-    assertEquals("value", AnsibleGalaxyService.map(Map.of("key", "value")).get("key"));
+    assertEquals("3", AnsibleGalaxyDocuments.text(3));
+    assertNull(AnsibleGalaxyDocuments.text(null));
+    assertTrue(AnsibleGalaxyDocuments.map("not-map").isEmpty());
+    assertEquals("value", AnsibleGalaxyDocuments.map(Map.of("key", "value")).get("key"));
     Map<String, Object> source = new LinkedHashMap<>(Map.of("key", "value"));
-    Map<String, Object> immutable = AnsibleGalaxyService.immutableMap(source);
+    Map<String, Object> immutable = AnsibleGalaxyDocuments.immutableMap(source);
     source.put("key", "changed");
     assertEquals("value", immutable.get("key"));
     assertThrows(UnsupportedOperationException.class, () -> immutable.put("other", "value"));
