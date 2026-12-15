@@ -648,28 +648,19 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   }
 
   public Map<Long, AssetBlobRecord> findBlobsByIds(Collection<Long> assetBlobIds) {
-    if (assetBlobIds == null || assetBlobIds.isEmpty()) {
-      return Map.of();
-    }
-    Set<Long> ids = new LinkedHashSet<>();
-    for (Long id : assetBlobIds) {
-      if (id != null) ids.add(id);
-    }
+    List<Long> ids = distinctPositiveIds(assetBlobIds);
     if (ids.isEmpty()) {
       return Map.of();
     }
-    StringBuilder placeholders = new StringBuilder(ids.size() * 2);
-    Object[] args = new Object[ids.size()];
-    int i = 0;
-    for (Long id : ids) {
-      if (i > 0) placeholders.append(',');
-      placeholders.append('?');
-      args[i++] = id;
-    }
     Map<Long, AssetBlobRecord> byId = new LinkedHashMap<>(ids.size() * 2);
-    jdbcTemplate.query("SELECT * FROM asset_blob WHERE id IN (" + placeholders + ")",
-            blobRowMapper, args)
-        .forEach(blob -> byId.put(blob.id(), blob));
+    for (int offset = 0; offset < ids.size(); offset += 500) {
+      List<Long> batch = ids.subList(offset, Math.min(ids.size(), offset + 500));
+      jdbcTemplate.query(
+              "SELECT * FROM asset_blob WHERE id IN (" + placeholders(batch.size()) + ")",
+              blobRowMapper,
+              batch.toArray())
+          .forEach(blob -> byId.put(blob.id(), blob));
+    }
     return byId;
   }
 

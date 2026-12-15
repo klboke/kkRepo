@@ -1489,6 +1489,28 @@ public abstract class PersistenceApiContract {
     });
   }
 
+  /** PostgreSQL binds at most 65,535 parameters in one statement. */
+  @Test
+  void blobLookupAcceptsMoreIdsThanOneStatementCanBind() {
+    long repositoryId = createRepository("blob-batches", RepositoryFormat.RAW);
+    long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
+    List<Long> stored = new ArrayList<>();
+    for (int index = 0; index < 3; index++) {
+      stored.add(stores().assets().insertBlob(blob(blobStoreId, "batch/" + index, "batch-" + index)));
+    }
+    List<Long> requested = new ArrayList<>(java.util.Arrays.asList(stored.get(0), null, stored.get(0), -1L));
+    for (long offset = 1; offset <= 70_000; offset++) {
+      requested.add(stored.getLast() + offset);
+    }
+    requested.addAll(stored.subList(1, 3));
+
+    Map<Long, AssetBlobRecord> blobs = stores().assets().findBlobsByIds(requested);
+
+    assertEquals(Set.copyOf(stored), blobs.keySet());
+    assertEquals("batch/2", blobs.get(stored.get(2)).objectKey());
+    assertTrue(stores().assets().findBlobsByIds(null).isEmpty());
+  }
+
   @Test
   void componentCleanupPageUsesCaseSensitiveFamilyKeysetOrdering() {
     long repositoryId = createRepository("cleanup-keyset-contract", RepositoryFormat.RAW);
