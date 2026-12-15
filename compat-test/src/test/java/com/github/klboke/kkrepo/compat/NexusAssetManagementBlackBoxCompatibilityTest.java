@@ -16,11 +16,16 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /** Black-box compatibility checks for Nexus 3 asset management endpoints. */
@@ -192,7 +197,7 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
           + "&version=" + query(deployment.version());
       JsonNode referencePage = awaitComponentPage(reference, path);
       JsonNode candidatePage = awaitComponentPage(candidate, path);
-      for (JsonNode page : java.util.List.of(referencePage, candidatePage)) {
+      for (JsonNode page : List.of(referencePage, candidatePage)) {
         assertEquals(1, page.path("items").size(), "exactly one component: " + page);
         assertTrue(page.path("continuationToken").isNull(), "single page: " + page);
         JsonNode component = page.path("items").get(0);
@@ -208,6 +213,162 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
       assertTrue(componentAssetPaths(candidate, candidatePage).contains(deployment.jarPath()),
           "candidate component lists the jar: " + candidatePage);
     }
+  }
+
+  private static final List<String> KEYWORD_NAMES = List.of(
+      "Tool", "tool", "toolbox", "acme", "acme-widget", "widget", "go", "alpha", "beta", "gamma");
+
+  /** Keyword results of Nexus 3.70.1 that kkRepo returns too. */
+  private static final Map<String, List<String>> SHARED_KEYWORD_RESULTS = Map.of(
+      "tool", List.of("Tool", "tool"),
+      "TOOL", List.of("Tool", "tool"),
+      "tool*", List.of("Tool", "tool", "toolbox"),
+      "acme-widget*", List.of("acme-widget"),
+      "acme", List.of("acme", "acme-widget"),
+      "go", List.of("go"),
+      "g*", List.of("gamma", "go"),
+      "1.0", KEYWORD_NAMES);
+
+  /**
+   * Ten coordinates of one unique group. The only difference is how the words of one keyword
+   * combine: Nexus requires one of them, kkRepo all of them.
+   */
+  @Test
+  void mavenKeywordSearchMatchesNexusWordsWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run Maven keyword search compatibility");
+    String repository = setting(
+        "compat.asset.mavenRepository", "COMPAT_ASSET_MAVEN_REPOSITORY")
+        .orElse("maven-releases");
+    Endpoint reference = Endpoint.referenceEndpoint();
+    Endpoint candidate = Endpoint.candidateEndpoint();
+    // Later Nexus releases search their SQL datastore with other keyword rules.
+    boolean elasticsearchReference = elasticsearchNexus(reference);
+    String group = "compat.q" + Long.toUnsignedString(System.nanoTime(), 36);
+    try {
+      putPoms(List.of(reference, candidate), repository, group, KEYWORD_NAMES);
+      for (Endpoint endpoint : elasticsearchReference ? List.of(reference, candidate) : List.of(candidate)) {
+        assertKeywordNames(endpoint, repository, group, null, KEYWORD_NAMES);
+        for (Map.Entry<String, List<String>> expected : SHARED_KEYWORD_RESULTS.entrySet()) {
+          assertKeywordNames(endpoint, repository, group, expected.getKey(), expected.getValue());
+        }
+      }
+      assertKeywordNames(candidate, repository, group, "acme-widget", List.of("acme-widget"));
+      if (elasticsearchReference) {
+        assertKeywordNames(reference, repository, group, "acme-widget", List.of("acme", "acme-widget", "widget"));
+      }
+    } finally {
+      deletePoms(List.of(reference, candidate), repository, group, KEYWORD_NAMES);
+    }
+  }
+
+  /** The repository listing and the filtered search both compare {@code name} case-sensitively. */
+  @Test
+  void mavenAssetSearchByNameIsCaseSensitiveLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run Maven asset name compatibility");
+    String repository = setting(
+        "compat.asset.mavenRepository", "COMPAT_ASSET_MAVEN_REPOSITORY")
+        .orElse("maven-releases");
+    List<Endpoint> endpoints = List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint());
+    String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+    String group = "compat.n" + suffix;
+    List<String> names = List.of("tool-" + suffix, "Tool-" + suffix);
+    try {
+      putPoms(endpoints, repository, group, names);
+      for (Endpoint endpoint : endpoints) {
+        for (String name : names) {
+          String pom = pomPath(group, name);
+          for (String format : List.of("", "&format=maven2")) {
+            awaitAssetPaths(endpoint, "/service/rest/v1/search/assets?repository=" + query(repository)
+                + "&name=" + query(name) + format, pom);
+          }
+        }
+      }
+    } finally {
+      deletePoms(endpoints, repository, group, names);
+    }
+  }
+
+  private static void putPoms(
+      List<Endpoint> endpoints, String repository, String group, List<String> names) throws Exception {
+    for (Endpoint endpoint : endpoints) {
+      for (String name : names) {
+        String pom = "<project><modelVersion>4.0.0</modelVersion><groupId>" + group + "</groupId><artifactId>"
+            + name + "</artifactId><version>1.0</version></project>";
+        Exchange stored = send(endpoint.request(contentPath(repository, pomPath(group, name)))
+            .PUT(HttpRequest.BodyPublishers.ofString(pom)));
+        assertTrue(stored.status() / 100 == 2,
+            "PUT " + name + " at " + endpoint.baseUrl() + ": " + stored.status());
+      }
+    }
+  }
+
+  private static void deletePoms(
+      List<Endpoint> endpoints, String repository, String group, List<String> names) throws Exception {
+    for (Endpoint endpoint : endpoints) {
+      for (String name : names) {
+        send(endpoint.request(contentPath(repository, pomPath(group, name))).DELETE());
+      }
+    }
+  }
+
+  private static String contentPath(String repository, String path) {
+    return "/repository/" + encodeSegment(repository) + "/" + path;
+  }
+
+  private static String pomPath(String group, String name) {
+    return group.replace('.', '/') + "/" + name + "/1.0/" + name + "-1.0.pom";
+  }
+
+  /** Waits until {@code expected} is the only POM found. */
+  private static void awaitAssetPaths(Endpoint endpoint, String path, String expected) throws Exception {
+    List<String> found = List.of();
+    for (int attempt = 0; attempt < 60; attempt++) {
+      Exchange response = send(endpoint.request(path).GET());
+      assertEquals(200, response.status(), "asset search status at " + endpoint.baseUrl());
+      found = new ArrayList<>();
+      for (JsonNode item : json(response.body()).path("items")) {
+        String stored = comparablePath(endpoint, requiredText(item, "path"));
+        if (stored.endsWith(".pom")) {
+          found.add(stored);
+        }
+      }
+      if (found.equals(List.of(expected))) {
+        return;
+      }
+      Thread.sleep(500);
+    }
+    throw new AssertionError(path + " at " + endpoint.baseUrl() + " returned " + found);
+  }
+
+  private static boolean elasticsearchNexus(Endpoint endpoint) throws Exception {
+    String server = HTTP.send(endpoint.request("/service/rest/v1/status").GET().build(),
+            HttpResponse.BodyHandlers.discarding())
+        .headers().firstValue("Server").orElse("");
+    Matcher version = Pattern.compile("Nexus/3\\.(\\d+)\\.").matcher(server);
+    assertTrue(version.find(), "reference must report its Nexus version: " + server);
+    return Integer.parseInt(version.group(1)) <= 70;
+  }
+
+  /** Polls because Nexus indexes components after the upload returns. */
+  private static void assertKeywordNames(
+      Endpoint endpoint, String repository, String group, String keyword, List<String> expected) throws Exception {
+    String path = "/service/rest/v1/search?repository=" + query(repository) + "&group=" + query(group)
+        + (keyword == null ? "" : "&q=" + query(keyword));
+    List<String> names = List.of();
+    for (int attempt = 0; attempt < 60; attempt++) {
+      Exchange response = send(endpoint.request(path).GET());
+      assertEquals(200, response.status(), "component search status at " + endpoint.baseUrl());
+      names = new ArrayList<>();
+      for (JsonNode item : json(response.body()).path("items")) {
+        names.add(requiredText(item, "name"));
+      }
+      if (names.stream().sorted().toList().equals(expected.stream().sorted().toList())) {
+        return;
+      }
+      Thread.sleep(500);
+    }
+    throw new AssertionError("q=" + keyword + " at " + endpoint.baseUrl()
+        + " returned " + names + " instead of " + expected);
   }
 
   private static JsonNode awaitComponentPage(Endpoint endpoint, String path) throws Exception {
