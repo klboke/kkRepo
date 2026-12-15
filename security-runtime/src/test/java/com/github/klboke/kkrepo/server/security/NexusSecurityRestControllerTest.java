@@ -23,7 +23,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRepositoryTar
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRoleRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityUserRecord;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryService;
+import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusAnonymousSettings;
 import com.github.klboke.kkrepo.server.security.NexusSecurityPayloads.NexusApiKeyCommand;
@@ -64,7 +64,7 @@ class NexusSecurityRestControllerTest {
   @Test
   void selectorPrivilegesAcceptEveryCatalogFormatForSpecificAndWildcardRepositories() {
     FakeSecurityDao dao = new FakeSecurityDao();
-    var repositories = org.mockito.Mockito.mock(RepositoryService.class);
+    var repositories = org.mockito.Mockito.mock(RepositoryQueries.class);
     var controller = new NexusSecurityRestController(new SecurityManagementService(dao), repositories);
     controller.createContentSelector(new NexusContentSelector("all-formats", "csel", "", "path =^ '/team/'"));
     for (RepositoryFormat format : RepositoryFormat.values()) {
@@ -2676,7 +2676,7 @@ class NexusSecurityRestControllerTest {
     NexusExtDirectController controller = new NexusExtDirectController(
         service,
         new StubAuthenticationService(Optional.of(subject("admin"))),
-        new FakeRepositoryService(List.of(
+        repositoryQueries(List.of(
             new RepositoryView(
                 1L,
                 "maven-releases",
@@ -2820,18 +2820,10 @@ class NexusSecurityRestControllerTest {
     return null;
   }
 
-  private static class FakeRepositoryService extends RepositoryService {
-    private final List<RepositoryView> repositories;
-
-    private FakeRepositoryService(List<RepositoryView> repositories) {
-      super(null, null, null, null, "/repository");
-      this.repositories = repositories;
-    }
-
-    @Override
-    public List<RepositoryView> list() {
-      return repositories;
-    }
+  private static RepositoryQueries repositoryQueries(List<RepositoryView> repositories) {
+    var queries = org.mockito.Mockito.mock(RepositoryQueries.class);
+    org.mockito.Mockito.when(queries.list()).thenReturn(repositories);
+    return queries;
   }
 
   private static class StubAuthenticationService extends SecurityAuthenticationService {

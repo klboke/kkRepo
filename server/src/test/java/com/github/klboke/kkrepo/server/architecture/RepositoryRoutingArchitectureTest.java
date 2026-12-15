@@ -43,6 +43,9 @@ import com.github.klboke.kkrepo.server.maven.MavenHostedService;
 import com.github.klboke.kkrepo.server.maven.MavenProxyService;
 import com.github.klboke.kkrepo.server.maven.MavenSnapshotBackfillWorker;
 import com.github.klboke.kkrepo.server.maven.MetadataRebuildWorker;
+import com.github.klboke.kkrepo.server.nativeimage.LdapRuntimeHints;
+import com.github.klboke.kkrepo.server.nativeimage.SecurityJsonRuntimeHints;
+import com.github.klboke.kkrepo.server.nativeimage.SecuritySessionRuntimeHints;
 import com.github.klboke.kkrepo.server.npm.NpmErrorAdvice;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
@@ -95,9 +98,17 @@ import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.ConanBearerAuthentication;
 import com.github.klboke.kkrepo.server.security.GitLfsAuthorization;
 import com.github.klboke.kkrepo.server.security.ManagementPermissionCheck;
+import com.github.klboke.kkrepo.server.security.NexusSecurityRestController;
+import com.github.klboke.kkrepo.server.security.NpmTokenOperations;
+import com.github.klboke.kkrepo.server.security.NpmTokenService;
 import com.github.klboke.kkrepo.server.security.OhpmAuthentication;
 import com.github.klboke.kkrepo.server.security.OhpmAuthorization;
+import com.github.klboke.kkrepo.server.security.OhpmLoginTokenPolicy;
+import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
+import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
+import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
 import com.github.klboke.kkrepo.server.swift.SwiftErrorAdvice;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
@@ -120,7 +131,12 @@ class RepositoryRoutingArchitectureTest {
             MigrationSourceMetadata.class, PublicationPoll.class, PackageRepository.class, RepositoryGroupPolicy.class,
             ApiKeyRotatedEvent.class, ConanBearerAuthentication.class, StoredSubjectAuthenticator.class,
             RepositorySessionAuthentication.class, ManagementPermissionCheck.class, OciReadPolicy.class,
-            OhpmAuthentication.class, OhpmAuthorization.class, GitLfsAuthorization.class),
+            OhpmAuthentication.class, OhpmAuthorization.class, GitLfsAuthorization.class,
+            OhpmLoginTokenPolicy.class, NpmTokenOperations.class),
+        List.of(SecurityManagementService.class, SecurityAuthenticationService.class,
+            SecurityManagementFilter.class, RepositorySecurityFilter.class, NpmTokenService.class,
+            NexusSecurityRestController.class, SecuritySessionRuntimeHints.class,
+            LdapRuntimeHints.class, SecurityJsonRuntimeHints.class),
         List.of(AptService.class, AptProtocolHandler.class, AptRepositoryDataMigrationWriter.class),
         List.of(AlpineService.class, AlpineProtocolHandler.class, AlpineRepositoryDataMigrationWriter.class),
         List.of(RService.class, RProtocolHandler.class, RRepositoryDataMigrationWriter.class),

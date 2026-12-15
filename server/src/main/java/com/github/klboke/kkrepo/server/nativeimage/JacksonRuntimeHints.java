@@ -14,9 +14,6 @@ public final class JacksonRuntimeHints implements RuntimeHintsRegistrar {
           "com.github.klboke.kkrepo.server.statistics.StorageUsageResponse$BlobStoreUsage",
           "com.github.klboke.kkrepo.server.statistics.StorageUsageResponse$RepositoryUsage",
           "com.github.klboke.kkrepo.server.statistics.StorageStatisticsService$UsageSnapshot",
-          "com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache$AuthorizationSnapshot",
-          "com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord",
-          "com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRepositoryTargetRecord",
           "com.github.klboke.kkrepo.server.composer.ComposerProxyService$Route");
 
   @Override

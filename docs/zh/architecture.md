@@ -115,6 +115,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocol-maven-runtime` | Maven 托管、代理和组仓库服务、快照与元数据后台任务和仓库路由 |
 | `protocol-docker-runtime` | 注册表 API、令牌、清单、blob、连接器、传输和 Docker 运维接口 |
 | `repository-catalog` | 仓库视图、配置、只读查询、目录缓存和共享的资产可见性规则 |
+| `security-runtime` | 认证、授权、请求过滤器、目录服务集成和安全管理 |
 | `server` | Spring Boot 装配、控制器、过滤器、后台任务和仍在应用内的服务 |
 | `admin-ui` | 管理控制台静态资源 |
 | `browse-ui` | 用户侧仓库浏览器静态资源 |
@@ -162,7 +163,13 @@ Ansible Galaxy 和 Conan 的异常处理器随各自的协议运行时一起构�
 `RepositoryRouteSupport.streamOrHandoff`。若宿主接管下载，输入流由宿主负责。否则由流式回调关闭，
 客户端断开时也会关闭。Docker 保留响应头顺序、未知长度标记和针对镜像层范围请求的下载处理。
 
-npm 处理器通过 `NpmTokenOperations` 将登录和退出交给应用处理。处理器和应用过滤器共用
+`security-runtime` 提供认证和授权服务、Servlet 过滤器、安全管理接口和 Nexus 兼容控制器。
+该模块使用仓库目录和协议解析库。应用配置 Spring Session JDBC，各副本仍共享会话数据和缓存失效水位。
+LDAP、会话序列化和动态 JSON 绑定的 Native 提示由安全模块提供。
+OHPM 登录服务和认证服务共用 `repository-runtime` 中的 `OhpmLoginTokenPolicy`。
+
+npm 处理器通过 `repository-runtime` 中的 `NpmTokenOperations` 将登录和退出交给
+`security-runtime` 处理。处理器和过滤器共用
 `protocol-npm` 的 `NpmTokenPaths` 识别请求路径。`RepositoryRouteSupport` 负责解析 npm
 和 Cargo 的正整数搜索参数，以及读取 Pub、APT 和 Alpine 上传请求中的表单字段。
 

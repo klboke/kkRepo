@@ -115,6 +115,7 @@ Admin UI and Browse UI are served by the Spring Boot service as static assets:
 | `protocol-maven-runtime` | Maven hosted, proxy and group services, snapshot and metadata workers and repository routes |
 | `protocol-docker-runtime` | Registry API, tokens, manifests, blobs, connectors, transfers and Docker operations |
 | `repository-catalog` | Repository views, settings, read queries, catalog cache and shared asset visibility |
+| `security-runtime` | Authentication, authorization, request filters, directory integration and security administration |
 | `server` | Spring Boot assembly, controllers, filters, workers and services still hosted by the application |
 | `admin-ui` | Static admin console resources |
 | `browse-ui` | Static repository browser resources |
@@ -179,8 +180,17 @@ to check the current identity and key generation, and listens for `ApiKeyRotated
 The management API and manifest policy share `RepositoryAttributes.ConanOverrides`.
 Each missing field inherits its own server default.
 
-The npm handler delegates login and logout to the host through `NpmTokenOperations`.
-The handler and the host filter use `NpmTokenPaths` from `protocol-npm` to classify requests.
+`security-runtime` provides the authentication and authorization services, servlet filters,
+security management endpoints and Nexus compatibility controllers. It uses the repository
+catalog and protocol parsers. The application configures Spring Session JDBC. Session data
+and cache invalidation watermarks remain shared between replicas. The security module
+supplies Native hints for LDAP, session serialization and dynamic JSON bindings.
+The OHPM login service and authentication service use the same `OhpmLoginTokenPolicy`
+from `repository-runtime`.
+
+The npm handler delegates login and logout to `security-runtime` through `NpmTokenOperations`
+in `repository-runtime`. The handler and the filter use `NpmTokenPaths` from `protocol-npm`
+to classify requests.
 `RepositoryRouteSupport` parses positive integer parameters for npm and Cargo searches
 and reads multipart fields for Pub, APT and Alpine uploads.
 

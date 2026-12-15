@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.npm;
+package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import jakarta.servlet.http.HttpServletRequest;

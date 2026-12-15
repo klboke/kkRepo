@@ -75,6 +75,7 @@
     <module>protocol-maven-runtime</module>
     <module>protocol-docker-runtime</module>
     <module>repository-catalog</module>
+    <module>security-runtime</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
@@ -520,6 +521,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-repository-catalog</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-security-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>
