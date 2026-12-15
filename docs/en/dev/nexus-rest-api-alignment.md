@@ -326,7 +326,8 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
     is not taken into account.
   - The MySQL parser keeps `_` inside a word. A keyword with underscores is matched both as that
     word and as its separate words, but on MySQL, as on Nexus, `q=widget` does not find
-    `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. On MySQL a
+    `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. Words
+    matched on the stored document are split on `_` too, so `q=go` finds `my_go` on both. On MySQL a
     prefix does not find words longer than 84 characters.
   - Except for that MySQL walk, each page reads one repository's full-text matches and keeps the
     `(repository, component id)` keyset order, so a sparse keyword over every repository returns
