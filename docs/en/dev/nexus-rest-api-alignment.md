@@ -380,8 +380,8 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
 - `name` is compared case-sensitively by both, also on MySQL: `name=tool` does not list `Tool`.
 - Both return the Nexus search asset fields listed above. The listing reads the component format
   attributes of a page in one query.
-- The original listing still runs in a read-only transaction around the search permission check;
-  the filtered search does not (see #645).
+- Neither the original listing nor the filtered search runs inside a transaction, so a login during
+  the search permission check can update the user profile (#645).
 
 `NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
 with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates, the keyword results of ten
