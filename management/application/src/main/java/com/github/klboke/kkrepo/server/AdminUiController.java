@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 
 @Controller
 public class AdminUiController {
+  // Without a fragment, so the browser keeps the one of a Nexus link such as /#browse/search=...
+  private static final String BROWSE = "/browse/";
   private static final String BROWSE_WELCOME = "/browse/#browse/welcome";
   private static final String AUTH_REQUIRED_WELCOME = "/browse/?login=1#browse/welcome";
   private static final Resource ADMIN_INDEX =
@@ -35,7 +37,7 @@ public class AdminUiController {
 
   @GetMapping("/")
   public String index(HttpServletRequest request) {
-    return redirect(request, BROWSE_WELCOME);
+    return redirect(request, BROWSE);
   }
 
   @GetMapping({"/admin", "/admin/", "/admin/index.html"})
