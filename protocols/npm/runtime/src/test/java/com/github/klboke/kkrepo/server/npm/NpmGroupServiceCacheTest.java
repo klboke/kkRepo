@@ -18,6 +18,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -28,6 +30,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.GroupCacheAssets;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -362,7 +365,9 @@ class NpmGroupServiceCacheTest {
     AssetMetadataCache assetMetadataCache = new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0);
     NexusLikeCacheController cacheController = new NexusLikeCacheController(new InMemoryVersionWatermark(), 60);
     NpmGroupPackumentCache packumentCache =
-        new NpmGroupPackumentCache(repositories, assets, assetMetadataCache, cacheController, true);
+        new NpmGroupPackumentCache(repositories, assets, assetMetadataCache, cacheController,
+            new GroupCacheAssets(assets, mock(BrowseNodeDao.class), mock(ComponentDao.class),
+                assetMetadataCache), true);
     NpmAssetWriter writer = new NpmAssetWriter(
         assets,
         new NoopComponentDao(),
@@ -614,6 +619,11 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
+    public Optional<AssetRecord> findAssetById(long id) {
+      return assets.values().stream().filter(row -> row.id() == id).findFirst();
+    }
+
+    @Override
     public Optional<AssetRecord> findAssetByPath(long repositoryId, String path) {
       return Optional.ofNullable(assets.get(key(repositoryId, path)));
     }
@@ -642,15 +652,13 @@ class NpmGroupServiceCacheTest {
     }
 
     @Override
-    public int updateAssetAttributes(long assetId, Map<String, Object> attributes) {
-      assets.replaceAll((ignored, prior) -> prior.id() == assetId
-          ? new AssetRecord(
-              prior.id(), prior.repositoryId(), prior.componentId(), prior.assetBlobId(),
-              prior.format(), prior.path(), prior.pathHash(), prior.name(), prior.kind(),
-              prior.contentType(), prior.size(), prior.lastDownloadedAt(), prior.lastUpdatedAt(),
-              attributes)
-          : prior);
-      return 1;
+    public Optional<AssetRecord> findAssetByPathForUpdate(long repositoryId, String path) {
+      return findAssetByPath(repositoryId, path);
+    }
+
+    @Override
+    public int deleteAssetById(long assetId) {
+      return assets.values().removeIf(row -> row.id() == assetId) ? 1 : 0;
     }
 
     @Override

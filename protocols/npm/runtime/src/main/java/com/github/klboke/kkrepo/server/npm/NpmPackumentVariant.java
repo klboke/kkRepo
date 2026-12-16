@@ -31,7 +31,11 @@ public enum NpmPackumentVariant {
   }
 
   public String cachePath(NpmPackageId packageId) {
-    return this == FULL ? packageId.id() : INSTALL_V1_CACHE_PREFIX + packageId.id();
+    return cachePathForId(packageId.id());
+  }
+
+  String cachePathForId(String packageId) {
+    return this == FULL ? packageId : INSTALL_V1_CACHE_PREFIX + packageId;
   }
 
   public static NpmPackumentVariant fromAccept(String accept) {

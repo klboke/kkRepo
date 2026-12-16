@@ -2,11 +2,15 @@ package com.github.klboke.kkrepo.server.npm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -16,6 +20,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.GroupCacheAssets;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -101,7 +106,7 @@ class NpmGroupPackumentCacheTest {
   }
 
   @Test
-  void memberPackageInvalidationMarksMatchingGroupAssetsAndAncestorsInvalidated() {
+  void memberPackageInvalidationUnlinksBothVariantsFromGroupsAndAncestors() {
     Fixture fixture = fixture(true);
     RepositoryRuntime inner = runtime(20L, "inner", 60);
     RepositoryRuntime outer = runtime(30L, "outer", 60);
@@ -123,18 +128,31 @@ class NpmGroupPackumentCacheTest {
         inner, PACKAGE_ID, NpmPackumentVariant.INSTALL_V1, NOW.plusSeconds(1)).isEmpty());
     assertTrue(fixture.cache.findFresh(
         outer, PACKAGE_ID, NpmPackumentVariant.INSTALL_V1, NOW.plusSeconds(1)).isEmpty());
-    assertTrue(NexusLikeCacheInfo.fromAttributes(
-            fixture.assets.asset(outer.id(), PACKAGE_ID.id()).attributes())
-        .orElseThrow()
-        .invalidated());
-    assertTrue(NexusLikeCacheInfo.fromAttributes(
-            fixture.assets.asset(outer.id(), NpmPackumentVariant.INSTALL_V1.cachePath(PACKAGE_ID)).attributes())
-        .orElseThrow()
-        .invalidated());
+    for (var group : List.of(inner, outer)) {
+      for (var variant : NpmPackumentVariant.values()) {
+        assertNull(fixture.assets.asset(group.id(), variant.cachePath(PACKAGE_ID)));
+      }
+    }
     assertFalse(NexusLikeCacheInfo.fromAttributes(
             fixture.assets.asset(outer.id(), "other").attributes())
         .orElseThrow()
         .invalidated());
+  }
+
+  @Test
+  void invalidationUsesTheStoredNameExactlyAndOnlyUnlinksPackuments() {
+    Fixture fixture = fixture(true);
+    RepositoryRuntime group = runtime(99L, "npm-group", 60);
+    fixture.repositories.putGroupsContaining(10L, List.of(record(group.id(), group.name())));
+    var attrs = fixture.cache.freshAttributes(group, NOW);
+    fixture.assets.putAsset(group.id(), "a%2Bb", attrs, NOW);
+    fixture.assets.putAsset(group.id(), "a+b", attrs, NOW);
+    fixture.assets.putAsset(group.id(), "other", "other", "tarball", attrs, NOW);
+    fixture.cache.invalidateMemberPackageAfterCommit(10L, "a%2Bb");
+    fixture.cache.invalidateMemberPackageAfterCommit(10L, "other");
+    assertNull(fixture.assets.asset(group.id(), "a%2Bb"));
+    assertTrue(fixture.assets.findAssetByPath(group.id(), "a+b").isPresent());
+    assertTrue(fixture.assets.findAssetByPath(group.id(), "other").isPresent());
   }
 
   @Test
@@ -153,17 +171,17 @@ class NpmGroupPackumentCacheTest {
   }
 
   @Test
-  void disabledCacheDoesNotServeOrInvalidateAssets() {
+  void disabledCacheStillReleasesOldGroupAssets() {
     Fixture fixture = fixture(false);
     RepositoryRuntime group = runtime(99L, "npm-group", 60);
+    fixture.repositories.putGroupsContaining(10L, List.of(record(group.id(), group.name())));
     fixture.assets.putAsset(group.id(), PACKAGE_ID.id(),
         fixture.cache.freshAttributes(group, NOW), NOW);
 
     fixture.cache.invalidateMemberPackageAfterCommit(10L, PACKAGE_ID.id());
 
     assertTrue(fixture.cache.findFresh(group, PACKAGE_ID, NOW).isEmpty());
-    assertEquals(Map.of("packageId", PACKAGE_ID.id()),
-        fixture.assets.asset(group.id(), PACKAGE_ID.id()).attributes());
+    assertNull(fixture.assets.asset(group.id(), PACKAGE_ID.id()));
   }
 
   @Test
@@ -193,7 +211,9 @@ class NpmGroupPackumentCacheTest {
     AssetMetadataCache assetMetadataCache = new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0);
     NexusLikeCacheController controller = new NexusLikeCacheController(new InMemoryVersionWatermark(), 60);
     NpmGroupPackumentCache cache =
-        new NpmGroupPackumentCache(repositories, assets, assetMetadataCache, controller, enabled);
+        new NpmGroupPackumentCache(repositories, assets, assetMetadataCache, controller,
+            new GroupCacheAssets(assets, mock(BrowseNodeDao.class), mock(ComponentDao.class),
+                assetMetadataCache), enabled);
     return new Fixture(cache, repositories, assets);
   }
 
@@ -307,15 +327,18 @@ class NpmGroupPackumentCacheTest {
     }
 
     @Override
-    public int updateAssetAttributes(long assetId, Map<String, Object> attributes) {
-      assets.replaceAll((ignored, prior) -> prior.id() == assetId
-          ? new AssetRecord(
-              prior.id(), prior.repositoryId(), prior.componentId(), prior.assetBlobId(),
-              prior.format(), prior.path(), prior.pathHash(), prior.name(), prior.kind(),
-              prior.contentType(), prior.size(), prior.lastDownloadedAt(), prior.lastUpdatedAt(),
-              attributes)
-          : prior);
-      return 1;
+    public Optional<AssetRecord> findAssetByPathForUpdate(long repositoryId, String path) {
+      return findAssetByPath(repositoryId, path);
+    }
+
+    @Override
+    public int deleteAssetById(long assetId) {
+      return assets.values().removeIf(row -> row.id() == assetId) ? 1 : 0;
+    }
+
+    @Override
+    public int markBlobDeletedIfUnreferenced(long assetBlobId, String reason) {
+      return blobs.remove(assetBlobId) == null ? 0 : 1;
     }
 
     private static String key(long repositoryId, String path) {

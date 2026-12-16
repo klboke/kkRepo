@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.npm;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -8,15 +9,15 @@ import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.GroupCacheAssets;
+import com.github.klboke.kkrepo.server.cache.GroupCachePolicy;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -31,11 +32,12 @@ import org.springframework.stereotype.Service;
  * repository's blob store. The large JSON payload is intentionally not stored in process memory.
  * This class only coordinates freshness and invalidation, using the same cache-info semantics as proxy
  * metadata: cached assets are reusable while their cache token and max-age are still fresh, member
- * package changes mark the matching group package-root asset invalidated, and group configuration
+ * package changes unlink both matching group package-root variants, and group configuration
  * changes invalidate the group's metadata token.
  */
 @Service
-public class NpmGroupPackumentCache {
+public class NpmGroupPackumentCache implements GroupCachePolicy {
+  static final String SOURCE = "npm.packumentSource";
   private static final String VARIANT_ATTRIBUTE = "packumentVariant";
   private static final String TARBALL_PROJECTION_ATTRIBUTE = "npmTarballProjection";
   private static final String TARBALL_PROJECTION = "relative-v1";
@@ -51,6 +53,7 @@ public class NpmGroupPackumentCache {
   private final AssetDao assetDao;
   private final AssetMetadataCache assetMetadataCache;
   private final NexusLikeCacheController cacheController;
+  private final GroupCacheAssets caches;
   private final boolean enabled;
 
   public NpmGroupPackumentCache(
@@ -58,11 +61,13 @@ public class NpmGroupPackumentCache {
       AssetDao assetDao,
       AssetMetadataCache assetMetadataCache,
       NexusLikeCacheController cacheController,
+      GroupCacheAssets caches,
       @Value("${kkrepo.cache.npm-group-packument.enabled:true}") boolean enabled) {
     this.repositoryDao = repositoryDao;
     this.assetDao = assetDao;
     this.assetMetadataCache = assetMetadataCache;
     this.cacheController = cacheController;
+    this.caches = caches;
     this.enabled = enabled;
   }
 
@@ -183,14 +188,8 @@ public class NpmGroupPackumentCache {
     deferInvalidation(PENDING_MEMBERS_KEY, memberRepositoryId, this::invalidateMemberGroups);
   }
 
-  /**
-   * Mark the matching package-root cache asset invalidated in every group containing the member,
-   * plus ancestor groups.
-   */
+  /** Also release old cache rows when new cache fills are disabled. */
   public void invalidateMemberPackageAfterCommit(long memberRepositoryId, String packageId) {
-    if (!enabled) {
-      return;
-    }
     if (packageId == null || packageId.isBlank()) {
       invalidateMemberAfterCommit(memberRepositoryId);
       return;
@@ -237,7 +236,7 @@ public class NpmGroupPackumentCache {
       if (groupId == null || !visited.add(groupId)) {
         continue;
       }
-      invalidateGroupPackage(groupId, packageId);
+      if (group.format() == format()) invalidateGroupPackage(group, packageId);
       invalidateMemberPackage(groupId, packageId, visited);
     }
   }
@@ -263,39 +262,32 @@ public class NpmGroupPackumentCache {
     cacheController.invalidateAfterCommit(groupId, NexusCacheType.METADATA);
   }
 
-  private void invalidateGroupPackage(long groupId, String packageId) {
-    for (String path : cachePaths(packageId)) {
-      Optional<AssetRecord> existing = assetDao.findAssetByPath(groupId, path);
-      if (existing.isEmpty()) {
-        continue;
-      }
-      AssetRecord asset = existing.get();
-      Map<String, Object> attributes = new LinkedHashMap<>();
-      if (asset.attributes() != null) {
-        attributes.putAll(asset.attributes());
-      }
-      Instant lastVerified = NexusLikeCacheInfo.fromAttributes(attributes)
-          .map(NexusLikeCacheInfo::lastVerified)
-          .orElse(Instant.now());
-      Map<String, Object> updated = NexusLikeCacheInfo.applyToAttributes(
-          attributes,
-          new NexusLikeCacheInfo(lastVerified, NexusLikeCacheInfo.INVALIDATED, NexusCacheType.METADATA));
-      assetDao.updateAssetAttributes(asset.id(), updated);
-      assetMetadataCache.evictAfterCommit(groupId, path);
+  private void invalidateGroupPackage(RepositoryRecord group, String packageId) {
+    // Callers pass the stored package identity. Decoding it again could evict a different name.
+    for (NpmPackumentVariant variant : NpmPackumentVariant.values()) {
+      caches.evict(group, variant.cachePathForId(packageId), row -> variant.assetKind().equals(row.kind()));
     }
   }
 
-  private static List<String> cachePaths(String packageId) {
-    try {
-      NpmPackageId parsed = NpmPackageId.parse(packageId);
-      List<String> paths = new ArrayList<>();
-      for (NpmPackumentVariant variant : NpmPackumentVariant.values()) {
-        paths.add(variant.cachePath(parsed));
-      }
-      return paths;
-    } catch (RuntimeException e) {
-      return List.of(packageId);
-    }
+  @Override
+  public RepositoryFormat format() {
+    return RepositoryFormat.NPM;
+  }
+
+  @Override
+  public String memberPath(AssetRecord cache) {
+    if (!NpmPackumentVariant.FULL.assetKind().equals(cache.kind())
+        && !NpmPackumentVariant.INSTALL_V1.assetKind().equals(cache.kind())) return null;
+    // Both group representations are derived from the same full root in hosted/proxy members.
+    Object id = cache.attributes() == null ? null : cache.attributes().get("packageId");
+    return id == null ? cache.path() : id.toString();
+  }
+
+  @Override
+  public boolean matchesMember(AssetRecord cache, AssetRecord member) {
+    return NpmPackumentVariant.FULL.assetKind().equals(member.kind())
+        && !NexusLikeCacheInfo.fromAttributes(cache.attributes())
+            .map(NexusLikeCacheInfo::invalidated).orElse(false);
   }
 
   private <T> void deferInvalidation(Object resourceKey, T item, Consumer<T> action) {
