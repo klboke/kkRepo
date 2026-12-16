@@ -1933,6 +1933,13 @@ public abstract class PersistenceApiContract {
     }
 
     verifyComponentSearchPagePlans(repositoryId, "com.acme.g0", "lib42");
+    // Exercise both the ordered window and the fallback with interleaved repository ids.
+    for (ComponentSearchFilter filter : List.of(
+        new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion("acme")),
+        ComponentSearchFilter.exact("com.acme.g1", null, null),
+        ComponentSearchFilter.exact("com.acme.g2", null, "9.9"))) {
+      assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2, filter, 51, List.of(50_000));
+    }
     for (String word : List.of("go", "zz")) {
       var keyword = new ComponentSearchFilter.KeywordCriterion(word);
       for (int maxItems : List.of(1, 51)) {

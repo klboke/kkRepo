@@ -284,6 +284,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
       return "(" + expression + ") COLLATE \"C\"";
     }
 
+    @Override
+    public boolean requiresCoordinatePrefixEquality() {
+      return true;
+    }
+
     /**
      * Reaches the {@code (repository_id, left(column, 191) COLLATE "C", id)} indexes with explicit
      * bounds rather than LIKE, which a generic plan of a server-prepared statement cannot turn into
@@ -550,12 +555,10 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
     @Override
     public KeywordMatch matchKeyword(String searchAlias, KeywordCriterion keyword) {
-      return new KeywordMatch(
-          componentSearchPredicate(searchAlias),
-          List.of(keyword.words().stream()
-              .map(word -> word.prefix() ? word.text() + ":*" : word.text())
-              .collect(Collectors.joining(" & "))),
-          true);
+      String query = keyword.words().stream()
+          .map(word -> word.prefix() ? word.text() + ":*" : word.text())
+          .collect(Collectors.joining(" & "));
+      return new KeywordMatch(componentSearchPredicate(searchAlias), List.of(query), query);
     }
 
     @Override

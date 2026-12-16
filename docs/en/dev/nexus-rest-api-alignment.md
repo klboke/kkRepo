@@ -336,9 +336,14 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
     `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. Words
     matched on the stored document are split on `_` too, so `q=go` finds `my_go` on both. On MySQL a
     prefix does not find words longer than 84 characters.
-  - Except for that MySQL walk, each page reads one repository's full-text matches and keeps the
-    `(repository, component id)` keyset order, so a sparse keyword over every repository returns
-    its matches on the first pages.
+  - Indexed queries apply the continuation position to both the component and its search document.
+    This lets PostgreSQL resume a merge join without reading the earlier matches again.
+  - On MySQL, a frequent indexed keyword without coordinate filters, or a `group` without a
+    `name` or keyword, can fill the page from the next 256 components in ID order within that repository.
+    The keyword plan uses the same short-lived local frequency estimate as UI search.
+    If the window cannot fill a page, the regular query starts at the original cursor. A stale
+    estimate or switching replicas only affects the query plan. The predicates, result order
+    and tokens stay the same. A version-only miss can still read the whole repository.
 - `group` and `name` prefixes use `(repository_id, name)` and `(repository_id, namespace)`
   indexes: MySQL's existing prefix indexes, and on PostgreSQL the `"C"` collation indexes added by
   V76. The search migrations (V75 to V77) use the same version numbers as #455; whichever change

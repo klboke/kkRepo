@@ -91,7 +91,26 @@ public final class ComponentSearchPageQueryPlanAssertions {
         }
       }
     }
+    recording.queries.clear();
+    var common = new ComponentSearchFilter(null, null, null, new KeywordCriterion("acme"));
+    var page = dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, common, resumeAfter, 51, 1_000);
+    assertEquals(51, page.components().size());
+    assertTrue(page.components().getFirst().id() > resumeAfter);
+    // The full-text side also needs the cursor. PostgreSQL does not infer it on a merge join.
+    Query resumed = recording.queries.getLast();
+    assertTrue(resumed.sql().contains("cs.component_id > ?"), resumed.sql());
+    assertEquals(resumeAfter, resumed.args()[1]);
     if (!postgres) {
+      recording.queries.clear();
+      var group = ComponentSearchFilter.exact(namespace, null, null);
+      assertEquals(page.components().stream().map(ComponentRecord::id).toList(),
+          dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, group, resumeAfter, 51, 1_000).components()
+              .stream().map(ComponentRecord::id).toList());
+      assertEquals(1, recording.queries.size());
+      Query ordered = recording.queries.getFirst();
+      JsonNode plan = read(explain(jdbc, false, ordered));
+      assertTrue(plan.findValues("key").stream().anyMatch(key -> keysetIndex.equals(key.asText())), plan.toString());
+      assertFalse(plan.findValues("using_filesort").stream().anyMatch(JsonNode::asBoolean), plan.toString());
       verifyDocumentBudget(jdbc, dialect, repositoryId, namespace, name);
     }
   }

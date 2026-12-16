@@ -16,13 +16,22 @@ public interface SearchPersistenceDialect {
   KeywordMatch matchKeyword(String searchAlias, KeywordCriterion keyword);
 
   /**
-   * A keyword predicate and the values of its placeholders, in order. Without {@code indexed}, the
-   * full-text index cannot narrow it and the caller has to bound the documents it is decided on.
+   * A keyword predicate, its bind values, and the full-text query for cardinality estimates.
+   * An empty index query requires a bounded document walk.
    */
-  record KeywordMatch(String sql, List<Object> arguments, boolean indexed) {
+  record KeywordMatch(String sql, List<Object> arguments, String indexQuery) {
     public KeywordMatch {
       arguments = List.copyOf(arguments);
     }
+
+    public boolean indexed() {
+      return !indexQuery.isEmpty();
+    }
+  }
+
+  /** Join the search document by primary key after selecting components in cursor order. */
+  default String orderedDocumentJoin() {
+    return "JOIN";
   }
 
   /** Stable newest-first order with null timestamps placed last. */

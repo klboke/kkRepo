@@ -51,6 +51,10 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
    * alone, so a narrow search does not walk the repository over several requests.
    */
   private static final int SEARCH_COORDINATE_RANGE = 10_000;
+  private static final int ORDERED_PAGE_WINDOW = 256;
+  // Avoid computing the virtual cleanup hashes for every candidate on MySQL.
+  private static final String COMPONENT_COLUMNS =
+      "id, repository_id, format, namespace, name, version, kind, coordinate_hash, attributes_json, last_updated_at";
   private static final String INSERT_SQL = """
       INSERT INTO component
         (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -292,8 +296,12 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     StringBuilder sql;
     int examined = 0;
     if (criteria.keyword() == null) {
-      // Name filters go to the name indexes; a crawl stays on the (repository, id) keyset.
-      sql = new StringBuilder("SELECT * FROM ")
+      if (criteria.namespace() != null && criteria.name() == null && searchDialect.supportsAdaptiveComponentSearch()) {
+        SearchPage ordered = tryOrderedPage(repositoryId, format, criteria, null, afterComponentId, maxItems);
+        if (ordered != null) return ordered;
+      }
+      // The repository keyset can stop as soon as enough versions match.
+      sql = new StringBuilder("SELECT ").append(COMPONENT_COLUMNS).append(" FROM ")
           .append(criteria.namespace() == null && criteria.name() == null ? searchCrawlTable : "component");
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     } else {
@@ -311,14 +319,21 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
         }
         componentTable = range.table();
         examined = range.components();
+      } else if (searchDialect.supportsAdaptiveComponentSearch()
+          && criteria.namespace() == null && criteria.name() == null && criteria.version() == null
+          && denseFullTextSearch(List.of(repositoryId), format, match.indexQuery(), "?")) {
+        SearchPage ordered = tryOrderedPage(repositoryId, format, criteria, match, afterComponentId, maxItems);
+        if (ordered != null) return ordered;
       }
       // Keyword words come from the full-text index of the component_search documents. The derived
       // table exposes only component_id, so the unqualified predicates below still name component.
       sql = new StringBuilder("SELECT c.* FROM ").append(componentTable)
           .append(" JOIN (SELECT cs.component_id FROM component_search cs")
-          .append(" WHERE cs.repository_id = ? AND ").append(match.sql())
+          .append(" WHERE cs.repository_id = ? AND cs.component_id > ? AND ").append(match.sql())
           .append(") matched ON matched.component_id = c.id");
       arguments.add(repositoryId);
+      // A merge join can otherwise restart the document scan at the beginning on every page.
+      arguments.add(Math.max(0, afterComponentId));
       arguments.addAll(match.arguments());
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     }
@@ -327,6 +342,43 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     arguments.add(Math.max(1, maxItems));
     return SearchPage.narrowed(
         jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray()), maxItems, examined);
+  }
+
+  /**
+   * Try the next few components in id order before sorting a large match set. Use an index-only
+   * boundary so gaps and interleaved repositories do not shrink the window. If it fails to fill a
+   * page, retry the normal query from the original cursor. Neither the probe nor the cached plan
+   * estimate can change which rows or continuation token the caller receives.
+   */
+  private SearchPage tryOrderedPage(
+      long repositoryId, RepositoryFormat format, ComponentSearchFilter criteria, KeywordMatch match,
+      long afterComponentId, int maxItems) {
+    long after = Math.max(0, afterComponentId);
+    List<Long> end = jdbcTemplate.queryForList("SELECT id FROM " + searchCrawlTable
+            + " WHERE repository_id = ? AND format = ? AND id > ? ORDER BY id LIMIT 1 OFFSET ?",
+        Long.class, repositoryId, EnumColumns.write(format), after, ORDERED_PAGE_WINDOW - 1);
+    if (end.isEmpty()) return null;
+
+    List<Object> args = new ArrayList<>();
+    StringBuilder sql = new StringBuilder("SELECT component.* FROM ").append(searchCrawlTable);
+    if (match == null) {
+      appendSearchPredicates(sql, args, repositoryId, format, criteria);
+    } else {
+      sql.append(" ").append(searchDialect.orderedDocumentJoin())
+          .append(" component_search cs ON cs.component_id = component.id")
+          .append(" WHERE component.repository_id = ? AND component.format = ? AND cs.repository_id = ? AND ")
+          .append(match.sql());
+      args.add(repositoryId);
+      args.add(EnumColumns.write(format));
+      args.add(repositoryId);
+      args.addAll(match.arguments());
+    }
+    sql.append(" AND component.id > ? AND component.id <= ? ORDER BY component.id LIMIT ?");
+    args.add(after);
+    args.add(end.getFirst());
+    args.add(Math.max(1, maxItems));
+    List<ComponentRecord> rows = jdbcTemplate.query(sql.toString(), rowMapper, args.toArray());
+    return rows.size() == maxItems ? SearchPage.narrowed(rows, maxItems, 0) : null;
   }
 
   /** The components of one repository selected by a coordinate index, and the table reference using it. */
@@ -491,7 +543,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     }
     sql.append(" AND ").append(column).append(" = ?");
     arguments.add(value);
-    if (indexed) {
+    if (indexed && componentDialect.requiresCoordinatePrefixEquality()) {
       sql.append(" AND LEFT(").append(column).append(", 191) = LEFT(?, 191)");
       arguments.add(value);
     }
