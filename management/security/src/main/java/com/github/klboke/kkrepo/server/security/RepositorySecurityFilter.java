@@ -68,8 +68,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static final ComposerPathParser COMPOSER_PATH_PARSER = new ComposerPathParser();
   private static final TerraformPathParser TERRAFORM_PATH_PARSER = new TerraformPathParser();
   private final SecurityAuthenticationService authenticationService;
-  private com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials;
-  private com.github.klboke.kkrepo.server.repositories.GroupWriteTargetService groupWriteTarget;
+  private com.github.klboke.kkrepo.server.security.StagingCredentialService stagingCredentials;
+  private com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget;
   private final AccessDecisionService accessDecisionService;
   private final RepositoryRuntimeRegistry repositoryRegistry;
   private final AssetDao assetDao;
@@ -129,13 +129,13 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void setGroupWriteTargetService(
-      com.github.klboke.kkrepo.server.repositories.GroupWriteTargetService groupWriteTarget) {
+      com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget) {
     this.groupWriteTarget = groupWriteTarget;
   }
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void setStagingCredentialService(
-      com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials) {
+      com.github.klboke.kkrepo.server.security.StagingCredentialService stagingCredentials) {
     this.stagingCredentials = stagingCredentials;
   }
 

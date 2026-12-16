@@ -14,8 +14,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -47,9 +47,9 @@ class RStagingContentAdapterTest {
   @Test
   void promotionAndDeleteReplayTheRWriter() {
     when(rHosted.put(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(rHosted.delete(any(), any(), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     StagingItemRecord item = item();
 
     assertEquals("published", adapter.promote(
@@ -78,7 +78,7 @@ class RStagingContentAdapterTest {
         path, null, null, attributes, Instant.now(), Instant.now());
     when(staging.listItems(4L)).thenReturn(List.of(staged));
     when(rHosted.stagedPackagesIndex(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(
         runtime, 4L, "src/contrib/PACKAGES.gz", false).isPresent());

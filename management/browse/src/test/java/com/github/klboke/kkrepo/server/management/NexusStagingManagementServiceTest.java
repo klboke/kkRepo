@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.management;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,14 +15,13 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingRepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.staging.StagingService;
-import com.github.klboke.kkrepo.server.staging.StagingService.StagingItemView;
-import com.github.klboke.kkrepo.server.staging.StagingService.StagingRepositoryView;
-import com.github.klboke.kkrepo.server.staging.StagingService.StagingSessionView;
+import com.github.klboke.kkrepo.staging.StagingService;
+import com.github.klboke.kkrepo.staging.StagingService.StagingItemView;
+import com.github.klboke.kkrepo.staging.StagingService.StagingRepositoryView;
+import com.github.klboke.kkrepo.staging.StagingService.StagingSessionView;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -112,7 +113,7 @@ class NexusStagingManagementServiceTest {
 
     MockHttpServletRequest bound = request(actor());
     bound.setAttribute(
-        com.github.klboke.kkrepo.server.staging.StagingCredentialService.SESSION_ATTRIBUTE, "7");
+        com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE, "7");
     assertTrue(service.searchAssets(null, null, null, bound).items().isEmpty());
   }
 

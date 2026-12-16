@@ -11,12 +11,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPath;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -123,7 +123,7 @@ final class ComposerStagingContentAdapter implements StagingContentAdapter {
       attributes.put(METADATA_ATTRIBUTES, metadata);
       return new StagedUpload(blob, coordinate.path(), contentType, attributes);
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Unable to inspect staged Composer archive", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to inspect staged Composer archive", error);
     } finally {
       TempBlobFiles.deleteQuietly(temp);
     }
@@ -135,7 +135,7 @@ final class ComposerStagingContentAdapter implements StagingContentAdapter {
    * install the release before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,
@@ -199,7 +199,7 @@ final class ComposerStagingContentAdapter implements StagingContentAdapter {
 
   @Override
   public boolean delete(RepositoryRuntime runtime, String path) {
-    throw new MavenExceptions.MethodNotAllowed("Composer staging does not support deletions");
+    throw new RepositoryExceptions.MethodNotAllowed("Composer staging does not support deletions");
   }
 
   @Override
@@ -240,12 +240,12 @@ final class ComposerStagingContentAdapter implements StagingContentAdapter {
     String[] parts = path.split("/");
     int offset = parts.length == 4 && "dist".equals(parts[0]) ? 1 : 0;
     if (parts.length - offset != 3) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Composer staging requires [dist/]vendor/name/version.zip");
     }
     String fileName = parts[offset + 2];
     if (!fileName.endsWith(".zip")) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Composer staging requires a .zip archive");
     }
     String version = fileName.substring(0, fileName.length() - 4);

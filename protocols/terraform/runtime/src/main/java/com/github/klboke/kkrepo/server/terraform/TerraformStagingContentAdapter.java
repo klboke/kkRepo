@@ -7,12 +7,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -122,7 +122,7 @@ final class TerraformStagingContentAdapter extends PathReplayStagingAdapter {
       attributes.put(PROVIDER_ATTRIBUTES, descriptor);
       return new StagedUpload(blob, path.rawPath(), contentType, attributes);
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Unable to store staged Terraform provider", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to store staged Terraform provider", error);
     } finally {
       TempBlobFiles.deleteQuietly(temp);
     }
@@ -133,7 +133,7 @@ final class TerraformStagingContentAdapter extends PathReplayStagingAdapter {
    * staged platforms so Terraform can install a staged provider before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,

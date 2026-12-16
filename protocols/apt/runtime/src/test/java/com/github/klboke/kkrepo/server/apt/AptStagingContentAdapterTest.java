@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.apt;
 
+import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,8 +16,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.support.InMemoryVersionWatermark;
 import java.io.ByteArrayInputStream;
@@ -48,9 +50,9 @@ class AptStagingContentAdapterTest {
   @Test
   void promotionAndDeleteReplayTheAptWriter() {
     when(aptHosted.put(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     when(aptHosted.delete(any(), any(), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     StagingItemRecord item = item();
 
     assertEquals("published", adapter.promote(
@@ -72,7 +74,7 @@ class AptStagingContentAdapterTest {
             "stable", "main",
             Map.of("dists/stable/main/binary-amd64/Packages.gz", packages)));
 
-    MavenResponse response = adapter.generatedMetadata(
+    RepositoryResponse response = adapter.generatedMetadata(
         runtime, 7L, "dists/stable/main/binary-amd64/Packages.gz", false).orElseThrow();
 
     assertEquals(packages.length, response.contentLength());
@@ -102,7 +104,7 @@ class AptStagingContentAdapterTest {
         com.github.klboke.kkrepo.server.cache.AssetMetadataCache.class);
     AptStagingContentAdapter cached = new AptStagingContentAdapter(
         hosted, aptHosted, inspector, staging,
-        new com.github.klboke.kkrepo.server.staging.StagingMetadataSnapshotCache(
+        new com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache(
             watermark, assetMetadata, true, 60, 100));
 
     cached.generatedMetadata(runtime, 7L, "dists/stable/Release", false).orElseThrow();
@@ -216,7 +218,7 @@ class AptStagingContentAdapterTest {
 
   @Test
   void deleteReportsTheAptWriterOutcome() {
-    when(aptHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(MavenResponse.noBody(404));
+    when(aptHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(RepositoryResponse.noBody(404));
 
     assertTrue(!adapter.delete(runtime, path));
   }

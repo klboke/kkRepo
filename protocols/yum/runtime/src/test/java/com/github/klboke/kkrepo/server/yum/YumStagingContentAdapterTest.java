@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.yum;
 
+import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,12 +11,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -45,8 +48,8 @@ class YumStagingContentAdapterTest {
   @Test
   void promotionAndDeleteReplayTheYumWriter() {
     when(yumHosted.put(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.noBody(200));
-    when(yumHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(yumHosted.delete(any(), any())).thenReturn(RepositoryResponse.noBody(204));
     StagingItemRecord item = item();
 
     assertEquals("published", adapter.promote(
@@ -61,13 +64,13 @@ class YumStagingContentAdapterTest {
   @Test
   void rebuildsRepodataFromStagedRpmMetadata() throws Exception {
     RpmMetadata metadata = RpmMetadata.fallback(
-        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+        new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
     when(yumHosted.liveAssets(any())).thenReturn(List.of());
     when(staging.listItems(5L)).thenReturn(List.of(item(attributes)));
 
-    MavenResponse repomd = adapter.generatedMetadata(
+    RepositoryResponse repomd = adapter.generatedMetadata(
         runtime, 5L, "repodata/repomd.xml", false).orElseThrow();
     String repomdXml = new String(repomd.body().readAllBytes(), StandardCharsets.UTF_8);
 
@@ -77,7 +80,7 @@ class YumStagingContentAdapterTest {
     assertTrue(matcher.find(), repomdXml);
     String primaryPath = matcher.group(1);
 
-    MavenResponse primary = adapter.generatedMetadata(
+    RepositoryResponse primary = adapter.generatedMetadata(
         runtime, 5L, primaryPath, false).orElseThrow();
     String primaryXml;
     try (GZIPInputStream gzip = new GZIPInputStream(primary.body())) {
@@ -90,7 +93,7 @@ class YumStagingContentAdapterTest {
   @Test
   void reusesOneRenderedSnapshotForRepomdFilesAndHeadRequests() throws Exception {
     RpmMetadata metadata = RpmMetadata.fallback(
-        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+        new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
     when(yumHosted.liveAssets(any())).thenReturn(List.of());
@@ -99,18 +102,18 @@ class YumStagingContentAdapterTest {
         com.github.klboke.kkrepo.server.cache.AssetMetadataCache.class);
     YumStagingContentAdapter cached = new YumStagingContentAdapter(
         hosted, yumHosted, staging,
-        new com.github.klboke.kkrepo.server.staging.StagingMetadataSnapshotCache(
+        new com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache(
             new com.github.klboke.kkrepo.server.support.InMemoryVersionWatermark(),
             assetMetadata, true, 60, 100));
 
-    MavenResponse repomd = cached.generatedMetadata(
+    RepositoryResponse repomd = cached.generatedMetadata(
         runtime, 5L, "repodata/repomd.xml", false).orElseThrow();
     String repomdXml = new String(repomd.body().readAllBytes(), StandardCharsets.UTF_8);
     java.util.regex.Matcher matcher = java.util.regex.Pattern
         .compile("href=\"(repodata/[^\"]+primary\\.xml\\.gz)\"")
         .matcher(repomdXml);
     assertTrue(matcher.find(), repomdXml);
-    MavenResponse head = cached.generatedMetadata(
+    RepositoryResponse head = cached.generatedMetadata(
         runtime, 5L, matcher.group(1), true).orElseThrow();
 
     assertTrue(head.body() == null || head.contentLength() == 0);
@@ -155,7 +158,7 @@ class YumStagingContentAdapterTest {
   @Test
   void stagedItemsOutsideTheRequestedRootDoNotLeakIntoRepodata() {
     RpmMetadata metadata = RpmMetadata.fallback(
-        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+        new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
     when(yumHosted.liveAssets(any())).thenReturn(List.of());
@@ -171,7 +174,7 @@ class YumStagingContentAdapterTest {
   @Test
   void unknownRepodataFilesAndNonRepodataPathsProduceNoResponse() {
     RpmMetadata metadata = RpmMetadata.fallback(
-        new YumService.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
+        new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate("demo", "1.0", "1", "x86_64"), Instant.EPOCH);
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put(YumStagingContentAdapter.RPM_ATTRIBUTES, metadata.toAttributes());
     when(yumHosted.liveAssets(any())).thenReturn(List.of());
@@ -194,7 +197,7 @@ class YumStagingContentAdapterTest {
 
   @Test
   void deleteReportsTheYumWriterOutcome() {
-    when(yumHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(404));
+    when(yumHosted.delete(any(), any())).thenReturn(RepositoryResponse.noBody(404));
 
     assertTrue(!adapter.delete(runtime, path));
   }

@@ -5,10 +5,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -49,13 +49,13 @@ final class GitLfsStagingContentAdapter implements StagingContentAdapter {
       String contentType,
       String actor,
       String ip) {
-    throw new MavenExceptions.BadRequestException(
+    throw new RepositoryExceptions.BadRequestException(
         "Git LFS staging is driven through the Batch upload actions");
   }
 
   @Override
   public boolean delete(RepositoryRuntime runtime, String path) {
-    throw new MavenExceptions.MethodNotAllowed("Git LFS staging does not support deletions");
+    throw new RepositoryExceptions.MethodNotAllowed("Git LFS staging does not support deletions");
   }
 
   @Override
@@ -78,7 +78,7 @@ final class GitLfsStagingContentAdapter implements StagingContentAdapter {
       String ip) {
     Object oid = item.attributes().get("gitLfsOid");
     if (oid == null) {
-      throw new MavenExceptions.BadRequestException("Staged Git LFS item has no object id");
+      throw new RepositoryExceptions.BadRequestException("Staged Git LFS item has no object id");
     }
     try (InputStream body = source.open()) {
       gitLfsHosted.restore(

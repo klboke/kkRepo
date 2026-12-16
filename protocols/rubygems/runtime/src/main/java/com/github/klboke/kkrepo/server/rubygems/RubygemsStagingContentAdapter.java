@@ -7,12 +7,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -83,7 +83,7 @@ final class RubygemsStagingContentAdapter implements StagingContentAdapter {
       return new StagedUpload(
           blob, plan.gemPath(), contentType, Map.of(GEM_ATTRIBUTES, descriptor(plan.metadata())));
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Unable to read RubyGems package", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to read RubyGems package", error);
     } finally {
       TempBlobFiles.deleteQuietly(temp);
     }
@@ -94,7 +94,7 @@ final class RubygemsStagingContentAdapter implements StagingContentAdapter {
    * publications and deletions.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     String path = normalizePath(rawPath).orElse(null);
     if (path == null || !(path.equals("versions") || path.startsWith("info/"))) {

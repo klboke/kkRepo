@@ -14,8 +14,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -47,8 +47,8 @@ class CondaStagingContentAdapterTest {
   @Test
   void promotionAndDeleteReplayTheCondaWriter() {
     when(condaHosted.put(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
-    when(condaHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.created());
+    when(condaHosted.delete(any(), any())).thenReturn(RepositoryResponse.noBody(204));
     StagingItemRecord item = item();
     assertEquals("published", adapter.promote(
         runtime, item, () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1")
@@ -85,7 +85,7 @@ class CondaStagingContentAdapterTest {
         Map.of("condaPackage", descriptor), Instant.now(), Instant.now());
     when(staging.listItems(6L)).thenReturn(List.of(staged));
     when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(
         runtime, 6L, "main/noarch/repodata.json", false).isPresent());
@@ -122,7 +122,7 @@ class CondaStagingContentAdapterTest {
     when(staging.listItems(6L)).thenReturn(List.of(
         otherRepository, otherFormat, otherSubdir, noDescriptor, notAPackage, deleted));
     when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", false)
         .isPresent());
@@ -139,7 +139,7 @@ class CondaStagingContentAdapterTest {
     when(staging.listItems(6L)).thenReturn(List.of(
         staged("main/noarch/gone-1.0-py_0.conda", 1L, RepositoryFormat.CONDA, "DELETE", Map.of())));
     when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", true)
         .isPresent());
@@ -168,7 +168,7 @@ class CondaStagingContentAdapterTest {
         "main/noarch/demo-1.0-py_0.conda", 1L, RepositoryFormat.CONDA, "ADD",
         Map.of("condaPackage", descriptor))));
     when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", false);
 
@@ -183,7 +183,7 @@ class CondaStagingContentAdapterTest {
 
   @Test
   void deleteReportsTheCondaWriterOutcome() {
-    when(condaHosted.delete(any(), any())).thenReturn(MavenResponse.noBody(404));
+    when(condaHosted.delete(any(), any())).thenReturn(RepositoryResponse.noBody(404));
 
     assertTrue(!adapter.delete(runtime, path));
   }

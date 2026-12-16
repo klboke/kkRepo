@@ -8,13 +8,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.apt.AptMediaTypes;
 import com.github.klboke.kkrepo.protocol.apt.AptPath;
 import com.github.klboke.kkrepo.protocol.apt.AptPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingMetadataSnapshotCache;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -116,7 +115,7 @@ final class AptStagingContentAdapter extends PathReplayStagingAdapter {
    * staged publications and deletions, so apt can install a staged package before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     AptPath path;
     try {
@@ -152,8 +151,8 @@ final class AptStagingContentAdapter extends PathReplayStagingAdapter {
     String contentType = file.contentType() == null
         ? AptMediaTypes.forPath(name) : file.contentType();
     return Optional.of(headOnly
-        ? MavenResponse.noBody(200, file.body().length, contentType, null, null)
-        : MavenResponse.ok(new java.io.ByteArrayInputStream(file.body()), file.body().length,
+        ? RepositoryResponse.noBody(200, file.body().length, contentType, null, null)
+        : RepositoryResponse.ok(new java.io.ByteArrayInputStream(file.body()), file.body().length,
             contentType, null, null));
   }
 

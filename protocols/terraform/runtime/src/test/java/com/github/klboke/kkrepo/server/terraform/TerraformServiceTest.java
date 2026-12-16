@@ -1400,7 +1400,7 @@ class TerraformServiceTest {
             1, Instant.now())));
     when(assets.findExistingPaths(any(), any())).thenReturn(Set.of(livePath));
 
-    MavenResponse response = service.stagedProviderVersions(hosted, "acme", "cloud", List.of(
+    RepositoryResponse response = service.stagedProviderVersions(hosted, "acme", "cloud", List.of(
         Map.of("version", "1.0.0", "os", "linux", "arch", "amd64", "protocols", "6.0"),
         Map.of("version", "1.0.0", "os", "darwin", "arch", "arm64", "protocols", "6.0"),
         Map.of("version", "2.0.0", "os", "linux", "arch", "amd64", "protocols", "5.0")), false);
@@ -1422,7 +1422,7 @@ class TerraformServiceTest {
     when(registry.listProviderPlatformsForProvider(hosted.id(), "acme", "cloud"))
         .thenReturn(List.of());
 
-    MavenResponse response = service.stagedProviderVersions(hosted, "acme", "cloud", List.of(),
+    RepositoryResponse response = service.stagedProviderVersions(hosted, "acme", "cloud", List.of(),
         true);
 
     // A HEAD still composes the document but ships no body.
@@ -1439,7 +1439,7 @@ class TerraformServiceTest {
     when(signing.active(hosted)).thenReturn(new TerraformSigningService.SigningMaterial(
         2, "0011223344556677", "PUBLIC KEY", "private", "secret"));
 
-    MavenResponse response = service.stagedProviderDownload(hosted, "acme", "cloud", "1.0.0",
+    RepositoryResponse response = service.stagedProviderDownload(hosted, "acme", "cloud", "1.0.0",
         "linux", "amd64", BASE, "terraform-provider-cloud_1.0.0_linux_amd64.zip",
         "a".repeat(64), "6.0", false);
 
@@ -1465,7 +1465,7 @@ class TerraformServiceTest {
         .thenReturn(List.of(platform(hosted, livePath, "b".repeat(64), 1)));
     when(assets.find(hosted, livePath)).thenReturn(Optional.of(asset(1, hosted, 2L, livePath)));
 
-    MavenResponse sums = service.stagedProviderSums(hosted, "acme", "cloud", "1.0.0",
+    RepositoryResponse sums = service.stagedProviderSums(hosted, "acme", "cloud", "1.0.0",
         List.of(Map.of("filename",
             "terraform-provider-cloud_1.0.0_darwin_arm64.zip", "sha256", "c".repeat(64))), false,
         false);
@@ -1480,7 +1480,7 @@ class TerraformServiceTest {
     when(signing.sign(any(), any())).thenReturn("SIGNED".getBytes(StandardCharsets.UTF_8));
     when(signing.active(hosted)).thenReturn(new TerraformSigningService.SigningMaterial(
         2, "0011223344556677", "PUBLIC KEY", "private", "secret"));
-    MavenResponse signature = service.stagedProviderSums(hosted, "acme", "cloud", "1.0.0",
+    RepositoryResponse signature = service.stagedProviderSums(hosted, "acme", "cloud", "1.0.0",
         List.of(), true, false);
 
     assertEquals("SIGNED", new String(signature.body().readAllBytes(), StandardCharsets.UTF_8));

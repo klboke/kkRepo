@@ -364,7 +364,7 @@ public class TerraformService {
   }
 
   /** Provider versions document merging live platforms with staged platforms. */
-  MavenResponse stagedProviderVersions(
+  RepositoryResponse stagedProviderVersions(
       RepositoryRuntime runtime,
       String namespace,
       String name,
@@ -373,7 +373,7 @@ public class TerraformService {
     Map<String, Object> live;
     try {
       live = providerVersions(runtime, namespace, name, namespace + "/" + name);
-    } catch (MavenExceptions.MavenNotFoundException absent) {
+    } catch (RepositoryExceptions.NotFoundException absent) {
       live = providerVersionsDocument(namespace, name, List.of());
     }
     @SuppressWarnings("unchecked")
@@ -417,7 +417,7 @@ public class TerraformService {
   }
 
   /** Download metadata for a staged provider platform, signed with the repository key. */
-  MavenResponse stagedProviderDownload(
+  RepositoryResponse stagedProviderDownload(
       RepositoryRuntime runtime,
       String namespace,
       String name,
@@ -450,7 +450,7 @@ public class TerraformService {
   }
 
   /** SHA256SUMS document and its detached signature for a staged provider version. */
-  MavenResponse stagedProviderSums(
+  RepositoryResponse stagedProviderSums(
       RepositoryRuntime runtime,
       String namespace,
       String name,

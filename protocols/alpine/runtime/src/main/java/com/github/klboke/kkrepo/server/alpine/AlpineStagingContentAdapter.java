@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.alpine;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
@@ -8,11 +10,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineIndexRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePath;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -72,7 +74,7 @@ final class AlpineStagingContentAdapter extends PathReplayStagingAdapter {
       String ip) {
     AlpinePath path = parser.parse(requestedPath);
     if (path.kind() != AlpinePath.Kind.PACKAGE) {
-      throw new com.github.klboke.kkrepo.server.maven.MavenExceptions.BadRequestException(
+      throw new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException(
           "Alpine staging only accepts package paths");
     }
     try (AlpinePackageInspector.InspectedPackage inspected =
@@ -104,7 +106,7 @@ final class AlpineStagingContentAdapter extends PathReplayStagingAdapter {
    * clients resolve a staged package before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     AlpinePath path;
     try {

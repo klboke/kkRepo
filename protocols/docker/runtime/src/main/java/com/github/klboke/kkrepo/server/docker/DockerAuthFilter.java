@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
@@ -37,11 +39,11 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final DockerPathParser parser = new DockerPathParser();
-  private com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials;
+  private com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials;
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void setStagingCredentialService(
-      com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials) {
+      com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials) {
     this.stagingCredentials = stagingCredentials;
   }
 

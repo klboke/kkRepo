@@ -4,7 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /** Request-scoped provenance; never replaces the transport peer used for proxy trust. */
 public final class ClientAddress {
-  public static final String ATTRIBUTE = "com.github.klboke.kkrepo.server.security.ClientAddress.resolved";
+  public static final String ATTRIBUTE = "com.github.klboke.kkrepo.server.runtime.security.ClientAddress.resolved";
 
   private ClientAddress() {}
 

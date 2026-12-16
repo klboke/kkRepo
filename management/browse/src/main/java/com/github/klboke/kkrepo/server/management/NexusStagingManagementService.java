@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.management;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -9,9 +11,10 @@ import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.As
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetSummaryView;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.staging.StagingService;
-import com.github.klboke.kkrepo.server.staging.StagingService.StagingItemView;
-import com.github.klboke.kkrepo.server.staging.StagingService.StagingSessionView;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
+import com.github.klboke.kkrepo.staging.StagingService;
+import com.github.klboke.kkrepo.staging.StagingService.StagingItemView;
+import com.github.klboke.kkrepo.staging.StagingService.StagingSessionView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -69,7 +72,7 @@ public class NexusStagingManagementService {
         .sorted(Comparator.comparingLong(StagingItemView::id))
         .filter(item -> item.id() > continuation.afterItemId())
         .toList();
-    List<AssetSummaryView> page = new ArrayList<>(PAGE_SIZE);
+    List<SearchAssetView> page = new ArrayList<>(PAGE_SIZE);
     long last = continuation.afterItemId();
     for (StagingItemView item : items) {
       page.add(summary(item, context, request));
@@ -88,7 +91,7 @@ public class NexusStagingManagementService {
             String.valueOf(decoded.sessionId()), decoded.itemId(), subject(request))
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Staged asset not found"));
     RepositoryRecord repository = repository(item.repositoryId());
-    AssetSummaryView summary = summary(item, context, request);
+    SearchAssetView summary = summary(item, context, request);
     return new AssetDetailView(
         summary.downloadUrl(),
         summary.path(),
@@ -176,6 +179,8 @@ public class NexusStagingManagementService {
     List<AssetSummaryView> assets = group.stream()
         .sorted(Comparator.comparingLong(StagingItemView::id))
         .map(item -> summary(item, context, request))
+        .map(view -> new AssetSummaryView(view.downloadUrl(), view.path(), view.id(),
+            view.repository(), view.format(), view.checksum()))
         .toList();
     return new ComponentView(
         id,
@@ -202,7 +207,7 @@ public class NexusStagingManagementService {
     return items.stream().filter(item -> item.repositoryId() == repository.id()).toList();
   }
 
-  private AssetSummaryView summary(
+  private SearchAssetView summary(
       StagingItemView item, SessionContext context, HttpServletRequest request) {
     RepositoryRecord repository = repository(item.repositoryId());
     String downloadUrl = repositoryBaseUrl(request, repository.name()) + "/"
@@ -211,13 +216,21 @@ public class NexusStagingManagementService {
     put(checksum, "md5", stringAttribute(item.attributes(), "md5"));
     put(checksum, "sha1", stringAttribute(item.attributes(), "sha1"));
     put(checksum, "sha256", item.sha256());
-    return new AssetSummaryView(
+    return new SearchAssetView(
         downloadUrl,
         item.logicalPath(),
         ids.encodeAsset(context.view().session().id(), item.id()),
         repository.name(),
         repository.format() == null ? item.format() : repository.format().id(),
-        Map.copyOf(checksum));
+        Map.copyOf(checksum),
+        item.contentType(),
+        item.updatedAt(),
+        null,
+        stringAttribute(item.attributes(), "stagedBy"),
+        null,
+        item.size(),
+        null,
+        Map.of());
   }
 
   private SessionContext session(String key, HttpServletRequest request) {
@@ -230,7 +243,7 @@ public class NexusStagingManagementService {
     }
     if (sessionKey == null || sessionKey.isBlank()) {
       Object bound = request.getAttribute(
-          com.github.klboke.kkrepo.server.staging.StagingCredentialService.SESSION_ATTRIBUTE);
+          com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE);
       sessionKey = bound == null ? null : bound.toString();
     }
     if (sessionKey == null || sessionKey.isBlank()) {

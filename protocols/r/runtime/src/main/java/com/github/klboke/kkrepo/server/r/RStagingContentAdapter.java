@@ -8,12 +8,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.r.RPath;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.r.RVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -76,10 +76,10 @@ final class RStagingContentAdapter extends PathReplayStagingAdapter {
     try {
       path = parser.parse(requestedPath);
     } catch (IllegalArgumentException invalid) {
-      throw new MavenExceptions.BadRequestException("Invalid R staging path", invalid);
+      throw new RepositoryExceptions.BadRequestException("Invalid R staging path", invalid);
     }
     if (path.kind() != RPath.Kind.SOURCE_PACKAGE) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "R staging only accepts src/contrib source packages");
     }
     try (RSourcePackageInspector.InspectedPackage inspected =
@@ -111,7 +111,7 @@ final class RStagingContentAdapter extends PathReplayStagingAdapter {
    * client can resolve a staged release before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     RPath path;
     try {

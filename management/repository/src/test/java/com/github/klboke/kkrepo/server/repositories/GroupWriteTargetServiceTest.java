@@ -18,7 +18,7 @@ class GroupWriteTargetServiceTest {
 
   @Test
   void usesTheConfiguredHostedMember() {
-    RepositoryRecord group = repository(10, "group", RepositoryType.GROUP, null);
+    RepositoryRecord group = repository(10, "group", RepositoryType.GROUP, "hosted");
     RepositoryRecord hosted = repository(11, "hosted", RepositoryType.HOSTED, null);
     when(repositories.findById(10)).thenReturn(java.util.Optional.of(group));
     when(repositories.listMembers(10)).thenReturn(List.of(hosted));
@@ -28,7 +28,7 @@ class GroupWriteTargetServiceTest {
   }
 
   @Test
-  void fallsBackToTheFirstHostedMemberInOrder() {
+  void keepsGroupsReadOnlyWithoutAConfiguredTarget() {
     RepositoryRecord group = repository(10, "group", RepositoryType.GROUP, null);
     RepositoryRecord proxy = repository(11, "proxy", RepositoryType.PROXY, null);
     RepositoryRecord hosted = repository(12, "hosted", RepositoryType.HOSTED, null);
@@ -36,12 +36,14 @@ class GroupWriteTargetServiceTest {
     when(repositories.listMembers(10)).thenReturn(List.of(proxy, hosted));
     GroupWriteTargetService service = new GroupWriteTargetService(repositories);
 
-    assertEquals(12, service.writeTargetRecord(group).orElseThrow().id());
+    // Like Nexus, a group URL is read-only unless an operator names the write target.
+    assertTrue(service.writeTargetRecord(group).isEmpty());
+
   }
 
   @Test
   void resolvesNestedGroupsAndRejectsMissingTargets() {
-    RepositoryRecord group = repository(10, "group", RepositoryType.GROUP, null);
+    RepositoryRecord group = repository(10, "group", RepositoryType.GROUP, "hosted");
     RepositoryRecord nested = repository(11, "nested", RepositoryType.GROUP, null);
     RepositoryRecord hosted = repository(12, "hosted", RepositoryType.HOSTED, null);
     when(repositories.findById(10)).thenReturn(java.util.Optional.of(group));

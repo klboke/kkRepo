@@ -16,8 +16,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -55,7 +55,7 @@ class RubygemsStagingContentAdapterTest {
   @Test
   void promotionReplaysTheNormalRubygemsPushWriter() {
     when(rubygemsHosted.push(any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     StagingItemRecord item = item();
     assertEquals("published", adapter.promote(
         runtime, item, () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1")
@@ -93,7 +93,7 @@ class RubygemsStagingContentAdapterTest {
         Map.of("gemMetadata", descriptor), Instant.now(), Instant.now());
     when(staging.listItems(8L)).thenReturn(List.of(staged));
     when(rubygemsHosted.stagedCompactVersions(any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 8L, "versions", false).isPresent());
 

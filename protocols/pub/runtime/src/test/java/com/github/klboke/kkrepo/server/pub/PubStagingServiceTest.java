@@ -15,9 +15,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.staging.StagingService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.staging.StagingService;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -42,9 +42,9 @@ class PubStagingServiceTest {
   void finalizeStagesTheUploadedArchiveInsteadOfPublishingIt() {
     when(sessions.lock(1L, "session-1")).thenReturn(Optional.of(session()));
     when(assets.findBlobByObjectKeyHash(eq(1L), any())).thenReturn(Optional.of(blob()));
-    when(pubHosted.publishSuccess(false)).thenReturn(MavenResponse.noBody(200));
+    when(pubHosted.publishSuccess(false)).thenReturn(RepositoryResponse.noBody(200));
 
-    MavenResponse response = service.finalizeStaged(
+    RepositoryResponse response = service.finalizeStaged(
         runtime, "session-1", "staging-1", "alice", null, "127.0.0.1", actor, false);
 
     assertEquals(200, response.status());

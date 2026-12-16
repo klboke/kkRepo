@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingSessionLookup;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -467,7 +469,10 @@ class DockerAuthServiceTest {
   @Test
   void grantFreezesTheStagingSessionInTheBearer() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     PermissionSubject permissions =
         new PermissionSubject("Local", "alice", Set.of("docker-edit"), null);
@@ -476,11 +481,12 @@ class DockerAuthServiceTest {
     MockHttpServletRequest request =
         new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
     when(authentication.authenticate(request)).thenReturn(Optional.of(staging));
-    when(authentication.stagingSessionOf(staging)).thenReturn(Optional.of("7"));
+    when(stagingLookup.stagingSessionOf(staging)).thenReturn(Optional.of("7"));
     when(access.decide(eq(permissions), any(RepositoryPermission.class)))
         .thenReturn(AccessDecision.allow());
     DockerAuthService service = new DockerAuthService(
         tokenDao, mock(DockerRegistryDao.class), authentication, access, 900);
+    service.setStagingSessionLookup(stagingLookup);
 
     service.grant(request, "127.0.0.1:18090",
         List.of("repository:docker-hosted/team/app:pull,push"));
@@ -501,10 +507,14 @@ class DockerAuthServiceTest {
   @Test
   void aBearerRestrictedToAStagingSessionNeverBecomesLiveAfterTheKeyIsGone() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
     DockerAuthService service = new DockerAuthService(
         tokenDao, mock(DockerRegistryDao.class), authentication,
         mock(AccessDecisionService.class), 900);
+    service.setStagingSessionLookup(stagingLookup);
     PermissionSubject permissions = new PermissionSubject("Local", "alice", Set.of("push"), null);
     // The API key row was deleted by cancel/rotation on another replica: the restored subject no
     // longer knows its credential class.
@@ -528,7 +538,7 @@ class DockerAuthServiceTest {
         .thenReturn(Optional.of(stored));
     when(authentication.authenticateStoredSubject("Local", "alice", "local", 9L, null))
         .thenReturn(Optional.of(restored));
-    when(authentication.stagingSessionOf(restored)).thenReturn(Optional.empty());
+    when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
 
     DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
         "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
@@ -542,10 +552,14 @@ class DockerAuthServiceTest {
   @Test
   void aBearerWithoutAStagingRestrictionStaysAnOrdinaryCredential() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
-    SecurityAuthenticationService authentication = mock(SecurityAuthenticationService.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
     DockerAuthService service = new DockerAuthService(
         tokenDao, mock(DockerRegistryDao.class), authentication,
         mock(AccessDecisionService.class), 900);
+    service.setStagingSessionLookup(stagingLookup);
     AuthenticatedSubject restored = new AuthenticatedSubject(
         "Local", "alice", "local", 9L,
         new PermissionSubject("Local", "alice", Set.of("push"), null));
@@ -565,7 +579,7 @@ class DockerAuthServiceTest {
         .thenReturn(Optional.of(stored));
     when(authentication.authenticateStoredSubject("Local", "alice", "local", 9L, null))
         .thenReturn(Optional.of(restored));
-    when(authentication.stagingSessionOf(restored)).thenReturn(Optional.empty());
+    when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
 
     DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
         "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();

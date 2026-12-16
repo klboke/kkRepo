@@ -4,12 +4,12 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.goartifact.GoVersions;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +34,7 @@ final class GoStagingContentAdapter extends PathReplayStagingAdapter {
    * Go clients can resolve a staged release before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     GoPath path;
     try {
@@ -48,7 +48,7 @@ final class GoStagingContentAdapter extends PathReplayStagingAdapter {
     Set<String> versions = new LinkedHashSet<>();
     try {
       versions.addAll(goHosted.listVersions(runtime, path));
-    } catch (MavenExceptions.MavenNotFoundException ignored) {
+    } catch (RepositoryExceptions.NotFoundException ignored) {
       // A module with no live release can still gain its first versions through staging.
     }
     for (StagingItemRecord item : staging.listItems(sessionId)) {

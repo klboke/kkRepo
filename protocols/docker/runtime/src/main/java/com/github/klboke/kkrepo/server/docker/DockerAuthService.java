@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingSessionLookup;
+
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
@@ -62,6 +64,13 @@ public class DockerAuthService {
   private final RepositorySessionAuthentication authenticationService;
   private final AccessDecisionService accessDecisionService;
   private final long tokenTtlSeconds;
+  private com.github.klboke.kkrepo.staging.StagingSessionLookup stagingSessions;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setStagingSessionLookup(
+      com.github.klboke.kkrepo.staging.StagingSessionLookup stagingSessions) {
+    this.stagingSessions = stagingSessions;
+  }
 
   public DockerAuthService(
       DockerAuthTokenDao tokenDao,
@@ -107,9 +116,9 @@ public class DockerAuthService {
     // Freeze the staging restriction in the bearer itself. The API key may be deleted by a
     // cancel/rotation before this bearer expires; the bearer must keep targeting the session (or
     // fail) instead of becoming a live credential of the owner.
-    String stagingSession = authenticated.isEmpty()
+    String stagingSession = authenticated.isEmpty() || stagingSessions == null
         ? null
-        : authenticationService.stagingSessionOf(subject).orElse(null);
+        : stagingSessions.stagingSessionOf(subject).orElse(null);
     tokenDao.insert(
         sha256(token),
         authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
@@ -373,7 +382,8 @@ public class DockerAuthService {
     }
     // A bearer issued before the restriction was persisted can still be resolved from the shared
     // API-key row while it exists; an ordinary (or unresolvable) key stays ordinary.
-    return Optional.of(authenticationService.stagingSessionOf(subject)
+    return Optional.of((stagingSessions == null
+        ? Optional.<String>empty() : stagingSessions.stagingSessionOf(subject))
         .map(subject::withStagingSession)
         .orElseGet(subject::asOrdinaryApiKey));
   }

@@ -17,8 +17,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -56,7 +56,7 @@ class NugetStagingContentAdapterTest {
   @Test
   void promotionReplaysTheNormalNugetPublishWriter() {
     when(nugetHosted.putPackage(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     StagingItemRecord item = item();
     assertEquals("published", adapter.promote(
         runtime, item, () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1")
@@ -85,7 +85,7 @@ class NugetStagingContentAdapterTest {
         Map.of("nugetId", "Demo", "nugetVersion", "1.0.0"), Instant.now(), Instant.now());
     when(staging.listItems(9L)).thenReturn(List.of(staged));
     when(nugetHosted.stagedRegistrationIndex(any(), any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 9L,
         "v3/registration5-semver1/demo/index.json", false,

@@ -7,12 +7,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
 import java.io.ByteArrayInputStream;
@@ -137,7 +138,7 @@ final class PypiStagingContentAdapter implements StagingContentAdapter {
   }
 
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     if (staging == null) return Optional.empty();
     String path = rawPath == null ? "" : rawPath.trim();
@@ -195,17 +196,17 @@ final class PypiStagingContentAdapter implements StagingContentAdapter {
     byte[] body = html.toString().getBytes(StandardCharsets.UTF_8);
     String etag = sha1(body);
     if (headOnly) {
-      return Optional.of(MavenResponse.noBody(
+      return Optional.of(RepositoryResponse.noBody(
           200, body.length, "text/html; charset=utf-8", etag, Instant.now()));
     }
-    return Optional.of(MavenResponse.ok(
+    return Optional.of(RepositoryResponse.ok(
         new ByteArrayInputStream(body), body.length, "text/html; charset=utf-8",
         etag, Instant.now()));
   }
 
   private String liveIndex(RepositoryRuntime runtime, String project) {
     try {
-      PypiResponse response = project == null
+      RepositoryResponse response = project == null
           ? pypiHosted.getRootIndex(runtime, false)
           : pypiHosted.getIndex(runtime, project, false);
       if (response.status() == 200 && response.body() != null) {
@@ -228,7 +229,7 @@ final class PypiStagingContentAdapter implements StagingContentAdapter {
 
   @Override
   public boolean delete(RepositoryRuntime runtime, String path) {
-    throw new MavenExceptions.MethodNotAllowed("PyPI staging does not support deletions");
+    throw new RepositoryExceptions.MethodNotAllowed("PyPI staging does not support deletions");
   }
 
   @Override

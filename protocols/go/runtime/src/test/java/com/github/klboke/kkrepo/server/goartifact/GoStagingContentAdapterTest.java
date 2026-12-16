@@ -12,8 +12,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +58,7 @@ class GoStagingContentAdapterTest {
         item("example.com/demo/@v/v1.0.0.zip", "DELETE"),
         item("example.com/other/@v/v9.9.9.zip", "ADD")));
 
-    MavenResponse response = adapter.generatedMetadata(
+    RepositoryResponse response = adapter.generatedMetadata(
         runtime, 9L, "example.com/demo/@v/list", false).orElseThrow();
 
     assertEquals("v1.1.0", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
@@ -69,7 +69,7 @@ class GoStagingContentAdapterTest {
     when(goHosted.listVersions(any(), any())).thenReturn(List.of("v1.0.0", "v1.2.0"));
     when(staging.listItems(9L)).thenReturn(List.of());
 
-    MavenResponse response = adapter.generatedMetadata(
+    RepositoryResponse response = adapter.generatedMetadata(
         runtime, 9L, "example.com/demo/@v/list", true).orElseThrow();
 
     assertEquals("v1.0.0\nv1.2.0".length(), response.contentLength());

@@ -9,12 +9,12 @@ import com.github.klboke.kkrepo.protocol.helm.HelmChartPackageParser;
 import com.github.klboke.kkrepo.protocol.helm.HelmIndex;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -105,7 +105,7 @@ final class HelmStagingContentAdapter implements StagingContentAdapter {
   }
 
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     if (staging == null) return Optional.empty();
     String path = rawPath == null ? "" : rawPath.trim();
@@ -139,19 +139,19 @@ final class HelmStagingContentAdapter implements StagingContentAdapter {
     byte[] staged = HelmIndex.buildHosted(charts, Instant.now());
     byte[] live = null;
     try {
-      MavenResponse index = helmHosted.get(runtime, "index.yaml", false);
+      RepositoryResponse index = helmHosted.get(runtime, "index.yaml", false);
       if (index.body() != null) live = index.body().readAllBytes();
-    } catch (MavenExceptions.MavenNotFoundException | IOException ignored) {
+    } catch (RepositoryExceptions.NotFoundException | IOException ignored) {
       // no live index yet
     }
     byte[] body = live == null
         ? staged : HelmIndex.mergeGroupIndexes(List.of(live, staged), Instant.now());
     String etag = sha1(body);
     if (headOnly) {
-      return Optional.of(MavenResponse.noBody(
+      return Optional.of(RepositoryResponse.noBody(
           200, body.length, HelmIndex.CONTENT_TYPE, etag, Instant.now()));
     }
-    return Optional.of(MavenResponse.ok(
+    return Optional.of(RepositoryResponse.ok(
         new ByteArrayInputStream(body), body.length, HelmIndex.CONTENT_TYPE, etag, Instant.now()));
   }
 

@@ -16,13 +16,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
 import java.io.IOException;
@@ -98,7 +98,7 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
       String contentType,
       String actor,
       String ip) {
-    throw new MavenExceptions.BadRequestException(
+    throw new RepositoryExceptions.BadRequestException(
         "Swift staging requires a multipart publish request");
   }
 
@@ -180,7 +180,7 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
         }
       }
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Unable to inspect Swift source archive", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to inspect Swift source archive", error);
     }
   }
 
@@ -189,7 +189,7 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
    * publications so SwiftPM can resolve a release before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,
@@ -234,7 +234,7 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
         releaseMetadata(detail, path), headOnly));
   }
 
-  private Optional<MavenResponse> stagedManifest(
+  private Optional<RepositoryResponse> stagedManifest(
       RepositoryRuntime runtime, long sessionId, SwiftPath path, boolean headOnly) {
     for (StagingItemRecord item : matchingItems(runtime, sessionId, path)) {
       if (!path.version().equals(String.valueOf(item.attributes().get("swiftVersion")))) {
@@ -245,9 +245,9 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
         return Optional.empty();
       }
       byte[] bytes = Base64.getDecoder().decode(String.valueOf(manifest.get("content")));
-      MavenResponse response = headOnly
-          ? MavenResponse.noBody(200, bytes.length, SwiftMediaTypes.MANIFEST, null, null)
-          : MavenResponse.ok(
+      RepositoryResponse response = headOnly
+          ? RepositoryResponse.noBody(200, bytes.length, SwiftMediaTypes.MANIFEST, null, null)
+          : RepositoryResponse.ok(
               new ByteArrayInputStream(bytes), bytes.length, SwiftMediaTypes.MANIFEST, null, null);
       return Optional.of(response
           .withHeader("Content-Disposition",
@@ -322,7 +322,7 @@ final class SwiftStagingContentAdapter implements StagingContentAdapter {
 
   @Override
   public boolean delete(RepositoryRuntime runtime, String path) {
-    throw new MavenExceptions.MethodNotAllowed(
+    throw new RepositoryExceptions.MethodNotAllowed(
         "Swift staging does not support deletions");
   }
 

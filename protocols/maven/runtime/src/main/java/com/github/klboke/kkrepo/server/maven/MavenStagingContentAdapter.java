@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
@@ -13,11 +15,11 @@ import com.github.klboke.kkrepo.protocol.maven.metadata.MavenVersionComparator;
 import com.github.klboke.kkrepo.protocol.maven.path.Coordinates;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -85,7 +87,7 @@ final class MavenStagingContentAdapter implements StagingContentAdapter {
       String actor,
       String ip) {
     String path = normalizePath(requestedPath)
-        .orElseThrow(() -> new MavenExceptions.BadRequestException("Invalid Maven path"));
+        .orElseThrow(() -> new RepositoryExceptions.BadRequestException("Invalid Maven path"));
     AssetBlobRecord blob = hosted.storeStagedBlob(
         runtime, path, body, contentType, Map.of(), actor, ip);
     Map<String, Object> attributes = new LinkedHashMap<>();
@@ -100,7 +102,7 @@ final class MavenStagingContentAdapter implements StagingContentAdapter {
   }
 
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     if (staging == null || components == null) return Optional.empty();
     MavenPath path = parser.parsePath(rawPath);
@@ -147,10 +149,10 @@ final class MavenStagingContentAdapter implements StagingContentAdapter {
         Instant.now(), groupId, artifactId, latest, release, sorted));
     String etag = sha1(xml);
     if (headOnly) {
-      return Optional.of(MavenResponse.noBody(
+      return Optional.of(RepositoryResponse.noBody(
           200, xml.length, MavenContentType.XML, etag, Instant.now()));
     }
-    return Optional.of(MavenResponse.ok(
+    return Optional.of(RepositoryResponse.ok(
         new ByteArrayInputStream(xml), xml.length, MavenContentType.XML, etag, Instant.now()));
   }
 

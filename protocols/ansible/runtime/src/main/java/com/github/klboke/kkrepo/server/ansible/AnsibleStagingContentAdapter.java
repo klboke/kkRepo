@@ -6,12 +6,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPath;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.PathReplayStagingAdapter;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.raw.PathReplayStagingAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -72,10 +72,10 @@ final class AnsibleStagingContentAdapter extends PathReplayStagingAdapter {
     try {
       path = parser.parse(requestedPath);
     } catch (IllegalArgumentException invalid) {
-      throw new MavenExceptions.BadRequestException("Invalid Ansible Galaxy staging path", invalid);
+      throw new RepositoryExceptions.BadRequestException("Invalid Ansible Galaxy staging path", invalid);
     }
     if (path.kind() != AnsibleGalaxyPath.Kind.ARTIFACT) {
-      throw new MavenExceptions.BadRequestException(
+      throw new RepositoryExceptions.BadRequestException(
           "Ansible Galaxy staging only accepts collection artifacts");
     }
     AnsibleCollectionArchiveInspector.InspectedCollection inspected = inspector.inspect(body);
@@ -108,7 +108,7 @@ final class AnsibleStagingContentAdapter extends PathReplayStagingAdapter {
    * collections, so `ansible-galaxy collection install` resolves a staged release.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,

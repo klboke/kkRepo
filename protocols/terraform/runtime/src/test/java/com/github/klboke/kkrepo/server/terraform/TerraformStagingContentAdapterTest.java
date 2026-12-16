@@ -13,8 +13,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -43,7 +43,7 @@ class TerraformStagingContentAdapterTest {
   @Test
   void promotionReplaysTheTerraformWriter() {
     when(terraformHosted.put(any(), any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     StagingItemRecord item = item();
     assertEquals("published", adapter.promote(
         runtime, item, () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1")
@@ -73,7 +73,7 @@ class TerraformStagingContentAdapterTest {
   void servesProviderVersionsFromStagedPlatforms() {
     when(staging.listItems(2L)).thenReturn(List.of(providerItem()));
     when(terraformHosted.stagedProviderVersions(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 2L,
         "v1/providers/acme/demo/versions", false, "https://repo.example/repository/tf-hosted")
@@ -92,10 +92,10 @@ class TerraformStagingContentAdapterTest {
     when(staging.listItems(2L)).thenReturn(List.of(providerItem()));
     when(terraformHosted.stagedProviderDownload(
         any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(terraformHosted.stagedProviderSums(
         any(), any(), any(), any(), any(), anyBoolean(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 2L,
         "v1/providers/acme/demo/1.0.0/download/linux/amd64", false,

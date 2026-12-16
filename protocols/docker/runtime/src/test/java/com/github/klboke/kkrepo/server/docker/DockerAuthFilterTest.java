@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -611,12 +613,17 @@ class DockerAuthFilterTest {
     com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao securityDao =
         mock(com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class);
     DockerAuthFilter filter = new DockerAuthFilter(
-        registry, authService, mock(SecurityAuthenticationService.class), accessDecisionService,
+        registry, authService, mock(RepositorySessionAuthentication.class), accessDecisionService,
         forwardedHeaderPolicy);
-    filter.setStagingCredentialService(new com.github.klboke.kkrepo.server.staging
-        .StagingCredentialService(
-            securityDao,
-            mock(com.github.klboke.kkrepo.server.security.SecurityManagementService.class)));
+    filter.setStagingCredentialService(
+        new com.github.klboke.kkrepo.staging.StagingCredentialBinding() {
+          @Override
+          public void bind(
+              jakarta.servlet.http.HttpServletRequest request,
+              com.github.klboke.kkrepo.server.security.AuthenticatedSubject subject) {
+            request.setAttribute(SESSION_ATTRIBUTE, "7");
+          }
+        });
     MockHttpServletRequest request = new MockHttpServletRequest(
         "PUT", "/v2/docker-live-proxy/library/alpine/manifests/latest");
     request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer staging-bearer");
@@ -630,7 +637,7 @@ class DockerAuthFilterTest {
     assertEquals(
         "7",
         request.getAttribute(
-            com.github.klboke.kkrepo.server.staging.StagingCredentialService.SESSION_ATTRIBUTE));
+            com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE));
     org.mockito.Mockito.verifyNoInteractions(securityDao);
     assertEquals(200, response.getStatus());
   }

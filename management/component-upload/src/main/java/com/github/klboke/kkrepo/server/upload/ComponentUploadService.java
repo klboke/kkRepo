@@ -21,7 +21,6 @@ import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
-import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
@@ -188,6 +187,7 @@ public class ComponentUploadService {
   private AptService aptService;
   private AlpineService alpineService;
   private RService rService;
+  private com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget;
   private OhpmHostedService ohpmHosted;
   private OhpmAccess ohpmAccess;
   private final MavenPathParser mavenPathParser = new MavenPathParser();
@@ -309,6 +309,12 @@ public class ComponentUploadService {
     this.rService = rService;
   }
 
+  @Autowired(required = false)
+  void setGroupWriteTargetService(
+      com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget) {
+    this.groupWriteTarget = groupWriteTarget;
+  }
+
   @Autowired
   void setOhpmSupport(OhpmHostedService ohpmHosted, OhpmAccess ohpmAccess) {
     this.ohpmHosted = ohpmHosted;
@@ -331,6 +337,9 @@ public class ComponentUploadService {
       String createdByIp) throws IOException {
     RepositoryRuntime runtime = registry.resolve(repository)
         .orElseThrow(() -> new RepositoryExceptions.NotFoundException("Repository not found: " + repository));
+    if (runtime.isGroup() && groupWriteTarget != null) {
+      runtime = groupWriteTarget.requireWriteTarget(runtime);
+    }
     uploadAccess.require(subject, runtime);
     String createdBy = subject.userId();
     if (!runtime.online()) {

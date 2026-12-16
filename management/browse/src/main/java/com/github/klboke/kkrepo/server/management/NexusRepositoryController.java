@@ -2,7 +2,7 @@ package com.github.klboke.kkrepo.server.management;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryView;
+import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;

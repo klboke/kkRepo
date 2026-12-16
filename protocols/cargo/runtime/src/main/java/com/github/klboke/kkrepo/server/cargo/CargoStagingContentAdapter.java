@@ -11,12 +11,12 @@ import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.protocol.cargo.CargoCrateName;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -78,7 +78,7 @@ final class CargoStagingContentAdapter implements StagingContentAdapter {
    * resolve a crate version that is still staged.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
     CargoPath path = PARSER.parse(rawPath);
     if (path.kind() != CargoPath.Kind.INDEX || path.crateName() == null) {
@@ -153,7 +153,7 @@ final class CargoStagingContentAdapter implements StagingContentAdapter {
       attributes.put("indexEntry", metadata.indexEntry(blob.sha256(), false));
       return new StagedUpload(blob, path, "application/octet-stream", attributes);
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Invalid Cargo publish body", error);
+      throw new RepositoryExceptions.BadRequestException("Invalid Cargo publish body", error);
     } finally {
       TempBlobFiles.deleteQuietly(temp);
     }
@@ -176,7 +176,7 @@ final class CargoStagingContentAdapter implements StagingContentAdapter {
 
   @Override
   public boolean delete(RepositoryRuntime runtime, String path) {
-    throw new MavenExceptions.MethodNotAllowed("Cargo staging does not support deletions");
+    throw new RepositoryExceptions.MethodNotAllowed("Cargo staging does not support deletions");
   }
 
   @Override

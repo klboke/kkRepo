@@ -1,5 +1,8 @@
 package com.github.klboke.kkrepo.server.swift;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,7 +22,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.protocol.swift.SwiftPath;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
@@ -53,7 +56,7 @@ class SwiftStagingContentAdapterTest {
 
   @Test
   void plainStreamStagingIsRejectedBecauseSwiftRequiresMultipart() {
-    assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.BadRequestException.class,
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
         () -> adapter.stage(runtime, "acme/demo/1.0.0",
             new ByteArrayInputStream(new byte[] {1}), "application/zip", "alice", "ip"));
   }
@@ -62,7 +65,7 @@ class SwiftStagingContentAdapterTest {
   void servesTheReleaseListFromStagedReleases() {
     when(staging.listItems(3L)).thenReturn(List.of(stagedItem(Map.of())));
     when(swiftHosted.stagedReleaseList(any(), any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(com.github.klboke.kkrepo.server.maven.MavenResponse.noBody(200));
+        .thenReturn(com.github.klboke.kkrepo.server.runtime.RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 3L, "acme/demo", false,
         "https://repo.example/repository/swift-hosted").isPresent());
@@ -88,7 +91,7 @@ class SwiftStagingContentAdapterTest {
     StagingItemRecord item = stagedItem(attributes);
     when(staging.listItems(3L)).thenReturn(List.of(item));
     when(swiftHosted.stagedReleaseMetadata(any(), anyBoolean()))
-        .thenReturn(com.github.klboke.kkrepo.server.maven.MavenResponse.noBody(200));
+        .thenReturn(com.github.klboke.kkrepo.server.runtime.RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 3L, "acme/demo/1.0.0", false,
         "https://repo.example/repository/swift-hosted").isPresent());
@@ -216,7 +219,7 @@ class SwiftStagingContentAdapterTest {
     when(staging.listItems(3L)).thenReturn(List.of(stagedItem(new LinkedHashMap<>(Map.of(
         "swiftMetadata", "not-json")))));
     when(swiftHosted.stagedReleaseMetadata(any(), anyBoolean()))
-        .thenReturn(com.github.klboke.kkrepo.server.maven.MavenResponse.noBody(200));
+        .thenReturn(com.github.klboke.kkrepo.server.runtime.RepositoryResponse.noBody(200));
 
     adapter.generatedMetadata(runtime, 3L, "acme/demo/1.0.0", false,
         "https://repo.example/repository/swift-hosted");
@@ -280,7 +283,7 @@ class SwiftStagingContentAdapterTest {
 
   @Test
   void stagingDeletionsAreRejected() {
-    assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.MethodNotAllowed.class,
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
         () -> adapter.delete(runtime, "acme/demo/1.0.0"));
   }
 

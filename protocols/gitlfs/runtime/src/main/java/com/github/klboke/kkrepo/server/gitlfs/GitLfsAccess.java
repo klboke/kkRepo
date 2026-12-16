@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.gitlfs;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
@@ -42,11 +44,11 @@ public class GitLfsAccess implements GitLfsAuthorization {
   private final AccessDecisionService permissions;
   private final ObjectMapper json;
   private final long maxObjectBytes;
-  private com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials;
+  private com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials;
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void setStagingCredentialService(
-      com.github.klboke.kkrepo.server.staging.StagingCredentialService stagingCredentials) {
+      com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials) {
     this.stagingCredentials = stagingCredentials;
   }
 

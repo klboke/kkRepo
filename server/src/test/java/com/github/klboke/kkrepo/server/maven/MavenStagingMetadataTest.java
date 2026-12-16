@@ -1,9 +1,12 @@
 package com.github.klboke.kkrepo.server.maven;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
@@ -41,7 +44,7 @@ class MavenStagingMetadataTest {
                 "mavenVersion", "1.1", "mavenSnapshot", false),
             Instant.now(), Instant.now())));
 
-    MavenResponse response = adapter.generatedMetadata(
+    RepositoryResponse response = adapter.generatedMetadata(
         runtime, 7L, "com/acme/demo/maven-metadata.xml", false).orElseThrow();
     String xml = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
     assertTrue(xml.contains("<version>1.0</version>"));

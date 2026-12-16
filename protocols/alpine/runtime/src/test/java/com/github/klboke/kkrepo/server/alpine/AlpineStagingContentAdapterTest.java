@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.alpine;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,8 +15,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -46,9 +48,9 @@ class AlpineStagingContentAdapterTest {
   @Test
   void promotionAndDeleteReplayTheAlpineWriter() {
     when(alpineHosted.put(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
     when(alpineHosted.delete(any(), any(), any(), eq(false)))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     StagingItemRecord item = item();
 
     assertEquals("published", adapter.promote(
@@ -84,7 +86,7 @@ class AlpineStagingContentAdapterTest {
         Map.of("alpinePackage", descriptor), Instant.now(), Instant.now());
     when(staging.listItems(5L)).thenReturn(List.of(staged));
     when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(
         runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false).isPresent());
@@ -107,7 +109,7 @@ class AlpineStagingContentAdapterTest {
   @Test
   void indexPathsCannotBeStagedAsContent() {
     org.junit.jupiter.api.Assertions.assertThrows(
-        com.github.klboke.kkrepo.server.maven.MavenExceptions.BadRequestException.class,
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
         () -> adapter.stage(runtime, "v3.20/main/x86_64/APKINDEX.tar.gz",
             new ByteArrayInputStream(new byte[] {1}), "application/gzip", "alice", "127.0.0.1"));
   }
@@ -129,7 +131,7 @@ class AlpineStagingContentAdapterTest {
     when(staging.listItems(5L)).thenReturn(List.of(
         otherRepository, otherFormat, otherNamespace, notAPackage, noDescriptor, deleted));
     when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false)
         .isPresent());
@@ -147,7 +149,7 @@ class AlpineStagingContentAdapterTest {
         staged("v3.20/main/x86_64/gone-1.0.0-r0.apk", 1L, RepositoryFormat.ALPINE, "DELETE",
             Map.of())));
     when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     assertTrue(adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", true)
         .isPresent());
@@ -173,7 +175,7 @@ class AlpineStagingContentAdapterTest {
         staged("v3.20/main/x86_64/demo-1.0.0-r0.apk", 1L, RepositoryFormat.ALPINE, "ADD",
             Map.of("alpinePackage", descriptor))));
     when(alpineHosted.stagedIndex(any(), any(), any(), any(), anyBoolean()))
-        .thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
 
     adapter.generatedMetadata(runtime, 5L, "v3.20/main/x86_64/APKINDEX.tar.gz", false);
 
@@ -188,7 +190,7 @@ class AlpineStagingContentAdapterTest {
 
   @Test
   void deleteReportsTheAlpineWriterOutcome() {
-    when(alpineHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(MavenResponse.noBody(404));
+    when(alpineHosted.delete(any(), any(), any(), anyBoolean())).thenReturn(RepositoryResponse.noBody(404));
 
     assertTrue(!adapter.delete(runtime, path));
   }

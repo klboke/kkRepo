@@ -9,8 +9,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -39,7 +39,7 @@ class HelmStagingMetadataTest {
                 "helmUrls", List.of("demo-1.0.0.tgz")),
             Instant.now(), Instant.now())));
     when(helmHosted.get(any(), any(), any(Boolean.class)))
-        .thenThrow(new MavenExceptions.MavenNotFoundException("index.yaml"));
+        .thenThrow(new RepositoryExceptions.NotFoundException("index.yaml"));
 
     String yaml = new String(adapter.generatedMetadata(
         runtime, 7L, "index.yaml", false).orElseThrow().body().readAllBytes(),

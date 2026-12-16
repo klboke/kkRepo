@@ -10,12 +10,12 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMetadata;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -110,7 +110,7 @@ final class NpmStagingContentAdapter implements StagingContentAdapter {
   }
 
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,
@@ -139,7 +139,7 @@ final class NpmStagingContentAdapter implements StagingContentAdapter {
       if (incoming.isEmpty()) return Optional.empty();
       Map<String, Object> document = incoming;
       try {
-        MavenResponse live = npmHosted.get(runtime, path, repositoryBaseUrl, false);
+        RepositoryResponse live = npmHosted.get(runtime, path, repositoryBaseUrl, false);
         if (live.body() != null) {
           Map<String, Object> existing = objectMapper.readValue(
               live.body().readAllBytes(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
@@ -152,10 +152,10 @@ final class NpmStagingContentAdapter implements StagingContentAdapter {
       byte[] body = objectMapper.writeValueAsBytes(document);
       String etag = sha1(body);
       if (headOnly) {
-        return Optional.of(MavenResponse.noBody(
+        return Optional.of(RepositoryResponse.noBody(
             200, body.length, "application/json", etag, Instant.now()));
       }
-      return Optional.of(MavenResponse.ok(
+      return Optional.of(RepositoryResponse.ok(
           new ByteArrayInputStream(body), body.length, "application/json", etag, Instant.now()));
     } catch (IOException error) {
       throw new UncheckedIOException(error);

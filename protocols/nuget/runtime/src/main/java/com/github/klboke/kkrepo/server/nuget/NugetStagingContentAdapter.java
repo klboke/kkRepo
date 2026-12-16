@@ -9,12 +9,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPath;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPathParser;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
-import com.github.klboke.kkrepo.server.staging.StagingContentAdapter;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -81,7 +81,7 @@ final class NugetStagingContentAdapter implements StagingContentAdapter {
       attributes.put("nugetVersion", plan.version());
       return new StagedUpload(blob, plan.packagePath(), contentType, attributes);
     } catch (IOException error) {
-      throw new MavenExceptions.BadRequestException("Unable to read NuGet package", error);
+      throw new RepositoryExceptions.BadRequestException("Unable to read NuGet package", error);
     } finally {
       TempBlobFiles.deleteQuietly(temp);
     }
@@ -92,7 +92,7 @@ final class NugetStagingContentAdapter implements StagingContentAdapter {
    * packages, so dotnet/NuGet clients can restore a staged package before promotion.
    */
   @Override
-  public Optional<MavenResponse> generatedMetadata(
+  public Optional<RepositoryResponse> generatedMetadata(
       RepositoryRuntime runtime,
       long sessionId,
       String rawPath,
