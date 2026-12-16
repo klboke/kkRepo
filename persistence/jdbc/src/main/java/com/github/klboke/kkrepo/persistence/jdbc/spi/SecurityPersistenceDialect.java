@@ -41,6 +41,12 @@ public interface SecurityPersistenceDialect {
     return JdbcInserts.tryInsert(jdbc, sql, bind);
   }
 
+  /** Returns empty when a task already owns the dedupe key or the repository idempotency key. */
+  default OptionalLong insertScanTask(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    return JdbcInserts.tryInsert(jdbc, sql, bind);
+  }
+
   /** Inserts the first projection for a candidate when the generation still matches. */
   default boolean insertCandidateState(
       JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {

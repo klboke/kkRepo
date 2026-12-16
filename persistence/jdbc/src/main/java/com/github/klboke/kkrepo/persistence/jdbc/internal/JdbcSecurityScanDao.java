@@ -1181,7 +1181,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     };
     OptionalLong inserted = candidateConfig != null && idempotencyHash == null
         ? databaseDialect.security().insertCandidateTask(jdbc, sql, bind)
-        : JdbcInserts.tryInsert(jdbc, sql, bind);
+        : databaseDialect.security().insertScanTask(jdbc, sql, bind);
     if (inserted.isPresent()) {
       if (candidateConfig == null && task.assetId() != null) {
         materializePendingTaskProjection(task, subjectHash, requestedAt);
