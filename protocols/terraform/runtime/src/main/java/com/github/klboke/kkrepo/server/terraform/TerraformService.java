@@ -373,8 +373,8 @@ public class TerraformService {
   }
 
   private static String nexusProviderPlatformPath(TerraformPath request) {
-    return "v1/providers/" + request.namespace() + "/" + request.name() + "/"
-        + request.version() + "/download/" + request.os() + "/" + request.arch();
+    return TerraformPath.providerPlatformPath(
+        request.namespace(), request.name(), request.version(), request.os(), request.arch());
   }
 
   private RepositoryResponse servePublishedProviderArchive(

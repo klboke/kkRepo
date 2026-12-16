@@ -23,12 +23,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.SearchPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
@@ -79,6 +81,8 @@ class NexusComponentSearchServiceTest {
   private int blobRowsLoaded;
   private int documentsExamined;
 
+  private final AnsibleGalaxyRegistryDao galaxy = mock(AnsibleGalaxyRegistryDao.class);
+  private final TerraformRegistryDao terraform = mock(TerraformRegistryDao.class);
   private ComponentDao componentDao;
   private AssetDao assetDao;
   private RepositoryDao repositoryDao;
@@ -103,7 +107,8 @@ class NexusComponentSearchServiceTest {
         repositoryDao, assetDao, componentDao, mock(BlobStoreDao.class),
         mock(RepositoryRuntimeRegistry.class), mock(RawHostedService.class), authorizer, codec,
         forwarded, backend);
-    service = new NexusComponentSearchService(catalog, backend, authorizer, codec, assetService);
+    service = new NexusComponentSearchService(catalog, backend, authorizer, codec, assetService,
+        new NexusSearchPublications(galaxy, terraform));
 
     when(catalog.snapshot()).thenAnswer(invocation -> new RepositoryCatalog(
         Instant.EPOCH, List.copyOf(repositories), Map.of(), Map.copyOf(members)));
@@ -176,6 +181,81 @@ class NexusComponentSearchServiceTest {
       }
       return blobs;
     });
+  }
+
+  @Test
+  void onlyTheReadyCollectionArchiveIsSearchableAndItsPublicPathMustBeBrowsable() {
+    var repo = repository(3, "collections", RepositoryFormat.ANSIBLEGALAXY, RepositoryType.HOSTED);
+    repositories.add(repo);
+    long id = component(repo, "demo", "tools", "1.0.0");
+    String filename = "demo-tools-1.0.0.tar.gz";
+    String base = "api/v3/plugin/ansible/content/published/collections/artifacts/";
+    long archive = nextAssetId;
+    asset(repo, id, base + filename);
+    asset(repo, id, base + "demo-tools-0.9.0.tar.gz");
+    asset(repo, id, ".ansible/staging/job/" + filename);
+    long unready = component(repo, "demo", "pending", "1.0.0");
+    asset(repo, unready, base + "demo-pending-1.0.0.tar.gz");
+    when(galaxy.publishedArtifacts(List.of(id, unready))).thenReturn(Map.of(
+        id, new AnsibleGalaxyRegistryDao.ArtifactRef(1, repo.id(), archive, "demo", "tools",
+            "1.0.0", filename, "sha256", 1)));
+
+    var filter = criteria(null, "ansiblegalaxy", null, null, null);
+    assertSearchPaths(filter, List.of(base + filename));
+    modes.put(repo.id(), RepositoryAccessMode.CONTENT_SELECTOR);
+    selectorAllows = path -> false;
+    assertSearchPaths(filter, List.of());
+    verifyNoInteractions(terraform);
+  }
+
+  @Test
+  void providerUsesCurrentPlatformDownloadsAndSharedMetadataOnlyOnce() {
+    var repo = repository(3, "providers", RepositoryFormat.TERRAFORM, RepositoryType.HOSTED);
+    repositories.add(repo);
+    long id = nextComponentId++;
+    components.add(new ComponentRecord(id, repo.id(), repo.format(), "demo", "fixture", "1.0.0",
+        "terraform-provider", null, Map.of(), Instant.EPOCH));
+    String base = "v1/providers/demo/fixture/1.0.0/";
+    String amd = base + "package/linux/amd64.zip";
+    String arm = base + "package/linux/arm64.zip";
+    String sums = base + "metadata-r2/fixture_SHA256SUMS";
+    long amdId = nextAssetId;
+    asset(repo, id, amd);
+    long armId = nextAssetId;
+    asset(repo, id, arm);
+    asset(repo, id, base + "metadata-r1/fixture_SHA256SUMS");
+    asset(repo, id, base + "package/linux/staging.zip");
+    asset(repo, id, ".terraform/route");
+    asset(repo, id, sums);
+    asset(repo, id, sums + ".sig");
+    when(terraform.publishedPlatforms(List.of(id))).thenReturn(List.of(
+        new TerraformRegistryDao.PublishedPlatform(id, repo.id(), amdId, amd, "linux", "amd64",
+            "amd64.zip", sums, sums + ".sig"),
+        new TerraformRegistryDao.PublishedPlatform(id, repo.id(), armId, arm, "linux", "arm64",
+            "arm64.zip", sums, sums + ".sig")));
+
+    String first = base + "download/linux/amd64/";
+    String second = base + "download/linux/arm64/";
+    var filter = criteria(null, "terraform", null, "fixture", null);
+    assertSearchPaths(filter, List.of(first + "amd64.zip", second + "arm64.zip",
+        first + "SHA256SUMS", first + "SHA256SUMS.sig"));
+    modes.put(repo.id(), RepositoryAccessMode.CONTENT_SELECTOR);
+    selectorAllows = path -> path.startsWith(second);
+    assertSearchPaths(filter, List.of(second + "arm64.zip", second + "SHA256SUMS", second + "SHA256SUMS.sig"));
+    when(terraform.publishedPlatforms(List.of(id))).thenReturn(List.of());
+    assertSearchPaths(filter, List.of());
+    verifyNoInteractions(galaxy);
+  }
+
+  private void assertSearchPaths(SearchCriteria filter, List<String> expected) {
+    var components = service.search(filter, null, request).items();
+    assertEquals(expected.isEmpty() ? 0 : 1, components.size());
+    var files = components.stream().flatMap(component -> component.assets().stream()).toList();
+    assertEquals(expected, files.stream().map(SearchAssetView::path).toList());
+    assertEquals(files, service.searchAssets(filter, null, request).items());
+    for (SearchAssetView file : files) {
+      assertTrue(file.downloadUrl().endsWith("/" + file.path()), file.downloadUrl());
+    }
   }
 
   @Test

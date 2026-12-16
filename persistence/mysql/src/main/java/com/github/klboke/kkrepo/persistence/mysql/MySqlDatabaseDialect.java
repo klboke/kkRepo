@@ -649,7 +649,12 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
         clauses.add("REGEXP_LIKE(" + searchAlias + ".keywords, ?, 'i')");
         arguments.add("(^|[^[:alnum:]])" + word.text() + (word.prefix() ? "" : "([^[:alnum:]]|$)"));
       }
-      return new KeywordMatch(String.join(" AND ", clauses), arguments, !indexQuery.isEmpty());
+      return new KeywordMatch(String.join(" AND ", clauses), arguments, indexQuery);
+    }
+
+    @Override
+    public String orderedDocumentJoin() {
+      return "STRAIGHT_JOIN";
     }
 
     /**

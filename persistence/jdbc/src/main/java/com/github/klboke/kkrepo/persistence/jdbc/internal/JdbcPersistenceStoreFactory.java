@@ -111,7 +111,7 @@ public final class JdbcPersistenceStoreFactory implements PersistenceStoreFactor
         new JdbcSecurityScanDao(jdbc, json, dialect),
         new JdbcStorageStatisticsDao(jdbc),
         new JdbcSwiftRegistryDao(jdbc, json, dialect),
-        new JdbcTerraformRegistryDao(jdbc),
+        new JdbcTerraformRegistryDao(jdbc, dialect),
         new JdbcUiSettingsDao(jdbc),
         new JdbcOutboundProxySettingsDao(jdbc),
         new JdbcDownloadOffloadSettingsDao(jdbc));

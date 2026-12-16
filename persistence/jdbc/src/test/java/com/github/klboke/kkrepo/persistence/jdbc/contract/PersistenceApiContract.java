@@ -1933,6 +1933,13 @@ public abstract class PersistenceApiContract {
     }
 
     verifyComponentSearchPagePlans(repositoryId, "com.acme.g0", "lib42");
+    // Exercise both the ordered window and the fallback with interleaved repository ids.
+    for (ComponentSearchFilter filter : List.of(
+        new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion("acme")),
+        ComponentSearchFilter.exact("com.acme.g1", null, null),
+        ComponentSearchFilter.exact("com.acme.g2", null, "9.9"))) {
+      assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2, filter, 51, List.of(50_000));
+    }
     for (String word : List.of("go", "zz")) {
       var keyword = new ComponentSearchFilter.KeywordCriterion(word);
       for (int maxItems : List.of(1, 51)) {
@@ -6026,6 +6033,9 @@ public abstract class PersistenceApiContract {
     assertEquals(revision,
         registry.currentRepositoryRevisions(List.of(repositoryId, proxyRepositoryId))
             .get(repositoryId));
+    assertTrue(registry.publishedArtifacts(List.of()).isEmpty());
+    assertEquals(Map.of(componentId, registry.findArtifactByVersionId(stored.id()).orElseThrow()),
+        registry.publishedArtifacts(List.of(componentId, Long.MAX_VALUE)));
     long revisionBeforeDuplicate = registry.currentRepositoryRevision(repositoryId);
     assertThrows(RuntimeException.class,
         () -> inTransaction(() -> registry.insertVersion(fixture)));
@@ -6678,6 +6688,41 @@ public abstract class PersistenceApiContract {
         repositoryId, "acme", "fixture", version).isEmpty());
     assertTrue(registry.findTombstone(
         repositoryId, "acme", "fixture", version).isPresent());
+  }
+
+  @Test
+  void searchUsesPublishedPlatformsWithTheLiveArchiveAndCurrentSigningPaths() {
+    long repository = createRepository("published-provider", RepositoryFormat.TERRAFORM);
+    TerraformRegistryDao registry = stores().terraformRegistry();
+    Instant now = Instant.parse("2026-07-21T08:00:00Z");
+    long component = stores().components().insert(new ComponentRecord(
+        null, repository, RepositoryFormat.TERRAFORM, "demo", "fixture", "1.0.0", "terraform-provider",
+        PersistenceHashes.sha256("terraform-provider", "demo", "fixture", "1.0.0"), Map.of(), now));
+    String filename = "terraform-provider-fixture_1.0.0_linux_amd64.zip";
+    String path = "v1/providers/demo/fixture/1.0.0/package/linux/" + filename;
+    long store = stores().repositories().findById(repository).orElseThrow().blobStoreId();
+    long blobId = stores().assets().insertBlob(blob(store, path, "platform-ref"));
+    long archive = stores().assets().insertAsset(new AssetRecord(
+        null, repository, component, blobId, RepositoryFormat.TERRAFORM, path,
+        PersistenceHashes.pathHash(path), filename, "archive", "application/zip", 42L, null, now, Map.of()));
+    List<Long> ids = List.of(component, Long.MAX_VALUE);
+    assertTrue(registry.publishedPlatforms(List.of()).isEmpty());
+    assertTrue(registry.publishedPlatforms(ids).isEmpty());
+    registry.publishProvider(
+        new TerraformRegistryDao.ProviderPlatform(repository, "demo", "fixture", "1.0.0", "linux",
+            "amd64", filename, path, "2".repeat(64), "5.0", 1, now),
+        new TerraformRegistryDao.ProviderState(repository, "demo", "fixture", "1.0.0", 1,
+            "sums-1", "signature-1", 1, now));
+    // The next revision has a platform row but its archive has not materialized.
+    registry.publishProvider(
+        new TerraformRegistryDao.ProviderPlatform(repository, "demo", "fixture", "1.0.0", "linux",
+            "arm64", "other.zip", "other/path", "a".repeat(64), "5.0", 2, now),
+        new TerraformRegistryDao.ProviderState(repository, "demo", "fixture", "1.0.0", 2,
+            "sums-2", "signature-2", 1, now));
+    assertEquals(List.of(new TerraformRegistryDao.PublishedPlatform(component, repository, archive, path,
+        "linux", "amd64", filename, "sums-2", "signature-2")), registry.publishedPlatforms(ids));
+    registry.deleteProviderVersion(repository, "demo", "fixture", "1.0.0");
+    assertTrue(registry.publishedPlatforms(ids).isEmpty());
   }
 
   @Test

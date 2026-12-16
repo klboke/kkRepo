@@ -44,6 +44,9 @@ public interface AnsibleGalaxyRegistryDao {
   Optional<CollectionVersion> findVersionByArtifactFilename(
       long repositoryId, String artifactFilename);
 
+  /** Ready Galaxy archives keyed by component for one search page. */
+  Map<Long, ArtifactRef> publishedArtifacts(Collection<Long> componentIds);
+
   Optional<ArtifactRef> findArtifactByVersionId(long versionId);
 
   Optional<ArtifactRef> findArtifactByFilename(long repositoryId, String artifactFilename);
