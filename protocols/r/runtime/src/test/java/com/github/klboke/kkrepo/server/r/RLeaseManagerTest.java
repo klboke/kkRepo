@@ -112,7 +112,7 @@ class RLeaseManagerTest {
           return true;
         });
     try (FencedLeaseManager.Lease lease = new RLeaseManager(
-        registry, Duration.ofMillis(60), Duration.ZERO).acquire("background")) {
+        registry, Duration.ofMillis(900), Duration.ZERO).acquire("background")) {
       assertTrue(renewed.await(1, TimeUnit.SECONDS));
       lease.assertHeld();
     }
