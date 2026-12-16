@@ -29,7 +29,8 @@ function loadBrowseSearchHelpers() {
       "searchHash",
     )}
     ${declarations("repositoryBrowseHash", "componentBrowsePath")}
-    ${declarations("parseBrowseHash")}
+    ${declarations("parseBrowseHash", "parseNexusSearchRoute")}
+    ${declarations("CRITERION_SEPARATOR", "parseSearchCriteria", "encodeSearchCriteria")}
     ${declarations("componentSearchParams")}
     ${declarations("openSearchResult")}
     globalThis.searchHash = searchHash;
@@ -98,16 +99,16 @@ test("all route omits format while custom and quick searches keep one format", (
   const helpers = loadBrowseSearchHelpers();
 
   assert.equal(
-    helpers.searchHash("all", " grpcur "),
-    "#browse/search/all?q=grpcur",
+    helpers.searchHash("all", [{ id: "keyword", value: "grpcur" }]),
+    "#browse/search=keyword%3Dgrpcur",
   );
   assert.equal(
     helpers.componentSearchParams("all", "grpcur").toString(),
     "q=grpcur&limit=20",
   );
   assert.equal(
-    helpers.searchHash("custom", " nginx ", "docker"),
-    "#browse/search/custom?format=docker&q=nginx",
+    helpers.searchHash("custom", [{ id: "keyword", value: "nginx" }], "docker"),
+    "#browse/search/custom=format%3Ddocker%20AND%20keyword%3Dnginx",
   );
   assert.equal(
     helpers.componentSearchParams("custom", "nginx", "docker").toString(),
@@ -243,12 +244,14 @@ test("an empty Docker selector page offers continuation and renders older permit
   const elements = {
     "component-keyword": {value: ""}, "component-total": {},
     "component-table": {innerHTML: "", insertAdjacentHTML(_, html) { this.innerHTML += html; }},
-    "continue-docker-search": {addEventListener(_, fn) { continueSearch = fn; }},
+    "component-result-note": {}, "component-criteria-note": {},
+    "continue-search": {addEventListener(_, fn) { continueSearch = fn; }},
   };
   const context = declarations.context({
     searchRequestSeq: 0, activeCustomSearchFormat: "docker", componentsCache: [],
     DEFAULT_SEARCH_FORMAT: "all", normalizeSearchFormat: value => value,
     normalizeCustomSearchFormat: value => value, searchHash: () => "#browse/search/docker",
+    enteredSearchCriteria: () => [], hasCoordinateCriteria: () => false,
     window: {location: {pathname: "/browse/", search: "", hash: "#browse/search/docker"}},
     document: {getElementById: id => elements[id], querySelectorAll: () => []},
     fetchSearchComponents: async (...args) => {

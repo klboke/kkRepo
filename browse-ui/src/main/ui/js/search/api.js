@@ -1,3 +1,4 @@
+import { nexusSearchParams } from "./criteria.js";
 import { ALL_SEARCH_FORMAT, COMPONENT_SEARCH_LIMIT, CUSTOM_SEARCH_FORMAT, DEFAULT_SEARCH_FORMAT, normalizeCustomSearchFormat, normalizeSearchFormat } from "../shell/routes.js";
 
 function componentSearchParams(format, keyword, customFormat = DEFAULT_SEARCH_FORMAT) {
@@ -24,4 +25,26 @@ async function fetchSearchComponents(format, keyword, customFormat = DEFAULT_SEA
   return res.json();
 }
 
-export { fetchSearchComponents };
+/** Searches by coordinates; pages follow the continuation token of the Nexus endpoint. */
+async function fetchCriteriaComponents(criteria, format, continuationToken = null) {
+  const params = nexusSearchParams(criteria, format);
+  if (continuationToken) params.set("continuationToken", continuationToken);
+  const res = await fetch(`/service/rest/v1/search?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(String(res.status));
+  const page = await res.json();
+  return {
+    items: page.items.map(({ assets, ...component }) => ({
+      ...component,
+      // Browse shows OHPM packages by coordinates, not by stored path.
+      browsePath: component.format === "ohpm"
+        ? `${component.group ? `@${component.group}/` : ""}${component.name}/${component.version}`
+        : assets[0]?.path,
+    })),
+    continuationToken: page.continuationToken,
+  };
+}
+
+export { fetchCriteriaComponents, fetchSearchComponents };
