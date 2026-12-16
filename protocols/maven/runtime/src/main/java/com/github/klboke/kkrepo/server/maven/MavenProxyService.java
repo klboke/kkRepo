@@ -218,7 +218,8 @@ public class MavenProxyService {
         runtime.id(),
         path.path(),
         () -> AssetMetadataCache.Loaded.from(
-            assetDao.findAssetByPath(runtime.id(), path.path()), assetDao));
+            assetDao.findAssetByPath(runtime.id(), path.path()), assetDao))
+        .filter(entry -> LiteralPercentPaths.isTrusted(path.path(), entry));
     Instant now = clock.instant();
     int ttl = ttlMinutes(runtime, path);
     boolean fresh = cached.isPresent() && isFresh(runtime, path, cached.get(), ttl, now);

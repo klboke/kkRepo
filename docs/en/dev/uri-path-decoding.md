@@ -28,7 +28,7 @@ decoded. Whole-URI inspection with `URI.getPath()` is separate from repository p
 | Area | Boundary and retained semantics |
 | --- | --- |
 | Go | Security filter decodes before permission checks; dispatcher and all three recipes reuse the same path. Go `!a` case decoding remains in `GoModulePaths` / `GoVersions`. |
-| Maven | Security filter decodes before permission checks, as Nexus does, so `+` and `%2B` address the same asset; the Maven handler reuses that path and decodes the raw URI once only when the filter did not run. Proxy repositories encode the decoded path once for the upstream URL (`RemoteUrlBuilder.decodedRepositoryPathString`), so a literal `%2B` is requested as `%252B`. The HTML directory listing looks up the decoded path, and Browse links encode the stored path the same way. Assets stored earlier under a literal `%XX` name are not renamed. |
+| Maven | Security filter decodes before permission checks, as Nexus does, so `+` and `%2B` address the same asset; the Maven handler reuses that path and decodes the raw URI once only when the filter did not run. Proxy repositories encode the decoded path once for the upstream URL (`RemoteUrlBuilder.decodedRepositoryPathString`), so a literal `%2B` is requested as `%252B`. The HTML directory listing looks up the decoded path, and Browse links encode the stored path the same way. Assets stored earlier under a literal `%XX` name are not renamed; see [Maven caches from earlier releases](#maven-caches-from-earlier-releases). |
 | PyPI, Composer | Existing normalization before permission checks uses the shared helper; downstream parsing uses the already decoded path. Literal percent signs in filenames survive one pass. |
 | Cargo, Pub | Protocol parser decodes segments; malformed input remains an unknown protocol route. |
 | Swift, Ansible, Conda, Conan, APT, Alpine, R | Existing strict protocol parsers reuse the helper and retain their rejection of decoded percent signs. Swift/Ansible query plus handling is preserved; Conan query values retain form-style plus handling. |
@@ -43,6 +43,21 @@ decoded. Whole-URI inspection with `URI.getPath()` is separate from repository p
 Do not blanket-decode every protocol in the dispatcher. Some parsers own raw URI components and
 intentionally accept encoded separators; decoding globally would erase those boundaries or decode
 values twice. Protocols without their own decoding pass continue to receive their existing input.
+
+## Maven caches from earlier releases
+
+Releases that did not decode Maven paths requested `a%2Bb.jar` as is, so the upstream returned `a+b.jar` and its
+bytes were cached under `a%2Bb.jar`. That path now names the file with a literal `%2B`. Nothing in an old row tells
+which file it holds, so rows whose decoded path contains `%XX` need a mark before they are trusted. Other paths are
+not checked, hosted assets are never marked or refused, and no migration is needed.
+
+- **Proxy.** An unmarked row is a cache miss: it is not served while fresh, sends no validators, and is not a fallback
+  when the upstream fails, is blocked or answers 404. The row is marked when this release writes it. The mark is the
+  blob id, so a row rewritten by an older replica, which keeps the other attributes, is refused again.
+- **Nexus import.** Imported proxy backups are unmarked too: a Nexus 3.70.1 proxy makes the same upstream request, so
+  it stores the same ambiguous bytes.
+
+An unmarked row stays visible in Browse until it is fetched again or deleted.
 
 ## Regression coverage
 

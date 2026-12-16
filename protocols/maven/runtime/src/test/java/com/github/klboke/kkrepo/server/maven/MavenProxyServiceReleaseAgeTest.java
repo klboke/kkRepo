@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -333,13 +334,13 @@ class MavenProxyServiceReleaseAgeTest {
     Fixture fixture = fixture();
     String version = "1.0%2Bbuild.7";
     String jar = "com/acme/demo/" + version + "/demo-" + version + ".jar";
-    fixture.cached(jar, "jar bytes");
+    fixture.stubUpstream(jar, 200, Map.of());
     fixture.pom(version, NOW.minus(Duration.ofHours(100)));
 
-    assertEquals("jar bytes", body(fixture.service.get(runtime(FORTY_EIGHT_HOURS), path(jar), false)));
+    assertEquals(200, fixture.service.get(runtime(FORTY_EIGHT_HOURS), path(jar), true).status());
 
     ArgumentCaptor<HttpRemoteFetcher.Request> head = ArgumentCaptor.forClass(HttpRemoteFetcher.Request.class);
-    verify(fixture.fetcher).fetchWithBodyRetry(head.capture(), any(), any());
+    verify(fixture.fetcher).fetchWithBodyRetry(head.capture(), endsWith(".pom"), any());
     assertEquals(
         "https://repo.example/maven2/com/acme/demo/1.0%252Bbuild.7/demo-1.0%252Bbuild.7.pom",
         head.getValue().url());
