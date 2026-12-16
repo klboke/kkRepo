@@ -1888,20 +1888,25 @@ public abstract class PersistenceApiContract {
    */
   private void assertSearchPagesMatchReference(
       long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
+    assertSearchPagesMatchReference(repositoryId, format, filter, 2, List.of(1, 3, 1_000));
+  }
+
+  private void assertSearchPagesMatchReference(
+      long repositoryId, RepositoryFormat format, ComponentSearchFilter filter, int maxItems, List<Integer> budgets) {
     List<Long> expected = stores().components().listByRepositoryId(repositoryId).stream()
         .filter(component -> component.format() == format)
         .filter(filter::matches)
         .map(ComponentRecord::id)
         .sorted()
         .toList();
-    for (int maxExamined : List.of(1, 3, 1_000)) {
+    for (int maxExamined : budgets) {
       List<Long> walked = new ArrayList<>();
       Long after = 0L;
       while (after != null) {
-        var page = stores().components().listSearchPage(repositoryId, format, filter, after, 2, maxExamined);
+        var page = stores().components().listSearchPage(repositoryId, format, filter, after, maxItems, maxExamined);
         page.components().forEach(component -> walked.add(component.id()));
         assertTrue(page.examined() <= maxExamined, filter + " examined " + page.examined());
-        assertTrue(page.components().size() <= 2, filter.toString());
+        assertTrue(page.components().size() <= maxItems, filter.toString());
         assertTrue(page.resumeAfter() == null || page.resumeAfter() > after, filter.toString());
         after = page.resumeAfter();
       }
@@ -1916,13 +1921,28 @@ public abstract class PersistenceApiContract {
     Instant now = Instant.parse("2026-12-01T00:00:00Z");
     // The searched repository is a small share of the table, yet holds 300 components with sparse
     // keyword matches, so a plan that walks it in id order and filters on the name would show.
+    // Matches of a word that MySQL does not index, more than one window of its document walk apart.
     for (int index = 0; index < 6_300; index++) {
+      if (index % 3_149 == 0) {
+        stores().components().insert(component(
+            largerRepositoryId, RepositoryFormat.MAVEN2, "com.acme", "go-" + index, "1.0", Map.of(), now));
+      }
       stores().components().insert(component(
           index % 21 == 0 ? repositoryId : largerRepositoryId, RepositoryFormat.MAVEN2,
           "com.acme.g" + (index % 7), "lib" + index, "1.0", Map.of(), now));
     }
 
     verifyComponentSearchPagePlans(repositoryId, "com.acme.g0", "lib42");
+    for (String word : List.of("go", "zz")) {
+      var keyword = new ComponentSearchFilter.KeywordCriterion(word);
+      for (int maxItems : List.of(1, 51)) {
+        assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2,
+            new ComponentSearchFilter(null, null, null, keyword), maxItems, List.of(2_500, 50_000));
+      }
+      assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2,
+          new ComponentSearchFilter(new ComponentSearchFilter.TextCriterion("com.", true), null,
+              ComponentSearchFilter.TextCriterion.exact("1.0"), keyword), 51, List.of(2_500, 50_000));
+    }
   }
 
   @Test
