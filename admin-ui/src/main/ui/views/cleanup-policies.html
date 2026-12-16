@@ -72,23 +72,33 @@
                   </fieldset>
 
                   <fieldset class="cleanup-policy-section cleanup-policy-limits" id="cleanup-policy-limits">
-                    <legend>Execution limits <span class="cleanup-limit-scope">Per repository, per run</span></legend>
+                    <legend>
+                      <span class="field-label">Execution limits
+                        <span class="field-help" tabindex="0" role="note" data-tooltip-placement="top" aria-label="Per repository, per run" data-tooltip="Per repository, per run"><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                      </span>
+                    </legend>
                     <div class="cleanup-policy-section-grid cleanup-limit-fields">
-                      <label class="cleanup-policy-field">
-                        <span class="field-label">Scan limit</span>
+                      <div class="form-field cleanup-policy-field">
+                        <div class="field-label">
+                          <label for="cleanup-policy-scan-limit">Scan limit</label>
+                          <span class="field-help" id="cleanup-policy-scan-help" tabindex="0" role="note" data-tooltip-placement="top" aria-label="Items to inspect (1–10,000). Try Run can use a lower limit." data-tooltip="Items to inspect (1–10,000). Try Run can use a lower limit."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                        </div>
                         <input id="cleanup-policy-scan-limit" type="number" min="1" max="10000" step="1" required value="1000" aria-describedby="cleanup-policy-scan-help">
-                        <span class="form-note" id="cleanup-policy-scan-help">Items to inspect (1–10,000). Try Run can use a lower limit.</span>
-                      </label>
-                      <label class="cleanup-policy-field">
-                        <span class="field-label">Delete limit</span>
+                      </div>
+                      <div class="form-field cleanup-policy-field">
+                        <div class="field-label">
+                          <label for="cleanup-policy-delete-limit">Delete limit</label>
+                          <span class="field-help" id="cleanup-policy-delete-help" tabindex="0" role="note" data-tooltip-placement="top" aria-label="Matching items to delete (1–1,000). Try Run never deletes items." data-tooltip="Matching items to delete (1–1,000). Try Run never deletes items."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                        </div>
                         <input id="cleanup-policy-delete-limit" type="number" min="1" max="1000" step="1" required value="100" aria-describedby="cleanup-policy-delete-help">
-                        <span class="form-note" id="cleanup-policy-delete-help">Matching items to delete (1–1,000). Try Run never deletes items.</span>
-                      </label>
-                      <label class="cleanup-policy-field" id="cleanup-policy-metadata-limit-field" hidden>
-                        <span class="field-label">SNAPSHOT metadata limit</span>
+                      </div>
+                      <div class="form-field cleanup-policy-field" id="cleanup-policy-metadata-limit-field" hidden>
+                        <div class="field-label">
+                          <label for="cleanup-policy-metadata-limit">SNAPSHOT metadata limit</label>
+                          <span class="field-help" id="cleanup-policy-metadata-help" tabindex="0" role="note" data-tooltip-placement="top" aria-label="Base SNAPSHOT versions to check (1–512). Builds of the same version share one lookup." data-tooltip="Base SNAPSHOT versions to check (1–512). Builds of the same version share one lookup."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                        </div>
                         <input id="cleanup-policy-metadata-limit" type="number" min="1" max="512" step="1" required value="64" disabled aria-describedby="cleanup-policy-metadata-help">
-                        <span class="form-note" id="cleanup-policy-metadata-help">Base SNAPSHOT versions to check (1–512). Builds of the same version share one lookup.</span>
-                      </label>
+                      </div>
                     </div>
                   </fieldset>
 

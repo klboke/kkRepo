@@ -65,8 +65,31 @@ async function verifyCleanupPolicyEditor(page) {
   await expect(metadata).toBeHidden();
   await page.locator("#cleanup-policy-mode").selectOption("MAVEN_SNAPSHOT_BUILDS");
   await expect(metadata).toBeVisible();
+  const limits = page.locator("#cleanup-policy-limits");
+  const tooltip = page.locator("#field-help-popover");
+  await expect(limits.locator(".form-note")).toHaveCount(0);
+  await limits.locator("legend .field-help").hover();
+  await expect(tooltip).toHaveText("Per repository, per run");
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+  for (const field of ["scan", "delete", "metadata"]) {
+    const help = limits.locator(`#cleanup-policy-${field}-help`);
+    const input = limits.locator(`#cleanup-policy-${field}-limit`);
+    await help.focus();
+    const message = await help.getAttribute("aria-label");
+    assert.ok(message);
+    await expect(input).toHaveAccessibleDescription(message);
+    await expect(tooltip).toHaveText(message);
+    const helpBox = await tooltip.boundingBox();
+    const inputBox = await input.boundingBox();
+    assert.ok(helpBox.y + helpBox.height <= inputBox.y, "Limit help leaves the input visible");
+    await help.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await expect(input).toBeVisible();
+  }
   await format.selectOption("raw");
   await expect(metadata).toBeHidden();
+  await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
 
   const picker = page.locator("#cleanup-policy-repository-picker");
   await picker.locator(".cleanup-repository-placeholder").click();

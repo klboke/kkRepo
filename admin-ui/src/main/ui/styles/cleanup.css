@@ -84,26 +84,12 @@
   padding-top: 7px;
 }
 
-.cleanup-limit-scope {
-  margin-left: 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: var(--fw-regular);
-  letter-spacing: normal;
-  text-transform: none;
-}
-
 .cleanup-limit-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
 }
 
 .form-grid .cleanup-limit-fields .cleanup-policy-field {
-  grid-template-rows: auto auto 1fr;
-}
-
-.cleanup-limit-fields .form-note {
-  margin: 0;
-  line-height: 1.4;
+  grid-template-rows: 1fr auto;
 }
 
 .cleanup-policy-schedule-grid {
