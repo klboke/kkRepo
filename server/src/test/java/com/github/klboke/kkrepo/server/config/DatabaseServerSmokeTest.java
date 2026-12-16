@@ -401,6 +401,7 @@ class DatabaseServerSmokeTest {
       exerciseSharedApplicationFlows(first, second);
       verifyUpgradedProxyDownload(second);
       YumRepositoryDeletionSmokeChecks.exercise(first, second);
+      GroupCacheReclamationSmokeChecks.exercise(first, second);
       MavenSnapshotCleanupSmokeChecks.exercise(first, second, repositoryId -> {
         JdbcTemplate jdbc = first.getBean(JdbcTemplate.class);
         jdbc.update("UPDATE asset SET last_updated_at = ? WHERE repository_id = ?",

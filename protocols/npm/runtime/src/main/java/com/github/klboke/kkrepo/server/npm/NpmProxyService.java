@@ -475,9 +475,9 @@ public class NpmProxyService {
             repositoryBaseUrl));
     RepositoryResponse response = RepositoryResponse.bytes(
         200, bytes, NpmResponseSupport.JSON, null, resolved.lastModified(), headOnly);
-    return response.withInternalAttribute(
-        POLICY_VALID_UNTIL_CONTEXT,
-        resolved.analysis().nextMaturityAfter(resolved.evaluatedAt()).orElse(null));
+    return response.withInternalAttribute(NpmGroupPackumentCache.SOURCE, resolved.metadata())
+        .withInternalAttribute(POLICY_VALID_UNTIL_CONTEXT,
+            resolved.analysis().nextMaturityAfter(resolved.evaluatedAt()).orElse(null));
   }
 
   private void enforceTarballReleaseAge(
@@ -893,7 +893,8 @@ public class NpmProxyService {
         variant,
         packageId,
         repositoryBaseUrl);
-    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, stored.lastModified(), headOnly);
+    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, stored.lastModified(), headOnly)
+        .withInternalAttribute(NpmGroupPackumentCache.SOURCE, stored.metadata());
   }
 
   private record CachedPackage(

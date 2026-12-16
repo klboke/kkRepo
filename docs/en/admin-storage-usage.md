@@ -36,6 +36,20 @@ billing, bucket quota or remaining disk capacity. Repository-to-store filtering
 uses repository configuration; shared/group references can cross that boundary,
 so repository totals are never presented as a reconciliation of physical bytes.
 
+## Group caches after member deletion
+
+Deleting a member asset releases Maven group references to that asset. An npm package
+change releases both cached group metadata variants, including the hidden install-v1
+entry. Other assets and external references still protect shared blobs.
+
+With blob GC enabled, each maintenance pass also checks one page of one Maven or npm
+group for stale entries from older versions. Replicas share database cursors and rotate
+through groups. No client read or manual database cleanup is required. The defaults are
+64 rows per pass (`kkrepo.blob-gc.batch-size`) and a 30-second delay between passes
+(`kkrepo.blob-gc.poll-interval-ms`). After the last reference is removed, normal GC
+applies its grace period (`kkrepo.blob-gc.deleted-grace-seconds`, one hour by default).
+A later request can repopulate a proxy if the upstream still serves the content.
+
 ## Deleting unused configurations
 
 Use **Delete blob store** in the row's overflow menu to remove an unused

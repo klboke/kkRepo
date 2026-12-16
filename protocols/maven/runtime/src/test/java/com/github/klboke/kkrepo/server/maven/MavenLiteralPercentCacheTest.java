@@ -428,6 +428,11 @@ class MavenLiteralPercentCacheTest {
     }
 
     @Override
+    public Optional<AssetRecord> findAssetById(long id) {
+      return rows.values().stream().filter(row -> row.id() == id).findFirst();
+    }
+
+    @Override
     public Optional<AssetRecord> findAssetByPath(long repositoryId, String path) {
       return Optional.ofNullable(rows.get(repositoryId + ":" + path));
     }

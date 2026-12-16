@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -90,13 +91,15 @@ public class NpmGroupService {
     if (cached.isPresent()) {
       var content = cached.get();
       return packageRootResponse(
-          content.value(), content.lastModified(), headOnly, content.minimumReleaseAgeValidUntil());
+          content.value(), content.lastModified(), headOnly, content.minimumReleaseAgeValidUntil())
+          .withInternalAttribute(NpmGroupPackumentCache.SOURCE, content.source());
     }
     var content = buildPackageRoot(group, packageId, variant, now);
     byte[] bytes = NpmPackumentResponseWriter.write(
         mapper, content.value(), null, null, variant, packageId, repositoryBaseUrl);
     return packageRootResponse(
-        bytes, content.lastModified(), headOnly, content.minimumReleaseAgeValidUntil());
+        bytes, content.lastModified(), headOnly, content.minimumReleaseAgeValidUntil())
+        .withInternalAttribute(NpmGroupPackumentCache.SOURCE, content.source());
   }
 
   private PackageRootContent<Map<String, Object>> buildPackageRoot(
@@ -109,15 +112,15 @@ public class NpmGroupService {
         packageId,
         containsMinimumReleaseAgeProxy(group),
         variant);
-    Instant lastModified = now;
+    CachedAssetMetadata source = null;
     if (packumentCache != null && packumentCache.enabled()) {
       NpmAssetWriter.Stored stored = storePackageRoot(
-          group, packageId, variant, merged.bytes(), now,
-          merged.minimumReleaseAgeValidUntil());
-      lastModified = stored.asset().lastUpdatedAt();
+          group, packageId, variant, merged, now);
+      if (stored != null) source = CachedAssetMetadata.of(stored.asset(), stored.blob());
     }
     return new PackageRootContent<>(
-        merged.packageRoot(), lastModified, merged.minimumReleaseAgeValidUntil());
+        merged.packageRoot(), source == null ? now : source.lastUpdatedAt(),
+        merged.minimumReleaseAgeValidUntil(), source);
   }
 
   private <T> Optional<PackageRootContent<T>> loadCachedPackageRoot(
@@ -147,7 +150,7 @@ public class NpmGroupService {
       return Optional.of(new PackageRootContent<>(
           reader.read(in),
           cached.lastUpdatedAt(),
-          packumentCache.minimumReleaseAgeValidUntil(cached)));
+          packumentCache.minimumReleaseAgeValidUntil(cached), cached));
     } catch (IOException e) {
       throw new IllegalStateException(
           "Failed reading cached npm group package root "
@@ -159,9 +162,8 @@ public class NpmGroupService {
       RepositoryRuntime group,
       NpmPackageId packageId,
       NpmPackumentVariant variant,
-      byte[] bytes,
-      Instant now,
-      Instant minimumReleaseAgeValidUntil) {
+      MergedPackageRoot merged,
+      Instant now) {
     long blobStoreId = requireBlobStore(group);
     BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
     return writer.writePackageRootCache(
@@ -170,12 +172,13 @@ public class NpmGroupService {
         blobStoreId,
         packageId,
         variant,
-        bytes,
+        merged.bytes(),
         "group",
         group.name(),
         Map.of(),
-        packumentCache.freshAttributes(group, now, variant, minimumReleaseAgeValidUntil),
-        variant == NpmPackumentVariant.FULL);
+        packumentCache.freshAttributes(group, now, variant, merged.minimumReleaseAgeValidUntil()),
+        variant == NpmPackumentVariant.FULL,
+        merged.sourceBlobs());
   }
 
   private MergedPackageRoot mergePackageRoot(
@@ -184,6 +187,7 @@ public class NpmGroupService {
       boolean policyAware,
       NpmPackumentVariant variant) {
     List<Map<String, Object>> roots = new ArrayList<>();
+    Map<Long, Long> sourceBlobs = new LinkedHashMap<>();
     Instant minimumReleaseAgeValidUntil = null;
     for (RepositoryRuntime member : group.members()) {
       try {
@@ -195,6 +199,9 @@ public class NpmGroupService {
         try (InputStream body = response.body()) {
           if (body != null) {
             roots.add(mapper.readValue(body, MAP_TYPE));
+            if (response.internalAttribute(NpmGroupPackumentCache.SOURCE) instanceof CachedAssetMetadata source) {
+              sourceBlobs.put(source.assetId(), source.blobId());
+            }
             if (policyAware) {
               Object rawValidUntil = response.internalAttribute(
                   NpmProxyService.POLICY_VALID_UNTIL_CONTEXT);
@@ -221,7 +228,7 @@ public class NpmGroupService {
     }
     Map<String, Object> merged = roots.size() == 1 ? roots.get(0) : NpmMetadata.merge(roots);
     return new MergedPackageRoot(
-        merged, NpmResponseSupport.write(mapper, merged), minimumReleaseAgeValidUntil);
+        merged, NpmResponseSupport.write(mapper, merged), minimumReleaseAgeValidUntil, sourceBlobs);
   }
 
   private static RepositoryResponse packageRootResponse(
@@ -355,7 +362,8 @@ public class NpmGroupService {
   private record MergedPackageRoot(
       Map<String, Object> packageRoot,
       byte[] bytes,
-      Instant minimumReleaseAgeValidUntil) {
+      Instant minimumReleaseAgeValidUntil,
+      Map<Long, Long> sourceBlobs) {
   }
 
   @FunctionalInterface
@@ -366,6 +374,7 @@ public class NpmGroupService {
   private record PackageRootContent<T>(
       T value,
       Instant lastModified,
-      Instant minimumReleaseAgeValidUntil) {
+      Instant minimumReleaseAgeValidUntil,
+      CachedAssetMetadata source) {
   }
 }

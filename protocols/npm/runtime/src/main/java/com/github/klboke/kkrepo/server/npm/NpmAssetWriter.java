@@ -164,9 +164,10 @@ public class NpmAssetWriter {
     return write(runtime, storage, blobStoreId, packageId.id(), packageId, null,
         new ByteArrayInputStream(json), NpmResponseSupport.JSON, PACKAGE_ROOT,
         createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        false, notifyGroupCaches, true, releaseIndex);
+        false, notifyGroupCaches, true, releaseIndex, Map.of());
   }
 
+  /** Returns null if a contributing root disappeared or changed while the merge was in flight. */
   public Stored writePackageRootCache(
       RepositoryRuntime runtime,
       BlobStorage storage,
@@ -178,11 +179,12 @@ public class NpmAssetWriter {
       String createdByIp,
       Map<String, String> extraBlobAttributes,
       Map<String, Object> extraAssetAttributes,
-      boolean notifyGroupCaches) {
+      boolean notifyGroupCaches,
+      Map<Long, Long> sourceBlobs) {
     return write(runtime, storage, blobStoreId, variant.cachePath(packageId), packageId, null,
         new ByteArrayInputStream(json), NpmResponseSupport.JSON, variant.assetKind(),
         createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        false, notifyGroupCaches, variant == NpmPackumentVariant.FULL, null);
+        false, notifyGroupCaches, variant == NpmPackumentVariant.FULL, null, sourceBlobs);
   }
 
   public Stored writeTarball(
@@ -265,7 +267,7 @@ public class NpmAssetWriter {
       boolean indexBrowseNode) {
     return write(runtime, storage, blobStoreId, path, packageId, version, body, contentType,
         kind, createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes,
-        keepResponseFile, notifyGroupCaches, indexBrowseNode, null);
+        keepResponseFile, notifyGroupCaches, indexBrowseNode, null, Map.of());
   }
 
   private Stored write(
@@ -285,16 +287,28 @@ public class NpmAssetWriter {
       boolean keepResponseFile,
       boolean notifyGroupCaches,
       boolean indexBrowseNode,
-      NpmMinimumReleaseAge.ReleaseIndex releaseIndex) {
+      NpmMinimumReleaseAge.ReleaseIndex releaseIndex,
+      Map<Long, Long> sourceBlobs) {
     DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes);
     try {
       cleanupAfterRollback(storage, blobStoreId, upload);
       Stored stored = executePersist(
           "Persist npm asset " + runtime.name() + "/" + path,
-          () -> persist(runtime, blobStoreId, path, packageId, version, contentType, kind,
-              createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes, notifyGroupCaches,
-              upload, keepResponseFile ? upload.tempFile() : null, indexBrowseNode, releaseIndex));
-      cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
+          () -> {
+            // Lock after network and blob I/O. A concurrent delete either wins here or sees
+            // our published row when it invalidates the group in its own transaction.
+            if (!sourceBlobs.isEmpty()) {
+              var current = assetDao.findAssetsByIdsForUpdate(sourceBlobs.keySet());
+              for (var entry : sourceBlobs.entrySet()) {
+                AssetRecord source = current.get(entry.getKey());
+                if (source == null || !entry.getValue().equals(source.assetBlobId())) return null;
+              }
+            }
+            return persist(runtime, blobStoreId, path, packageId, version, contentType, kind,
+                createdBy, createdByIp, extraBlobAttributes, extraAssetAttributes, notifyGroupCaches,
+                upload, keepResponseFile ? upload.tempFile() : null, indexBrowseNode, releaseIndex);
+          });
+      cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored == null ? null : stored.blob());
       if (!keepResponseFile) {
         TempBlobFiles.deleteQuietly(upload.tempFile());
       }

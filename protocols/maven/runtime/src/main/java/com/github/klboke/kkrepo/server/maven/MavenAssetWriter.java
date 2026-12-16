@@ -274,6 +274,14 @@ public class MavenAssetWriter {
     if (source == null || source.blob() == null) {
       return null;
     }
+    // Serialize publication with a member deletion/replacement on any replica. In particular,
+    // a node-local member snapshot may still name a blob whose last owner just disappeared.
+    Map<String, Object> identity = groupCacheSourceAttributes(source);
+    Long sourceId = positiveLong(identity.get("sourceAssetId"));
+    if (sourceId == null || assetDao.findAssetByIdForUpdate(sourceId)
+        .filter(row -> MavenGroupCacheCleanup.matches(row, identity, source.blobId())).isEmpty()) {
+      return null;
+    }
     Instant now = Instant.now();
     Long componentId = null;
     Coordinates coords = path.main().coordinates();
@@ -285,7 +293,7 @@ public class MavenAssetWriter {
     }
 
     Map<String, Object> attrs =
-        cacheAttributes(runtime, path, now, groupCacheSourceAttributes(source), source.blobId());
+        cacheAttributes(runtime, path, now, identity, source.blobId());
     AssetBlobRecord blob = source.toBlobRecord();
     AssetRecord persistedAsset;
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path.path());
@@ -378,7 +386,7 @@ public class MavenAssetWriter {
     return attributes;
   }
 
-  private static Long positiveLong(Object value) {
+  static Long positiveLong(Object value) {
     if (value instanceof Number number) {
       long parsed = number.longValue();
       return parsed > 0 ? parsed : null;

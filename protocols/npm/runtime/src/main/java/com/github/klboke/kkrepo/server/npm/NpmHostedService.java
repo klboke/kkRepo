@@ -486,7 +486,8 @@ public class NpmHostedService {
           metadata.assetId(), blob.id(), metadata.repositoryId());
     }
     Instant lastModified = metadata.lastUpdatedAt();
-    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, lastModified, headOnly);
+    return RepositoryResponse.bytes(200, bytes, NpmResponseSupport.JSON, null, lastModified, headOnly)
+        .withInternalAttribute(NpmGroupPackumentCache.SOURCE, metadata);
   }
 
   RepositoryResponse getDistTags(RepositoryRuntime runtime, NpmPackageId packageId, boolean headOnly) {
