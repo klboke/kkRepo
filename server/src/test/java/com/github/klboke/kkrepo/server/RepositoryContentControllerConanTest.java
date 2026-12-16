@@ -8,13 +8,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.conan.ConanService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
@@ -39,15 +38,15 @@ class RepositoryContentControllerConanTest {
     AuthenticatedSubject subject = new AuthenticatedSubject(
         "LOCAL", "alice", "realm", null, null);
     when(conan.get(eq(runtime), any(), any(), eq(false), eq(subject))).thenReturn(
-        MavenResponse.ok(
+        RepositoryResponse.ok(
             new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)),
             7, "application/octet-stream", "etag", Instant.EPOCH));
     when(conan.get(eq(runtime), any(), any(), eq(true), eq(subject))).thenReturn(
-        MavenResponse.noBody(200, 7, "application/octet-stream", "etag", Instant.EPOCH));
+        RepositoryResponse.noBody(200, 7, "application/octet-stream", "etag", Instant.EPOCH));
     when(conan.put(eq(runtime), any(), any(), eq(3L), eq("application/octet-stream"),
         eq("a".repeat(40)), eq(false), eq(subject), eq("192.0.2.1")))
-        .thenReturn(MavenResponse.noBody(200));
-    when(conan.delete(eq(runtime), any())).thenReturn(MavenResponse.noBody(200));
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(conan.delete(eq(runtime), any())).thenReturn(RepositoryResponse.noBody(200));
     RepositoryProtocolController controller = controller(runtimes, conan);
 
     MockHttpServletRequest get = request(
@@ -109,27 +108,7 @@ class RepositoryContentControllerConanTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, ConanService conan) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
-    if (conan != null) controller.setConanService(conan);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.conan = conan);
   }
 }

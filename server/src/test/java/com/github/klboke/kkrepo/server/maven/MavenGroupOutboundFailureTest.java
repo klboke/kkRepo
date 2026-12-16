@@ -12,6 +12,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.routing.RepositoryErrorAdvice;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -23,10 +29,10 @@ import com.github.klboke.kkrepo.protocol.maven.metadata.MavenMetadataXml;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.proxy.ProxiedHttpClientFactory;
-import com.github.klboke.kkrepo.server.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityErrorAdvice;
-import com.github.klboke.kkrepo.server.security.SecurityValidationException;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactPolicyException;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.sun.net.httpserver.HttpServer;
@@ -98,8 +104,8 @@ class MavenGroupOutboundFailureTest {
       MavenPath path = invocation.getArgument(1);
       boolean headOnly = invocation.getArgument(2);
       byte[] content = path.path().equals(METADATA) ? METADATA_BYTES : CONTENT;
-      return headOnly ? MavenResponse.noBody(200, content.length, "application/xml", "etag", Instant.EPOCH)
-          : MavenResponse.ok(new ByteArrayInputStream(content), content.length, "application/xml", "etag", Instant.EPOCH);
+      return headOnly ? RepositoryResponse.noBody(200, content.length, "application/xml", "etag", Instant.EPOCH)
+          : RepositoryResponse.ok(new ByteArrayInputStream(content), content.length, "application/xml", "etag", Instant.EPOCH);
     });
     AtomicReference<byte[]> merged = new AtomicReference<>();
     MavenAssetWriter writer = mock(MavenAssetWriter.class);
@@ -123,7 +129,8 @@ class MavenGroupOutboundFailureTest {
     when(storage.get(any())).thenAnswer(invocation -> Optional.of(new ByteArrayInputStream(merged.get())));
     BlobStorageRegistry registry = mock(BlobStorageRegistry.class);
     when(registry.forBlobStoreId(anyLong())).thenReturn(storage);
-    groupService = new MavenGroupService(hosted, proxy, dao, registry, writer, cache);
+    groupService = new MavenGroupService(
+        hosted, proxy, dao, registry, writer, cache, null, null, id -> false);
     proxyRepo = runtime(1, RepositoryType.PROXY, "http://127.0.0.1:" + upstream.getAddress().getPort(), List.of());
     hostedRepo = runtime(2, RepositoryType.HOSTED, null, List.of());
   }
@@ -167,7 +174,7 @@ class MavenGroupOutboundFailureTest {
     var members = hostedHasArtifact ? List.of(proxyRepo, hostedRepo) : List.of(proxyRepo);
     var group = runtime(3, RepositoryType.GROUP, null, members);
     if (hostedHasArtifact) {
-      MavenResponse response = groupService.get(group, path, head);
+      RepositoryResponse response = groupService.get(group, path, head);
       assertEquals(200, response.status());
       if (!head) {
         try (var body = response.body()) {
@@ -175,7 +182,7 @@ class MavenGroupOutboundFailureTest {
         }
       }
     } else {
-      assertThrows(MavenExceptions.MavenNotFoundException.class, () -> groupService.get(group, path, head));
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> groupService.get(group, path, head));
     }
     assertEquals(hostedHasArtifact ? 1 : 0, hostedCalls.get());
     assertEquals(1, upstreamCalls.get());
@@ -186,10 +193,10 @@ class MavenGroupOutboundFailureTest {
   @CsvSource({"false", "true"})
   void malformedRedirectKeepsDirectProxyBadGatewayDiagnostic(boolean head) {
     redirectLocation.set("/invalid/^4.2.0.pom");
-    var error = assertThrows(MavenExceptions.BadUpstreamException.class,
+    var error = assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> proxy.get(proxyRepo, path(false), head));
     assertEquals("Upstream IO error: Invalid redirect URI returned by upstream", error.getMessage());
-    assertEquals(502, new MavenErrorAdvice().upstream(error).getStatusCode().value());
+    assertEquals(502, new RepositoryErrorAdvice().upstream(error).getStatusCode().value());
     assertEquals(1, upstreamCalls.get());
     assertEquals(0, targetCalls.get());
   }
@@ -205,7 +212,7 @@ class MavenGroupOutboundFailureTest {
       exchange.sendResponseHeaders(404, -1);
       exchange.close();
     });
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> proxy.get(proxyRepo, path(false), head));
     assertEquals(location, requestedPath.get());
   }
@@ -222,7 +229,7 @@ class MavenGroupOutboundFailureTest {
   private void assertFallback(boolean head, boolean metadata, boolean nested) throws Exception {
     RepositoryRuntime first = nested
         ? runtime(4, RepositoryType.GROUP, null, List.of(proxyRepo)) : proxyRepo;
-    MavenResponse response = groupService.get(runtime(3, RepositoryType.GROUP, null, List.of(first, hostedRepo)),
+    RepositoryResponse response = groupService.get(runtime(3, RepositoryType.GROUP, null, List.of(first, hostedRepo)),
         path(metadata), head);
     assertEquals(200, response.status());
     assertEquals(1, hostedCalls.get());
@@ -237,7 +244,7 @@ class MavenGroupOutboundFailureTest {
   @ParameterizedTest
   @CsvSource({"false,false", "true,false", "false,true", "true,true"})
   void allRejectedMembersReturnNotFound(boolean head, boolean metadata) {
-    assertThrows(MavenExceptions.MavenNotFoundException.class,
+    assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> groupService.get(runtime(3, RepositoryType.GROUP, null, List.of(proxyRepo)), path(metadata), head));
     assertEquals(0, hostedCalls.get());
     assertEquals(0, targetCalls.get());

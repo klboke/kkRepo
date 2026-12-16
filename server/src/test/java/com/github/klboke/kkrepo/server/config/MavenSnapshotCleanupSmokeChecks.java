@@ -1,13 +1,15 @@
 package com.github.klboke.kkrepo.server.config;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.server.cleanup.*;
 import com.github.klboke.kkrepo.server.maven.*;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.*;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.*;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -62,7 +64,7 @@ final class MavenSnapshotCleanupSmokeChecks {
     });
     var repository = first.getBean(RepositoryDao.class).findById(repo.id()).orElseThrow();
     var rules = Map.<String, Object>of("mode", "MAVEN_SNAPSHOT_BUILDS", "snapshot",
-        Map.of("retainCount", 2, "publishedOlderThanDays", 10));
+        Map.of("retainCount", 2, "publishedOlderThanDays", 10, "metadataScanLimitPerRepository", 256));
     var policies = first.getBean(CleanupPolicyService.class);
     var policy = policies.create(new CleanupPolicyService.PolicyCommand("snapshot-cleanup", RepositoryFormat.MAVEN2,
         "snapshot smoke", rules, List.of(repo.id()), 2, 10, null, null)).policy();
@@ -83,11 +85,15 @@ final class MavenSnapshotCleanupSmokeChecks {
         "demo-1.0-20260101.120000-2.jar", "overwritten-history");
     var runs = second.getBean(CleanupRunService.class);
     var preview = run(runs, policy.id(), policy.revision(), "TRY_RUN", 100);
+    assertEquals(rules, preview.run().criteriaSnapshot());
+    assertEquals(2, preview.run().scanLimitPerRepository());
+    assertEquals(10, preview.run().deleteLimitPerRepository());
     assertEquals(2, preview.run().scannedSubjects());
     assertEquals(1, preview.run().matchedSubjects(), preview.toString());
     long deleted = 0;
     for (int iteration = 0; iteration < 3; iteration++) {
       var execution = run(runs, policy.id(), policy.revision(), "EXECUTE", null);
+      assertEquals(rules, execution.run().criteriaSnapshot());
       assertTrue(List.of("SUCCEEDED", "SUCCEEDED_TRUNCATED").contains(execution.run().state()), execution.toString());
       deleted += execution.run().deletedSubjects();
     }
@@ -96,7 +102,7 @@ final class MavenSnapshotCleanupSmokeChecks {
     for (int build : List.of(3, 4)) {
       for (String suffix : List.of(".jar", ".pom", ".jar.asc", ".jar.sha1")) {
         var path = otherMaven.parser().parsePath(root + "demo-1.0-20260101.120000-" + build + suffix);
-        assertThrows(MavenNotFoundException.class, () -> otherMaven.get(otherRuntime, path, false));
+        assertThrows(NotFoundException.class, () -> otherMaven.get(otherRuntime, path, false));
       }
     }
     assertEquals("overwritten-history", get(otherMaven, otherRuntime, root + "demo-1.0-20260101.120000-2.jar"));

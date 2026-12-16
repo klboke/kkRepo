@@ -54,6 +54,76 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyCleanupPolicyEditor(page) {
+  await page.locator("#cleanup-tab-policies").click();
+  await page.locator("#create-cleanup-policy-button").click();
+  const format = page.locator("#cleanup-policy-format");
+  await format.selectOption("maven2");
+  await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
+  await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
+  const metadata = page.locator("#cleanup-policy-metadata-limit");
+  const mode = page.locator("#cleanup-policy-mode");
+  const snapshotHelp = page.locator("#cleanup-policy-snapshot-help");
+  const tooltip = page.locator("#field-help-popover");
+  await expect(metadata).toBeHidden();
+  await expect(snapshotHelp).toBeHidden();
+  await mode.selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await expect(metadata).toBeVisible();
+  await expect(snapshotHelp).toBeVisible();
+  await expect(mode).toHaveAccessibleDescription(/Keep at least one build per SNAPSHOT version/);
+  await snapshotHelp.focus();
+  await expect(tooltip).toHaveText(await snapshotHelp.getAttribute("aria-label"));
+  await snapshotHelp.press("Escape");
+  await expect(tooltip).toBeHidden();
+  const limits = page.locator("#cleanup-policy-limits");
+  await expect(limits.locator(".form-note")).toHaveCount(0);
+  await limits.locator("legend .field-help").hover();
+  await expect(tooltip).toHaveText("Per repository, per run");
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+  for (const field of ["scan", "delete", "metadata"]) {
+    const help = limits.locator(`#cleanup-policy-${field}-help`);
+    const input = limits.locator(`#cleanup-policy-${field}-limit`);
+    await help.focus();
+    const message = await help.getAttribute("aria-label");
+    assert.ok(message);
+    await expect(input).toHaveAccessibleDescription(message);
+    await expect(tooltip).toHaveText(message);
+    const helpBox = await tooltip.boundingBox();
+    const inputBox = await input.boundingBox();
+    assert.ok(helpBox.y + helpBox.height <= inputBox.y, "Limit help leaves the input visible");
+    await help.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await expect(input).toBeVisible();
+  }
+  await format.selectOption("raw");
+  await expect(snapshotHelp).toBeHidden();
+  await expect(metadata).toBeHidden();
+  await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
+
+  const picker = page.locator("#cleanup-policy-repository-picker");
+  await picker.locator(".cleanup-repository-placeholder").click();
+  const search = picker.locator('input[type="search"]');
+  await expect(search).toBeFocused();
+  await search.fill(repo);
+  const option = picker.getByRole("option").filter({ hasText: repo });
+  await expect(option).toBeVisible();
+  for (const line of [picker.locator(".cleanup-repository-search"), option]) {
+    const centers = await line.locator(":scope > *").evaluateAll(elements => elements.map(element => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    }));
+    assert.ok(Math.max(...centers) - Math.min(...centers) <= 1, "Picker controls align on a single row");
+  }
+  await option.click();
+  await expect(option.locator("input")).toBeChecked();
+  await page.locator("#cleanup-policy-name").click();
+  await expect(search).toBeHidden();
+  await picker.locator(".cleanup-repository-chip").click();
+  await expect(search).toBeVisible();
+  await page.locator("#cancel-cleanup-policy-button").click();
+}
+
 async function verifyAnonymousEditor(page) {
   const endpoint = "**/internal/security/anonymous";
   const accountEndpoint = "**/internal/security/anonymous/account";
@@ -406,6 +476,7 @@ try {
     if (view === "cleanup-policies") {
       await verifyPageAlignment(page.locator("#cleanup-policies-view"),
         [".cleanup-tabs", ".cleanup-tab-panel.is-active .nx-table-frame"], []);
+      await verifyCleanupPolicyEditor(page);
     }
   }
   await verifyRealmEditor(page);

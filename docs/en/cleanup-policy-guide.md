@@ -109,7 +109,7 @@ SNAPSHOT files, and release-triggered cleanup are excluded.
   deletions by retiring replicas. `SNAPSHOT_INDEX_WARMING_UP` prevents deletion until both passes finish. New
   server writes and migrations maintain the index in the same transaction as their assets.
 - Scan/delete counters count **builds**. Keyset cursors resume inside a large family. Each scan
-  reads at most 20,000 candidate assets and 64 metadata documents; a build with more than 4,096 files is held and reported as
+  reads at most 20,000 candidate files. A build with more than 4,096 files is held and reported as
   `oversized_build`. Run details report aggregate reasons such as `newest`, `recent_write`,
   `metadata_or_latest_classifier`, and `metadata_unavailable`.
 
@@ -177,6 +177,27 @@ The time zone is part of the schedule rather than a display preference. It keeps
 local execution time stable when application replicas run in another zone and applies daylight
 saving transitions according to the selected IANA zone.
 
+## Execution limits
+
+Set **Execution limits** when creating or editing a policy. Each repository gets its own
+limits on every run. Changing a limit pauses the schedule. Review a Try Run before re-enabling it.
+
+| Limit | Default | Range | What it controls |
+| --- | ---: | ---: | --- |
+| Scan limit | 1,000 | 1–10,000 | Maximum items inspected, including items that are kept. |
+| Delete limit | 100 | 1–1,000 | Maximum matching items deleted during execution. Try Run never deletes items. |
+| SNAPSHOT metadata limit | 64 | 1–512 | Maximum distinct Maven SNAPSHOT families checked for metadata during a scan. Only shown for Maven snapshot builds. |
+
+Builds with the same group, artifact and base SNAPSHOT version share a metadata lookup within
+one scan. A missing metadata file still counts as a lookup. If **Run notes** report the metadata
+limit, raising only the scan limit may have no effect. Increasing the metadata limit allows more
+object storage reads per run. The 20,000-file limit still applies.
+
+The API stores the first two limits in `scanLimitPerRepository` and `deleteLimitPerRepository`.
+For `MAVEN_SNAPSHOT_BUILDS`, `criteria.snapshot.metadataScanLimitPerRepository` is optional.
+An omitted value means 64 for both policies and historical runs. Upgrade all replicas before
+setting a different value so every worker understands the new field.
+
 ## Preview with Try Run
 
 Use a Try Run before every new policy and after every material rule or repository change:
@@ -191,10 +212,9 @@ A Try Run never deletes artifacts. It evaluates current repository state from a 
 point and records `WOULD_DELETE` or `KEEP_PROTECTED` decisions. The details dialog shows up to 50
 decisions per repository; the summary counters cover the complete bounded scan.
 
-New policies have a stored scan ceiling of 1,000 subjects per repository. The Try Run dialog can
-lower that value; the server uses the smaller of the requested value and the policy ceiling.
-Policies configured through the management API can use a ceiling up to 10,000. Independently, one
-Try Run can inspect at most 50,000 subjects across all selected repositories.
+The Try Run dialog starts at the saved scan limit. You can lower it for this preview. The server
+applies the smaller of the requested and saved limits. One Try Run can inspect at most 50,000
+subjects across all selected repositories.
 
 A partial family at the end of a page is deferred. When a family is larger than a whole page,
 execution resumes by component ID across runs. For count-based rules, the cursor carries at most
@@ -244,7 +264,7 @@ Common run states are:
 | --- | --- |
 | `PENDING` / `RUNNING` | Durable repository work is waiting for or owned by a cleanup worker. |
 | `SUCCEEDED` | Every selected repository completed within the configured bounds. |
-| `SUCCEEDED_TRUNCATED` | The scan limit was reached. Results cover only the bounded range, and later pages can contain further matches. |
+| `SUCCEEDED_TRUNCATED` | The scan stopped at an item, metadata or file limit. Later pages can contain further matches. |
 | `PARTIAL_LIMIT_REACHED` | Execution reached at least one repository's delete limit. Remaining eligible content can be handled by later runs. |
 | `PARTIAL` | Some repository or subject operations failed while other work completed. Inspect the detail error and retry after fixing the cause. |
 | `FAILED` | The run could not complete successfully. |
@@ -293,7 +313,7 @@ ownership intentional and use run snapshots when investigating results.
 | No repositories appear in the picker | Confirm that the selected format matches and that the repository is hosted or proxy, not group. |
 | Try Run reports zero matches | Check that all configured age rules match, the pattern matches the artifact name or displayed path, retained versions are outside the newest `N`, and last-download tracking is no longer warming up. Artifacts without a download timestamp are skipped by a last-download rule. |
 | Policy remains `PAUSED` | New policies and materially edited policies require **Enable schedule** from the actions menu. A Cron expression alone does not activate execution. |
-| Run is `SUCCEEDED_TRUNCATED` | The scan limit bounded the result. Increase the policy scan ceiling through the management API if appropriate, or narrow the target/pattern before drawing conclusions. |
+| Run is `SUCCEEDED_TRUNCATED` | Check **Run notes** for the limiting factor. Adjust the corresponding setting in **Execution limits** if appropriate, or let subsequent executions continue the scan. |
 | Run is `PARTIAL_LIMIT_REACHED` | The delete safeguard was reached. Review the committed decisions, then run again or wait for the next schedule. |
 | Run is `PARTIAL` or `FAILED` | Open **View** and inspect each repository error. Common causes include an offline target repository, blob-store failure, or a format metadata update failure. |
 | Repository content is gone but storage usage has not dropped | Wait for the Blob GC grace period and check the Blob GC backlog and errors in the [Monitoring and Observability Guide](monitoring-observability-guide.md). |
