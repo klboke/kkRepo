@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentSearchDocument;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentUpsert;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseType;
@@ -33,6 +34,16 @@ class PostgreSqlDatabaseDialectTest {
     PGobject value = assertInstanceOf(PGobject.class, dialect.json().jdbcValue("{\"active\":true}"));
     assertEquals("jsonb", value.getType());
     assertEquals("{\"active\":true}", value.getValue());
+  }
+
+  @Test
+  void keywordRequiresWholeWordsAndOnlyATrailingWildcardMakesAPrefix() {
+    var literal = dialect.search().matchKeyword("s", new KeywordCriterion("Acme_Widget-1.0"));
+    assertEquals(List.of("acme & widget & 1 & 0"), literal.arguments());
+    assertEquals(dialect.search().componentSearchPredicate("s"), literal.sql());
+    assertTrue(literal.indexed());
+    assertEquals(List.of("acme & widget:*"),
+        dialect.search().matchKeyword("s", new KeywordCriterion("acme-widget*")).arguments());
   }
 
   @Test

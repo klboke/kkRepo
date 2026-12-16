@@ -17,6 +17,7 @@ running Nexus. It is not a compatibility claim.
 | kkRepo baseline | `klboke/kkRepo` `upstream/main` | `6b72b3f12936404f26dc065965ba073d9938e1ba` |
 | kkRepo reviewed head (before this correction) | `docs/nexus-rest-api-review` | `f1c801ba087296248309812737021875d24baaf7` |
 | kkRepo staging branch, reference only | PR #455 `feat/multi-repo-staging` head | `ef7132e4874d10a731ce36e8fbbc35760ca447b4` |
+| kkRepo component search head (inventory source) | `feat/rest-v1-search` | `f5bb68c63e97bd022f55fc18bad69d009ce991b3` |
 
 The endpoint list contains 462 `/v1` method/path pairs, including the three `PATCH /v1/evaluation*`
 routes of the pinned client README.
@@ -51,6 +52,7 @@ heads are reported separately, always with their SHA.
 | `upstream/main` (baseline) | `6b72b3f1` | 44/462 |
 | `docs/nexus-rest-api-review` (PR head) | `f1c801ba` | 44/462, identical matched set to main |
 | `feat/multi-repo-staging` (PR #455, not merged) | `ef7132e` | 52/462 |
+| `feat/rest-v1-search` (#653, inventory source) | `f5bb68c6` | 45/462, main plus `GET /v1/search` |
 
 Regenerate the inventory from a git ref without checking it out:
 
@@ -116,7 +118,7 @@ Generator limits, so a `no` is not over-read:
 | tags | 7 | 0 | not implemented |
 | hosted-repository-evaluation | 6 | 0 | not implemented |
 | script | 6 | 0 | deliberate non-goal |
-| search | 6 | 1 | `GET /v1/search/assets` only |
+| search | 6 | 1 | `GET /v1/search/assets` only; `GET /v1/search` added after the baseline, see [Search](#search) |
 | capabilities | 5 | 0 | not implemented |
 | cleanup-policies | 5 | 0 | custom `/internal/cleanup` |
 | routing-rules | 5 | 5 | present |
@@ -275,8 +277,129 @@ configuration model. Azure/Google can stay unsupported (explicit 400/404) until 
 Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1/search/assets/download`,
 `/v1/search/repositories`, `/v1/search/suggest` and `/v1/search/versions`.
 
-Recommendation: implement `/v1/search` and `/v1/search/repositories` first (the UI and automation
-use them for discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
+`GET /v1/search` (component search) is implemented after the baseline. Its behavior:
+
+- Parameters: `repository`, `format`, `group`, `name`, `version`, `q` and `continuationToken`. Any
+  other parameter returns `400`, including `sort`, `direction`, `timeout`, checksum and
+  format-specific parameters such as `maven.extension`. Blank values are ignored, as in Nexus.
+- `group`, `name` and `version` match case-sensitively, like the Nexus `group.raw`, `name.raw` and
+  `version` fields. A single trailing `*` makes the value a prefix (`name=acme-*`) and a lone `*`
+  matches anything; any other `*` or `?` position returns `400`.
+- `q` follows `KeywordElasticSearchContribution` of Nexus 3.70:
+  - `group:name[:version]` is an exact coordinate search, combined with the explicit parameters;
+    the `:extension[:classifier]` forms return `400`.
+  - Otherwise `q` is split into words (runs of letters and digits, compared case-insensitively),
+    and a component matches when every word is a whole word of its namespace, name, version, kind,
+    format or string attributes: `q=tool` finds `tool` and `Tool`, not `toolbox`. This approximates
+    the Nexus `_all` field: `q=acme_widget_lib`, `q=Acme.Widget.Lib` and `q=acme-widget-lib` all
+    find a package named `acme-widget-lib`, and so do longer names holding the same words, such as
+    `acme-widget-lib-plugin`. A raw component's
+    name is its path, so `q=widget*&format=raw` finds `com/acme/release/widget/0.5.0/widget.tar.gz`.
+    Results are a superset of exact name matches, as in Nexus; clients filter them.
+  - Only a `*` at the end of `q` makes its last word a prefix: `q=tool*` also finds `toolbox`, and
+    `q=acme-widg*` finds `acme-widget`. A `*` elsewhere, `?` and a `q` with whitespace-separated
+    terms return `400`. Nexus accepts inner and leading wildcards, and joins separate terms with
+    OR; requiring all of them would hide components.
+  - Intentional difference: Nexus joins the words of one term with OR, kkRepo requires all of them.
+    With the components `acme`, `acme-widget` and `widget`, `q=acme-widget` returns all three on
+    Nexus 3.70.1 and only `acme-widget` on kkRepo. Nexus ranks by relevance, so the component
+    holding both words comes first; kkRepo pages in repository and component order without a
+    ranking. On a real catalog of tens of thousands of components, OR in that order pushed wanted
+    components far beyond the first ten pages, which is as far as an inventory client may read,
+    while requiring every word lost none of them.
+  - The words come from the `component_search` table that the UI search already maintains, through
+    its full-text index (PostgreSQL GIN over `search_vector`, MySQL FULLTEXT). Its documents hold
+    the component coordinates, kind, format and attributes, not asset paths, and this change does
+    not index more.
+  - Known gaps: Nexus also matches words of asset paths and asset attributes; kkRepo only finds path
+    words for raw components, whose name is the path. Nexus keeps `1.0` and `acme_widget` as one
+    word, kkRepo splits them, so `q=1` finds version `1.0` on kkRepo only. The order and repetition
+    of the words are not compared: `q=1.1` also finds version `1.0`.
+  - MySQL uses the InnoDB FULLTEXT parser, which does not index words shorter than
+    `innodb_ft_min_token_size` (3 by default), stopwords (for example `com`) or words longer than
+    84 characters. Such words are matched on the stored document instead, so `q=go`, `q=1.0` and
+    `q=com` return the same components as on PostgreSQL. When `q` also holds an indexed word, only
+    the documents found by the index are checked. A higher `innodb_ft_min_token_size` or a custom
+    stopword list is not taken into account.
+  - When no word of `q` is indexed on MySQL, the page walks the repository's documents in component
+    order, in windows of 2,000 taken before any criterion is applied, and stops when it is full. One
+    request reads at most 50,000 documents over all its repositories. It then returns a token after
+    the last component read, with the matches found so far or none, so clients must follow the token
+    until it is `null`, and a rare word may appear after several short or empty pages. A `version`
+    does not narrow the walk. A `group` or `name` that selects fewer than 10,000 components of a
+    repository is read through its own index instead, and counts against the same limit. Measured on
+    MySQL 8.0 with one million documents on a busy 8-core host: about 10 ms per page for a frequent
+    word; for an absent word about 0.3 s per request (0.5 s when the word is part of other words),
+    and 21 requests to the end instead of one of 3.5 to 7 s.
+  - The MySQL parser keeps `_` inside a word. A keyword with underscores is matched both as that
+    word and as its separate words, but on MySQL, as on Nexus, `q=widget` does not find
+    `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. Words
+    matched on the stored document are split on `_` too, so `q=go` finds `my_go` on both. On MySQL a
+    prefix does not find words longer than 84 characters.
+  - Except for that MySQL walk, each page reads one repository's full-text matches and keeps the
+    `(repository, component id)` keyset order, so a sparse keyword over every repository returns
+    its matches on the first pages.
+- `group` and `name` prefixes use `(repository_id, name)` and `(repository_id, namespace)`
+  indexes: MySQL's existing prefix indexes, and on PostgreSQL the `"C"` collation indexes added by
+  V76. The search migrations (V75 to V77) use the same version numbers as #455; whichever change
+  merges second renumbers its migrations.
+- Pages hold 50 components. Repositories are read in ascending ID and components in ascending ID
+  inside each repository. The `continuationToken` is an opaque, self-contained position (repository
+  ID and last component ID), so any replica can serve the next page; a malformed token or a
+  `/v1/search/assets` token returns `400`. The response token is `null` once every visible
+  repository has been read. One more component is looked up to decide this; its assets are not
+  read. When permissions hide many components, or a MySQL document walk reaches its limit, a page can
+  be shorter than 50, or empty, and still carry a token, so clients must follow the token until it
+  is `null`.
+- Group repositories hold no components and are never the `repository` of a result.
+  `repository=<group>` searches the group's leaf members and each result names its member
+  repository, as `RepositoryElasticSearchContribution` does in Nexus 3.70. An unknown repository or
+  format returns an empty page; offline repositories are skipped.
+- `nexus:search:read` is required. A component is listed when the caller can browse at least one of
+  its assets in the component's own repository, and only those assets are listed. Unlike Nexus, a
+  browse grant held only on a containing group does not reveal member components; this is the same
+  rule as `/v1/search/assets`.
+- Items carry `id`, `repository`, `format`, `group`, `name`, `version` and `assets`. Assets have the
+  Nexus search shape: `downloadUrl`, `path`, `id`, `repository`, `format`, `checksum`,
+  `contentType`, `lastModified`, `lastDownloaded`, `uploader`, `uploaderIp`, `fileSize`,
+  `blobCreated` and the format attributes under the format name (for example `maven2`), with the
+  values `GET /v1/assets/{id}` reports; a value kkRepo did not record is `null`. Component IDs are
+  opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is still absent.
+- Results come from kkRepo's component table and its `component_search` documents. Content whose
+  format runtime does not record components (for example Docker images) is not returned.
+- Query execution sits behind `NexusComponentSearchBackend` (match components of authorized
+  repositories after a cursor and load their assets); request parsing, permissions and response
+  shaping stay in `NexusComponentSearchService`, so another search backend can replace it.
+
+`GET /v1/search/assets` accepts `repository`, `format`, `group`, `name`, `version`, `q` and
+`continuationToken`, with the same meaning as on `/v1/search`; any other parameter returns `400`.
+
+- `repository` alone, or with an exact `name`, on a hosted or proxy repository keeps the original
+  listing: every browsable asset of that repository, including assets without a component, in
+  ascending asset ID, with a token bound to that repository.
+- Any other combination, including no `repository` or a group repository (rejected with `400`
+  before), lists the visible assets of the components `/v1/search` would return, in the same
+  repository and component order, then by asset ID. Assets without a component are not returned,
+  as in Nexus, which searches components. The token carries the repository, the component and the
+  last asset read, so a page can end inside a component; it is not interchangeable with the
+  listing token or the `/v1/search` token (`400`). That position and the page size are part of the
+  asset query (`(component_id, id)` index: V77 on PostgreSQL, the existing InnoDB index on MySQL),
+  so a page never reads the assets before it. Blob metadata is read for the returned assets only.
+- `name` is compared case-sensitively by both, also on MySQL: `name=tool` does not list `Tool`.
+- Both return the Nexus search asset fields listed above. The listing reads the component format
+  attributes of a page in one query.
+- Neither the original listing nor the filtered search runs inside a transaction, so a login during
+  the search permission check can update the user profile (#645).
+
+`NexusAssetManagementBlackBoxCompatibilityTest` compares the empty page for an unknown repository and,
+with `COMPAT_WRITE_ENABLED=true`, a Maven release found by exact coordinates, the keyword results of ten
+coordinates (including the difference above, asserted on each side) and the case-sensitive `name` of
+`/v1/search/assets`. The last two are compared with Elasticsearch-based Nexus releases (up to 3.70);
+later releases search their SQL datastore with other rules, and the tests then check kkRepo only.
+Paging, permissions and group expansion have not been compared against a running Nexus.
+
+Recommendation: implement `/v1/search/repositories` next (the UI and automation use it for
+discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
 `suggest`/`versions` are optional.
 
 ## Staging and lifecycle
@@ -320,8 +443,8 @@ proving it. Before claiming alignment for an endpoint, compare against a Nexus i
 
 - `continuationToken` paging (request parameter and response field), including invalid/foreign
   tokens; at the baseline only `/v1/search/assets` implements the token, and it is the only asset
-  path compared today. Component paging does not exist yet (no list route), so it must be compared
-  when the route is added.
+  path compared today. `/v1/search` adds component paging after the baseline; its token has not
+  been compared against Nexus yet.
 - Error payload shape and status codes (`400`, `401`, `403`, `404`, `409`, `422`), including
   validation messages.
 - Permission mapping: the `nexus:*` expressions listed above must gate the same operations;
@@ -347,7 +470,7 @@ usage against implementation cost.
 
 | Priority | Work | Rationale |
 | --- | --- | --- |
-| P0 | `GET /v1/status`, `/v1/status/check`, `/v1/status/writable` (provided by #455), `GET /v1/search`, `/v1/search/repositories`, `DELETE /v1/components/{id}`, `DELETE /v1/repositories/{repositoryName}` | small, used by UI, probes and automation; generic DELETE is the only generic repository write Nexus has |
+| P0 | `GET /v1/status`, `/v1/status/check`, `/v1/status/writable` (provided by #455), `/v1/search/repositories`, `DELETE /v1/components/{id}`, `DELETE /v1/repositories/{repositoryName}` | small, used by UI, probes and automation; generic DELETE is the only generic repository write Nexus has |
 | P1 | `GET /v1/repositorySettings`, format-specific `POST`/`PUT` repository routes, `/v1/search/assets/download`, cleanup-policy aliases, tasks read view | IaC and operations compatibility |
 | P2 | security tokens/SAML/LDAP/SSL/IP allowlist, blobstore CRUD, capabilities/tags/system, legacy staging/lifecycle | deeper management parity |
 | P3 | format-specific request schemas for every repository format, `script` (only if required) | full schema parity |

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentSearchDocument;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentUpsert;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseType;
@@ -88,6 +89,43 @@ class MySqlDatabaseDialectTest {
     assertEquals(
         "com* +qunhe* +android* +analytics*",
         dialect.search().prepareComponentQuery("com.qunhe.android.analytics"));
+  }
+
+  @Test
+  void keywordRequiresIndexedWordsAndDecidesShortWordsAndStopwordsOnTheDocument() {
+    assertKeyword("tool", true, "+(tool tool_*)", "%tool%", "(^|[^[:alnum:]])tool([^[:alnum:]]|$)");
+    assertKeyword("Tool*", true, "+tool*", "%tool%", "(^|[^[:alnum:]])tool");
+    assertKeyword("go", false, "%go%", "(^|[^[:alnum:]])go([^[:alnum:]]|$)");
+    assertKeyword("com*", false, "%com%", "(^|[^[:alnum:]])com");
+    assertKeyword("com", false, "%com%", "(^|[^[:alnum:]])com([^[:alnum:]]|$)");
+    // "whe" is indexed as a whole word, but not every word it starts: "when" is a stopword.
+    assertKeyword("whe", true, "+(whe whe_*)", "%whe%", "(^|[^[:alnum:]])whe([^[:alnum:]]|$)");
+    assertKeyword("whe*", false, "%whe%", "(^|[^[:alnum:]])whe");
+    assertKeyword("acme_widget", true, "+((+acme_widget*) (+(acme acme_*) +(widget widget_*)))",
+        "%acme%", "(^|[^[:alnum:]])acme([^[:alnum:]]|$)",
+        "%widget%", "(^|[^[:alnum:]])widget([^[:alnum:]]|$)");
+    assertKeyword("_x86_64-arm*", true, "+((+_x86_64*) (+(x86 x86_*))) +arm*",
+        "%x86%", "(^|[^[:alnum:]])x86([^[:alnum:]]|$)",
+        "%64%", "(^|[^[:alnum:]])64([^[:alnum:]]|$)",
+        "%arm%", "(^|[^[:alnum:]])arm");
+    // Keywords are split like the stored words, also outside ASCII and around repeated underscores.
+    assertKeyword("_acme__\uD840\uDC00-\u00C9t\u00E9_", true,
+        "+((+_acme__\uD840\uDC00*) (+(acme acme_*))) +((+\u00E9t\u00E9_*) (+(\u00E9t\u00E9 \u00E9t\u00E9_*)))",
+        "%acme%", "(^|[^[:alnum:]])acme([^[:alnum:]]|$)",
+        "%\uD840\uDC00%", "(^|[^[:alnum:]])\uD840\uDC00([^[:alnum:]]|$)",
+        "%\u00E9t\u00E9%", "(^|[^[:alnum:]])\u00E9t\u00E9([^[:alnum:]]|$)");
+    String unindexed = "x".repeat(85);
+    assertKeyword(unindexed, false,
+        "%" + unindexed + "%", "(^|[^[:alnum:]])" + unindexed + "([^[:alnum:]]|$)");
+  }
+
+  private void assertKeyword(String keyword, boolean indexed, String... arguments) {
+    var match = dialect.search().matchKeyword("s", new KeywordCriterion(keyword));
+    assertEquals(List.of(arguments), match.arguments());
+    assertEquals(indexed, match.indexed());
+    String document = "s.keywords LIKE ? AND REGEXP_LIKE(s.keywords, ?, 'i')";
+    String words = String.join(" AND ", java.util.Collections.nCopies(arguments.length / 2, document));
+    assertEquals(indexed ? dialect.search().componentSearchPredicate("s") + " AND " + words : words, match.sql());
   }
 
   @Test

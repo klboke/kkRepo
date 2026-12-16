@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -72,7 +73,7 @@ class NexusAssetManagementServiceTest {
     ForwardedHeaderPolicy forwarded = mock(ForwardedHeaderPolicy.class);
     service = new NexusAssetManagementService(
         repositoryDao, assetDao, componentDao, blobStoreDao, runtimeRegistry, rawHostedService,
-        authorizer, codec, forwarded);
+        authorizer, codec, forwarded, new NexusComponentSearchBackend(componentDao, assetDao));
     request = new MockHttpServletRequest("GET", "/service/rest/v1/search/assets");
     request.setContextPath("/kkrepo");
     when(forwarded.serverBaseUrl(request)).thenReturn("https://packages.example.test");
@@ -148,7 +149,7 @@ class NexusAssetManagementServiceTest {
   }
 
   @Test
-  void listAndDetailUseSeparateNexusShapes() {
+  void listUsesTheSearchShapeAndDetailAddsTheBlobStore() {
     RepositoryRecord repository = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
     AssetWithBlob stored = stored(12L, repository, 92L, "com/acme/tool/tool.zip");
     when(repositoryDao.findByName(repository.name())).thenReturn(Optional.of(repository));
@@ -166,6 +167,15 @@ class NexusAssetManagementServiceTest {
         .valueToTree(detail);
     assertEquals(false, detailJson.has("formatAttributes"));
 
+    var itemJson = new ObjectMapper()
+        .registerModule(new JavaTimeModule())
+        .valueToTree(item);
+    assertEquals(false, itemJson.has("blobStoreName"));
+    assertEquals("application/zip", item.contentType());
+    assertEquals(4L, item.fileSize());
+    assertEquals("compat-test", item.uploader());
+    assertEquals(Instant.EPOCH, item.lastModified());
+    assertEquals(true, itemJson.path("raw").isObject());
     assertEquals(stored.asset().path(), item.path());
     assertEquals("raw", item.format());
     assertEquals(Map.of("sha1", "sha1", "sha256", "sha256", "md5", "md5"), item.checksum());
@@ -184,6 +194,28 @@ class NexusAssetManagementServiceTest {
     assertEquals(true, detailJson.path("raw").isObject());
     verify(authorizer).requireRepositoryAction(
         request, repository, stored.asset().path(), PermissionAction.READ);
+  }
+
+  @Test
+  void listReadsComponentFormatAttributesOncePerPage() {
+    RepositoryRecord repository = new RepositoryRecord(
+        8L, "npm-hosted", RepositoryFormat.NPM, RepositoryType.HOSTED, "npm-hosted",
+        true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    AssetWithBlob tarball = stored(12L, repository, 92L, "left-pad/-/left-pad-1.3.0.tgz");
+    AssetWithBlob other = stored(13L, repository, 93L, "is-odd/-/is-odd-1.0.0.tgz");
+    AssetWithBlob metadata = stored(14L, repository, null, "left-pad");
+    when(repositoryDao.findByName(repository.name())).thenReturn(Optional.of(repository));
+    when(assetDao.listAssetWithBlobPage(repository.id(), 0, 51)).thenReturn(List.of(tarball, other, metadata));
+    when(componentDao.findAttributesByIds(List.of(92L, 93L)))
+        .thenReturn(Map.of(92L, Map.of("name", "left-pad"), 93L, Map.of()));
+
+    var page = service.search(repository.name(), null, null, request);
+
+    assertEquals(
+        List.of(Map.of("npm", Map.of("name", "left-pad")), Map.of("npm", Map.of()), Map.of("npm", Map.of())),
+        page.items().stream().map(item -> item.formatSpecificAttributes()).toList());
+    verify(componentDao).findAttributesByIds(List.of(92L, 93L));
+    verify(componentDao, never()).findById(anyLong());
   }
 
   @Test

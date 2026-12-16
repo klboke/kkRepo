@@ -38,6 +38,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationCheckpointRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
@@ -423,6 +424,12 @@ public abstract class PersistenceApiContract {
 
   protected abstract void verifySecurityScanCompletionPlans(
       long repositoryId, long taskId, long runId);
+
+  protected abstract void verifyComponentSearchPagePlans(
+      long repositoryId, String namespace, String name);
+
+  /** Rows of the asset table read by one filtered asset search page, after refreshing statistics. */
+  protected abstract long assetRowsReadBySearchPage(List<Long> componentIds, long afterAssetId, int maxItems);
 
   protected abstract int seedHelmProxyLegacyCacheFence(long repositoryId, long assetId);
 
@@ -1490,6 +1497,28 @@ public abstract class PersistenceApiContract {
     });
   }
 
+  /** PostgreSQL binds at most 65,535 parameters in one statement. */
+  @Test
+  void blobLookupAcceptsMoreIdsThanOneStatementCanBind() {
+    long repositoryId = createRepository("blob-batches", RepositoryFormat.RAW);
+    long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
+    List<Long> stored = new ArrayList<>();
+    for (int index = 0; index < 3; index++) {
+      stored.add(stores().assets().insertBlob(blob(blobStoreId, "batch/" + index, "batch-" + index)));
+    }
+    List<Long> requested = new ArrayList<>(java.util.Arrays.asList(stored.get(0), null, stored.get(0), -1L));
+    for (long offset = 1; offset <= 70_000; offset++) {
+      requested.add(stored.getLast() + offset);
+    }
+    requested.addAll(stored.subList(1, 3));
+
+    Map<Long, AssetBlobRecord> blobs = stores().assets().findBlobsByIds(requested);
+
+    assertEquals(Set.copyOf(stored), blobs.keySet());
+    assertEquals("batch/2", blobs.get(stored.get(2)).objectKey());
+    assertTrue(stores().assets().findBlobsByIds(null).isEmpty());
+  }
+
   @Test
   void componentCleanupPageUsesCaseSensitiveFamilyKeysetOrdering() {
     long repositoryId = createRepository("cleanup-keyset-contract", RepositoryFormat.RAW);
@@ -1525,6 +1554,395 @@ public abstract class PersistenceApiContract {
         repositoryId, List.of(single.getFirst().id()), true)).getFirst().id());
     assertEquals(List.of("artifact", "beta"),
         resumed.stream().map(ComponentRecord::name).toList());
+  }
+
+  @Test
+  void componentSearchPageIsAnExactCaseSensitiveIdKeysetWithinOneRepository() {
+    long repositoryId = createRepository("component-search-page", RepositoryFormat.MAVEN2);
+    long otherRepositoryId = createRepository("component-search-page-other", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    String longPrefix = "x".repeat(300);
+    ToLongFunction<String[]> insert = coordinates -> stores().components().insert(component(
+        coordinates[0].equals("other") ? otherRepositoryId : repositoryId,
+        RepositoryFormat.MAVEN2, coordinates[1], coordinates[2], coordinates[3], Map.of(), now));
+    long first = insert.applyAsLong(new String[] {"main", "com.acme", "tool", "1.0"});
+    insert.applyAsLong(new String[] {"other", "com.acme", "tool", "1.0"});
+    long second = insert.applyAsLong(new String[] {"main", "com.acme", "tool", "2.0"});
+    long upperCase = insert.applyAsLong(new String[] {"main", "com.acme", "Tool", "1.0"});
+    long otherGroup = insert.applyAsLong(new String[] {"main", "com.acme.other", "tool", "1.0"});
+    long trailingSpace = insert.applyAsLong(new String[] {"main", "com.acme", "tool ", "1.0"});
+    long longName = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "a", "1.0"});
+    long longSibling = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "b", "1.0"});
+    SearchPages components = (repository, format, filter, after, maxItems) -> stores().components()
+        .listSearchPage(repository, format, filter, after, maxItems, 1_000).components();
+    ToLongFunction<ComponentRecord> id = ComponentRecord::id;
+
+    assertEquals(
+        List.of(first, second, upperCase, otherGroup, trailingSpace, longName, longSibling),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, null, null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, null, null), 0, 2)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(upperCase, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, null, null), second, 2)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, "tool", null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(second, otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, "tool", null), first, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first, second),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact("com.acme", "tool", null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(first),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact("com.acme", "tool", "1.0"), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(otherGroup),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact("com.acme.other", null, null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(upperCase),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, "Tool", null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertEquals(List.of(longName),
+        components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, longPrefix + "a", null), 0, 100)
+            .stream().mapToLong(id).boxed().toList());
+    assertTrue(components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, "TOOL", null), 0, 100).isEmpty());
+    assertTrue(components.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+            ComponentSearchFilter.exact(null, null, "1.0 "), 0, 100).isEmpty());
+    assertTrue(components.listSearchPage(repositoryId, RepositoryFormat.NPM,
+            ComponentSearchFilter.exact(null, "tool", null), 0, 100).isEmpty());
+  }
+
+  @Test
+  void componentSearchPageMatchesKeywordWordsAndTrailingWildcardsLikeTheReferenceFilter() {
+    long mavenId = createRepository("component-search-keyword", RepositoryFormat.MAVEN2);
+    long pypiId = createRepository("component-search-keyword-pypi", RepositoryFormat.PYPI);
+    long rawId = createRepository("component-search-keyword-raw", RepositoryFormat.RAW);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    String longPrefix = "x".repeat(300);
+    List<String[]> maven = List.of(
+        new String[] {"com.acme", "acme-widget-lib", "1.0"},
+        new String[] {"com.acme", "unrelated", "1.0"},
+        new String[] {"com.acme", "Acme-WIDGET-Lib", "2.0"},
+        new String[] {"com.acme", "acme-widget-lib-plugin", "1.0"},
+        new String[] {"Acme-Widget-Lib", "other", "1.0"},
+        new String[] {"org.example", "widget", "1.10"},
+        new String[] {"org.acme", "x%y_z", "1.10"},
+        new String[] {"org.acme", "xay_z", "1.10"},
+        new String[] {"org.acme", "x%yaz", "1.10"},
+        new String[] {null, longPrefix + "A", "1.0"},
+        new String[] {null, longPrefix + "b", "1.0"},
+        new String[] {"com.acme", "acme-widget-lib", "1.1"});
+    for (String[] coordinates : maven) {
+      stores().components().insert(component(
+          mavenId, RepositoryFormat.MAVEN2, coordinates[0], coordinates[1], coordinates[2], Map.of(), now));
+    }
+    long pypi = stores().components().insert(component(
+        pypiId, RepositoryFormat.PYPI, null, "acme-widget-lib", "3.0.0", Map.of(), now));
+    stores().components().insert(component(
+        pypiId, RepositoryFormat.PYPI, null, "other-package", "3.0.0", Map.of(), now));
+    List<Long> raw = new ArrayList<>();
+    for (String path : List.of("com/acme/release/widget/0.5.0/widget-0.5.0-linux-x86_64.tar.gz",
+        "com/acme/release/widget/maven-metadata.xml", "docs/other/readme.txt")) {
+      int slash = path.lastIndexOf('/');
+      raw.add(stores().components().insert(component(rawId, RepositoryFormat.RAW,
+          "/" + path.substring(0, slash), path, null, Map.of(), now)));
+    }
+    var keyword = (java.util.function.Function<String, ComponentSearchFilter>) value ->
+        new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion(value));
+    var text = (java.util.function.Function<String, ComponentSearchFilter.TextCriterion>) value ->
+        new ComponentSearchFilter.TextCriterion(value, true);
+
+    // An underscore keyword finds the hyphen-named package, as Nexus does through its word index.
+    assertEquals(List.of(pypi), searchAll(pypiId, RepositoryFormat.PYPI, keyword.apply("acme_widget_lib")));
+    // A raw component is found by any segment of its path.
+    assertEquals(raw.subList(0, 2), searchAll(rawId, RepositoryFormat.RAW, keyword.apply("widget*")));
+    assertEquals(5, referenceMatches(mavenId, RepositoryFormat.MAVEN2, keyword.apply("acme-widget-lib")));
+
+    // Indexed words hold no underscore here: the MySQL parser keeps it inside a word.
+    for (ComponentSearchFilter filter : List.of(
+        keyword.apply("acme-widget-lib"),
+        keyword.apply("ACME-WIDGET-LIB"),
+        keyword.apply("acme_widget_lib"),
+        keyword.apply("Acme.Widget"),
+        keyword.apply("widget*"),
+        keyword.apply("widge"),
+        keyword.apply("widge*"),
+        keyword.apply("acme-widge*"),
+        keyword.apply("plugin"),
+        keyword.apply("com"),
+        keyword.apply("com*"),
+        keyword.apply("c*"),
+        keyword.apply("1.10"),
+        keyword.apply("1.1*"),
+        keyword.apply("com.acme.1"),
+        keyword.apply("x86_64"),
+        keyword.apply("gz-64"),
+        keyword.apply("zz"),
+        keyword.apply(longPrefix + "a"),
+        keyword.apply("maven2"),
+        keyword.apply("missing-word"),
+        keyword.apply("---"),
+        keyword.apply("_acme__widget_"),
+        keyword.apply("acme-\uD840\uDC00"),
+        keyword.apply("\u0130stanbul-widget*"),
+        new ComponentSearchFilter(null, text.apply("acme-widget"), null, null),
+        new ComponentSearchFilter(null, text.apply("Acme"), null, null),
+        new ComponentSearchFilter(null, text.apply("x%y_"), null, null),
+        new ComponentSearchFilter(null, text.apply(longPrefix), null, null),
+        new ComponentSearchFilter(text.apply("com."), null, null, null),
+        new ComponentSearchFilter(null, null, text.apply("1.1"), null),
+        new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.1"),
+            new ComponentSearchFilter.KeywordCriterion("acme-widget-lib")),
+        new ComponentSearchFilter(null, null, text.apply("1."),
+            new ComponentSearchFilter.KeywordCriterion("widget")),
+        new ComponentSearchFilter(text.apply("com."), null, null,
+            new ComponentSearchFilter.KeywordCriterion("acme")),
+        new ComponentSearchFilter(null, text.apply("acme-"), null,
+            new ComponentSearchFilter.KeywordCriterion("1.0")),
+        new ComponentSearchFilter(ComponentSearchFilter.TextCriterion.exact("com.acme"), text.apply("Acme"),
+            text.apply("2"), new ComponentSearchFilter.KeywordCriterion("com")),
+        new ComponentSearchFilter(text.apply("com."), ComponentSearchFilter.TextCriterion.exact("acme-widget-lib"),
+            null, new ComponentSearchFilter.KeywordCriterion("1.1")),
+        new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
+            new ComponentSearchFilter.KeywordCriterion("org")),
+        // No indexed word and no name criterion: MySQL walks the documents with the version applied.
+        new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
+            new ComponentSearchFilter.KeywordCriterion("com")),
+        new ComponentSearchFilter(null, null, text.apply("1.1"),
+            new ComponentSearchFilter.KeywordCriterion("c*")))) {
+      assertSearchPagesMatchReference(mavenId, RepositoryFormat.MAVEN2, filter);
+      assertSearchPagesMatchReference(pypiId, RepositoryFormat.PYPI, filter);
+      assertSearchPagesMatchReference(rawId, RepositoryFormat.RAW, filter);
+    }
+  }
+
+  /** The repository listing and the filtered search must select the same components for a name. */
+  @Test
+  void assetListingByComponentNameIsCaseSensitiveInAssetIdOrder() {
+    long repositoryId = createRepository("asset-listing-name-case", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    Map<String, List<Long>> stored = new java.util.HashMap<>();
+    Map<String, Long> components = new java.util.HashMap<>();
+    for (String name : List.of("tool", "Tool", "toolbox", "tool ")) {
+      components.put(name, stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.acme", name, "1.0", Map.of(), now)));
+    }
+    for (int index = 0; index < 3; index++) {
+      for (String name : List.of("tool", "Tool", "toolbox", "tool ")) {
+        String path = "com/acme/" + name + "/1.0/" + index + ".jar";
+        stored.computeIfAbsent(name, ignored -> new ArrayList<>()).add(stores().assets().insertAsset(
+            new AssetRecord(null, repositoryId, components.get(name), null, RepositoryFormat.MAVEN2, path,
+                PersistenceHashes.pathHash(path), index + ".jar", "ARTIFACT", "application/java-archive", 1L,
+                null, now, Map.of())));
+      }
+    }
+
+    for (String name : List.of("tool", "Tool")) {
+      assertEquals(stored.get(name), stores().assets()
+          .listAssetWithBlobPageByComponentName(repositoryId, name, 0, 51).stream()
+          .map(row -> row.asset().id()).toList());
+      assertEquals(stored.get(name).subList(1, 2), stores().assets()
+          .listAssetWithBlobPageByComponentName(repositoryId, name, stored.get(name).getFirst(), 1).stream()
+          .map(row -> row.asset().id()).toList());
+      // The same request with a format goes through the component search.
+      assertEquals(List.of(components.get(name)), searchAll(repositoryId, RepositoryFormat.MAVEN2,
+          ComponentSearchFilter.exact(null, name, null)));
+    }
+    assertTrue(stores().assets().listAssetWithBlobPageByComponentName(repositoryId, "TOOL", 0, 51).isEmpty());
+  }
+
+  @Test
+  void assetPageByComponentsResumesInsideAComponentAndReadsOnlyThePage() {
+    long repositoryId = createRepository("asset-page-by-components", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    List<Long> componentIds = new ArrayList<>();
+    for (int index = 0; index < 22; index++) {
+      componentIds.add(stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.acme", "tool" + index, "1.0-SNAPSHOT", Map.of(), now)));
+    }
+    long unrelated = componentIds.removeLast();
+    long large = componentIds.getFirst();
+    Map<Long, List<Long>> stored = new java.util.TreeMap<>();
+    java.util.function.LongConsumer insert = componentId -> {
+      String path = "com/acme/" + componentId + "/" + stored.getOrDefault(componentId, List.of()).size() + ".jar";
+      stored.computeIfAbsent(componentId, ignored -> new ArrayList<>())
+          .add(stores().assets().insertAsset(new AssetRecord(
+              null, repositoryId, componentId, null, RepositoryFormat.MAVEN2, path,
+              PersistenceHashes.pathHash(path), "tool.jar", "ARTIFACT", "application/java-archive", 1L,
+              null, now, Map.of())));
+    };
+    // Asset ids of the components interleave, so ordering by asset id alone would show.
+    for (int index = 0; index < 3_000; index++) {
+      insert.accept(large);
+      insert.accept(unrelated);
+      if (index < 40) {
+        insert.accept(componentIds.get(1 + index % 20));
+      }
+    }
+    List<Long> expected = componentIds.stream().flatMap(id -> stored.get(id).stream()).toList();
+
+    List<Long> walked = new ArrayList<>();
+    List<Long> pending = componentIds;
+    long after = 0;
+    long loaded = 0;
+    while (true) {
+      List<AssetRecord> page = stores().assets().listAssetPageByComponents(pending, after, 151);
+      loaded += page.size();
+      page.stream().limit(150).map(AssetRecord::id).forEach(walked::add);
+      if (page.size() <= 150) {
+        break;
+      }
+      AssetRecord last = page.get(149);
+      pending = pending.subList(pending.indexOf(last.componentId()), pending.size());
+      after = last.id();
+    }
+
+    assertEquals(expected, walked);
+    assertTrue(loaded <= expected.size() + expected.size() / 150 + 1, "rows loaded: " + loaded);
+    assertTrue(stores().assets().listAssetPageByComponents(List.of(), 0, 10).isEmpty());
+    List<Long> single = stored.get(componentIds.get(1));
+    assertEquals(single, stores().assets().listAssetPageByComponents(List.of(componentIds.get(1)), 0, 51)
+        .stream().map(AssetRecord::id).toList());
+    assertEquals(single.subList(1, single.size()),
+        stores().assets().listAssetPageByComponents(List.of(componentIds.get(1)), single.getFirst(), 51)
+            .stream().map(AssetRecord::id).toList());
+    // 51 index rows of the large component and the two of each other one, plus a few per-range probes.
+    for (long cursor : List.of(0L, stored.get(large).get(1_500), stored.get(large).get(2_900))) {
+      long read = assetRowsReadBySearchPage(componentIds, cursor, 51);
+      assertTrue(read <= 400, "rows read after " + cursor + ": " + read);
+    }
+  }
+
+  /**
+   * Keyword results of ten coordinates. kkRepo requires every word of the keyword; Nexus 3.70.1
+   * requires one of them, so it also returns acme and widget for acme-widget.
+   */
+  @Test
+  void componentSearchKeywordMatchesWholeWordsUnlessItEndsWithAWildcard() {
+    long repositoryId = createRepository("component-search-words", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    List<String> names = List.of(
+        "Tool", "tool", "toolbox", "acme", "acme-widget", "widget", "go", "alpha", "beta", "gamma");
+    for (String name : names) {
+      stores().components().insert(component(
+          repositoryId, RepositoryFormat.MAVEN2, "com.example", name, "1.0", Map.of(), now));
+    }
+    Map<String, List<String>> expected = new java.util.LinkedHashMap<>();
+    expected.put("tool", List.of("Tool", "tool"));
+    expected.put("TOOL", List.of("Tool", "tool"));
+    expected.put("tool*", List.of("Tool", "tool", "toolbox"));
+    expected.put("acme-widget", List.of("acme-widget"));
+    expected.put("acme_widget", List.of("acme-widget"));
+    expected.put("acme-widge", List.of());
+    expected.put("acme", List.of("acme", "acme-widget"));
+    expected.put("go", List.of("go"));
+    expected.put("g*", List.of("go", "gamma"));
+    expected.put("1.0", names);
+    expected.put("go-1.0", List.of("go"));
+    expected.put("1.2", List.of());
+    expected.put("com", names);
+    expected.put("of", List.of());
+    expected.forEach((keyword, matches) -> assertEquals(matches,
+        stores().components().listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
+                new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion(keyword)),
+                0, 100, 1_000).components().stream()
+            .map(ComponentRecord::name).toList(),
+        keyword));
+  }
+
+  private List<Long> searchAll(long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
+    return stores().components().listSearchPage(repositoryId, format, filter, 0, 100, 1_000).components().stream()
+        .map(ComponentRecord::id)
+        .toList();
+  }
+
+  private int referenceMatches(long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
+    return (int) stores().components().listByRepositoryId(repositoryId).stream()
+        .filter(component -> component.format() == format)
+        .filter(filter::matches)
+        .count();
+  }
+
+  private interface SearchPages {
+    List<ComponentRecord> listSearchPage(
+        long repositoryId, RepositoryFormat format, ComponentSearchFilter filter, long after, int maxItems);
+  }
+
+  /**
+   * Walks the whole repository two components at a time and compares with the reference filter. The
+   * smaller document budgets end inside, at the end of and beyond runs of documents without a match.
+   */
+  private void assertSearchPagesMatchReference(
+      long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
+    assertSearchPagesMatchReference(repositoryId, format, filter, 2, List.of(1, 3, 1_000));
+  }
+
+  private void assertSearchPagesMatchReference(
+      long repositoryId, RepositoryFormat format, ComponentSearchFilter filter, int maxItems, List<Integer> budgets) {
+    List<Long> expected = stores().components().listByRepositoryId(repositoryId).stream()
+        .filter(component -> component.format() == format)
+        .filter(filter::matches)
+        .map(ComponentRecord::id)
+        .sorted()
+        .toList();
+    for (int maxExamined : budgets) {
+      List<Long> walked = new ArrayList<>();
+      Long after = 0L;
+      while (after != null) {
+        var page = stores().components().listSearchPage(repositoryId, format, filter, after, maxItems, maxExamined);
+        page.components().forEach(component -> walked.add(component.id()));
+        assertTrue(page.examined() <= maxExamined, filter + " examined " + page.examined());
+        assertTrue(page.components().size() <= maxItems, filter.toString());
+        assertTrue(page.resumeAfter() == null || page.resumeAfter() > after, filter.toString());
+        after = page.resumeAfter();
+      }
+      assertEquals(expected, walked, filter + " examining " + maxExamined);
+    }
+  }
+
+  @Test
+  void componentSearchPagesUseRepositoryKeysetAndCoordinateIndexes() {
+    long repositoryId = createRepository("component-search-plan", RepositoryFormat.MAVEN2);
+    long largerRepositoryId = createRepository("component-search-plan-large", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-12-01T00:00:00Z");
+    // The searched repository is a small share of the table, yet holds 300 components with sparse
+    // keyword matches, so a plan that walks it in id order and filters on the name would show.
+    // Matches of a word that MySQL does not index, more than one window of its document walk apart.
+    for (int index = 0; index < 6_300; index++) {
+      if (index % 3_149 == 0) {
+        stores().components().insert(component(
+            largerRepositoryId, RepositoryFormat.MAVEN2, "com.acme", "go-" + index, "1.0", Map.of(), now));
+      }
+      stores().components().insert(component(
+          index % 21 == 0 ? repositoryId : largerRepositoryId, RepositoryFormat.MAVEN2,
+          "com.acme.g" + (index % 7), "lib" + index, "1.0", Map.of(), now));
+    }
+
+    verifyComponentSearchPagePlans(repositoryId, "com.acme.g0", "lib42");
+    for (String word : List.of("go", "zz")) {
+      var keyword = new ComponentSearchFilter.KeywordCriterion(word);
+      for (int maxItems : List.of(1, 51)) {
+        assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2,
+            new ComponentSearchFilter(null, null, null, keyword), maxItems, List.of(2_500, 50_000));
+      }
+      assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2,
+          new ComponentSearchFilter(new ComponentSearchFilter.TextCriterion("com.", true), null,
+              ComponentSearchFilter.TextCriterion.exact("1.0"), keyword), 51, List.of(2_500, 50_000));
+    }
   }
 
   @Test

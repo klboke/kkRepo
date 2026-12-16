@@ -97,6 +97,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   private final boolean artifactChangeEventsEnabled;
   private final String materializedCteModifier;
   private final String unboundAssetRepositoryExpression;
+  private final String caseSensitiveComponentName;
   private final RowMapper<AssetBlobRecord> blobRowMapper;
   private final RowMapper<AssetRecord> assetRowMapper;
 
@@ -107,7 +108,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         new JdbcArtifactChangeDao(jdbcTemplate),
         true,
         "",
-        "repository_id");
+        "repository_id",
+        "c.name");
   }
 
   public JdbcAssetDao(
@@ -118,7 +120,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         new JdbcArtifactChangeDao(jdbcTemplate),
         true,
         databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression());
+        databaseDialect.unboundAssetRepositoryExpression(),
+        databaseDialect.components().caseSensitiveText("c.name"));
   }
 
   @Autowired
@@ -134,7 +137,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         artifactChanges,
         artifactChangeEventMode.enabled(),
         databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression());
+        databaseDialect.unboundAssetRepositoryExpression(),
+        databaseDialect.components().caseSensitiveText("c.name"));
   }
 
   JdbcAssetDao(
@@ -148,7 +152,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         artifactChanges,
         artifactChangeEventsEnabled,
         "",
-        "repository_id");
+        "repository_id",
+        "c.name");
   }
 
   private JdbcAssetDao(
@@ -157,13 +162,15 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
       ArtifactChangeDao artifactChanges,
       boolean artifactChangeEventsEnabled,
       String materializedCteModifier,
-      String unboundAssetRepositoryExpression) {
+      String unboundAssetRepositoryExpression,
+      String caseSensitiveComponentName) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonColumns = jsonColumns;
     this.artifactChanges = artifactChanges;
     this.artifactChangeEventsEnabled = artifactChangeEventsEnabled;
     this.materializedCteModifier = materializedCteModifier;
     this.unboundAssetRepositoryExpression = unboundAssetRepositoryExpression;
+    this.caseSensitiveComponentName = caseSensitiveComponentName;
     this.blobRowMapper = (rs, rowNum) -> new AssetBlobRecord(
         rs.getLong("id"),
         rs.getLong("blob_store_id"),
@@ -484,6 +491,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   @Override
   public List<AssetWithBlob> listAssetWithBlobPageByComponentName(
       long repositoryId, String componentName, long afterAssetId, int maxItems) {
+    // The plain equality keeps the name index usable where the column collation ignores case.
     return jdbcTemplate.query("""
         SELECT a.*,
                b.id AS joined_blob_id,
@@ -507,10 +515,12 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         LEFT JOIN asset_blob b ON b.id = a.asset_blob_id
         WHERE c.repository_id = ?
           AND c.name = ?
+          AND %s = ?
           AND a.id > ?
         ORDER BY a.id
         LIMIT ?
-        """, this::mapAssetWithBlob, repositoryId, componentName,
+        """.formatted(caseSensitiveComponentName), this::mapAssetWithBlob,
+        repositoryId, componentName, componentName,
         Math.max(0, afterAssetId), Math.max(1, maxItems));
   }
 
@@ -648,28 +658,19 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   }
 
   public Map<Long, AssetBlobRecord> findBlobsByIds(Collection<Long> assetBlobIds) {
-    if (assetBlobIds == null || assetBlobIds.isEmpty()) {
-      return Map.of();
-    }
-    Set<Long> ids = new LinkedHashSet<>();
-    for (Long id : assetBlobIds) {
-      if (id != null) ids.add(id);
-    }
+    List<Long> ids = distinctPositiveIds(assetBlobIds);
     if (ids.isEmpty()) {
       return Map.of();
     }
-    StringBuilder placeholders = new StringBuilder(ids.size() * 2);
-    Object[] args = new Object[ids.size()];
-    int i = 0;
-    for (Long id : ids) {
-      if (i > 0) placeholders.append(',');
-      placeholders.append('?');
-      args[i++] = id;
-    }
     Map<Long, AssetBlobRecord> byId = new LinkedHashMap<>(ids.size() * 2);
-    jdbcTemplate.query("SELECT * FROM asset_blob WHERE id IN (" + placeholders + ")",
-            blobRowMapper, args)
-        .forEach(blob -> byId.put(blob.id(), blob));
+    for (int offset = 0; offset < ids.size(); offset += 500) {
+      List<Long> batch = ids.subList(offset, Math.min(ids.size(), offset + 500));
+      jdbcTemplate.query(
+              "SELECT * FROM asset_blob WHERE id IN (" + placeholders(batch.size()) + ")",
+              blobRowMapper,
+              batch.toArray())
+          .forEach(blob -> byId.put(blob.id(), blob));
+    }
     return byId;
   }
 
@@ -790,6 +791,34 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
           """, assetRowMapper, batch.toArray()));
     }
     return List.copyOf(result);
+  }
+
+  @Override
+  public List<AssetRecord> listAssetPageByComponents(
+      Collection<Long> componentIds, long afterAssetId, int maxItems) {
+    List<Long> ids = distinctPositiveIds(componentIds).stream().sorted().toList();
+    if (ids.isEmpty()) return List.of();
+    int limit = Math.max(1, maxItems);
+    // One index range per component: a single IN (...) range would read every asset of every
+    // listed component before sorting them. Each range is a derived table so that the statement is
+    // also valid for one component, where no UNION separates the two ORDER BY clauses.
+    String range = """
+        SELECT * FROM (SELECT component_id, id FROM asset
+          WHERE component_id = ? AND id > ? ORDER BY id LIMIT ?) component_page
+        """;
+    List<Object> parameters = new ArrayList<>(ids.size() * 3 + 1);
+    for (int index = 0; index < ids.size(); index++) {
+      parameters.add(ids.get(index));
+      parameters.add(index == 0 ? Math.max(0, afterAssetId) : 0L);
+      parameters.add(limit);
+    }
+    parameters.add(limit);
+    return jdbcTemplate.query(
+        "SELECT a.* FROM ("
+            + String.join("UNION ALL ", Collections.nCopies(ids.size(), range))
+            + "ORDER BY component_id, id LIMIT ?) matched JOIN asset a ON a.id = matched.id"
+            + " ORDER BY a.component_id, a.id",
+        assetRowMapper, parameters.toArray());
   }
 
   @Override

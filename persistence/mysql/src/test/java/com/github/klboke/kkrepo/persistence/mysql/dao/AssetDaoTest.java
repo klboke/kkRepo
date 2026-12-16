@@ -36,7 +36,8 @@ class AssetDaoTest {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
     AssetDao dao = new JdbcAssetDao(
         jdbc,
-        new JsonColumns(new ObjectMapper(), new MySqlDatabaseDialect()));
+        new JsonColumns(new ObjectMapper(), new MySqlDatabaseDialect()),
+        new MySqlDatabaseDialect());
 
     dao.listAssetWithBlobPageByComponentName(7L, "tool", 12L, 51);
 
@@ -44,9 +45,10 @@ class AssetDaoTest {
     assertTrue(jdbc.sql.contains("JOIN asset a ON a.component_id = c.id"));
     assertTrue(jdbc.sql.contains("c.repository_id = ?"));
     assertTrue(jdbc.sql.contains("c.name = ?"));
+    assertTrue(jdbc.sql.contains("CAST(c.name AS BINARY) = ?"));
     assertTrue(jdbc.sql.contains("a.id > ?"));
     assertTrue(jdbc.sql.contains("ORDER BY a.id"));
-    assertEquals(List.of(7L, "tool", 12L, 51), Arrays.asList(jdbc.args));
+    assertEquals(List.of(7L, "tool", "tool", 12L, 51), Arrays.asList(jdbc.args));
   }
 
   private static final class RecordingJdbcTemplate extends JdbcTemplate {

@@ -76,6 +76,45 @@ public interface ComponentDao {
         .sorted(java.util.Comparator.comparingLong(ComponentRecord::id)).limit(limit).toList();
   }
 
+  /**
+   * Returns a bounded keyset page of one repository's components in ascending id order.
+   *
+   * <p>Used by the Nexus component search API. {@code format} is the repository format and
+   * {@code filter} selects components with the semantics of {@link ComponentSearchFilter#matches};
+   * keyword words follow the backend full-text parser. A keyword that no index narrows is decided
+   * on the stored documents; the page then stops after {@code maxExamined} of them, possibly
+   * without a match, and resumes at {@link SearchPage#resumeAfter()}. The default keeps
+   * lightweight adapters source-compatible and must not be used for large repositories.
+   */
+  default SearchPage listSearchPage(
+      long repositoryId,
+      RepositoryFormat format,
+      ComponentSearchFilter filter,
+      long afterComponentId,
+      int maxItems,
+      int maxExamined) {
+    return SearchPage.narrowed(listByRepositoryId(repositoryId).stream()
+        .filter(component -> component.id() != null && component.id() > afterComponentId)
+        .filter(component -> component.format() == format)
+        .filter(filter::matches)
+        .sorted(java.util.Comparator.comparingLong(ComponentRecord::id))
+        .limit(Math.max(1, maxItems))
+        .toList(), maxItems, 0);
+  }
+
+  /**
+   * One page of {@link #listSearchPage}. {@code resumeAfter} is the component id after which the
+   * next page starts, or null when the repository is read to its end; {@code examined} counts the
+   * documents read to decide a keyword that no index narrows.
+   */
+  record SearchPage(List<ComponentRecord> components, Long resumeAfter, int examined) {
+    /** A page whose criteria are narrowed by indexes: only a full one may have more after it. */
+    public static SearchPage narrowed(List<ComponentRecord> components, int maxItems, int examined) {
+      return new SearchPage(
+          components, components.size() < Math.max(1, maxItems) ? null : components.getLast().id(), examined);
+    }
+  }
+
   List<String> listDistinctNamesByRepositoryId(long repositoryId);
 
   List<ComponentRecord> listByName(long repositoryId, String name);
