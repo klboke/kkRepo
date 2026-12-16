@@ -1,9 +1,11 @@
 package com.github.klboke.kkrepo.server.staging;
 
+import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
 import com.github.klboke.kkrepo.staging.StagingService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,11 +34,14 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingPromotionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.StagingCredentialService;
+import org.springframework.http.HttpStatus;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -1006,6 +1011,269 @@ class StagingServiceTest {
     fixture.service.removeGroupChange(1L, 4L, ALICE, "127.0.0.1");
   }
 
+  @Test
+  void createValidatesNameUniquenessRepositoriesAndExpiry() {
+    Fixture fixture = new Fixture();
+    assertStatus(HttpStatus.BAD_REQUEST, () -> fixture.service.create(
+        new StagingServiceImpl.CreateSessionRequest(
+            "bad name!", List.of(), null, null, null, null), ALICE, "127.0.0.1"));
+
+    when(fixture.staging.findSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_OPEN, 0)));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.create(
+        new StagingServiceImpl.CreateSessionRequest(
+            "release", List.of(), null, null, null, null), ALICE, "127.0.0.1"));
+
+    when(fixture.staging.findSessionByName("release")).thenReturn(Optional.empty());
+    when(fixture.repositories.findByName("missing")).thenReturn(Optional.empty());
+    assertStatus(HttpStatus.BAD_REQUEST, () -> fixture.service.create(
+        new StagingServiceImpl.CreateSessionRequest(
+            "release", List.of("missing"), null, null, null, null), ALICE, "127.0.0.1"));
+
+    assertStatus(HttpStatus.BAD_REQUEST, () -> fixture.service.create(
+        new StagingServiceImpl.CreateSessionRequest(
+            "release", List.of(), Instant.now().minusSeconds(60), null, null, null),
+        ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void unknownSessionsAreNotFoundAndBlankKeysRejected() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.lockSession(99L)).thenReturn(Optional.empty());
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.close(99L, ALICE, "127.0.0.1"));
+
+    when(fixture.staging.findSessionById(99L)).thenReturn(Optional.empty());
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.get(99L, ALICE));
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.report(99L, ALICE));
+
+    when(fixture.staging.findSessionByName("ghost")).thenReturn(Optional.empty());
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.itemsByKey("ghost", ALICE));
+    assertStatus(HttpStatus.BAD_REQUEST, () -> fixture.service.itemsByKey("  ", ALICE));
+  }
+
+  @Test
+  void closeAndCancelEnforceStatesAndRevokeCredentials() {
+    Fixture fixture = new Fixture();
+    StagingCredentialService credentials = mock(StagingCredentialService.class);
+    fixture.service.setStagingCredentialService(credentials);
+
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 1));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.close(1L, ALICE, "127.0.0.1"));
+
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 2));
+    assertEquals(StagingDao.SESSION_FROZEN,
+        fixture.service.close(1L, ALICE, "127.0.0.1").session().state());
+    verify(credentials).revoke(any());
+
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.cancel(1L, ALICE, "127.0.0.1"));
+
+    fixture.session.set(session(StagingDao.SESSION_OPEN, 4));
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+    assertEquals(StagingDao.SESSION_CANCELLED,
+        fixture.service.cancel(1L, ALICE, "127.0.0.1").session().state());
+    verify(fixture.blobReferences)
+        .releaseOwner(eq(StagingServiceImpl.BLOB_OWNER_TYPE), eq(4L));
+    verify(fixture.staging).deleteItems(1L);
+    verify(fixture.staging).deleteGroupChanges(1L);
+  }
+
+  @Test
+  void sessionsAreOnlyVisibleToTheirOwnerOrAnAdmin() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(sessionOwnedBy("bob"));
+
+    assertStatus(HttpStatus.FORBIDDEN, () -> fixture.service.get(1L, ALICE));
+
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    assertEquals(1L, fixture.service.get(1L, ALICE).session().id());
+  }
+
+  @Test
+  void expiredSessionsRejectReadsAndWrites() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(
+        sessionWithExpiry(StagingDao.SESSION_OPEN, Instant.now().minusSeconds(60)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.itemsByKey("1", ALICE));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.putRaw(
+        fixture.runtime, "1", "docs/a.bin", new java.io.ByteArrayInputStream(new byte[] {1}),
+        "text/plain", ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void stagedRawReadsServeTheBlobAndHideDeletedItems() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.rawContentDispositionOrDefault()).thenReturn("attachment");
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/a.bin")))
+        .thenReturn(Optional.of(itemWithBlob(5L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+
+    Optional<RepositoryResponse> served =
+        fixture.service.getStagedContent(fixture.runtime, "1", "docs/a.bin", false, ALICE);
+    assertTrue(served.isPresent());
+    assertEquals(200, served.get().status());
+
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/gone.bin")))
+        .thenReturn(Optional.of(
+            itemWithBlob(6L, "docs/gone.bin", 12L, StagingDao.ITEM_DELETE)));
+    assertEquals(404, fixture.service
+        .getStagedContent(fixture.runtime, "1", "docs/gone.bin", false, ALICE)
+        .orElseThrow().status());
+
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/new.bin")))
+        .thenReturn(Optional.empty());
+    assertTrue(fixture.service
+        .getStagedContent(fixture.runtime, "1", "docs/new.bin", false, ALICE).isEmpty());
+  }
+
+  @Test
+  void stagedWritesEnforceTheWritePolicyAndTheHostedRequirement() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+
+    when(fixture.rawHosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(fixture.blob(11L, "a".repeat(64), 3L));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+    when(fixture.runtime.writePolicy()).thenReturn("DENY");
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.WritePolicyDenied.class,
+        () -> fixture.service.putRaw(
+            fixture.runtime, "1", "docs/a.bin",
+            new java.io.ByteArrayInputStream(new byte[] {1, 2, 3}), "text/plain",
+            ALICE, "127.0.0.1"));
+
+    when(fixture.runtime.writePolicy()).thenReturn("ALLOW");
+    when(fixture.runtime.isHosted()).thenReturn(false);
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> fixture.service.putRaw(
+            fixture.runtime, "1", "docs/a.bin",
+            new java.io.ByteArrayInputStream(new byte[] {1, 2, 3}), "text/plain",
+            ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void putRawStagesUploadsAndReplacesAnExistingItem() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.rawHosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(fixture.blob(11L, "a".repeat(64), 3L));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(21L));
+
+    StagingService.StagingWriteResult first = fixture.service.putRaw(
+        fixture.runtime, "1", "docs/a.bin",
+        new java.io.ByteArrayInputStream(new byte[] {1, 2, 3}), "text/plain", ALICE, "127.0.0.1");
+
+    assertEquals(21L, first.itemId());
+    assertEquals(StagingDao.ITEM_ADD, first.action());
+
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/a.bin")))
+        .thenReturn(Optional.of(itemWithBlob(21L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    StagingService.StagingWriteResult second = fixture.service.putRaw(
+        fixture.runtime, "1", "docs/a.bin",
+        new java.io.ByteArrayInputStream(new byte[] {4}), "text/plain", ALICE, "127.0.0.1");
+
+    assertEquals(21L, second.itemId());
+    verify(fixture.staging).updateItem(any());
+    verify(fixture.blobReferences)
+        .releaseOwner(eq(StagingServiceImpl.BLOB_OWNER_TYPE), eq(21L));
+  }
+
+  @Test
+  void deleteRawUnstagesItemsAndStagesLiveDeletions() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/a.bin")))
+        .thenReturn(Optional.of(itemWithBlob(5L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.empty());
+
+    assertEquals(1,
+        fixture.service.deleteRaw(fixture.runtime, "1", "docs/a.bin", ALICE, "127.0.0.1"));
+    verify(fixture.staging).deleteItem(5L);
+
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/live.bin")))
+        .thenReturn(Optional.empty());
+    when(fixture.assets.findAssetByPath(1L, "docs/live.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(6L));
+
+    assertEquals(1,
+        fixture.service.deleteRaw(fixture.runtime, "1", "docs/live.bin", ALICE, "127.0.0.1"));
+    verify(fixture.staging).tryInsertItem(any());
+
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/none.bin")))
+        .thenReturn(Optional.empty());
+    when(fixture.assets.findAssetByPath(1L, "docs/none.bin")).thenReturn(Optional.empty());
+    assertEquals(0,
+        fixture.service.deleteRaw(fixture.runtime, "1", "docs/none.bin", ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void stagedAdapterReadsUseTheFormatAdapter() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.MAVEN2)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
+    when(adapter.normalizePath("com/acme/maven-metadata.xml"))
+        .thenReturn(Optional.of("com/acme/maven-metadata.xml"));
+    when(adapter.generatedMetadataPreferred(
+        fixture.runtime, "com/acme/maven-metadata.xml")).thenReturn(true);
+    when(adapter.generatedMetadata(
+        fixture.runtime, 1L, "com/acme/maven-metadata.xml", false, null))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(200)));
+
+    Optional<RepositoryResponse> generated = fixture.service.getStagedContent(
+        fixture.runtime, "1", "com/acme/maven-metadata.xml", false, ALICE);
+
+    assertEquals(200, generated.orElseThrow().status());
+
+    when(adapter.normalizePath("bad")).thenReturn(Optional.empty());
+    assertTrue(fixture.service
+        .getStagedContent(fixture.runtime, "1", "bad", false, ALICE).isEmpty());
+
+    when(adapter.normalizePath("com/acme/a.jar")).thenReturn(Optional.of("com/acme/a.jar"));
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("com/acme/a.jar")))
+        .thenReturn(Optional.of(itemWithBlob(5L, "com/acme/a.jar", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 3L)));
+    var content =
+        fixture.service.findStagedContent(fixture.runtime, "1", "com/acme/a.jar", ALICE);
+
+    assertTrue(content.isPresent());
+    assertEquals(11L, content.get().blob().id());
+  }
+
+  private static void assertStatus(
+      HttpStatus expected, org.junit.jupiter.api.function.Executable call) {
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class, call);
+    assertEquals(expected, error.getStatusCode());
+  }
+
+  private static StagingSessionRecord sessionOwnedBy(String user) {
+    Instant now = Instant.now();
+    return new StagingSessionRecord(
+        1L, "release", StagingDao.SESSION_OPEN, 0, "Local", user, now, now, null, null,
+        now.plus(1, ChronoUnit.DAYS), null, Map.of());
+  }
+
+  private static StagingItemRecord itemWithBlob(
+      long id, String path, long blobId, String action) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, 1L, RepositoryFormat.RAW, path, PersistenceHashes.pathHash(path),
+        action, "STAGED", 1L, blobId, "text/plain", 3L, null, null, null, path, null, null,
+        Map.of(), now, now);
+  }
+
   private static RepositoryRecord groupRepository(
       long id, String name, RepositoryFormat format) {
     return new RepositoryRecord(
@@ -1050,6 +1318,10 @@ class StagingServiceTest {
     final StagingServiceImpl service;
 
     Fixture() {
+      this(new StagingContentAdapter[0]);
+    }
+
+    Fixture(StagingContentAdapter... contentAdapters) {
       when(staging.lockSession(anyLong())).thenAnswer(invocation -> Optional.of(session.get()));
       when(staging.findSessionById(anyLong()))
           .thenAnswer(invocation -> Optional.of(session.get()));
@@ -1084,7 +1356,7 @@ class StagingServiceTest {
           Optional.of(new java.io.ByteArrayInputStream(new byte[] {1, 2, 3})));
       service = new StagingServiceImpl(
           staging, repositories, repositoryService, assets, blobReferences, runtimes, rawHosted,
-          blobStorageRegistry, audit, security, List.of(), transactions, 100);
+          blobStorageRegistry, audit, security, List.of(contentAdapters), transactions, 100);
     }
 
     AssetBlobRecord blob(long id, String sha, long size) {
