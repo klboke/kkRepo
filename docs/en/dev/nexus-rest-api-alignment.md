@@ -319,11 +319,18 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
     `innodb_ft_min_token_size` (3 by default), stopwords (for example `com`) or words longer than
     84 characters. Such words are matched on the stored document instead, so `q=go`, `q=1.0` and
     `q=com` return the same components as on PostgreSQL. When `q` also holds an indexed word, only
-    the documents found by the index are checked. Otherwise the page walks the repository's
-    documents in component order and stops when it is full: about 2 ms for a frequent word and 3 s
-    per million documents for a word that is absent, measured on MySQL 8.0 with one million
-    documents on a busy 8-core host. A higher `innodb_ft_min_token_size` or a custom stopword list
-    is not taken into account.
+    the documents found by the index are checked. A higher `innodb_ft_min_token_size` or a custom
+    stopword list is not taken into account.
+  - When no word of `q` is indexed on MySQL, the page walks the repository's documents in component
+    order, in windows of 2,000 taken before any criterion is applied, and stops when it is full. One
+    request reads at most 50,000 documents over all its repositories. It then returns a token after
+    the last component read, with the matches found so far or none, so clients must follow the token
+    until it is `null`, and a rare word may appear after several short or empty pages. A `version`
+    does not narrow the walk. A `group` or `name` that selects fewer than 10,000 components of a
+    repository is read through its own index instead, and counts against the same limit. Measured on
+    MySQL 8.0 with one million documents on a busy 8-core host: about 10 ms per page for a frequent
+    word; for an absent word about 0.3 s per request (0.5 s when the word is part of other words),
+    and 21 requests to the end instead of one of 3.5 to 7 s.
   - The MySQL parser keeps `_` inside a word. A keyword with underscores is matched both as that
     word and as its separate words, but on MySQL, as on Nexus, `q=widget` does not find
     `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. Words
@@ -341,8 +348,9 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   ID and last component ID), so any replica can serve the next page; a malformed token or a
   `/v1/search/assets` token returns `400`. The response token is `null` once every visible
   repository has been read. One more component is looked up to decide this; its assets are not
-  read. When permissions hide many components a page can be shorter than 50,
-  or empty, and still carry a token, so clients must follow the token until it is `null`.
+  read. When permissions hide many components, or a MySQL document walk reaches its limit, a page can
+  be shorter than 50, or empty, and still carry a token, so clients must follow the token until it
+  is `null`.
 - Group repositories hold no components and are never the `repository` of a result.
   `repository=<group>` searches the group's leaf members and each result names its member
   repository, as `RepositoryElasticSearchContribution` does in Nexus 3.70. An unknown repository or
