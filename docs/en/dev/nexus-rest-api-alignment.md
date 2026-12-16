@@ -412,6 +412,33 @@ Recommendation: implement `/v1/search/repositories` next (the UI and automation 
 discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
 `suggest`/`versions` are optional.
 
+### Shareable search links
+
+The Browse search page reads and writes the links of the Nexus UI, so a bookmark keeps working when
+only its host changes: `/#browse/search[/<filter>]=<criteria>`. `<criteria>` is the URL-encoded list
+`id=value AND id=value`, and `<filter>` is a Nexus filter such as `maven`, `npm` or `custom`.
+Former `#browse/search/<format>?q=` links still open.
+
+| Nexus criterion | `/v1/search` parameter |
+| --- | --- |
+| `keyword` | `q` |
+| `format` | `format` |
+| `repository_name` | `repository` |
+| `group`, `group.raw`, `attributes.maven2.groupId` | `group` |
+| `name.raw`, `attributes.maven2.artifactId`, `attributes.nuget.id` | `name` |
+| `version` | `version` |
+
+- A search by keyword and format alone keeps using `/internal/search/components`, which also covers
+  Docker tags and lists the newest components first. Any other criterion sends the whole search to
+  `/v1/search`, with the rules above: case-sensitive values, one trailing `*`, oldest components
+  first, no Docker images, and both `nexus:search:read` and browse permission required.
+- Every word of a keyword must match. Unlike Nexus, an unquoted keyword also matches the beginning
+  of longer words; a quoted one matches whole words, in any order.
+- Any other criterion (checksums, tags, base version, classifier, extension, Docker attributes...)
+  and the filters of formats kkRepo does not have (`p2`, `bower`, `cocoapods`) are shown as not
+  supported. The search does not run until they are removed, so a link never returns more than it
+  asked for.
+
 ## Staging and lifecycle
 
 Nexus has a legacy staging API (`POST /v1/staging/move/{destination}`, `POST /v1/staging/delete`) and
