@@ -135,7 +135,7 @@ class NexusComponentSearchServiceTest {
               .toList();
           if (filter.keyword() == null
               || filter.keyword().words().stream().anyMatch(word -> word.text().length() > 2)) {
-            return SearchPage.narrowed(documents.stream().filter(filter::matches).limit(limit).toList(), limit);
+            return SearchPage.narrowed(documents.stream().filter(filter::matches).limit(limit).toList(), limit, 0);
           }
           List<ComponentRecord> found = new ArrayList<>();
           int examined = 0;

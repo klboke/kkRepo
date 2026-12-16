@@ -99,7 +99,7 @@ public interface ComponentDao {
         .filter(filter::matches)
         .sorted(java.util.Comparator.comparingLong(ComponentRecord::id))
         .limit(Math.max(1, maxItems))
-        .toList(), maxItems);
+        .toList(), maxItems, 0);
   }
 
   /**
@@ -109,9 +109,9 @@ public interface ComponentDao {
    */
   record SearchPage(List<ComponentRecord> components, Long resumeAfter, int examined) {
     /** A page whose criteria are narrowed by indexes: only a full one may have more after it. */
-    public static SearchPage narrowed(List<ComponentRecord> components, int maxItems) {
+    public static SearchPage narrowed(List<ComponentRecord> components, int maxItems, int examined) {
       return new SearchPage(
-          components, components.size() < Math.max(1, maxItems) ? null : components.getLast().id(), 0);
+          components, components.size() < Math.max(1, maxItems) ? null : components.getLast().id(), examined);
     }
   }
 

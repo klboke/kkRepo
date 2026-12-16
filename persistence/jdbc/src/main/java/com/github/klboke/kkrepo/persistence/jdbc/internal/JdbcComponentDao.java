@@ -22,6 +22,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect.KeywordMatch;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -45,6 +46,11 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
    * frequent word still fills its page from a fraction of the first window.
    */
   private static final int SEARCH_DOCUMENT_WINDOW = 2_000;
+  /**
+   * A group or name criterion selecting fewer components decides such a keyword on their documents
+   * alone, so a narrow search does not walk the repository over several requests.
+   */
+  private static final int SEARCH_COORDINATE_RANGE = 10_000;
   private static final String INSERT_SQL = """
       INSERT INTO component
         (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -68,6 +74,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   private final SearchPersistenceDialect searchDialect;
   private final String searchProjection;
   private final String searchSelect;
+  private final DatabaseDialect databaseDialect;
   private final String searchCrawlTable;
   private final String searchDocumentWalkTable;
   private final List<String> cleanupFamilyOrder;
@@ -86,6 +93,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     this.jsonColumns = jsonColumns;
     this.componentDialect = databaseDialect.components();
     this.searchDialect = databaseDialect.search();
+    this.databaseDialect = databaseDialect;
     this.cleanupFamilyOrder = List.copyOf(componentDialect.cleanupFamilyOrderExpressions());
     // Its InnoDB key ends with the primary key, so MySQL walks it in id order without a filesort.
     this.searchCrawlTable = databaseDialect.tableReferenceWithPreferredIndex(
@@ -282,6 +290,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     ComponentSearchFilter criteria = filter == null ? ComponentSearchFilter.NONE : filter;
     List<Object> arguments = new ArrayList<>();
     StringBuilder sql;
+    int examined = 0;
     if (criteria.keyword() == null) {
       // Name filters go to the name indexes; a crawl stays on the (repository, id) keyset.
       sql = new StringBuilder("SELECT * FROM ")
@@ -289,16 +298,24 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     } else {
       if (criteria.keyword().words().isEmpty()) {
-        return SearchPage.narrowed(List.of(), maxItems);
+        return SearchPage.narrowed(List.of(), maxItems, 0);
       }
       KeywordMatch match = searchDialect.matchKeyword("cs", criteria.keyword());
-      if (!match.indexed() && criteria.namespace() == null && criteria.name() == null) {
-        return walkSearchDocuments(
-            repositoryId, format, criteria, match, afterComponentId, maxItems, maxExamined);
+      String componentTable = "component c";
+      if (!match.indexed()) {
+        CoordinateRange range = narrowCoordinateRange(
+            repositoryId, criteria, Math.min(SEARCH_COORDINATE_RANGE, Math.max(1, maxExamined)));
+        if (range == null) {
+          return walkSearchDocuments(
+              repositoryId, format, criteria, match, afterComponentId, maxItems, maxExamined);
+        }
+        componentTable = range.table();
+        examined = range.components();
       }
       // Keyword words come from the full-text index of the component_search documents. The derived
       // table exposes only component_id, so the unqualified predicates below still name component.
-      sql = new StringBuilder("SELECT c.* FROM component c JOIN (SELECT cs.component_id FROM component_search cs")
+      sql = new StringBuilder("SELECT c.* FROM ").append(componentTable)
+          .append(" JOIN (SELECT cs.component_id FROM component_search cs")
           .append(" WHERE cs.repository_id = ? AND ").append(match.sql())
           .append(") matched ON matched.component_id = c.id");
       arguments.add(repositoryId);
@@ -308,14 +325,67 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     sql.append(" AND id > ? ORDER BY id LIMIT ?");
     arguments.add(Math.max(0, afterComponentId));
     arguments.add(Math.max(1, maxItems));
-    return SearchPage.narrowed(jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray()), maxItems);
+    return SearchPage.narrowed(
+        jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray()), maxItems, examined);
+  }
+
+  /** The components of one repository selected by a coordinate index, and the table reference using it. */
+  private record CoordinateRange(String table, int components) {}
+
+  /**
+   * The index range of the group or name criterion when it holds fewer than {@code limit}
+   * components, null when there is no such criterion or it selects more.
+   */
+  private CoordinateRange narrowCoordinateRange(long repositoryId, ComponentSearchFilter filter, int limit) {
+    ComponentSearchFilter.TextCriterion namespace = filter.namespace();
+    ComponentSearchFilter.TextCriterion name = filter.name();
+    CoordinateRange range = null;
+    if (namespace != null) {
+      // Only an exact namespace lets the index continue with the name.
+      range = coordinateRange(
+          repositoryId, "idx_component_repo_ns_name", namespace, namespace.prefix() ? null : name, limit);
+    }
+    if (range == null && name != null) {
+      range = coordinateRange(repositoryId, "idx_component_repo_name", null, name, limit);
+    }
+    return range;
+  }
+
+  /**
+   * Counts an index range up to {@code limit}. It leaves out the case-sensitive comparison, which
+   * the index cannot decide: names of another case would be read without being counted.
+   */
+  private CoordinateRange coordinateRange(
+      long repositoryId,
+      String index,
+      ComponentSearchFilter.TextCriterion namespace,
+      ComponentSearchFilter.TextCriterion name,
+      int limit) {
+    String table = databaseDialect.tableReferenceWithPreferredIndex("component c", index);
+    StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM (SELECT 1 FROM ").append(table)
+        .append(" WHERE repository_id = ?");
+    List<Object> arguments = new ArrayList<>(List.of(repositoryId));
+    appendIndexRange(sql, arguments, "namespace", namespace);
+    appendIndexRange(sql, arguments, "name", name);
+    arguments.add(limit);
+    int components = jdbcTemplate.queryForObject(
+        sql.append(" LIMIT ?) selected").toString(), Integer.class, arguments.toArray());
+    return components < limit ? new CoordinateRange(table, components) : null;
+  }
+
+  private static void appendIndexRange(
+      StringBuilder sql, List<Object> arguments, String column, ComponentSearchFilter.TextCriterion criterion) {
+    if (criterion != null) {
+      sql.append(" AND ").append(column).append(criterion.prefix() ? " LIKE ? ESCAPE '!'" : " = ?");
+      arguments.add(criterion.prefix() ? TextPrefixes.likePrefixPattern(criterion.value()) : criterion.value());
+    }
   }
 
   /**
    * Reads the repository's search documents in component id order, window by window, until the page
    * is full or {@code maxExamined} documents are read: the path of keywords that neither the
-   * full-text index nor a name index can narrow. The ids of a window come from the index alone, so
-   * the criteria are decided on that many documents at most, whatever they match.
+   * full-text index nor a coordinate index can narrow. The ids of a window come from the index
+   * alone, so the criteria are decided on that many documents at most, whatever they match.
    */
   private SearchPage walkSearchDocuments(
       long repositoryId,

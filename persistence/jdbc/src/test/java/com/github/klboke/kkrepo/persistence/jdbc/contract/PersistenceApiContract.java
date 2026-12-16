@@ -1713,6 +1713,10 @@ public abstract class PersistenceApiContract {
             new ComponentSearchFilter.KeywordCriterion("acme")),
         new ComponentSearchFilter(null, text.apply("acme-"), null,
             new ComponentSearchFilter.KeywordCriterion("1.0")),
+        new ComponentSearchFilter(ComponentSearchFilter.TextCriterion.exact("com.acme"), text.apply("Acme"),
+            text.apply("2"), new ComponentSearchFilter.KeywordCriterion("com")),
+        new ComponentSearchFilter(text.apply("com."), ComponentSearchFilter.TextCriterion.exact("acme-widget-lib"),
+            null, new ComponentSearchFilter.KeywordCriterion("1.1")),
         new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.10"),
             new ComponentSearchFilter.KeywordCriterion("org")),
         // No indexed word and no name criterion: MySQL walks the documents with the version applied.

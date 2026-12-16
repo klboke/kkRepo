@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.persistence.jdbc.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,6 +12,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.SearchPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import java.sql.ResultSet;
@@ -90,27 +92,29 @@ public final class ComponentSearchPageQueryPlanAssertions {
       }
     }
     if (!postgres) {
-      verifyDocumentBudget(jdbc, dialect, repositoryId);
+      verifyDocumentBudget(jdbc, dialect, repositoryId, namespace, name);
     }
   }
 
-  /** A keyword outside the full-text index reads no more documents than its budget allows. */
-  private static void verifyDocumentBudget(JdbcTemplate jdbc, DatabaseDialect dialect, long repositoryId) {
+  /**
+   * A keyword outside the full-text index reads no more documents than its budget allows, also with
+   * a group or name that selects the whole repository.
+   */
+  private static void verifyDocumentBudget(
+      JdbcTemplate jdbc, DatabaseDialect dialect, long repositoryId, String namespace, String name) {
     KeywordCriterion absent = new KeywordCriterion("zz");
+    TextCriterion everyName = new TextCriterion(name.substring(0, 3), true);
     for (ComponentSearchFilter filter : List.of(
         new ComponentSearchFilter(null, null, null, absent),
         new ComponentSearchFilter(null, null, TextCriterion.exact("1.0"), absent),
-        new ComponentSearchFilter(null, null, TextCriterion.exact("9.9"), new KeywordCriterion("com")))) {
-      SearchPage page = jdbc.execute((ConnectionCallback<SearchPage>) connection -> {
-        JdbcTemplate session = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
-        long before = indexReads(session);
-        SearchPage read = new JdbcComponentDao(
-            session, new JsonColumns(new ObjectMapper(), dialect), dialect)
-            .listSearchPage(repositoryId, RepositoryFormat.MAVEN2, filter, 0, 51, 20);
-        long rows = indexReads(session) - before;
-        assertTrue(rows <= 100, filter + " read " + rows + " rows");
-        return read;
-      });
+        new ComponentSearchFilter(null, null, TextCriterion.exact("9.9"), new KeywordCriterion("com")),
+        new ComponentSearchFilter(TextCriterion.exact(namespace), null, null, absent),
+        new ComponentSearchFilter(new TextCriterion("com.", true), null, null, absent),
+        // The index also holds the names of another case.
+        new ComponentSearchFilter(new TextCriterion("COM.", true), null, null, new KeywordCriterion("com")),
+        new ComponentSearchFilter(null, everyName, null, absent),
+        new ComponentSearchFilter(TextCriterion.exact(namespace), everyName, null, absent))) {
+      SearchPage page = budgetedPage(jdbc, dialect, repositoryId, filter);
       assertEquals(List.of(), page.components());
       assertEquals(20, page.examined(), filter.toString());
       assertEquals(jdbc.queryForObject(
@@ -118,6 +122,35 @@ public final class ComponentSearchPageQueryPlanAssertions {
               Long.class, repositoryId),
           page.resumeAfter(), filter.toString());
     }
+    // Coordinates that select few components reach them at once, wherever they are in the repository.
+    long last = jdbc.queryForObject(
+        "SELECT MAX(id) FROM component WHERE repository_id = ?", Long.class, repositoryId);
+    String lastName = jdbc.queryForObject("SELECT name FROM component WHERE id = ?", String.class, last);
+    for (ComponentSearchFilter filter : List.of(
+        new ComponentSearchFilter(null, TextCriterion.exact(lastName), null, new KeywordCriterion("1.0")),
+        new ComponentSearchFilter(null, new TextCriterion(lastName, true), null, new KeywordCriterion("1.0")),
+        new ComponentSearchFilter(
+            new TextCriterion("com.", true), TextCriterion.exact(lastName), null, new KeywordCriterion("1.0")),
+        new ComponentSearchFilter(
+            TextCriterion.exact(namespace), TextCriterion.exact(lastName), null, new KeywordCriterion("1.0")))) {
+      SearchPage page = budgetedPage(jdbc, dialect, repositoryId, filter);
+      assertEquals(List.of(last), page.components().stream().map(ComponentRecord::id).toList());
+      assertEquals(1, page.examined(), filter.toString());
+      assertNull(page.resumeAfter(), filter.toString());
+    }
+  }
+
+  private static SearchPage budgetedPage(
+      JdbcTemplate jdbc, DatabaseDialect dialect, long repositoryId, ComponentSearchFilter filter) {
+    return jdbc.execute((ConnectionCallback<SearchPage>) connection -> {
+      JdbcTemplate session = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+      long before = indexReads(session);
+      SearchPage page = new JdbcComponentDao(session, new JsonColumns(new ObjectMapper(), dialect), dialect)
+          .listSearchPage(repositoryId, RepositoryFormat.MAVEN2, filter, 0, 51, 20);
+      long rows = indexReads(session) - before;
+      assertTrue(rows <= 100, filter + " read " + rows + " rows");
+      return page;
+    });
   }
 
   /** Index rows of {@code asset} that one page of the filtered asset search reads before its limit. */
