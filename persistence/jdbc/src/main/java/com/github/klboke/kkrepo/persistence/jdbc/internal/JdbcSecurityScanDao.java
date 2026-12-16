@@ -1070,7 +1070,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
           AND (asset_blob_id IS NULL OR asset_blob_id <> ?)
         """, assetBlobId, assetId, assetBlobId);
     if (updated == 1) return 1;
-    boolean inserted = JdbcInserts.tryUpdate(jdbc, """
+    boolean inserted = databaseDialect.security().insertScanCandidate(jdbc, """
         INSERT INTO security_scan_candidate
           (asset_id, asset_blob_id, content_generation, enqueued_generation, changed_at, updated_at)
         VALUES (?, ?, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
@@ -2139,7 +2139,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public ScannerSnapshot insertSnapshotOrFindExisting(ScannerSnapshot snapshot) {
-    OptionalLong inserted = JdbcInserts.tryInsert(jdbc, """
+    OptionalLong inserted = databaseDialect.security().insertScannerSnapshot(jdbc, """
         INSERT INTO security_scanner_snapshot
           (adapter_name, adapter_api_version, engine_name, engine_version,
            vulnerability_database_revision, vulnerability_database_updated_at,
@@ -2364,7 +2364,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public ScanRun insertRunOrFindExisting(ScanRun run) {
-    OptionalLong inserted = JdbcInserts.tryInsert(jdbc, """
+    OptionalLong inserted = databaseDialect.security().insertScanRun(jdbc, """
         INSERT INTO security_scan_run
           (task_id, sbom_id, scanner_snapshot_id, match_configuration_digest,
            match_fingerprint, status, scan_completeness, raw_report_blob_id,
@@ -2557,7 +2557,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       long profileId,
       long contentGeneration,
       Instant associatedAt) {
-    JdbcInserts.tryUpdate(jdbc, """
+    databaseDialect.security().insertScanRunSubject(jdbc, """
         INSERT INTO security_scan_run_subject
           (scan_run_id, repository_id, asset_id, profile_id, content_generation, associated_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -3873,30 +3873,40 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
    * concurrent publication on PostgreSQL, whose statement snapshot alone is not sufficient after
    * waiting for another updater.
    */
-  private void lockScanCandidate(long assetId) {
+  private Long lockScanCandidate(long assetId) {
     // Direct callers do not necessarily own a queue claim. Match the asset -> candidate
     // order used by content-change folding before any child insert can check its asset FK.
     jdbc.queryForList("SELECT id FROM asset WHERE id = ? " + databaseDialect.foreignKeyReferenceLock(),
         Long.class, assetId);
-    jdbc.queryForList("""
-        SELECT asset_id
+    List<Long> generations = jdbc.queryForList("""
+        SELECT content_generation
         FROM security_scan_candidate
         WHERE asset_id = ?
         FOR UPDATE
         """, Long.class, assetId);
+    return generations.isEmpty() ? null : generations.getFirst();
   }
 
   @Override
+  @Transactional(propagation = Propagation.MANDATORY)
   public boolean markAssetStateStale(
       long assetId,
       long profileId,
+      long expectedContentGeneration,
       long expectedScanRunId,
       Instant staleAt) {
+    // Publication holds the candidate while updating the state. Take the same locks here,
+    // before createTask, and recheck both values read by the earlier snapshot cursor.
+    Long generation = lockScanCandidate(assetId);
+    if (generation == null || generation != expectedContentGeneration) {
+      return false;
+    }
     return jdbc.update("""
         UPDATE asset_security_state
         SET scan_state = 'STALE', stale_at = ?, version = version + 1
-        WHERE asset_id = ? AND profile_id = ? AND latest_scan_run_id = ?
-        """, nullableTimestamp(staleAt), assetId, profileId, expectedScanRunId) == 1;
+        WHERE asset_id = ? AND profile_id = ? AND content_generation = ? AND latest_scan_run_id = ?
+        """, nullableTimestamp(staleAt), assetId, profileId, expectedContentGeneration,
+        expectedScanRunId) == 1;
   }
 
   @Override

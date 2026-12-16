@@ -33,9 +33,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.UriUtils;
 
+/**
+ * Search and detail reads authenticate lazily through the asset authorizer. Keep them outside
+ * a surrounding transaction so login can commit a profile sync or password upgrade in its own
+ * transaction before the asset read proceeds.
+ */
 @Service
 public class NexusAssetManagementService {
   static final int PAGE_SIZE = 50;
@@ -83,7 +87,6 @@ public class NexusAssetManagementService {
     this.searchBackend = searchBackend;
   }
 
-  @Transactional(readOnly = true)
   public AssetPage search(
       String repositoryName,
       String name,
@@ -213,7 +216,6 @@ public class NexusAssetManagementService {
     }
   }
 
-  @Transactional(readOnly = true)
   public AssetDetailView get(String encodedId, HttpServletRequest request) {
     DecodedAssetId decoded = idCodec.decodeAssetId(encodedId);
     RepositoryRecord repository = repositoryDao.findByName(decoded.repositoryName())

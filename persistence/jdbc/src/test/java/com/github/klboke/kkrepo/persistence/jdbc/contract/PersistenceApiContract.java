@@ -411,6 +411,11 @@ public abstract class PersistenceApiContract {
 
   protected abstract PersistenceStores stores();
 
+  /** Backends may also assert how expected duplicate scan writes are handled. */
+  protected SecurityScanDao scanReplayDao() {
+    return stores().securityScanning();
+  }
+
   protected abstract <T> T inTransaction(Supplier<T> action);
 
   protected abstract <T> T inReadCommittedTransaction(Supplier<T> action);
@@ -2188,6 +2193,7 @@ public abstract class PersistenceApiContract {
   @Test
   void securityScanningIsIdempotentFencedAndProtectsImmutableDocuments() throws Exception {
     SecurityScanDao scans = stores().securityScanning();
+    SecurityScanDao replays = scanReplayDao();
     long repositoryId = createRepository("scan-contract", RepositoryFormat.MAVEN2);
     assertTrue(stores().repositories().findUpdatedAt(repositoryId).isPresent());
     long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
@@ -2215,6 +2221,8 @@ public abstract class PersistenceApiContract {
     assertEquals(1, foldArtifactChanges(artifactChangeCursor));
     SecurityScanDao.ScanCandidate originalCandidate = scans.findCandidate(assetId).orElseThrow();
     assertEquals(1, originalCandidate.contentGeneration());
+    assertEquals(0, inTransaction(() -> replays.recordArtifactContentChange(assetId)));
+    assertEquals(originalCandidate, scans.findCandidate(assetId).orElseThrow());
     stores().assets().touchAssetLastUpdated(assetId, now.plusSeconds(1));
     stores().assets().updateAssetAttributes(assetId, Map.of("metadataOnly", true));
     Map<String, Object> boundAttributes = Map.of(
@@ -2629,7 +2637,7 @@ public abstract class PersistenceApiContract {
             null, "contract-adapter", "v1", "grype", "0.1.0", "fixture-db",
             now.minusSeconds(60), "a".repeat(64), "b".repeat(64), now, true,
             Map.of("catalogEngineVersion", "1.0.0")));
-    SecurityScanDao.ScannerSnapshot observedAgain = scans.insertSnapshotOrFindExisting(
+    SecurityScanDao.ScannerSnapshot observedAgain = replays.insertSnapshotOrFindExisting(
         new SecurityScanDao.ScannerSnapshot(
             null, "contract-adapter", "v1", "grype", "0.1.0", "fixture-db",
             now.minusSeconds(30), "a".repeat(64), "b".repeat(64), now.plusSeconds(1), true,
@@ -2959,8 +2967,8 @@ public abstract class PersistenceApiContract {
         List.of("linux/amd64"), List.of("linux/arm64"),
         now, now.plusSeconds(2), now.plusSeconds(2));
     List<Long> runIds = invokeConcurrently(List.of(
-        () -> inTransaction(() -> scans.insertRunOrFindExisting(runDraft).id()),
-        () -> inTransaction(() -> scans.insertRunOrFindExisting(runDraft).id())), 2);
+        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id()),
+        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id())), 2);
     assertEquals(1, new HashSet<>(runIds).size());
     long runId = runIds.getFirst();
     assertEquals(List.of("linux/amd64"), scans.findRun(runId).orElseThrow().scannedPlatforms());
@@ -2971,8 +2979,10 @@ public abstract class PersistenceApiContract {
     inTransaction(() -> {
       scans.associateRun(
           runId, repositoryId, assetId, profileId, 1, now.plusSeconds(2));
-      scans.associateRun(
-          runId, repositoryId, assetId, profileId, 1, now.plusSeconds(2));
+      replays.associateRun(
+          runId, repositoryId, assetId, profileId, 1, now.plusSeconds(3));
+      assertEquals(now.plusSeconds(2),
+          scans.listRunSubjects(runId, 0, 0, 10).getFirst().associatedAt());
       scans.associateRun(
           runId, groupRepositoryId, assetId, profileId, 1, now.plusSeconds(2));
       return null;
@@ -4105,6 +4115,7 @@ public abstract class PersistenceApiContract {
             now.plusSeconds(3),
             0);
     scans.upsertAssetStateIfCurrent(olderState);
+    verifyRematchHoldsCandidateUntilCommit(olderState, now.plusSeconds(3));
     CyclicBarrier publicationStart = new CyclicBarrier(2);
     invokeConcurrently(List.of(
         () -> {
@@ -4122,6 +4133,9 @@ public abstract class PersistenceApiContract {
         published.latestScanRunId(),
         "an older vulnerability snapshot must not replace a newer rematch result");
     assertEquals(PolicyDecision.BLOCK_VULNERABILITY, published.policyDecision());
+    assertFalse(inReadCommittedTransaction(() -> scans.markAssetStateStale(
+        assetId, profile.id(), 1, olderRun.id(), now.plusSeconds(4))));
+    assertEquals(ScanState.COMPLETE, scans.findAssetState(assetId, profile.id()).orElseThrow().scanState());
 
     long waiverRevision = scans.waiverRevision().currentRevision();
     SecurityScanDao.AssetPolicyState newerPolicyState =
@@ -4408,6 +4422,26 @@ public abstract class PersistenceApiContract {
     assertEquals(
         PolicyDecision.BLOCK_VULNERABILITY,
         afterEqualEpochLowerPolicy.policyDecision());
+  }
+
+  private void verifyRematchHoldsCandidateUntilCommit(
+      SecurityScanDao.AssetSecurityState observed, Instant now) {
+    SecurityScanDao scans = stores().securityScanning();
+    assertEquals(observed.assetId(),
+        inReadCommittedTransaction(() -> scans.claimCandidates(1).getFirst().assetId()));
+    inReadCommittedTransaction(() -> {
+      assertTrue(scans.markAssetStateStale(observed.assetId(), observed.profileId(),
+          observed.contentGeneration(), observed.latestScanRunId(), now));
+      // Between marking STALE and creating the task, a second connection must skip this
+      // candidate. Otherwise a publisher could hold it while waiting for our state row.
+      var claimed = CompletableFuture.supplyAsync(
+          () -> inReadCommittedTransaction(() -> scans.claimCandidates(1)))
+          .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+      assertTrue(claimed.isEmpty());
+      return null;
+    });
+    assertEquals(observed.assetId(),
+        inReadCommittedTransaction(() -> scans.claimCandidates(1).getFirst().assetId()));
   }
 
   @Test

@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -600,10 +601,43 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public boolean insertScanCandidate(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.update(sql + " ON CONFLICT (asset_id) DO NOTHING", bind) > 0;
+    }
+
+    @Override
+    public OptionalLong insertScannerSnapshot(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.query(sql + " ON CONFLICT (snapshot_fingerprint) DO NOTHING RETURNING id", bind,
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    @Override
+    public OptionalLong insertScanRun(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.query(sql + " ON CONFLICT (match_fingerprint) DO NOTHING RETURNING id", bind,
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    @Override
+    public void insertScanRunSubject(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      jdbc.update(sql + """
+           ON CONFLICT (scan_run_id, repository_id, asset_id, profile_id, content_generation)
+           DO NOTHING
+          """, bind);
+    }
+
+    @Override
     public OptionalLong insertCandidateTask(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       return jdbc.query(sql + " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", bind,
-          rs -> rs.next() ? OptionalLong.of(rs.getLong(1)) : OptionalLong.empty());
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    private static OptionalLong insertedId(ResultSet rs) throws SQLException {
+      return rs.next() ? OptionalLong.of(rs.getLong(1)) : OptionalLong.empty();
     }
 
     @Override
