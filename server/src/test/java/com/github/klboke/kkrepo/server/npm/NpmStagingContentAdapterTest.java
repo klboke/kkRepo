@@ -12,8 +12,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -40,7 +40,7 @@ class NpmStagingContentAdapterTest {
   @Test
   void promotionReplaysTheNormalNpmPublishWriter() {
     when(npmHosted.putPackage(any(), any(), any(), any(), any(), any()))
-        .thenReturn(MavenResponse.created());
+        .thenReturn(RepositoryResponse.created());
     StagingItemRecord item = item();
 
     assertEquals("published", adapter.promote(

@@ -4,6 +4,31 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.6.0 - 2026-12-11
+
+### Added
+
+- Scope cleanup policies to releases or prereleases and retain a minimum number of versions for npm, PyPI, Helm, and NuGet. Docker policies can remove matching tag aliases or manifests and protect tags by pattern. Large version families are processed in pages. (#591)
+- Authorize credential-free repository writes against the configured anonymous user's repository, path, and action privileges when anonymous access is enabled. The built-in anonymous role remains read-only. (#611, #620)
+
+### Fixed
+
+- Hide selector-excluded REST assets from anonymous callers and harden Browse tree rendering. (#622, #587)
+- Reduce metadata contention during concurrent cache fills. Batch Docker manifest reference checks and index digest lookups. Browse distinguishes image attestations from runnable platforms. (#608, #609, #633, #634)
+- Limit scan task claims to available response memory, supersede obsolete rematches, interleave content scans, and prevent a deadlock during task creation. Scanning controls load independently of summary aggregates. (#612, #613, #614, #619)
+- Support pre-LSE ARM64 CPUs in Native release images and archives. Resolve the Go major version from the suffix of gopkg.in paths whose final name starts with v. (#625, #631)
+
+### Changed
+
+- The OHPM import screen follows the selected source and saved job state. Proxy, download offload, OIDC, and LDAP configuration use accessible enable switches. (#588, #589)
+- Helm chart and application versions now match the kkRepo release. Updated AWS and OSS SDKs, RE2/J, zstd-jni, and Maven build plugins. (#600, #592–#596, #627–#630)
+
+### Upgrade Notes
+
+- Upgrading from 1.5.2 applies Flyway V73 and V74 on MySQL and PostgreSQL. Back up the database before upgrading. Allow time and disk space for the cleanup paging and Docker digest indexes on large installations.
+- Upgrade all replicas before enabling scoped cleanup rules. During a rolling upgrade, older replicas can serve cached metadata for changed or deleted paths until expiry (by default 60 seconds for hits and 5 seconds for misses). (#591, #608)
+- If anonymous access is enabled, review the configured anonymous user's existing write and delete privileges before upgrading. These grants can authorize requests without credentials. (#611)
+
 ## 1.5.2 - 2026-11-28
 
 ### Security

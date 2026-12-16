@@ -12,8 +12,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -63,7 +63,7 @@ class ConanStagingContentAdapterTest {
     assertEquals(checksum, upload.attributes().get("conanChecksumSha1"));
 
     when(conanHosted.put(any(), any(), any(), any(Long.class), any(), any(), any(Boolean.class),
-        any(), any())).thenReturn(MavenResponse.noBody(200));
+        any(), any())).thenReturn(RepositoryResponse.noBody(200));
     StagingItemRecord item = new StagingItemRecord(
         1L, 1L, 1L, RepositoryFormat.CONAN, path, new byte[32], "ADD", "STAGED",
         1L, 1L, "text/x-python", 1L, "2".repeat(64), "3".repeat(32), "1".repeat(40),

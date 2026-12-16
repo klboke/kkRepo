@@ -1,0 +1,38 @@
+package com.github.klboke.kkrepo.server.routing.apt;
+
+import static com.github.klboke.kkrepo.server.support.ProtocolRequests.http;
+import static com.github.klboke.kkrepo.server.support.ProtocolRequests.repository;
+import static com.github.klboke.kkrepo.server.support.ProtocolRequests.request;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.support.PackageRouteAssertions;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+
+class AptProtocolHandlerTest {
+  private final RepositoryRuntime runtime = repository(RepositoryFormat.APT, RepositoryType.PROXY);
+  private final AptService service = mock(AptService.class);
+  private final AptProtocolHandler handler = new AptProtocolHandler(service, http());
+
+  @Test
+  void appliesByteRangesToPackagesAndReturnsCompleteMetadata() throws Exception {
+    PackageRouteAssertions.verifyRanges(handler, service, runtime,
+        "pool/main/d/demo/demo_1.0-1_amd64.deb", "dists/stable/Release");
+  }
+
+  @Test
+  void rejectsProxyPublicationBeforeDispatch() {
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime, HttpMethod.POST, "")));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime, HttpMethod.PATCH, "")));
+    verifyNoInteractions(service);
+  }
+}

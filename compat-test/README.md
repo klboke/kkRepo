@@ -11,7 +11,7 @@ or when explicitly enabled.
 
 ## Custom CA runtime checks
 
-`scripts/ci/check-custom-ca.py --jar server/target/kkrepo-server-1.5.2.jar` starts disposable
+`scripts/ci/check-custom-ca.py --jar server/target/kkrepo-server-1.6.0.jar` starts disposable
 PostgreSQL and HTTPS RustFS containers plus an HTTPS upstream signed by a second private CA.
 It verifies blob-store read/write/delete, hosted artifact upload/download, and an uncached proxy
 download with a combined PEM bundle, then restarts without the bundle and checks TLS rejection.
@@ -653,6 +653,9 @@ mvn -pl compat-test -am \
   -Dtest=MavenRepositoryBlackBoxCompatibilityTest#hostedReleaseDeployRoundTripMatchesNexusWhenConfigured+hostedSnapshotDeployRoundTripMatchesNexusWhenConfigured \
   test
 ```
+
+`hostedEncodedPlusRoundTripMatchesNexusWhenConfigured` uploads with `%2B` and downloads with `+`, then the
+reverse, and compares the bytes. It is part of the `write-smoke` and `nexus` suites.
 
 ## Live npm Hosted, Proxy, And Group Checks
 

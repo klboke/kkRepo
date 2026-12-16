@@ -18,21 +18,20 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
 import com.github.klboke.kkrepo.server.goartifact.GoPath;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
@@ -680,6 +679,28 @@ class RepositorySecurityFilterTest {
         request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE));
     assertNull(request.getAttribute(RepositorySecurityFilter.TERRAFORM_URL_TOKEN_SEGMENT_ATTRIBUTE));
     assertEquals(path, decisions.permission.pathPattern());
+  }
+
+  @Test
+  void mavenAuthorizationUsesThePercentDecodedPath() throws Exception {
+    String canonical = "com/acme/app/1.0+build.7/app-1.0+build.7.pom";
+    for (String raw : List.of(canonical, canonical.replace("+", "%2B"))) {
+      RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+      RepositorySecurityFilter filter = filter(
+          new StubAuthenticationService(Optional.of(subject("alice"))),
+          decisions,
+          new FakeRepositoryDao(repository("maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED)),
+          false);
+      HttpServletRequest request = request("GET", "/repository/maven-releases/" + raw);
+      ChainState chain = new ChainState();
+
+      filter.doFilter(request, new ResponseState().proxy(), chain);
+
+      assertEquals(1, chain.calls);
+      assertEquals(canonical,
+          request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE));
+      assertEquals(canonical, decisions.permission.pathPattern());
+    }
   }
 
   @Test
@@ -1850,20 +1871,8 @@ class RepositorySecurityFilterTest {
       RepositoryDao repositoryDao,
       PypiHostedService hosted) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(repositoryDao, 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null, null, null,
-        hosted, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(repositoryDao, 0), new ForwardedHeaderPolicy(""),
+        services -> services.pypiHosted = hosted);
   }
 
   private static void assertRepositoryContentAction(String method, PermissionAction action) throws Exception {
@@ -2018,6 +2027,13 @@ class RepositorySecurityFilterTest {
     assertEquals(expected, decisions.permission.action());
   }
 
+  private static RepositoryRecord openVsxGroup(long id, String name) {
+    return new RepositoryRecord(
+        id, name, RepositoryFormat.OPENVSX, RepositoryType.GROUP,
+        "openvsx-group", true, 1L, null, null, null, null, null, true,
+        Map.of("group", Map.of("writeRepository", "openvsx-hosted")));
+  }
+
   private static RepositoryRecord openVsxRepository(long id, String name, RepositoryType type) {
     return new RepositoryRecord(
         id, name, RepositoryFormat.OPENVSX, type,
@@ -2027,7 +2043,7 @@ class RepositorySecurityFilterTest {
 
   @Test
   void openVsxGroupPublishRequiresAuthenticationBeforeTheMemberIsUsed() throws Exception {
-    RepositoryRecord group = openVsxRepository(10L, "openvsx-group", RepositoryType.GROUP);
+    RepositoryRecord group = openVsxGroup(10L, "openvsx-group");
     RepositoryRecord member = openVsxRepository(11L, "openvsx-hosted", RepositoryType.HOSTED);
     var dao = new FakeGroupRepositoryDao(group, member);
     StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
@@ -2058,7 +2074,7 @@ class RepositorySecurityFilterTest {
 
   @Test
   void openVsxGroupPublishEvaluatesAddPermissionAgainstTheSelectedMember() throws Exception {
-    RepositoryRecord group = openVsxRepository(10L, "openvsx-group", RepositoryType.GROUP);
+    RepositoryRecord group = openVsxGroup(10L, "openvsx-group");
     RepositoryRecord member = openVsxRepository(11L, "openvsx-hosted", RepositoryType.HOSTED);
     var dao = new FakeGroupRepositoryDao(group, member);
     StubAuthenticationService authentication =
@@ -2523,9 +2539,9 @@ class RepositorySecurityFilterTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
-      return PypiResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     }
   }
 

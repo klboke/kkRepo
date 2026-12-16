@@ -1,13 +1,18 @@
 package com.github.klboke.kkrepo.server.config;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.SecurityPayloads.UserCommand;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -17,11 +22,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
-/** Exercises the actual servlet/filter, protocol, database and Blob paths for #428/#429/#431/#432. */
+/** Exercises the actual servlet/filter, protocol, database and Blob paths for #428/#429/#431/#432/#645. */
 final class RecentIssueSmokeChecks {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -44,6 +50,7 @@ final class RecentIssueSmokeChecks {
     assertEquals("203.0.113.45", metadata.path("uploaderIp").asText());
     var listing = request(base, "GET", "/internal/browse/issue-raw", null, true);
     assertTrue(listing.body().contains("/r/issue-raw/file.txt"), listing.body());
+    verifyMigratedAssetReaders(context, base);
 
     HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     upstream.createContext("/", exchange -> {
@@ -90,6 +97,38 @@ final class RecentIssueSmokeChecks {
     } finally {
       upstream.stop(0);
     }
+  }
+
+  private static void verifyMigratedAssetReaders(ConfigurableApplicationContext context, String base)
+      throws Exception {
+    String search = "/service/rest/v1/search/assets?repository=issue-raw";
+    var page = request(base, "GET", search, null, true);
+    assertEquals(200, page.statusCode(), page.body());
+    String id = JSON.readTree(page.body()).required("items").required(0).required("id").asText();
+
+    // #645: each endpoint must perform a first login, even when the Basic cache is enabled.
+    assertAll(
+        () -> assertEquals(id, firstAssetRead(context, base + search, "migrated-search")
+            .required("items").required(0).required("id").asText()),
+        () -> assertEquals("file.txt", firstAssetRead(context, base + "/service/rest/v1/assets/" + id,
+            "migrated-detail").required("path").asText()));
+  }
+
+  private static JsonNode firstAssetRead(ConfigurableApplicationContext context, String url, String userId)
+      throws Exception {
+    // Legacy Nexus SHA-1 fixture from SecurityHashingTest. A successful login must commit the rehash.
+    context.getBean(SecurityManagementService.class).saveUser(new UserCommand(
+        "Local", userId, "Migrated", "Reader", null, null, "f865b53623b121fd34ee5426c792e5c33af8c227",
+        "ACTIVE", null, List.of("nx-anonymous"), Map.of()));
+    var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
+        .header("Authorization", "Basic " + Base64.getEncoder().encodeToString(
+            (userId + ":admin123").getBytes(StandardCharsets.UTF_8)))
+        .build();
+    var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response.body());
+    var user = context.getBean(SecurityDao.class).findUser("Local", userId).orElseThrow();
+    assertTrue(user.passwordHash().startsWith("{PBKDF2WithHmacSHA256}"), userId);
+    return JSON.readTree(response.body());
   }
 
   private static HttpResponse<String> request(String base, String method, String path,

@@ -1,6 +1,6 @@
 # Open VSX Repository Design
 
-Status: v1 implemented (`RepositoryFormat.OPENVSX`, `protocol-openvsx`, `server.openvsx`).
+Status: v1 implemented (`RepositoryFormat.OPENVSX`, `protocols/openvsx/spec`, `protocols/openvsx/runtime`).
 
 This document records the protocol mapping, storage model, multi-replica semantics, integration
 points, and remaining work for VS Code / Open VSX repositories.
@@ -46,7 +46,7 @@ The route table below is derived from the Open VSX OpenAPI document at
 
 ## Path parsing
 
-`protocol-openvsx` contains a dependency-free parser (`OpenVsxPathParser`) and identity rules
+`protocols/openvsx/spec` contains a dependency-free parser (`OpenVsxPathParser`) and identity rules
 (`OpenVsxCoordinates`, `OpenVsxVersions`). It:
 
 - decodes each segment once with `UriPathDecoder`;
@@ -121,8 +121,8 @@ The VSIX coordinate is immutable. Re-publishing the same version/target platform
 ## Integration points added
 
 - `RepositoryFormat.OPENVSX` and recipes.
-- `protocol-openvsx` module (parser, identity, version ordering, capability).
-- `server.openvsx` (`OpenVsxHostedService`, `OpenVsxProxyService`, `OpenVsxGroupService`,
+- `protocols/openvsx/spec` module (parser, identity, version ordering, capability).
+- `protocols/openvsx/runtime` (`OpenVsxHostedService`, `OpenVsxProxyService`, `OpenVsxGroupService`,
   `OpenVsxAssetSupport`, `OpenVsxVsixInspector`, `OpenVsxMetadata`).
 - `server.routing.openvsx.OpenVsxProtocolHandler`.
 - Security filter: token authentication, publish ADD permission, Bearer challenge.

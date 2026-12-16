@@ -158,7 +158,7 @@ Blob 服务客户端按节点缓存，键为 blob store ID 和配置签名。编
 使用 Java 25 构建和测试该存储适配器：
 
 ```bash
-mvn -pl storage-azure -am test
+mvn -pl storage/azure -am test
 mvn -pl server -am -Dtest=BlobStorageRegistryProviderTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

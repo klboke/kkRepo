@@ -31,7 +31,7 @@ The current documentation also describes compact metadata, `login_pss`, Versions
 With JDK 25 and Maven 3.9+:
 
 ```bash
-mvn -pl protocol-ohpm -am test
+mvn -pl protocols/ohpm/spec -am test
 mvn -pl compat-test -am \
   -Dtest=OhpmClientContractTest \
   -Dsurefire.failIfNoSpecifiedTests=false \
