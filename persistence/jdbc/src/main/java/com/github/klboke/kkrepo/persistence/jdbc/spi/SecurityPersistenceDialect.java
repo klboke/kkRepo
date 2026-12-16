@@ -11,6 +11,30 @@ public interface SecurityPersistenceDialect {
   /** Ordered queue claim that skips locked candidates and locks their parent asset keys. */
   String claimScanCandidatesSql();
 
+  /** Returns false when another observation already created the candidate for this asset. */
+  default boolean insertScanCandidate(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    return JdbcInserts.tryUpdate(jdbc, sql, bind);
+  }
+
+  /** Returns empty when an existing snapshot needs its observation refreshed. */
+  default OptionalLong insertScannerSnapshot(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    return JdbcInserts.tryInsert(jdbc, sql, bind);
+  }
+
+  /** Returns empty when a scan run already owns the match fingerprint. */
+  default OptionalLong insertScanRun(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    return JdbcInserts.tryInsert(jdbc, sql, bind);
+  }
+
+  /** Preserves the first association time when a replica repeats a run subject. */
+  default void insertScanRunSubject(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    JdbcInserts.tryUpdate(jdbc, sql, bind);
+  }
+
   /** Inserts a candidate task without an explicit idempotency key, returning empty on a dedupe hit. */
   default OptionalLong insertCandidateTask(
       JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {

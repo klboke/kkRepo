@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.persistence.jdbc.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,6 +73,24 @@ class JdbcSecurityScanDaoSchedulingTest {
             null,
             null,
             NOW)));
+  }
+
+  @Test
+  void locksTheCandidateBeforeMarkingTheObservedRunStale() {
+    RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(true);
+    JdbcSecurityScanDao dao = dao(jdbc);
+
+    assertTrue(dao.markAssetStateStale(17, 3, 2, 11, NOW));
+    assertEquals(List.of("lock-asset", "lock-candidate", "mark-stale"), jdbc.lockEvents);
+  }
+
+  @Test
+  void skipsTheStateWriteWhenTheCandidateGenerationAdvanced() {
+    RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(true);
+    JdbcSecurityScanDao dao = dao(jdbc);
+
+    assertFalse(dao.markAssetStateStale(17, 3, 1, 11, NOW));
+    assertEquals(List.of("lock-asset", "lock-candidate"), jdbc.lockEvents);
   }
 
   @Test
@@ -161,11 +180,18 @@ class JdbcSecurityScanDaoSchedulingTest {
       if (normalized.equals("SELECT id FROM asset WHERE id = ? FOR SHARE")) {
         lockEvents.add("lock-asset");
       }
-      if (normalized.startsWith("SELECT asset_id")
-          && normalized.contains("FROM security_scan_candidate")) {
+      if (normalized.contains("FROM security_scan_candidate") && normalized.contains("FOR UPDATE")) {
         lockEvents.add("lock-candidate");
+        return (List<T>) List.of(2L);
       }
       return List.of();
+    }
+
+    @Override
+    public int update(String sql, Object... args) {
+      assertTrue(sql.stripLeading().startsWith("UPDATE asset_security_state"));
+      lockEvents.add("mark-stale");
+      return 1;
     }
   }
 }
