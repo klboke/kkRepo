@@ -13,6 +13,9 @@ final class CleanupCriteria {
   private static final int MAX_PATTERN_LENGTH = 512;
   private static final int MAX_AGE_DAYS = 36_500;
   private static final int MAX_RETAIN_COUNT = 10_000;
+  private static final int DEFAULT_METADATA_SCAN_LIMIT = 64;
+  private static final int MAX_METADATA_SCAN_LIMIT = 512;
+  private static final String METADATA_LIMIT = "metadataScanLimitPerRepository";
 
   private final String patternText;
   private final String patternType;
@@ -20,6 +23,7 @@ final class CleanupCriteria {
   private final Integer publishedOlderThanDays;
   private final Integer lastDownloadedOlderThanDays;
   private final Integer retainCount;
+  private final int metadataScanLimit;
 
   private final String releaseType;
   private final String tagGlob;
@@ -33,7 +37,7 @@ final class CleanupCriteria {
       Pattern pattern,
       Integer publishedOlderThanDays,
       Integer lastDownloadedOlderThanDays,
-      Integer retainCount, String releaseType, String tagGlob, String protectedTagGlob) {
+      Integer retainCount, int metadataScanLimit, String releaseType, String tagGlob, String protectedTagGlob) {
     this.releaseType = releaseType;
     this.tagGlob = tagGlob;
     this.protectedTagGlob = protectedTagGlob;
@@ -45,6 +49,7 @@ final class CleanupCriteria {
     this.publishedOlderThanDays = publishedOlderThanDays;
     this.lastDownloadedOlderThanDays = lastDownloadedOlderThanDays;
     this.retainCount = retainCount;
+    this.metadataScanLimit = metadataScanLimit;
   }
 
   // Older workers reject unfamiliar modes. Never let them execute a scoped policy as a
@@ -78,6 +83,7 @@ final class CleanupCriteria {
       boolean supported = switch (key) {
         case "pattern", "patternType", "publishedOlderThanDays", "lastDownloadedOlderThanDays",
             "retainCount" -> true;
+        case METADATA_LIMIT -> snapshot;
         case "mode", "releaseType", "tagPattern", "protectedTagPattern", "includeNeverDownloaded" -> !snapshot;
         default -> false;
       };
@@ -105,6 +111,9 @@ final class CleanupCriteria {
     Integer publishedDays = integer(value, "publishedOlderThanDays");
     Integer downloadedDays = integer(value, "lastDownloadedOlderThanDays");
     Integer retainCount = integer(value, "retainCount");
+    int metadataScanLimit = value.containsKey(METADATA_LIMIT)
+        ? executionLimit(value.get(METADATA_LIMIT), MAX_METADATA_SCAN_LIMIT, METADATA_LIMIT)
+        : DEFAULT_METADATA_SCAN_LIMIT;
     requireRange(publishedDays, 0, MAX_AGE_DAYS, "criteria.publishedOlderThanDays");
     requireRange(downloadedDays, 0, MAX_AGE_DAYS, "criteria.lastDownloadedOlderThanDays");
     requireRange(retainCount, 0, MAX_RETAIN_COUNT, "criteria.retainCount");
@@ -121,7 +130,7 @@ final class CleanupCriteria {
         pattern,
         publishedDays,
         downloadedDays,
-        retainCount, releaseType, tagGlob, protectedTagGlob);
+        retainCount, metadataScanLimit, releaseType, tagGlob, protectedTagGlob);
   }
 
   static CleanupCriteria forFormat(Map<String, Object> raw,
@@ -146,6 +155,13 @@ final class CleanupCriteria {
   }
 
   Map<String, Object> storedRules(Map<String, Object> raw) {
+    if (snapshotMode(raw)) {
+      // Keep the legacy representation for 64 so saving an unchanged policy cannot pause it.
+      Map<String, Object> snapshot = new LinkedHashMap<>(rules(raw));
+      if (metadataScanLimit == DEFAULT_METADATA_SCAN_LIMIT) snapshot.remove(METADATA_LIMIT);
+      else snapshot.put(METADATA_LIMIT, metadataScanLimit);
+      return Map.of("mode", SNAPSHOT_MODE, "snapshot", java.util.Collections.unmodifiableMap(snapshot));
+    }
     if (releaseType == null && tags == null && protectedTags == null) return raw;
     Map<String, Object> guarded = new LinkedHashMap<>(raw);
     guarded.put("mode", SCOPED_MODE);
@@ -216,6 +232,10 @@ final class CleanupCriteria {
     return retainCount;
   }
 
+  int metadataScanLimit() {
+    return metadataScanLimit;
+  }
+
   Map<String, Object> matchReason(Integer versionRank) {
     Map<String, Object> reason = new LinkedHashMap<>();
     if (releaseType != null) reason.put("releaseType", releaseType);
@@ -266,6 +286,17 @@ final class CleanupCriteria {
       }
     }
     return regex.append('$').toString();
+  }
+
+  static int executionLimit(Object value, int max, String field) {
+    if (!(value instanceof Number)) throw new CleanupValidationException(field + " must be an integer");
+    try {
+      int limit = Integer.parseInt(value.toString());
+      requireRange(limit, 1, max, field);
+      return limit;
+    } catch (NumberFormatException e) {
+      throw new CleanupValidationException(field + " must be an integer");
+    }
   }
 
   private static void requireRange(Integer value, int min, int max, String field) {

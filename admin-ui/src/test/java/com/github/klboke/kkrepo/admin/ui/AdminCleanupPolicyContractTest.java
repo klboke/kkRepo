@@ -118,8 +118,13 @@ class AdminCleanupPolicyContractTest {
     assertTrue(javascript.contains("Disable schedule"));
     assertTrue(javascript.contains("return `${schedule.cronExpression} · ${schedule.timeZone}`"));
     assertFalse(javascript.contains("schedule.enabled ? \"enabled\" : \"paused\""));
-    assertTrue(javascript.contains("scanLimitPerRepository: current?.scanLimitPerRepository ?? null"));
-    assertTrue(javascript.contains("deleteLimitPerRepository: current?.deleteLimitPerRepository ?? null"));
+    assertTrue(index.contains("id=\"cleanup-policy-limits\""));
+    assertTrue(index.contains("id=\"cleanup-policy-scan-limit\" type=\"number\" min=\"1\" max=\"10000\""));
+    assertTrue(index.contains("id=\"cleanup-policy-delete-limit\" type=\"number\" min=\"1\" max=\"1000\""));
+    assertTrue(index.contains("id=\"cleanup-policy-metadata-limit\" type=\"number\" min=\"1\" max=\"512\""));
+    assertTrue(javascript.contains("criteria.metadataScanLimitPerRepository ?? 64"));
+    assertTrue(javascript.contains("run.criteriaSnapshot.snapshot?.metadataScanLimitPerRepository ?? 64"));
+    assertTrue(javascript.contains("input.max = String(view.policy.scanLimitPerRepository ?? 1000)"));
     assertTrue(javascript.contains("cleanupTryRunSubmitting"));
     assertTrue(javascript.contains("cronExpression"));
     assertTrue(javascript.contains("lastDownloadedSupported"));
@@ -154,7 +159,7 @@ class AdminCleanupPolicyContractTest {
     assertTrue(javascript.contains("[\"hosted\", \"proxy\"].includes(lowerOrEmpty(repository.type))"));
     assertTrue(javascript.contains("No Hosted or Proxy ${format} repositories are available."));
     assertTrue(javascript.contains("setCleanupRepositoryPickerInvalid(payload.repositoryIds.length === 0)"));
-    assertTrue(javascript.contains("Rule or repository changes pause its schedule"));
+    assertTrue(javascript.contains("Changes to rules, limits or repositories pause its schedule"));
     assertTrue(javascript.contains("Cleanup policy created. Its schedule is paused."));
     assertFalse(javascript.contains("Run a Try Run before enabling its schedule"));
     assertTrue(javascript.contains("/internal/cleanup/runs/${runId}/cancel"));

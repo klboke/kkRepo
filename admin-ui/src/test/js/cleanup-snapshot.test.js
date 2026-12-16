@@ -6,7 +6,8 @@ const vm = require('node:vm');
 function harness() {
   const fields = new Map();
   const element = id => {
-    if (!fields.has(id)) fields.set(id, { value: '', hidden: false, dataset: {}, setAttribute() {} });
+    if (!fields.has(id)) fields.set(id, { value: '', hidden: false, dataset: {}, setAttribute() {},
+      get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); } });
     return fields.get(id);
   };
   const context = { document: { getElementById: element }, editingCleanupPolicyId: null,
@@ -21,15 +22,72 @@ function harness() {
   declarations.context(context);
   vm.runInContext(declarations(
     "cleanupRuleBadges", "cleanupRepositoryCandidates", "refreshCleanupCapabilityHelp",
-    "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot",
+    "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot", "cleanupRunNotes",
+    "showEditCleanupPolicyForm", "saveCleanupPolicy",
   ), context);
   element('cleanup-policy-format').value = 'maven2';
   element('cleanup-policy-mode').value = 'MAVEN_SNAPSHOT_BUILDS';
   element('cleanup-policy-retain-count').value = '5';
   element('cleanup-policy-published-days').value = '10';
   element('cleanup-policy-downloaded-days').value = '7';
+  element('cleanup-policy-scan-limit').value = '1000';
+  element('cleanup-policy-delete-limit').value = '100';
+  element('cleanup-policy-metadata-limit').value = '64';
   return { context, element };
 }
+
+test('editing a policy restores limits and keeps the metadata setting scoped to SNAPSHOT builds', () => {
+  const { context, element } = harness();
+  const policy = { name: 'snapshots', revision: 9, format: 'maven2',
+    scanLimitPerRepository: 5000, deleteLimitPerRepository: 50,
+    criteria: { mode: 'MAVEN_SNAPSHOT_BUILDS', snapshot: { retainCount: 3, metadataScanLimitPerRepository: 256 } } };
+  Object.assign(context, {
+    cleanupPolicyView: () => ({ policy }), populateCleanupTimeZoneOptions() {}, populateCleanupFormatOptions() {},
+    refreshCleanupRepositoryOptions() {}, refreshCleanupScheduleFields() {}, scheduleCleanupSchedulePreview() {},
+    openFormModal() {},
+  });
+  context.showEditCleanupPolicyForm(17);
+  const payload = context.cleanupPolicyPayload();
+  assert.equal(payload.revision, 9);
+  assert.equal(payload.scanLimitPerRepository, 5000);
+  assert.equal(payload.deleteLimitPerRepository, 50);
+  assert.equal(payload.criteria.snapshot.metadataScanLimitPerRepository, 256);
+  assert.equal(element('cleanup-policy-metadata-limit').disabled, false);
+  delete policy.criteria.snapshot.metadataScanLimitPerRepository;
+  context.showEditCleanupPolicyForm(18);
+  assert.equal(context.cleanupPolicyPayload().criteria.snapshot.metadataScanLimitPerRepository, 64);
+  element('cleanup-policy-mode').value = 'COMPONENT';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(element('cleanup-policy-metadata-limit-field').hidden, true);
+  assert.equal(element('cleanup-policy-metadata-limit').disabled, true);
+  const component = context.cleanupPolicyPayload();
+  assert.equal(component.criteria.metadataScanLimitPerRepository, undefined);
+  assert.equal(component.criteria.snapshot, undefined);
+  assert.equal(component.scanLimitPerRepository, 5000);
+});
+
+test('a collapsed invalid limit is revealed before reporting the error', async () => {
+  const { context, element } = harness();
+  const limits = element('cleanup-policy-limits');
+  let reported = false;
+  limits.querySelector = selector => selector === 'input:invalid' ? {
+    reportValidity() { reported = limits.open; }
+  } : null;
+  await context.saveCleanupPolicy({ preventDefault() {} });
+  assert.equal(reported, true);
+});
+
+test('run notes show the repository reasons even if the aggregate message was shortened', () => {
+  const { context } = harness();
+  const notes = context.cleanupRunNotes({ errorSummary: 'shortened' }, [
+    { repositoryName: 'builds', errorSummary: 'SNAPSHOT metadata scan limit reached (64)' },
+    { repositoryName: 'packages', errorSummary: 'Delete limit reached (100)' },
+  ]);
+  assert.match(notes, /builds.*metadata scan limit reached/);
+  assert.match(notes, /packages.*Delete limit reached/);
+  assert.doesNotMatch(notes, /shortened/);
+  assert.equal(context.cleanupRunNotes({}, []), '');
+});
 
 test('snapshot rules use a nested discriminator while legacy payloads keep their contract', () => {
   const { context, element } = harness();

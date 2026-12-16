@@ -64,7 +64,7 @@ final class MavenSnapshotCleanupSmokeChecks {
     });
     var repository = first.getBean(RepositoryDao.class).findById(repo.id()).orElseThrow();
     var rules = Map.<String, Object>of("mode", "MAVEN_SNAPSHOT_BUILDS", "snapshot",
-        Map.of("retainCount", 2, "publishedOlderThanDays", 10));
+        Map.of("retainCount", 2, "publishedOlderThanDays", 10, "metadataScanLimitPerRepository", 256));
     var policies = first.getBean(CleanupPolicyService.class);
     var policy = policies.create(new CleanupPolicyService.PolicyCommand("snapshot-cleanup", RepositoryFormat.MAVEN2,
         "snapshot smoke", rules, List.of(repo.id()), 2, 10, null, null)).policy();
@@ -85,11 +85,15 @@ final class MavenSnapshotCleanupSmokeChecks {
         "demo-1.0-20260101.120000-2.jar", "overwritten-history");
     var runs = second.getBean(CleanupRunService.class);
     var preview = run(runs, policy.id(), policy.revision(), "TRY_RUN", 100);
+    assertEquals(rules, preview.run().criteriaSnapshot());
+    assertEquals(2, preview.run().scanLimitPerRepository());
+    assertEquals(10, preview.run().deleteLimitPerRepository());
     assertEquals(2, preview.run().scannedSubjects());
     assertEquals(1, preview.run().matchedSubjects(), preview.toString());
     long deleted = 0;
     for (int iteration = 0; iteration < 3; iteration++) {
       var execution = run(runs, policy.id(), policy.revision(), "EXECUTE", null);
+      assertEquals(rules, execution.run().criteriaSnapshot());
       assertTrue(List.of("SUCCEEDED", "SUCCEEDED_TRUNCATED").contains(execution.run().state()), execution.toString());
       deleted += execution.run().deletedSubjects();
     }

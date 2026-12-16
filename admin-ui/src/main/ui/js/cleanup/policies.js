@@ -515,6 +515,8 @@ function refreshCleanupCapabilityHelp() {
   document.getElementById("cleanup-policy-tag").required = tagMode;
   document.getElementById("cleanup-policy-protected-tag-field").hidden = !docker;
   document.getElementById("cleanup-policy-snapshot-help").hidden = !snapshot;
+  document.getElementById("cleanup-policy-metadata-limit-field").hidden = !snapshot;
+  document.getElementById("cleanup-policy-metadata-limit").disabled = !snapshot;
   document.getElementById("cleanup-policy-retain-label").textContent = snapshot ? "Keep newest builds per SNAPSHOT" : docker ? "Keep newest images per image name" : "Keep newest versions";
   const retainInput = document.getElementById("cleanup-policy-retain-count");
   retainInput.disabled = !capability?.retainCountSupported;
@@ -537,7 +539,7 @@ function refreshCleanupCapabilityHelp() {
   document.getElementById("cleanup-policy-execute-help").textContent = capability?.executeSupported
     ? editingCleanupPolicyId == null
       ? ""
-      : "Changing cleanup rules or target repositories pauses automatic execution until you review and re-enable it."
+      : "Changing rules, execution limits or target repositories pauses the schedule until you re-enable it."
     : "Try Run is available. Actual deletion and schedule enablement stay blocked until this format's protocol adapter passes deletion validation.";
 }
 
@@ -664,6 +666,7 @@ function showCreateCleanupPolicyForm() {
   editingCleanupPolicyId = null;
   const form = document.getElementById("cleanup-policy-form");
   form.reset();
+  document.getElementById("cleanup-policy-limits").open = false;
   populateCleanupTimeZoneOptions();
   populateCleanupFormatOptions(cleanupCapabilities[0]?.format || "maven2");
   document.getElementById("cleanup-policy-time-zone").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -698,6 +701,10 @@ function showEditCleanupPolicyForm(policyId) {
   document.getElementById("cleanup-policy-published-days").value = criteria.publishedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-downloaded-days").value = criteria.lastDownloadedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-retain-count").value = criteria.retainCount ?? "";
+  document.getElementById("cleanup-policy-limits").open = false;
+  document.getElementById("cleanup-policy-scan-limit").value = policy.scanLimitPerRepository ?? 1000;
+  document.getElementById("cleanup-policy-delete-limit").value = policy.deleteLimitPerRepository ?? 100;
+  document.getElementById("cleanup-policy-metadata-limit").value = criteria.metadataScanLimitPerRepository ?? 64;
   document.getElementById("cleanup-policy-notes").value = policy.notes || "";
   document.getElementById("cleanup-policy-cron-expression").value = view.schedule?.cronExpression || "";
   document.getElementById("cleanup-policy-time-zone").value = view.schedule?.timeZone || "UTC";
@@ -750,6 +757,10 @@ function cleanupPolicyPayload() {
     criteria.lastDownloadedOlderThanDays = downloadedDays;
   }
   if (retainCount != null) criteria.retainCount = retainCount;
+  const snapshot = document.getElementById("cleanup-policy-mode").value === "MAVEN_SNAPSHOT_BUILDS";
+  if (snapshot) {
+    criteria.metadataScanLimitPerRepository = document.getElementById("cleanup-policy-metadata-limit").valueAsNumber;
+  }
   const cronExpression = document.getElementById("cleanup-policy-cron-expression").value.trim();
   const schedule = cronExpression ? {
     cronExpression,
@@ -760,11 +771,10 @@ function cleanupPolicyPayload() {
     name: document.getElementById("cleanup-policy-name").value.trim(),
     format: document.getElementById("cleanup-policy-format").value,
     notes: document.getElementById("cleanup-policy-notes").value.trim() || null,
-    criteria: document.getElementById("cleanup-policy-mode")?.value === "MAVEN_SNAPSHOT_BUILDS"
-      ? { mode: "MAVEN_SNAPSHOT_BUILDS", snapshot: criteria } : criteria,
+    criteria: snapshot ? { mode: "MAVEN_SNAPSHOT_BUILDS", snapshot: criteria } : criteria,
     repositoryIds: cleanupSelectedRepositoryIds(),
-    scanLimitPerRepository: current?.scanLimitPerRepository ?? null,
-    deleteLimitPerRepository: current?.deleteLimitPerRepository ?? null,
+    scanLimitPerRepository: document.getElementById("cleanup-policy-scan-limit").valueAsNumber,
+    deleteLimitPerRepository: document.getElementById("cleanup-policy-delete-limit").valueAsNumber,
     schedule,
     revision: current?.revision ?? null
   };
@@ -772,6 +782,13 @@ function cleanupPolicyPayload() {
 
 async function saveCleanupPolicy(event) {
   event.preventDefault();
+  const limits = document.getElementById("cleanup-policy-limits");
+  const invalidLimit = limits.querySelector("input:invalid");
+  if (invalidLimit) {
+    limits.open = true;
+    invalidLimit.reportValidity();
+    return;
+  }
   const payload = cleanupPolicyPayload();
   setCleanupRepositoryPickerInvalid(payload.repositoryIds.length === 0);
   if (!payload.name || payload.repositoryIds.length === 0) {
@@ -796,7 +813,7 @@ async function saveCleanupPolicy(event) {
     if (!response.ok) throw new Error(await responseErrorMessage(response));
     hideCleanupPolicyForm();
     showToast(editing
-      ? "Cleanup policy saved. Rule or repository changes pause its schedule."
+      ? "Cleanup policy saved. Changes to rules, limits or repositories pause its schedule."
       : "Cleanup policy created. Its schedule is paused.", "ok");
     await loadCleanupPolicies();
   } catch (error) {

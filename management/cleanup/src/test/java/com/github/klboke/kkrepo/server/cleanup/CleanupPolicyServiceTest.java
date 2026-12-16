@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.cleanup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -406,6 +407,50 @@ class CleanupPolicyServiceTest {
   }
 
   @Test
+  void snapshotMetadataLimitIsBoundedAndScopedToSnapshotPolicies() {
+    for (Object invalid : List.of(0, -1, 513, 3.5, "64", true, Long.MAX_VALUE)) {
+      assertThrows(CleanupValidationException.class, () -> CleanupCriteria.parse(
+          MavenSnapshotCleanupServiceTest.rules(Map.of(
+              "retainCount", 1, "metadataScanLimitPerRepository", invalid))));
+    }
+    assertThrows(CleanupValidationException.class, () -> CleanupCriteria.parse(
+        Map.of("retainCount", 1, "metadataScanLimitPerRepository", 64)));
+  }
+
+  @Test
+  void editingALegacySnapshotPolicyPausesOnlyWhenAnEffectiveLimitChanges() {
+    var cleanupDao = mock(CleanupPolicyDao.class);
+    var repositoryDao = mock(RepositoryDao.class);
+    Instant now = Instant.parse("2026-08-01T00:00:00Z");
+    var service = new CleanupPolicyService(cleanupDao, repositoryDao,
+        new CleanupPolicyCapabilities(), Clock.fixed(now, ZoneOffset.UTC));
+    var existing = new CleanupPolicyDao.CleanupPolicy(7L, "scheduled", RepositoryFormat.MAVEN2, null,
+        MavenSnapshotCleanupServiceTest.rules(Map.of("retainCount", 1)), 1, "ACTIVE", 1000, 100, now, now);
+    when(cleanupDao.findPolicy(7)).thenReturn(Optional.of(existing));
+    when(cleanupDao.listTargets(7)).thenReturn(List.of(
+        new CleanupPolicyDao.TargetRepository(1, "snapshots", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, true)));
+    when(repositoryDao.findById(1)).thenReturn(Optional.of(repository(1, "snapshots", RepositoryFormat.MAVEN2)));
+    when(cleanupDao.updatePolicy(any(), eq(1L))).thenReturn(true);
+    var schedule = new ScheduleCommand("0 0 2 * * ?", "UTC", true);
+    for (int limit : List.of(64, 256)) {
+      service.update(7, new PolicyCommand("scheduled", RepositoryFormat.MAVEN2, "edited",
+          MavenSnapshotCleanupServiceTest.rules(Map.of("retainCount", 1, "metadataScanLimitPerRepository", limit)),
+          List.of(1L), 1000, 100, schedule, 1L));
+    }
+    var policies = ArgumentCaptor.forClass(CleanupPolicyDao.CleanupPolicy.class);
+    verify(cleanupDao, times(2)).updatePolicy(policies.capture(), eq(1L));
+    assertEquals(existing.criteria(), policies.getAllValues().getFirst().criteria());
+    assertEquals("ACTIVE", policies.getAllValues().getFirst().state());
+    assertEquals("PAUSED", policies.getValue().state());
+    assertEquals(2, policies.getValue().revision());
+    assertEquals(256, CleanupCriteria.parse(policies.getValue().criteria()).metadataScanLimit());
+    var schedules = ArgumentCaptor.forClass(CleanupPolicyDao.CleanupSchedule.class);
+    verify(cleanupDao, times(2)).upsertSchedule(schedules.capture());
+    assertTrue(schedules.getAllValues().getFirst().enabled());
+    assertFalse(schedules.getValue().enabled());
+  }
+
+  @Test
   void validatesRequiredFieldsLimitsRepositoryIdsAndRevisionFences() {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);
@@ -431,6 +476,12 @@ class CleanupPolicyServiceTest {
         "scan limit", RepositoryFormat.RAW, List.of(1L), 0, 10)));
     assertThrows(CleanupValidationException.class, () -> service.create(command(
         "delete limit", RepositoryFormat.RAW, List.of(1L), 10, 1_001)));
+    for (Number invalid : List.of(1.5, Long.MAX_VALUE, 10_001)) {
+      assertThrows(CleanupValidationException.class, () -> service.create(command(
+          "scan limit", RepositoryFormat.RAW, List.of(1L), invalid, 10)));
+      assertThrows(CleanupValidationException.class, () -> service.create(command(
+          "delete limit", RepositoryFormat.RAW, List.of(1L), 10, invalid)));
+    }
     assertThrows(CleanupValidationException.class, () -> service.create(command(
         "too many", RepositoryFormat.RAW,
         java.util.stream.LongStream.rangeClosed(1, 101).boxed().toList(), 10, 10)));
@@ -494,8 +545,8 @@ class CleanupPolicyServiceTest {
       String name,
       RepositoryFormat format,
       List<Long> repositoryIds,
-      Integer scanLimit,
-      Integer deleteLimit) {
+      Number scanLimit,
+      Number deleteLimit) {
     return new PolicyCommand(
         name,
         format,

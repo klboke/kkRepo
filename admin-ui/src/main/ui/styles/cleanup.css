@@ -79,6 +79,42 @@
   grid-column: span 2;
 }
 
+.cleanup-policy-limits {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfcfb;
+}
+
+.cleanup-policy-limits summary {
+  padding: 12px 15px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.cleanup-limit-scope {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: var(--fw-regular);
+}
+
+.cleanup-limit-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  padding: 0 15px 15px;
+}
+
+.form-grid .cleanup-limit-fields .cleanup-policy-field {
+  grid-template-rows: auto auto 1fr;
+}
+
+.cleanup-limit-fields .form-note {
+  margin: 0;
+  line-height: 1.4;
+}
+
 .cleanup-policy-schedule-grid {
   grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
 }
@@ -802,7 +838,7 @@
 }
 
 .cleanup-run-limit-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 16px 28px;
   margin-top: 18px;
 }
@@ -871,6 +907,14 @@
 
 .cleanup-run-notice {
   margin: 0 0 10px;
+}
+
+.cleanup-run-notes {
+  max-height: 12em;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .cleanup-run-detail-table-frame {
