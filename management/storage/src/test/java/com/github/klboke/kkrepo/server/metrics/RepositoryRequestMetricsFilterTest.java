@@ -110,6 +110,37 @@ class RepositoryRequestMetricsFilterTest {
   }
 
   @Test
+  void recordsLowCardinalityWingetOperations() throws Exception {
+    String[][] requests = {
+        {"GET", "/repository/winget/api/information", "winget_information"},
+        {"POST", "/repository/winget/api/manifestSearch", "winget_manifest_search"},
+        {"POST", "/repository/winget/api/packageManifests", "winget_manifest_publish"},
+        {"GET", "/repository/winget/api/packageManifests", "winget_manifest_request"},
+        {"GET", "/repository/winget/api/packageManifests/Contoso.Tool", "winget_manifest_download"},
+        {"PUT", "/repository/winget/api/packageManifests/Contoso.Tool", "winget_manifest_replace"},
+        {"DELETE", "/repository/winget/api/packageManifests/Contoso.Tool", "winget_manifest_delete"},
+        {"GET", "/repository/winget/api/unknown", "winget_request"},
+    };
+
+    for (String[] item : requests) {
+      SimpleMeterRegistry registry = new SimpleMeterRegistry();
+      RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(
+          new KkRepoMetrics(registry), true, "");
+      MockHttpServletRequest request = new MockHttpServletRequest(item[0], item[1]);
+      MockHttpServletResponse response = new MockHttpServletResponse();
+      FilterChain chain = (req, resp) -> req.setAttribute(
+          RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+          repository("winget", RepositoryFormat.WINGET, RepositoryType.HOSTED));
+
+      filter.doFilter(request, response, chain);
+
+      assertNotNull(registry.find("kkrepo_repository_requests_total")
+          .tags("operation", item[2], "status", "200")
+          .counter(), item[2]);
+    }
+  }
+
+  @Test
   void recordsLowCardinalityHuggingFaceOperations() throws Exception {
     String[][] requests = {
         {"GET", "/repository/hf/api/models/org/model", "huggingface_model_info"},

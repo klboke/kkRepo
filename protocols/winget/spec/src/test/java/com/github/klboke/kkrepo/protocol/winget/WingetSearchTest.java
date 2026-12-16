@@ -44,6 +44,19 @@ class WingetSearchTest {
     assertEquals(0, WingetSearch.searchPage(
         List.of(index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of())), request("{}"), 0)
         .packages().size());
+    assertEquals(List.of(), new WingetSearch.Page(null, 0).packages());
+  }
+
+  @Test
+  void identifiersWithoutAnyMatchingVersionAreSkipped() throws Exception {
+    List<WingetIndex> indexes = List.of(
+        index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of()),
+        index("Fabrikam.Other", "1.0.0", "Other", "Fabrikam", List.of()));
+    WingetSearch.Page page = WingetSearch.searchPage(
+        indexes, request("{\"Query\":{\"KeyWord\":\"Fabrikam\",\"MatchType\":\"Substring\"}}"), 10);
+
+    assertEquals(1, page.packages().size());
+    assertEquals("Fabrikam.Other", page.packages().getFirst().packageIdentifier());
   }
 
   @Test
@@ -56,6 +69,10 @@ class WingetSearchTest {
     assertTrue(WingetSearch.matches(tool, request("{\"Query\":{\"KeyWord\":\"Contoso\",\"MatchType\":\"StartsWith\"}}")));
     assertTrue(WingetSearch.matches(tool, request("{\"Query\":{\"KeyWord\":\"data\",\"MatchType\":\"Substring\"}}")));
     assertFalse(WingetSearch.matches(tool, request("{\"Query\":{\"KeyWord\":\"contoso\",\"MatchType\":\"Exact\"}}")));
+    // A blank keyword matches everything, like the reference implementation.
+    assertTrue(WingetSearch.matches(tool, new WingetSearchRequest(
+        new WingetSearchRequest.SearchMatch(" ", WingetSearchRequest.MatchType.EXACT),
+        null, null, 10, false)));
   }
 
   @Test
@@ -79,6 +96,12 @@ class WingetSearchTest {
            {"PackageMatchField":"Tag","RequestMatch":{"KeyWord":"db","MatchType":"Exact"}}]}
         """;
     assertFalse(WingetSearch.matches(tool, request(mismatchedFilter)));
+
+    // A non-empty inclusion set that matches nothing rejects the candidate.
+    assertFalse(WingetSearch.matches(tool, request("""
+        {"Inclusions":[
+           {"PackageMatchField":"Publisher","RequestMatch":{"KeyWord":"Fabrikam","MatchType":"Exact"}}]}
+        """)));
   }
 
   @Test
@@ -94,6 +117,10 @@ class WingetSearchTest {
     // Columns the sample candidate leaves empty cannot satisfy a filter.
     assertFalse(WingetSearch.matches(tool, filter("Command", "contoso.exe")));
     assertFalse(WingetSearch.matches(tool, filter("Market", "US")));
+    assertFalse(WingetSearch.matches(tool, filter("ProductCode", "{PRODUCT-CODE}")));
+    assertFalse(WingetSearch.matches(tool, filter("UpgradeCode", "{UPGRADE-CODE}")));
+    assertFalse(WingetSearch.matches(
+        tool, filter("NormalizedPackageNameAndPublisher", "contoso tool")));
   }
 
   @Test
@@ -101,6 +128,7 @@ class WingetSearchTest {
     assertEquals(List.of("contoso", "tool"),
         WingetSearch.prefilterTerms(request("{\"Query\":{\"KeyWord\":\"  Contoso   Tool \"}}")));
     assertEquals(List.of(), WingetSearch.prefilterTerms(request("{}")));
+    assertEquals(List.of(), WingetSearch.prefilterTerms(null));
     assertEquals(8, WingetSearch.prefilterTerms(
         request("{\"Query\":{\"KeyWord\":\"a b c d e f g h i j\"}}")).size());
   }
