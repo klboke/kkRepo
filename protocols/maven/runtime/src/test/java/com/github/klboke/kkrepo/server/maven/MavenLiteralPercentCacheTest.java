@@ -24,6 +24,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
@@ -63,7 +64,10 @@ class MavenLiteralPercentCacheTest {
   private static final String METADATA = "com/acme/demo%2Bx/maven-metadata.xml";
   private static final Instant LONG_AGO = Instant.parse("2020-01-01T00:00:00Z");
 
+  private final RepositoryRuntime hosted = runtime(2, RepositoryType.HOSTED, List.of());
   private final RepositoryRuntime proxy = runtime(3, RepositoryType.PROXY, List.of());
+  private final RepositoryRuntime group = runtime(1, RepositoryType.GROUP, List.of(proxy, hosted));
+  private final RepositoryRuntime outer = runtime(4, RepositoryType.GROUP, List.of(group));
 
   private final Assets assets = new Assets();
   private final Upstream upstream = new Upstream();
@@ -73,6 +77,7 @@ class MavenLiteralPercentCacheTest {
   private final NexusLikeCacheController cacheController =
       new NexusLikeCacheController(new InMemoryVersionWatermark(), 60);
   private final MavenProxyService proxies;
+  private final MavenGroupService groups;
 
   MavenLiteralPercentCacheTest() {
     AssetMetadataCache metadataCache = new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0);
@@ -85,6 +90,9 @@ class MavenLiteralPercentCacheTest {
     when(storage.forBlobStoreId(1L)).thenReturn(assets.storage);
     proxies = new MavenProxyService(
         assets, storage, writer, proxyState, upstream, negativeCache, metadataCache, cacheController);
+    groups = new MavenGroupService(
+        new MavenHostedService(assets, storage, writer, null, null, metadataCache, false),
+        proxies, assets, storage, writer, metadataCache, cacheController, null, id -> false);
   }
 
   // ---- proxy ---------------------------------------------------------------------------------
@@ -171,6 +179,73 @@ class MavenLiteralPercentCacheTest {
     assertEquals(0, upstream.requests.size());
   }
 
+  // ---- group ---------------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @ValueSource(strings = {JAR, JAR + ".sha1"})
+  void freshLegacyGroupEntryIsReplacedByTheMemberFile(String path) throws Exception {
+    legacyEntry(proxy, path, "plus file", Instant.now());
+    assets.reference(group, path, proxy);
+    assets.reference(outer, path, group);
+    upstream.serve(path, "percent file!");
+
+    // HEAD caches nothing, so it must not promote the legacy member entry either.
+    assertEquals("percent file!".length(), groups.get(outer, path(path), true).contentLength());
+    assertEquals("percent file!", body(groups.get(outer, path(path), false)));
+    assertEquals("percent file!", body(groups.get(group, path(path), false)));
+    assertEquals(2, upstream.requests.size());
+  }
+
+  @Test
+  void groupServesItsOwnEntryAgainOnceRefreshed() throws Exception {
+    legacyEntry(proxy, JAR, "plus file", Instant.now());
+    assets.reference(group, JAR, proxy);
+    upstream.serve(JAR, "percent file!");
+    body(groups.get(group, path(JAR), false));
+
+    assets.rows.remove(Assets.key(proxy, JAR));
+    upstream.files.clear();
+    assertEquals("percent file!", body(groups.get(group, path(JAR), false)));
+    assertEquals(1, upstream.requests.size());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void legacyGroupEntryIsNotAFallbackWhenTheUpstreamLacksTheFile(boolean stale) {
+    legacyEntry(proxy, JAR, "plus file", stale ? LONG_AGO : Instant.now());
+    assets.reference(group, JAR, proxy);
+    upstream.serve(JAR.replace("%2B", "+"), "plus file");
+
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> groups.get(group, path(JAR), false));
+    assertUnconditional(upstream.requests.getFirst());
+  }
+
+  @Test
+  void groupKeepsServingHostedFilesWithALiteralEscape() throws Exception {
+    AssetRecord stored = assets.store(hosted, JAR, "hosted file", Instant.now(), Map.of());
+    assets.reference(group, JAR, hosted);
+
+    for (int read = 0; read < 2; read++) {
+      assertEquals("hosted file", body(groups.get(group, path(JAR), false)));
+    }
+    assertEquals(1, upstream.requests.size());
+    assertEquals(stored, assets.findAssetByPath(hosted.id(), JAR).orElseThrow());
+  }
+
+  @Test
+  void legacyGroupMetadataIsMergedAgain() throws Exception {
+    legacyEntry(proxy, METADATA, metadata("plus"), Instant.now());
+    legacyEntry(group, METADATA, metadata("plus"), Instant.now());
+    upstream.serve(METADATA, metadata("percent"));
+
+    for (int read = 0; read < 2; read++) {
+      String merged = body(groups.get(group, path(METADATA), false));
+      assertEquals(true, merged.contains("<version>percent</version>"), merged);
+      assertEquals(false, merged.contains("<version>plus</version>"), merged);
+    }
+    assertEquals(1, upstream.requests.size());
+  }
+
   // ---------------------------------------------------------------------------------------------
 
   private void legacyEntry(RepositoryRuntime repository, String path, String body, Instant updated) {
@@ -187,6 +262,11 @@ class MavenLiteralPercentCacheTest {
   private static void assertUnconditional(HttpRemoteFetcher.Request request) {
     assertNull(request.etag());
     assertNull(request.lastModified());
+  }
+
+  private static String metadata(String version) {
+    return "<metadata><groupId>com.acme</groupId><artifactId>demo%2Bx</artifactId><versioning><versions><version>"
+        + version + "</version></versions></versioning></metadata>";
   }
 
   private static MavenPath path(String path) {
@@ -294,6 +374,15 @@ class MavenLiteralPercentCacheTest {
           "application/octet-stream", "proxy", null, updated, updated,
           Map.of("remoteEtag", Upstream.etag(body), "remoteLastModified", LONG_AGO.toString())));
       return put(repository, path, blob, updated, attributes);
+    }
+
+    void reference(RepositoryRuntime group, String path, RepositoryRuntime member) {
+      AssetRecord source = findAssetByPath(member.id(), path).orElseThrow();
+      Map<String, Object> attributes = MavenAssetWriter.groupCacheSourceAttributes(
+          CachedAssetMetadata.of(source, blobs.get(source.assetBlobId())));
+      attributes.put("cache", NexusLikeCacheInfo.applyToAttributes(Map.of(), new NexusLikeCacheInfo(
+          source.lastUpdatedAt(), "0", NexusCacheType.CONTENT)).get("cache"));
+      put(group, path, blobs.get(source.assetBlobId()), source.lastUpdatedAt(), attributes);
     }
 
     void age(RepositoryRuntime repository, String path) {

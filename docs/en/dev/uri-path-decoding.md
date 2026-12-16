@@ -56,6 +56,8 @@ not checked, hosted assets are never marked or refused, and no migration is need
   blob id, so a row rewritten by an older replica, which keeps the other attributes, is refused again.
 - **Nexus import.** Imported proxy backups are unmarked too: a Nexus 3.70.1 proxy makes the same upstream request, so
   it stores the same ambiguous bytes.
+- **Group.** Unmarked artifact references and merged metadata are rebuilt from the members. A group only references a
+  hosted asset or a trusted proxy or group row.
 
 An unmarked row stays visible in Browse until it is fetched again or deleted.
 
