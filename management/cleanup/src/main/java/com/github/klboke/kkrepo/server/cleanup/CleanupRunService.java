@@ -462,6 +462,11 @@ public class CleanupRunService {
             ? "PARTIAL_LIMIT_REACHED"
             : scan.truncated() ? "SUCCEEDED_TRUNCATED" : "SUCCEEDED";
     List<String> warnings = new ArrayList<>();
+    if (deleteLimitReached) warnings.add("Delete limit reached (" + run.deleteLimitPerRepository() + ")");
+    if (scan.truncated() && (scan.scannedSubjects() >= scanLimit
+        || !CleanupCriteria.snapshotMode(run.criteriaSnapshot()))) {
+      warnings.add("Scan limit reached (" + scanLimit + ")");
+    }
     if (scan.safetyStatus() != null) warnings.add(scan.safetyStatus());
     if (scan.incompleteFamily() != null) {
       warnings.add("incomplete family was excluded from cleanup decisions");

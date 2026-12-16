@@ -315,12 +315,10 @@ public class CleanupPolicyService {
     criteria = CleanupCriteria.forFormat(criteria, command.format(), capabilities).storedRules(criteria);
     int scanLimit = command.scanLimitPerRepository() == null
         ? DEFAULT_SCAN_LIMIT
-        : command.scanLimitPerRepository();
+        : CleanupCriteria.executionLimit(command.scanLimitPerRepository(), MAX_SCAN_LIMIT, "scanLimitPerRepository");
     int deleteLimit = command.deleteLimitPerRepository() == null
         ? DEFAULT_DELETE_LIMIT
-        : command.deleteLimitPerRepository();
-    requireLimit(scanLimit, MAX_SCAN_LIMIT, "scanLimitPerRepository");
-    requireLimit(deleteLimit, MAX_DELETE_LIMIT, "deleteLimitPerRepository");
+        : CleanupCriteria.executionLimit(command.deleteLimitPerRepository(), MAX_DELETE_LIMIT, "deleteLimitPerRepository");
 
     List<Long> repositoryIds = distinctIds(command.repositoryIds());
     if (repositoryIds.isEmpty()) {
@@ -465,12 +463,6 @@ public class CleanupPolicyService {
     return List.copyOf(ids);
   }
 
-  private static void requireLimit(int value, int maximum, String field) {
-    if (value < 1 || value > maximum) {
-      throw new CleanupValidationException(field + " must be between 1 and " + maximum);
-    }
-  }
-
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value.trim();
   }
@@ -481,8 +473,8 @@ public class CleanupPolicyService {
       String notes,
       Map<String, Object> criteria,
       List<Long> repositoryIds,
-      Integer scanLimitPerRepository,
-      Integer deleteLimitPerRepository,
+      Number scanLimitPerRepository,
+      Number deleteLimitPerRepository,
       ScheduleCommand schedule,
       Long revision) {
   }

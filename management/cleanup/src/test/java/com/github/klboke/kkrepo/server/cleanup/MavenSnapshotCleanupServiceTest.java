@@ -95,6 +95,38 @@ class MavenSnapshotCleanupServiceTest {
     assertEquals("MAVEN_SNAPSHOT", second.nextCursor().phase());
   }
 
+  @Test void metadataBudgetCountsDistinctFamiliesAndResumesBeforeTheFirstUnscannedBuild() {
+    // Two builds share the first metadata lookup, then 64 other families each need one.
+    for (int i = 1; i <= 66; i++) {
+      addBuild(i, 1, OLD, null);
+      long familyId = Math.max(1, i - 1);
+      builds.set(i - 1, new Build(i, familyId, 1, builds.getLast().version(), i, i, 1, 1, 1, OLD));
+      when(snapshots.findFamily(familyId)).thenReturn(Optional.of(new Family(
+          familyId, 1, "com/example/demo" + familyId + "/1.0-SNAPSHOT", "com.example",
+          "demo" + familyId, "1.0-SNAPSHOT")));
+      when(snapshots.retentionBoundary(familyId, 1)).thenReturn(Optional.of(
+          new Build(100 + i, familyId, 1, "1.0-20260101.120000-100", 100, 100, 1, 1, 1, OLD)));
+    }
+    var small = rules(Map.of("retainCount", 1, "metadataScanLimitPerRepository", 1));
+    var first = service.scan(repository(), small, 100, NOW, null);
+    assertEquals(2, first.scannedSubjects());
+    assertEquals(2, first.nextCursor().subjectId());
+    assertTrue(first.cursorWarning().contains("metadata scan limit reached"));
+    verify(assets, times(1)).findAssetByPath(eq(1L), anyString());
+    var second = service.scan(repository(), small, 100, NOW, first.nextCursor());
+    assertEquals(3, second.candidates().getFirst().subject().identityId());
+
+    var legacy = scan();
+    assertEquals(65, legacy.scannedSubjects());
+    assertTrue(legacy.truncated());
+    var expanded = service.scan(repository(), rules(Map.of(
+        "retainCount", 1, "metadataScanLimitPerRepository", 512)), 100, NOW, null);
+    assertEquals(66, expanded.candidates().size());
+    assertFalse(expanded.truncated());
+    assertNull(expanded.cursorWarning());
+    assertEquals(1, expanded.nextCursor().wrappedCount());
+  }
+
   @Test void boundsTotalAssetReadsAndKeepsOversizedBuildsWithAnExplanation() {
     for (int i = 1; i <= 7; i++) addBuild(i, i == 1 ? 4097 : 4096, OLD, null);
     var result = scan();
@@ -102,6 +134,7 @@ class MavenSnapshotCleanupServiceTest {
     assertEquals(5, result.nextCursor().subjectId());
     assertTrue(result.truncated());
     assertTrue(result.cursorWarning().contains("oversized_build=1"));
+    assertTrue(result.cursorWarning().contains("asset scan budget"));
     verify(snapshots, never()).assetIds(eq(1L), anyInt());
     verify(snapshots, never()).assetIds(eq(6L), anyInt());
   }

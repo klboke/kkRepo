@@ -24,7 +24,6 @@ public class MavenSnapshotCleanupService {
   public static final String PHASE = "MAVEN_SNAPSHOT";
   static final int MAX_BUILD_ASSETS = 4096;
   static final int MAX_SCAN_ASSETS = 20000;
-  static final int MAX_SCAN_METADATA = 64;
   static final int MAX_METADATA_BYTES = 1024 * 1024;
   private volatile Duration writeGrace = Duration.ofHours(1);
 
@@ -69,10 +68,18 @@ public class MavenSnapshotCleanupService {
     long after = start.subjectId();
     int scanned = 0;
     int assetBudget = MAX_SCAN_ASSETS;
+    List<String> warnings = new ArrayList<>();
     for (Build build : page) {
       if (scanned == limit) break;
-      if (!metadata.containsKey(build.familyId()) && metadata.size() >= MAX_SCAN_METADATA) break;
-      if (build.assetCount() <= MAX_BUILD_ASSETS && build.assetCount() > assetBudget) break;
+      if (!metadata.containsKey(build.familyId()) && metadata.size() >= criteria.metadataScanLimit()) {
+        warnings.add("SNAPSHOT metadata scan limit reached (" + criteria.metadataScanLimit() + ")");
+        break;
+      }
+      if (build.assetCount() <= MAX_BUILD_ASSETS && build.assetCount() > assetBudget) {
+        warnings.add("Next build exceeds the remaining asset scan budget (" + assetBudget
+            + " of " + MAX_SCAN_ASSETS + " files left)");
+        break;
+      }
       scanned++;
       after = build.id();
       Family family = families.computeIfAbsent(build.familyId(), id -> snapshots.findFamily(id).orElse(null));
@@ -108,9 +115,10 @@ public class MavenSnapshotCleanupService {
       candidates.add(new Candidate(subject, Map.copyOf(reason), protection == null ? null : protection.id()));
     }
     boolean truncated = scanned < page.size();
+    if (!kept.isEmpty()) warnings.add("Snapshot builds retained: " + kept);
     return new ScanResult(scanned, truncated, null, List.copyOf(candidates), null, start,
         cursor(start, repository.id(), truncated ? after : 0, !truncated),
-        kept.isEmpty() ? null : "Snapshot builds retained: " + kept);
+        warnings.isEmpty() ? null : String.join("; ", warnings));
   }
 
   public Optional<Subject> resolve(RepositoryRecord repository, long buildId, boolean lock) {

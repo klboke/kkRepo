@@ -196,6 +196,27 @@ class CleanupRunServiceTest {
   }
 
   @Test
+  void snapshotRunFreezesThePolicyLimitsAndCapsTryRunAtTheSavedScanLimit() {
+    var criteria = MavenSnapshotCleanupServiceTest.rules(Map.of(
+        "retainCount", 1, "metadataScanLimitPerRepository", 128));
+    var policy = new CleanupPolicy(7L, "snapshots", RepositoryFormat.MAVEN2, null, criteria,
+        3, "PAUSED", 500, 20, now, now);
+    when(cleanupDao.findPolicy(7)).thenReturn(Optional.of(policy));
+    when(cleanupDao.listTargets(7)).thenReturn(List.of(target(1, "snapshots", RepositoryFormat.MAVEN2)));
+    when(cleanupDao.createRun(any())).thenReturn(100L);
+    when(cleanupDao.findRun(100)).thenReturn(Optional.of(run(100, policy, "TRY_RUN", "PENDING", 500)));
+
+    service.startManual(7, new RunCommand("TRY_RUN", 3L, 1000), "admin");
+
+    var saved = ArgumentCaptor.forClass(CleanupRun.class);
+    verify(cleanupDao).createRun(saved.capture());
+    assertEquals(3, saved.getValue().policyRevision());
+    assertEquals(500, saved.getValue().scanLimitPerRepository());
+    assertEquals(20, saved.getValue().deleteLimitPerRepository());
+    assertEquals(128, CleanupCriteria.parse(saved.getValue().criteriaSnapshot()).metadataScanLimit());
+  }
+
+  @Test
   void manualRunOnlyPersistsParentAndRepositoryShards() {
     CleanupPolicy policy = policy(RepositoryFormat.MAVEN2, 100);
     when(cleanupDao.findPolicy(7)).thenReturn(Optional.of(policy));
@@ -253,6 +274,10 @@ class CleanupRunServiceTest {
     service.process(claim);
 
     verify(scanner).scan(any(), eq(policy.criteria()), eq(5), eq(now));
+    verify(cleanupDao).completeClaimedRunRepository(
+        eq(200L), eq("lease"), eq(9L), eq("SUCCEEDED_TRUNCATED"),
+        eq(5L), eq(0L), eq(0L), eq(0L), eq(0L), eq(true),
+        argThat(message -> message.contains("Scan limit reached (5)")), eq(now));
   }
 
   @Test
@@ -377,7 +402,7 @@ class CleanupRunServiceTest {
             1, false, null, List.of(candidate), null, startCursor, nextCursor, null));
     when(cleanupDao.completeClaimedRunRepository(
         eq(212L), eq("lease"), eq(9L), eq("PARTIAL_LIMIT_REACHED"),
-        eq(1L), eq(1L), eq(0L), eq(1L), eq(0L), eq(false), eq(null), eq(now)))
+        eq(1L), eq(1L), eq(0L), eq(1L), eq(0L), eq(false), eq("Delete limit reached (1)"), eq(now)))
         .thenReturn(true);
     when(cleanupDao.listRunRepositories(112)).thenReturn(List.of());
 
@@ -451,7 +476,7 @@ class CleanupRunServiceTest {
         .thenReturn(new ExecutionResult("DELETED", 1, null, Map.of("deletedAssets", 1)));
     when(cleanupDao.completeClaimedRunRepository(
         eq(210L), eq("lease"), eq(9L), eq("PARTIAL_LIMIT_REACHED"),
-        eq(2L), eq(2L), eq(0L), eq(1L), eq(0L), eq(false), eq(null), eq(now)))
+        eq(2L), eq(2L), eq(0L), eq(1L), eq(0L), eq(false), eq("Delete limit reached (1)"), eq(now)))
         .thenReturn(true);
     when(cleanupDao.listRunRepositories(110)).thenReturn(List.of());
 
