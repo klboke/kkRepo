@@ -654,6 +654,9 @@ mvn -pl compat-test -am \
   test
 ```
 
+`hostedEncodedPlusRoundTripMatchesNexusWhenConfigured` uploads with `%2B` and downloads with `+`, then the
+reverse, and compares the bytes. It is part of the `write-smoke` and `nexus` suites.
+
 ## Live npm Hosted, Proxy, And Group Checks
 
 The npm compatibility test class uses the same fixed Nexus reference endpoint as the Maven checks

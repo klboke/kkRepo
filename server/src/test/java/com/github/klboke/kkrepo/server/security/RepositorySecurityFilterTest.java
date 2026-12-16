@@ -682,6 +682,28 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void mavenAuthorizationUsesThePercentDecodedPath() throws Exception {
+    String canonical = "com/acme/app/1.0+build.7/app-1.0+build.7.pom";
+    for (String raw : List.of(canonical, canonical.replace("+", "%2B"))) {
+      RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+      RepositorySecurityFilter filter = filter(
+          new StubAuthenticationService(Optional.of(subject("alice"))),
+          decisions,
+          new FakeRepositoryDao(repository("maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED)),
+          false);
+      HttpServletRequest request = request("GET", "/repository/maven-releases/" + raw);
+      ChainState chain = new ChainState();
+
+      filter.doFilter(request, new ResponseState().proxy(), chain);
+
+      assertEquals(1, chain.calls);
+      assertEquals(canonical,
+          request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE));
+      assertEquals(canonical, decisions.permission.pathPattern());
+    }
+  }
+
+  @Test
   void goAuthorizationAndDispatcherUseTheSameDecodedPathForEveryRecipe() throws Exception {
     for (RepositoryType type : RepositoryType.values()) {
       for (String method : List.of("GET", "HEAD")) {

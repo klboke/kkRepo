@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -28,6 +29,8 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao.PublicationTime;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
+import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -54,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class MavenProxyServiceReleaseAgeTest {
   private static final Instant NOW = Instant.parse("2026-01-10T12:00:00Z");
@@ -328,6 +332,23 @@ class MavenProxyServiceReleaseAgeTest {
   }
 
   @Test
+  void publishTimeIsReadFromTheUpstreamPomOfTheSameName() throws Exception {
+    Fixture fixture = fixture();
+    String version = "1.0%2Bbuild.7";
+    String jar = "com/acme/demo/" + version + "/demo-" + version + ".jar";
+    fixture.stubUpstream(jar, 200, Map.of());
+    fixture.pom(version, NOW.minus(Duration.ofHours(100)));
+
+    assertEquals(200, fixture.service.get(runtime(FORTY_EIGHT_HOURS), path(jar), true).status());
+
+    ArgumentCaptor<HttpRemoteFetcher.Request> head = ArgumentCaptor.forClass(HttpRemoteFetcher.Request.class);
+    verify(fixture.fetcher).fetchWithBodyRetry(head.capture(), endsWith(".pom"), any());
+    assertEquals(
+        "https://repo.example/maven2/com/acme/demo/1.0%252Bbuild.7/demo-1.0%252Bbuild.7.pom",
+        head.getValue().url());
+  }
+
+  @Test
   void snapshotsAreExemptAndNeverLookedUpUpstream() throws Exception {
     Fixture fixture = fixture();
     String snapshotJar = "com/acme/demo/2.0-SNAPSHOT/demo-2.0-20260110.115900-1.jar";
@@ -399,6 +420,34 @@ class MavenProxyServiceReleaseAgeTest {
         () -> fixture.service.get(
             runtime(FORTY_EIGHT_HOURS, "https://other-upstream.example/maven2/"),
             path("com/acme/demo/1.2/demo-1.2.jar"), false));
+  }
+
+  @Test
+  void publishTimeOfThePlusVersionDoesNotAnswerForTheLiteralEscape() {
+    Fixture fixture = fixture();
+    var runtime = runtime(FORTY_EIGHT_HOURS);
+    var times = new HashMap<String, MavenPublicationTimesDao.PublicationTime>();
+    fixture.service.setPublicationTimes(new MavenPublicationTimesDao() {
+      @Override
+      public Optional<PublicationTime> find(long repositoryId, byte[] versionKey) {
+        return Optional.ofNullable(times.get(HexFormat.of().formatHex(versionKey)));
+      }
+
+      @Override
+      public void record(long repositoryId, byte[] versionKey, PublicationTime time) {
+        times.put(HexFormat.of().formatHex(versionKey), time);
+      }
+    });
+    // Recorded before paths were decoded, from the pom of 1.0+b.7.
+    times.put(
+        HexFormat.of().formatHex(PersistenceHashes.sha256(
+            runtime.proxyRemoteUrl(), "com.acme", "demo", "1.0%2Bb.7")),
+        new MavenPublicationTimesDao.PublicationTime(NOW.minus(Duration.ofDays(10)), NOW));
+    fixture.pom("1.0%2Bb.7", NOW.minus(Duration.ofHours(1)));
+
+    assertThrows(
+        ReleaseAgeDeniedException.class,
+        () -> fixture.service.get(runtime, path("com/acme/demo/1.0%2Bb.7/demo-1.0%2Bb.7.jar"), false));
   }
 
   @Test

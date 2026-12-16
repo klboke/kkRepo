@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.runtime.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RemoteUrlBuilderTest {
@@ -61,6 +62,20 @@ class RemoteUrlBuilderTest {
         RemoteUrlBuilder.repositoryPathString(
             "https://registry.npmjs.org",
             "@scope%2Fname"));
+  }
+
+  @Test
+  void decodedPathsAreEncodedExactlyOnce() {
+    Map.of(
+        "com/acme/1.0+build.7/app.jar", "com/acme/1.0+build.7/app.jar",
+        "com/acme/1.0%2Bbuild.7/app.jar", "com/acme/1.0%252Bbuild.7/app.jar",
+        "com/acme/a%b#c?d e.jar", "com/acme/a%25b%23c%3Fd%20e.jar",
+        "com/acme/\u00e9\ud83d\ude80.jar", "com/acme/%C3%A9%F0%9F%9A%80.jar",
+        "http://evil.example/../app.jar", "http%3A/evil.example/%2E%2E/app.jar",
+        "//evil.example/app.jar", "%2F%2Fevil.example/app.jar")
+        .forEach((decoded, encoded) -> assertEquals(
+            "https://repo.example.com/base/" + encoded,
+            RemoteUrlBuilder.decodedRepositoryPathString("https://repo.example.com/base", decoded)));
   }
 
   @Test

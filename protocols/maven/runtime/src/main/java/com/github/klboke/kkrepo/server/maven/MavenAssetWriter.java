@@ -285,7 +285,7 @@ public class MavenAssetWriter {
     }
 
     Map<String, Object> attrs =
-        cacheAttributes(runtime, path, now, groupCacheSourceAttributes(source));
+        cacheAttributes(runtime, path, now, groupCacheSourceAttributes(source), source.blobId());
     AssetBlobRecord blob = source.toBlobRecord();
     AssetRecord persistedAsset;
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path.path());
@@ -582,7 +582,7 @@ public class MavenAssetWriter {
     String kind = classifyKind(path);
     Map<String, Object> attributes = cacheAttributes(runtime, path, now, existing
         .map(AssetRecord::attributes)
-        .orElseGet(Map::of));
+        .orElseGet(Map::of), blobId);
     if (existing.isPresent()) {
       AssetRecord prior = existing.get();
       persistedAsset = updateExistingAsset(prior, componentId, blobId, kind, contentType,
@@ -618,7 +618,7 @@ public class MavenAssetWriter {
             .orElseThrow(() -> new IllegalStateException(
                 "Concurrent Maven asset insert won but row is not visible for " + runtime.name() + "/" + path.path()));
         previousBlob = prior.assetBlobId() == null ? null : assetDao.findBlobById(prior.assetBlobId()).orElse(null);
-        Map<String, Object> duplicateAttributes = cacheAttributes(runtime, path, now, prior.attributes());
+        Map<String, Object> duplicateAttributes = cacheAttributes(runtime, path, now, prior.attributes(), blobId);
         persistedAsset = updateExistingAsset(prior, componentId, blobId, kind, contentType,
             digests.size(), now, duplicateAttributes);
         created = false;
@@ -750,10 +750,14 @@ public class MavenAssetWriter {
       RepositoryRuntime runtime,
       MavenPath path,
       Instant now,
-      Map<String, Object> base) {
+      Map<String, Object> base,
+      Long blobId) {
     Map<String, Object> attrs = new LinkedHashMap<>();
     if (base != null) {
       attrs.putAll(base);
+    }
+    if (!runtime.isHosted()) {
+      LiteralPercentPaths.mark(attrs, path.path(), blobId);
     }
     NexusLikeCacheController controller = cacheController == null ? null : cacheController.getIfAvailable();
     if (controller == null) {

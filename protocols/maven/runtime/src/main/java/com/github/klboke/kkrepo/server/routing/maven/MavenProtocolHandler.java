@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.maven;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.core.http.UriPathDecoder;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
@@ -12,6 +13,7 @@ import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
@@ -85,6 +87,15 @@ public final class MavenProtocolHandler implements RepositoryProtocolHandler {
   }
 
   private MavenPath parsePath(String name, HttpServletRequest request) {
+    // RepositorySecurityFilter decodes the path once, like Nexus, so `+` and `%2B` name the same
+    // asset; decoding it again here would turn `%252B` into `+`.
+    Object normalized = request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
+    if (normalized instanceof String path) {
+      if (path.isEmpty()) {
+        throw new RepositoryExceptions.NotFoundException("Missing path");
+      }
+      return parser.parsePath(path);
+    }
     String uri = request.getRequestURI();
     String prefix = RepositoryUrlPrefix.path(request) + name + "/";
     int idx = uri.indexOf(prefix);
@@ -95,6 +106,12 @@ public final class MavenProtocolHandler implements RepositoryProtocolHandler {
     if (rest.isEmpty()) {
       throw new RepositoryExceptions.NotFoundException("Missing path");
     }
-    return parser.parsePath(rest);
+    String decoded;
+    try {
+      decoded = UriPathDecoder.decodePath(rest);
+    } catch (IllegalArgumentException e) {
+      throw new RepositoryExceptions.BadRequestException(e.getMessage());
+    }
+    return parser.parsePath(decoded);
   }
 }

@@ -303,7 +303,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {
     return switch (format) {
       case PYPI -> PypiRequestPath.decode(path);
-      case GO -> UriPathDecoder.decodePath(path);
+      case GO, MAVEN2 -> UriPathDecoder.decodePath(path);
       case COMPOSER -> COMPOSER_PATH_PARSER.canonicalize(path);
       default -> null;
     };
