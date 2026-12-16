@@ -62,11 +62,20 @@ async function verifyCleanupPolicyEditor(page) {
   await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
   await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
   const metadata = page.locator("#cleanup-policy-metadata-limit");
-  await expect(metadata).toBeHidden();
-  await page.locator("#cleanup-policy-mode").selectOption("MAVEN_SNAPSHOT_BUILDS");
-  await expect(metadata).toBeVisible();
-  const limits = page.locator("#cleanup-policy-limits");
+  const mode = page.locator("#cleanup-policy-mode");
+  const snapshotHelp = page.locator("#cleanup-policy-snapshot-help");
   const tooltip = page.locator("#field-help-popover");
+  await expect(metadata).toBeHidden();
+  await expect(snapshotHelp).toBeHidden();
+  await mode.selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await expect(metadata).toBeVisible();
+  await expect(snapshotHelp).toBeVisible();
+  await expect(mode).toHaveAccessibleDescription(/Keep at least one build per SNAPSHOT version/);
+  await snapshotHelp.focus();
+  await expect(tooltip).toHaveText(await snapshotHelp.getAttribute("aria-label"));
+  await snapshotHelp.press("Escape");
+  await expect(tooltip).toBeHidden();
+  const limits = page.locator("#cleanup-policy-limits");
   await expect(limits.locator(".form-note")).toHaveCount(0);
   await limits.locator("legend .field-help").hover();
   await expect(tooltip).toHaveText("Per repository, per run");
@@ -88,6 +97,7 @@ async function verifyCleanupPolicyEditor(page) {
     await expect(input).toBeVisible();
   }
   await format.selectOption("raw");
+  await expect(snapshotHelp).toBeHidden();
   await expect(metadata).toBeHidden();
   await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
 

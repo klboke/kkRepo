@@ -515,7 +515,17 @@ function refreshCleanupCapabilityHelp() {
   document.getElementById("cleanup-policy-tag-field").hidden = !tagMode;
   document.getElementById("cleanup-policy-tag").required = tagMode;
   document.getElementById("cleanup-policy-protected-tag-field").hidden = !docker;
-  document.getElementById("cleanup-policy-snapshot-help").hidden = !snapshot;
+  const snapshotHelp = document.getElementById("cleanup-policy-snapshot-help");
+  snapshotHelp.hidden = !snapshot;
+  if (snapshot) {
+    setCleanupFieldHelp(snapshotHelp.id, "Each timestamped build includes its artifacts, signatures and checksums. "
+      + "Keep at least one build per SNAPSHOT version. "
+      + "Current metadata references, latest classifiers and recent writes (one hour by default) are retained.");
+    mode.setAttribute("aria-describedby", snapshotHelp.id);
+  } else {
+    mode.removeAttribute("aria-describedby");
+    if (activeFieldHelpTrigger === snapshotHelp) hideFieldHelpPopover();
+  }
   document.getElementById("cleanup-policy-metadata-limit-field").hidden = !snapshot;
   document.getElementById("cleanup-policy-metadata-limit").disabled = !snapshot;
   document.getElementById("cleanup-policy-retain-label").textContent = snapshot ? "Keep newest builds per SNAPSHOT" : docker ? "Keep newest images per image name" : "Keep newest versions";

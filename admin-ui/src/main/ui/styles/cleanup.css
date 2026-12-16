@@ -38,6 +38,11 @@
   padding-top: 7px;
 }
 
+.form-grid .cleanup-policy-rules-section > .cleanup-policy-field {
+  grid-template-rows: 22px auto;
+  margin-bottom: 9px;
+}
+
 .cleanup-policy-rules-section .cleanup-policy-section-copy {
   margin-bottom: 4px;
 }

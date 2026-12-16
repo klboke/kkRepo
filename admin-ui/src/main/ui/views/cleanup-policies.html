@@ -55,8 +55,13 @@
 
                   <fieldset class="cleanup-policy-section cleanup-policy-rules-section">
                     <legend>Cleanup rules</legend>
-                    <label class="cleanup-policy-field" id="cleanup-policy-mode-field"><span class="field-label">Cleanup target</span><select id="cleanup-policy-mode"><option value="COMPONENT">Component versions</option><option value="MAVEN_SNAPSHOT_BUILDS">Maven snapshot builds</option></select></label>
-                    <p class="form-note" id="cleanup-policy-snapshot-help" hidden>Each timestamped build includes its artifacts, signatures and checksums. Keep at least one build per SNAPSHOT version. Current metadata references, latest classifiers and recent writes (one hour by default) are retained.</p>
+                    <div class="form-field cleanup-policy-field" id="cleanup-policy-mode-field">
+                      <div class="field-label">
+                        <label for="cleanup-policy-mode">Cleanup target</label>
+                        <span class="field-help" id="cleanup-policy-snapshot-help" tabindex="0" role="note" data-tooltip-placement="top" hidden><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                      </div>
+                      <select id="cleanup-policy-mode"><option value="COMPONENT">Component versions</option><option value="MAVEN_SNAPSHOT_BUILDS">Maven snapshot builds</option></select>
+                    </div>
                     <p class="cleanup-policy-section-copy">At least one deletion rule is required. A pattern only narrows the scope; every configured age rule must also match.</p>
                     <div class="cleanup-policy-section-grid cleanup-policy-rule-grid">
                       <label class="cleanup-policy-field"><span class="field-label">Pattern type</span><select id="cleanup-policy-pattern-type"><option value="GLOB">Wildcard</option><option value="REGEX">Regular expression</option></select></label>

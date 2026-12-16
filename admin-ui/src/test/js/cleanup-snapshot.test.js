@@ -6,11 +6,12 @@ const vm = require('node:vm');
 function harness() {
   const fields = new Map();
   const element = id => {
-    if (!fields.has(id)) fields.set(id, { value: '', hidden: false, dataset: {}, setAttribute() {},
+    if (!fields.has(id)) fields.set(id, { id, value: '', hidden: false, dataset: {},
+      setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; },
       get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); } });
     return fields.get(id);
   };
-  const context = { document: { getElementById: element }, editingCleanupPolicyId: null,
+  const context = { document: { getElementById: element }, editingCleanupPolicyId: null, activeFieldHelpTrigger: null,
     repositories: [{ id: 1, name: 'hosted', format: 'maven2', type: 'hosted' },
       { id: 2, name: 'proxy', format: 'maven2', type: 'proxy' },
       { id: 3, name: 'group', format: 'maven2', type: 'group' }],
@@ -114,6 +115,22 @@ test('snapshot mode permits hosted repositories and requires at least one build'
   assert.deepEqual(Array.from(context.cleanupRepositoryCandidates(), repo => repo.id), [1, 2]);
   assert.equal(element('cleanup-policy-retain-count').min, '0');
   assert.equal(element('cleanup-policy-retain-count').required, false);
+});
+
+test('switching away from SNAPSHOT builds dismisses the open help and clears the description', () => {
+  const { context, element } = harness();
+  const mode = element('cleanup-policy-mode');
+  const help = element('cleanup-policy-snapshot-help');
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(help.hidden, false);
+  assert.equal(mode['aria-describedby'], help.id);
+  context.activeFieldHelpTrigger = help;
+  context.hideFieldHelpPopover = () => { context.activeFieldHelpTrigger = null; };
+  mode.value = 'COMPONENT';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(help.hidden, true);
+  assert.equal(mode['aria-describedby'], undefined);
+  assert.equal(context.activeFieldHelpTrigger, null);
 });
 
 test('changing to another format clears snapshot mode', () => {
