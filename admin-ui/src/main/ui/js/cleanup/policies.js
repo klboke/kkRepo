@@ -496,7 +496,8 @@ function bindCleanupRepositoryPicker() {
     renderCleanupRepositoryOptions();
   });
   document.addEventListener("click", (event) => {
-    if (!picker.contains(event.target)) closeCleanupRepositoryPicker();
+    // Opening the picker replaces the clicked placeholder or chip before the click reaches document.
+    if (!event.composedPath().includes(picker)) closeCleanupRepositoryPicker();
   });
 }
 
@@ -666,7 +667,6 @@ function showCreateCleanupPolicyForm() {
   editingCleanupPolicyId = null;
   const form = document.getElementById("cleanup-policy-form");
   form.reset();
-  document.getElementById("cleanup-policy-limits").open = false;
   populateCleanupTimeZoneOptions();
   populateCleanupFormatOptions(cleanupCapabilities[0]?.format || "maven2");
   document.getElementById("cleanup-policy-time-zone").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -701,7 +701,6 @@ function showEditCleanupPolicyForm(policyId) {
   document.getElementById("cleanup-policy-published-days").value = criteria.publishedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-downloaded-days").value = criteria.lastDownloadedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-retain-count").value = criteria.retainCount ?? "";
-  document.getElementById("cleanup-policy-limits").open = false;
   document.getElementById("cleanup-policy-scan-limit").value = policy.scanLimitPerRepository ?? 1000;
   document.getElementById("cleanup-policy-delete-limit").value = policy.deleteLimitPerRepository ?? 100;
   document.getElementById("cleanup-policy-metadata-limit").value = criteria.metadataScanLimitPerRepository ?? 64;
@@ -782,10 +781,8 @@ function cleanupPolicyPayload() {
 
 async function saveCleanupPolicy(event) {
   event.preventDefault();
-  const limits = document.getElementById("cleanup-policy-limits");
-  const invalidLimit = limits.querySelector("input:invalid");
+  const invalidLimit = document.getElementById("cleanup-policy-limits").querySelector("input:invalid");
   if (invalidLimit) {
-    limits.open = true;
     invalidLimit.reportValidity();
     return;
   }

@@ -54,6 +54,43 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyCleanupPolicyEditor(page) {
+  await page.locator("#cleanup-tab-policies").click();
+  await page.locator("#create-cleanup-policy-button").click();
+  const format = page.locator("#cleanup-policy-format");
+  await format.selectOption("maven2");
+  await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
+  await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
+  const metadata = page.locator("#cleanup-policy-metadata-limit");
+  await expect(metadata).toBeHidden();
+  await page.locator("#cleanup-policy-mode").selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await expect(metadata).toBeVisible();
+  await format.selectOption("raw");
+  await expect(metadata).toBeHidden();
+
+  const picker = page.locator("#cleanup-policy-repository-picker");
+  await picker.locator(".cleanup-repository-placeholder").click();
+  const search = picker.locator('input[type="search"]');
+  await expect(search).toBeFocused();
+  await search.fill(repo);
+  const option = picker.getByRole("option").filter({ hasText: repo });
+  await expect(option).toBeVisible();
+  for (const line of [picker.locator(".cleanup-repository-search"), option]) {
+    const centers = await line.locator(":scope > *").evaluateAll(elements => elements.map(element => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    }));
+    assert.ok(Math.max(...centers) - Math.min(...centers) <= 1, "Picker controls align on a single row");
+  }
+  await option.click();
+  await expect(option.locator("input")).toBeChecked();
+  await page.locator("#cleanup-policy-name").click();
+  await expect(search).toBeHidden();
+  await picker.locator(".cleanup-repository-chip").click();
+  await expect(search).toBeVisible();
+  await page.locator("#cancel-cleanup-policy-button").click();
+}
+
 async function verifyAnonymousEditor(page) {
   const endpoint = "**/internal/security/anonymous";
   const accountEndpoint = "**/internal/security/anonymous/account";
@@ -406,6 +443,7 @@ try {
     if (view === "cleanup-policies") {
       await verifyPageAlignment(page.locator("#cleanup-policies-view"),
         [".cleanup-tabs", ".cleanup-tab-panel.is-active .nx-table-frame"], []);
+      await verifyCleanupPolicyEditor(page);
     }
   }
   await verifyRealmEditor(page);

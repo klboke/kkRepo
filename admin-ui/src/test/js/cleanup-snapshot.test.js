@@ -66,12 +66,12 @@ test('editing a policy restores limits and keeps the metadata setting scoped to 
   assert.equal(component.scanLimitPerRepository, 5000);
 });
 
-test('a collapsed invalid limit is revealed before reporting the error', async () => {
+test('an invalid execution limit reports the field error before saving', async () => {
   const { context, element } = harness();
   const limits = element('cleanup-policy-limits');
   let reported = false;
   limits.querySelector = selector => selector === 'input:invalid' ? {
-    reportValidity() { reported = limits.open; }
+    reportValidity() { reported = true; }
   } : null;
   await context.saveCleanupPolicy({ preventDefault() {} });
   assert.equal(reported, true);

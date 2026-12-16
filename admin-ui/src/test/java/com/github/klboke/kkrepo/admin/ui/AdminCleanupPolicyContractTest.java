@@ -118,7 +118,7 @@ class AdminCleanupPolicyContractTest {
     assertTrue(javascript.contains("Disable schedule"));
     assertTrue(javascript.contains("return `${schedule.cronExpression} · ${schedule.timeZone}`"));
     assertFalse(javascript.contains("schedule.enabled ? \"enabled\" : \"paused\""));
-    assertTrue(index.contains("id=\"cleanup-policy-limits\""));
+    assertTrue(index.contains("<fieldset class=\"cleanup-policy-section cleanup-policy-limits\""));
     assertTrue(index.contains("id=\"cleanup-policy-scan-limit\" type=\"number\" min=\"1\" max=\"10000\""));
     assertTrue(index.contains("id=\"cleanup-policy-delete-limit\" type=\"number\" min=\"1\" max=\"1000\""));
     assertTrue(index.contains("id=\"cleanup-policy-metadata-limit\" type=\"number\" min=\"1\" max=\"512\""));

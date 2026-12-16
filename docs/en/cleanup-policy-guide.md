@@ -179,7 +179,7 @@ saving transitions according to the selected IANA zone.
 
 ## Execution limits
 
-Expand **Execution limits** when creating or editing a policy. Each repository gets its own
+Set **Execution limits** when creating or editing a policy. Each repository gets its own
 limits on every run. Changing a limit pauses the schedule. Review a Try Run before re-enabling it.
 
 | Limit | Default | Range | What it controls |
