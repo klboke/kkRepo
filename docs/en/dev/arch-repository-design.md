@@ -1,6 +1,6 @@
 # Arch Linux (pacman) Repository Design
 
-Status: v1 implemented (`RepositoryFormat.ARCH`, `protocol-arch`, `server.arch`), including
+Status: v1 implemented (`RepositoryFormat.ARCH`, `protocols/arch/spec`, `protocols/arch/runtime`), including
 OpenPGP database signing and package signature serving.
 
 This document records the flat pacman protocol, database generation, storage model, multi-replica
@@ -34,7 +34,7 @@ repository root. There is no per-package path hierarchy on the wire.
 
 ## Path parsing and identity
 
-`protocol-arch` provides:
+`protocols/arch/spec` provides:
 
 - `ArchPathParser` — one-segment, strict parser for database/files/signature/package names;
 - `ArchPackageFilename` — right-to-left identity parsing so package names may contain hyphens;
@@ -126,8 +126,8 @@ For package/signature files: try members in order and return the first successfu
 ## Integration points added
 
 - `RepositoryFormat.ARCH` and recipes.
-- `protocol-arch` module (path/identity/version/desc).
-- `server.arch` (`ArchService`, `ArchAssetSupport`, `ArchPackageInspector`, `ArchDatabase`).
+- `protocols/arch/spec` module (path/identity/version/desc).
+- `protocols/arch/runtime` (`ArchService`, `ArchAssetSupport`, `ArchPackageInspector`, `ArchDatabase`).
 - `server.routing.arch.ArchProtocolHandler`.
 - `arch_signing_key` table and `ArchSigningKeyDao` (MySQL/PostgreSQL migration `V77__arch_signing_key.sql`).
 - `server.arch.ArchSigningService` and admin endpoints for import/generate/status/public key.

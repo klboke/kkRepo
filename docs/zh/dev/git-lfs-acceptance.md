@@ -67,7 +67,7 @@ python3 scripts/ci/git-lfs-migration-e2e.py
 Java 回归可运行：
 
 ```sh
-mvn -pl server,persistence-mysql,persistence-postgresql -am \
+mvn -pl server,persistence/mysql,persistence/postgresql -am \
   -Dtest=GitLfsDaoMySqlIntegrationTest,GitLfsDaoPostgreSqlIntegrationTest,GitLfsRuntimeIntegrationTest,GitLfsUploadCleanupWorkerTest,GitLfsAccessTest,GitLfsHostedServiceTest,GitLfsProtocolHandlerTest,NexusAssetManagementServiceTest,NexusSourceProfileTest,GitLfsProtocolTest,VerifiedBlobReaderTest,S3BlobStorageTest,OssNativeBlobStorageTest,FileBlobStorageTest,SecurityAuthenticationServiceTest,CleanupPolicyCapabilitiesTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```

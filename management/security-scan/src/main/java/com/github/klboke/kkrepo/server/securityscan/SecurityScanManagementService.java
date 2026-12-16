@@ -1,0 +1,1746 @@
+package com.github.klboke.kkrepo.server.securityscan;
+
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.badRequest;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.blank;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.conflict;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.cursorPage;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.limit;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.normalizedQuery;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.notFound;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.positive;
+import static com.github.klboke.kkrepo.server.securityscan.SecurityScanRequests.value;
+
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.AssetSecurityState;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.CompletionOrder;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.FindingGroup;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.FindingGroupBy;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.FindingGroupCursor;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.FindingQuery;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.RepositoryScanConfig;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanCandidate;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanFinding;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanPolicy;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanRun;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanRunSubject;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanRunSubjectAsset;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanSummary;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanTask;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanWaiver;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.Sbom;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerTagRecord;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.EnforcementMode;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyAction;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.TaskStatus;
+import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
+import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Permission-filtered management facade. It never returns task leases or scanner credentials. */
+@Service
+public class SecurityScanManagementService {
+  private static final int MAX_POLICY_NAME_LENGTH = 128;
+  private static final int REPOSITORY_SEARCH_BATCH_SIZE = 256;
+  private static final int FINDING_ARTIFACT_PREVIEW_LIMIT = 3;
+
+  private final SecurityScanDao scans;
+  private final RepositoryDao repositories;
+  private final AssetDao assets;
+  private final BrowseNodeDao browseNodes;
+  private final DockerRegistryDao docker;
+  private final SecurityManagementService security;
+  private final SecurityScanDocumentStore documents;
+  private final SecurityScanDocumentPersistence documentPersistence;
+  private final SecurityScanningProperties properties;
+  private final SecurityScanRepositoryScope repositoryScope;
+  private final SecurityScanAccess scanAccess;
+  private final SecurityScanWaivers waiverOperations;
+  private SecurityScanCandidateClassifier classifier;
+
+  public SecurityScanManagementService(
+      SecurityScanDao scans,
+      RepositoryDao repositories,
+      AssetDao assets,
+      BrowseNodeDao browseNodes,
+      DockerRegistryDao docker,
+      SecurityManagementService security,
+      SecurityScanDocumentStore documents,
+      SecurityScanDocumentPersistence documentPersistence,
+      SecurityScanningProperties properties,
+      SecurityScanRepositoryScope repositoryScope) {
+    this.scans = scans;
+    this.repositories = repositories;
+    this.assets = assets;
+    this.browseNodes = browseNodes;
+    this.docker = docker;
+    this.security = security;
+    this.documents = documents;
+    this.documentPersistence = documentPersistence;
+    this.properties = properties;
+    this.repositoryScope = repositoryScope;
+    this.scanAccess = new SecurityScanAccess(scans, repositories, security, repositoryScope);
+    this.waiverOperations = new SecurityScanWaivers(scans, repositories, assets, security, scanAccess);
+  }
+
+  @Autowired(required = false)
+  void setCandidateClassifier(SecurityScanCandidateClassifier classifier) {
+    this.classifier = classifier;
+  }
+
+  public boolean deploymentEnabled() {
+    return properties.isEnabled();
+  }
+
+  public Overview overview(AuthenticatedSubject actor) {
+    List<RepositoryRecord> visible = scanAccess.visibleRepositories(actor);
+    ScanSummary aggregate =
+        scans.summary(visible.stream().map(RepositoryRecord::id).sorted().toList());
+    Instant now = Instant.now();
+    SecurityScanDao.ScannerSnapshot scannerObservation =
+        scans.latestScannerSnapshot().orElse(null);
+    SecurityScanDao.ScannerSnapshot matchingScanner = properties.isEnabled()
+        ? scans.latestReadyScannerSnapshot(
+                SecurityScannerStatus.maximumProvenanceTimestamp(now))
+            .orElse(scannerObservation)
+        : scannerObservation;
+    SecurityScannerStatus scannerStatus = properties.isEnabled()
+        ? SecurityScannerStatus.evaluate(scannerObservation, properties, now)
+        : SecurityScannerStatus.disabled();
+    return new Overview(
+        properties.isEnabled(),
+        scannerObservation,
+        matchingScanner,
+        scannerStatus,
+        aggregate,
+        visible.size());
+  }
+
+  public List<RepositoryView> repositoryViews(AuthenticatedSubject actor) {
+    return repositoryViews(actor, scanAccess.visibleRepositories(actor));
+  }
+
+  private List<RepositoryView> repositoryViews(
+      AuthenticatedSubject actor, List<RepositoryRecord> repositoryRows) {
+    boolean canUpdate = scanAccess.hasScanPermission(actor, "update");
+    List<ScanProfile> profiles = scans.listProfiles();
+    Map<Long, String> profileNames = new LinkedHashMap<>();
+    for (ScanProfile profile : profiles) {
+      if (profile.id() != null) profileNames.put(profile.id(), profile.name());
+    }
+    Map<Long, ScanPolicy> policies = new LinkedHashMap<>();
+    for (ScanPolicy policy : scans.listPolicies()) {
+      if (policy.id() != null) policies.put(policy.id(), policy);
+    }
+    Map<Long, RepositoryScanConfig> configurations = new LinkedHashMap<>();
+    for (RepositoryScanConfig config : scans.findRepositoryConfigs(
+        repositoryRows.stream().map(RepositoryRecord::id).toList())) {
+      configurations.put(config.repositoryId(), config);
+    }
+    return repositoryRows.stream()
+        .map(repository -> {
+          RepositoryScanConfig config = configurations.get(repository.id());
+          if (config == null) config = defaultConfig(repository.id(), profiles);
+          ScanPolicy policy = config.policyId() == null ? null : policies.get(config.policyId());
+          return new RepositoryView(
+              repository.id(),
+              repository.name(),
+              repository.format().name(),
+              repository.type().name(),
+              profileNames.get(config.profileId()),
+              policy == null ? null : policy.name(),
+              config,
+              SecurityScanResultValidity.resolve(config, policy),
+              policy == null || policy.enabled(),
+              canUpdate && scanAccess.canAdministerRepository(actor, repository));
+        })
+        .toList();
+  }
+
+  public CursorPage<RepositoryView> repositoryPage(
+      AuthenticatedSubject actor, String query, long afterId, int requestedLimit) {
+    String normalizedQuery = normalizedQuery(query);
+    int safeLimit = limit(requestedLimit);
+    List<RepositoryRecord> candidates = scanAccess.visibleRepositories(actor).stream()
+        .filter(repository -> repository.id() > Math.max(0, afterId))
+        .sorted(Comparator.comparingLong(RepositoryRecord::id))
+        .toList();
+    List<RepositoryView> matches = new ArrayList<>(safeLimit + 1);
+    int batchSize = normalizedQuery == null
+        ? safeLimit + 1 : REPOSITORY_SEARCH_BATCH_SIZE;
+    for (int offset = 0; offset < candidates.size() && matches.size() <= safeLimit;
+        offset += batchSize) {
+      List<RepositoryRecord> batch = candidates.subList(
+          offset, Math.min(candidates.size(), offset + batchSize));
+      for (RepositoryView view : repositoryViews(actor, batch)) {
+        if (matchesRepositoryQuery(view, normalizedQuery)) {
+          matches.add(view);
+          if (matches.size() > safeLimit) break;
+        }
+      }
+    }
+    return cursorPage(matches, safeLimit, RepositoryView::id);
+  }
+
+  public List<TaskView> tasks(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      TaskStatus status,
+      long afterId,
+      int limit) {
+    return taskPage(actor, repositoryId, status, null, afterId, limit).items();
+  }
+
+  public CursorPage<TaskView> taskPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      TaskStatus status,
+      String query,
+      long afterId,
+      int requestedLimit) {
+    return taskPage(actor, repositoryId, status, query, afterId, requestedLimit, null, null, null);
+  }
+
+  public CursorPage<TaskView> taskPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      TaskStatus status,
+      String query,
+      long afterId,
+      int requestedLimit, String sort, String direction, String cursor) {
+    CompletionOrder completion = ScanCompletionPagination.parse(
+        "finished_at", sort, direction, cursor, afterId);
+    String normalizedQuery = normalizedQuery(query);
+    int safeLimit = limit(requestedLimit);
+    List<RepositoryRecord> repositoryRows = repositories.list();
+    Map<Long, RepositoryRecord> repositoriesById = new LinkedHashMap<>();
+    repositoryRows.forEach(repository -> repositoriesById.put(repository.id(), repository));
+    List<RepositoryRecord> visible = repositoryRows.stream()
+        .filter(repository -> scanAccess.canBrowse(actor, repository))
+        .sorted(Comparator.comparing(RepositoryRecord::name)).toList();
+    List<ScanTask> rows;
+    if (repositoryId == null) {
+      rows = scans.listTasksByRepositories(
+          visible.stream().map(RepositoryRecord::id).toList(),
+          status,
+          normalizedQuery,
+          afterId,
+          safeLimit + 1, completion);
+    } else {
+      RepositoryRecord context = scanAccess.requireVisibleRepository(actor, repositoryId);
+      rows = context.type() == RepositoryType.GROUP
+          ? scans.listTasksByRepositories(
+              List.of(repositoryId), status, normalizedQuery, afterId, safeLimit + 1, completion)
+          : scans.listTasks(
+              repositoryId, status, normalizedQuery, afterId, safeLimit + 1, completion);
+    }
+    Map<Long, String> repositoryNames = new LinkedHashMap<>();
+    repositoryRows.forEach(repository -> repositoryNames.put(repository.id(), repository.name()));
+    List<Long> assetIds = rows.stream().map(ScanTask::assetId)
+        .filter(java.util.Objects::nonNull).distinct().toList();
+    Map<Long, AssetRecord> assetsById = assetIds.isEmpty()
+        ? Map.of() : assets.findAssetsByIds(assetIds);
+    Map<Long, String> browsePaths = assetIds.isEmpty()
+        ? Map.of() : browseNodes.findPathsByAssetIds(assetIds);
+    Map<Long, String> dockerPaths = assetIds.isEmpty() ? Map.of() : dockerBrowsePaths(assetIds);
+    // Request-local memoization only; group membership is read from shared persistence each request.
+    Map<Long, List<Long>> groupSources = new LinkedHashMap<>();
+    List<TaskView> views = new ArrayList<>(rows.size());
+    boolean canUpdate = scanAccess.hasScanPermission(actor, "update");
+    // Authorization hints are request-local; mutation endpoints recheck permissions.
+    Map<Long, Boolean> administration = new LinkedHashMap<>();
+    List<RepositoryRecord> indirectSources = canUpdate ? rows.stream()
+        .map(ScanTask::repositoryId).distinct().map(repositoriesById::get)
+        .filter(java.util.Objects::nonNull)
+        .filter(source -> !administration.computeIfAbsent(source.id(),
+            id -> scanAccess.canAdministerRepository(actor, source))).toList() : List.of();
+    Map<Long, List<RepositoryScanConfig>> effectiveConfigs = indirectSources.isEmpty()
+        ? Map.of() : repositoryScope.effectiveConfigsForSources(indirectSources);
+    Map<String, Boolean> taskAdministration = new LinkedHashMap<>();
+    for (ScanTask task : rows) {
+      AssetRecord asset = task.assetId() == null ? null : assetsById.get(task.assetId());
+      if (asset != null && asset.repositoryId() != task.repositoryId()) asset = null;
+      String browseRepository = null;
+      if (asset != null) {
+        browseRepository = taskBrowseRepository(visible, repositoryId, asset, groupSources);
+      }
+      views.add(TaskView.from(
+          task, repositoryNames.get(task.repositoryId()),
+          asset == null ? null : asset.path(),
+          asset == null ? null : findingBrowsePath(
+              asset, browsePaths.get(asset.id()), dockerPaths.get(asset.id())),
+          browseRepository,
+          canUpdate && taskAdministration.computeIfAbsent(
+              task.repositoryId() + ":" + task.profileId(), ignored ->
+                  Boolean.TRUE.equals(administration.get(task.repositoryId()))
+                      || effectiveConfigs.getOrDefault(task.repositoryId(), List.of()).stream()
+                          .filter(config -> config.profileId() == task.profileId())
+                          .map(config -> repositoriesById.get(config.repositoryId()))
+                          .filter(java.util.Objects::nonNull)
+                          .anyMatch(context -> administration.computeIfAbsent(context.id(),
+                              id -> scanAccess.canAdministerRepository(actor, context)))),
+          canUpdate && asset != null && Boolean.TRUE.equals(administration.get(task.repositoryId()))));
+    }
+    return completion == null ? cursorPage(views, safeLimit, TaskView::id)
+        : ScanCompletionPagination.page(views, safeLimit, TaskView::id,
+            TaskView::finishedAt, "finished_at", completion);
+  }
+
+  private String taskBrowseRepository(
+      List<RepositoryRecord> visible,
+      Long requestedRepositoryId,
+      AssetRecord asset,
+      Map<Long, List<Long>> groupSources) {
+    // Preserve a selected group context, otherwise prefer a directly visible source repository.
+    List<RepositoryRecord> candidates = new ArrayList<>(visible);
+    candidates.sort(Comparator.comparingInt(repository ->
+        repository.id().equals(requestedRepositoryId) ? 0
+            : repository.id() == asset.repositoryId() ? 1 : 2));
+    return candidates.stream()
+        .filter(repository -> repository.id() == asset.repositoryId()
+            || (repository.type() == RepositoryType.GROUP
+                && groupSources.computeIfAbsent(
+                    repository.id(), repositoryScope::sourceRepositoryIds)
+                    .contains(asset.repositoryId())))
+        .map(RepositoryRecord::name)
+        .findFirst().orElse(null);
+  }
+
+  public List<RunView> runs(
+      AuthenticatedSubject actor, Long repositoryId, long afterId, int limit) {
+    return runPage(actor, repositoryId, null, afterId, limit).items();
+  }
+
+  public CursorPage<RunView> runPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      String query,
+      long afterId,
+      int requestedLimit) {
+    return runPage(actor, repositoryId, query, afterId, requestedLimit, null, null, null);
+  }
+
+  public CursorPage<RunView> runPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      String query,
+      long afterId,
+      int requestedLimit, String sort, String direction, String cursor) {
+    CompletionOrder completion = ScanCompletionPagination.parse(
+        "completed_at", sort, direction, cursor, afterId);
+    String normalizedQuery = normalizedQuery(query);
+    int safeLimit = limit(requestedLimit);
+    List<ScanRun> rows;
+    if (repositoryId == null) {
+      rows = scans.listRunsByRepositories(
+          scanAccess.visibleRepositoryIds(actor).stream().toList(),
+          normalizedQuery,
+          afterId,
+          safeLimit + 1, completion);
+    } else {
+      scanAccess.requireVisibleRepository(actor, repositoryId);
+      rows = scans.listRuns(repositoryId, normalizedQuery, afterId, safeLimit + 1, completion);
+    }
+    List<RunView> views = rows.stream().map(RunView::from).toList();
+    return completion == null ? cursorPage(views, safeLimit, RunView::id)
+        : ScanCompletionPagination.page(views, safeLimit, RunView::id,
+            RunView::completedAt, "completed_at", completion);
+  }
+
+  public List<FindingView> findings(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      Long runId,
+      Severity severity,
+      long afterId,
+      int limit) {
+    return findingPage(
+        actor, repositoryId, runId, severity, null, afterId, limit).items();
+  }
+
+  public CursorPage<FindingView> findingPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      Long runId,
+      Severity severity,
+      String query,
+      long afterId,
+      int requestedLimit) {
+    return findingPage(actor, repositoryId, runId, severity, query, afterId, requestedLimit, false);
+  }
+
+  public CursorPage<FindingView> findingPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      Long runId,
+      Severity severity,
+      String query,
+      long afterId,
+      int requestedLimit,
+      boolean currentOnly) {
+    return findingPage(actor, repositoryId, runId, severity, query, afterId, requestedLimit,
+        currentOnly, FindingFilter.NONE);
+  }
+
+  /**
+   * Lists finding rows. Non-empty {@code filter}s narrow the rows to findings that keep a
+   * matching, and optionally unwaived, visible artifact association; the per-row waiver and
+   * artifact summaries still describe every visible association of the finding.
+   */
+  public CursorPage<FindingView> findingPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      Long runId,
+      Severity severity,
+      String query,
+      long afterId,
+      int requestedLimit,
+      boolean currentOnly,
+      FindingFilter filter) {
+    if (runId != null) scanAccess.requireVisibleRun(actor, runId);
+    List<RepositoryRecord> repositoryRows = repositories.list();
+    Map<Long, RepositoryRecord> repositoriesById = new LinkedHashMap<>();
+    Map<Long, String> visibleRepositoryNames = new LinkedHashMap<>();
+    for (RepositoryRecord repository : repositoryRows) {
+      repositoriesById.put(repository.id(), repository);
+      if (scanAccess.canBrowse(actor, repository)) {
+        visibleRepositoryNames.put(repository.id(), repository.name());
+      }
+    }
+    String normalizedQuery = normalizedQuery(query);
+    int safeLimit = limit(requestedLimit);
+    List<ScanFinding> candidates;
+    if (filter != null && !filter.isEmpty()) {
+      if (repositoryId != null && !visibleRepositoryNames.containsKey(repositoryId)) {
+        throw notFound("Repository not found");
+      }
+      candidates = scans.listFindings(
+          filter.query(visibleRepositoryNames.keySet().stream().toList(), repositoryId, runId,
+              severity, normalizedQuery, currentOnly, Instant.now()),
+          afterId,
+          safeLimit + 1);
+    } else if (repositoryId == null) {
+      candidates = currentOnly ? scans.listFindingsByRepositories(
+          visibleRepositoryNames.keySet().stream().toList(),
+          runId, severity, normalizedQuery, afterId, safeLimit + 1, true)
+          : scans.listFindingsByRepositories(
+          visibleRepositoryNames.keySet().stream().toList(),
+          runId,
+          severity,
+          normalizedQuery,
+          afterId,
+          safeLimit + 1);
+    } else {
+      if (!visibleRepositoryNames.containsKey(repositoryId)) {
+        throw notFound("Repository not found");
+      }
+      candidates = currentOnly ? scans.listFindings(
+          repositoryId, runId, severity, normalizedQuery, afterId, safeLimit + 1, true)
+          : scans.listFindings(
+          repositoryId, runId, severity, normalizedQuery, afterId, safeLimit + 1);
+    }
+    CursorPage<ScanFinding> rawPage =
+        cursorPage(candidates, safeLimit, ScanFinding::id);
+    if (rawPage.items().isEmpty()) {
+      return new CursorPage<>(List.of(), rawPage.nextAfter());
+    }
+    Set<Long> visibleRepositoryIds = visibleRepositoryNames.keySet();
+    Instant now = Instant.now();
+    boolean canApproveWaiver = security.decide(
+        actor.permissionSubject(), "nexus:security-scanning-waivers:create").allowed();
+    Map<Long, Boolean> waiverRepositoryAdministration = new LinkedHashMap<>();
+    // Shared group membership is read once per context within this request, never cached across requests.
+    Map<Long, Set<Long>> waiverGroupSources = new LinkedHashMap<>();
+    Map<Long, List<ScanFinding>> findingsByRun = new LinkedHashMap<>();
+    Map<Long, FindingAccumulator> accumulators = new LinkedHashMap<>();
+    for (ScanFinding finding : rawPage.items()) {
+      findingsByRun.computeIfAbsent(finding.scanRunId(), ignored -> new ArrayList<>())
+          .add(finding);
+      accumulators.put(finding.id(), new FindingAccumulator());
+    }
+    findingsByRun.forEach((scanRunId, runFindings) -> {
+      BiConsumer<ScanRunSubject, Long> acceptSubject = (subject, sourceId) -> {
+        if (!visibleRepositoryIds.contains(subject.repositoryId())) return;
+        String repositoryName = visibleRepositoryNames.get(subject.repositoryId());
+        RepositoryRecord context = repositoriesById.get(subject.repositoryId());
+        boolean administrable = canApproveWaiver && sourceId != null
+            && waiverRepositoryAdministration.computeIfAbsent(subject.repositoryId(),
+                id -> scanAccess.canAdministerRepository(actor, context))
+            && (context.id().equals(sourceId) || (context.type() == RepositoryType.GROUP
+                && waiverGroupSources.computeIfAbsent(context.id(),
+                    id -> Set.copyOf(repositoryScope.sourceRepositoryIds(id))).contains(sourceId)));
+        for (ScanFinding finding : runFindings) {
+          accumulators.get(finding.id()).acceptSubject(repositoryName, administrable);
+        }
+      };
+      if (canApproveWaiver) {
+        forEachSubjectPage(
+            (afterRepository, afterAsset) -> scans.listRunSubjectAssets(
+                scanRunId, afterRepository, afterAsset, 1000, currentOnly),
+            ScanRunSubjectAsset::subject,
+            page -> page.forEach(row -> acceptSubject.accept(row.subject(), row.sourceRepositoryId())));
+      } else {
+        forEachRunSubject(scanRunId, currentOnly, subject -> acceptSubject.accept(subject, null));
+      }
+    });
+    Map<Long, FindingArtifactSummary> artifactSummariesByRun = new LinkedHashMap<>();
+    findingsByRun.keySet().forEach(scanRunId -> artifactSummariesByRun.put(
+        scanRunId,
+        findingArtifactSummary(scanRunId, visibleRepositoryNames, repositoriesById, currentOnly)));
+    waiverOperations.forEachWaiverPageForFindings(rawPage.items(), waiverPage -> {
+      Map<Long, PageWaiverMatches> pageMatches = new LinkedHashMap<>();
+      rawPage.items().forEach(
+          finding -> pageMatches.put(finding.id(), new PageWaiverMatches()));
+      findingsByRun.forEach((scanRunId, runFindings) -> {
+        int[] visibleSubjectIndex = {0};
+        forEachRunSubject(scanRunId, currentOnly, subject -> {
+          if (!visibleRepositoryIds.contains(subject.repositoryId())) {
+            return;
+          }
+          int subjectIndex = visibleSubjectIndex[0]++;
+          for (ScanFinding finding : runFindings) {
+            accumulators.get(finding.id()).acceptWaiverPage(
+                subjectIndex,
+                subject,
+                finding,
+                waiverPage,
+                now,
+                pageMatches.get(finding.id()));
+          }
+        });
+      });
+      pageMatches.forEach((findingId, matches) ->
+          accumulators.get(findingId).acceptWaiverCounts(matches));
+    });
+    List<FindingView> views = rawPage.items().stream()
+        .map(finding -> {
+          FindingArtifactSummary summary = artifactSummariesByRun.getOrDefault(
+              finding.scanRunId(), new FindingArtifactSummary(List.of(), 0));
+          return accumulators.get(finding.id()).view(
+              finding, summary.items(), summary.totalCount());
+        })
+        .toList();
+    return new CursorPage<>(views, rawPage.nextAfter());
+  }
+
+  /**
+   * Pages finding groups over the caller's visible repositories, worst severity first. Counts
+   * cover all matching findings, not only one page of finding rows.
+   */
+  public CursorPage<FindingGroupView> findingGroupPage(
+      AuthenticatedSubject actor,
+      FindingGroupBy groupBy,
+      Long repositoryId,
+      Severity severity,
+      String query,
+      String cursor,
+      int requestedLimit,
+      boolean currentOnly,
+      FindingFilter filter) {
+    if (groupBy == null) throw badRequest("groupBy is required");
+    // Groups aggregate every matching association before the first page can be returned, so
+    // they are limited to current findings, whose number is bounded by the stored artifacts.
+    if (!currentOnly) throw badRequest("Findings can only be grouped with currentOnly=true");
+    List<Long> visibleRepositoryIds = repositories.list().stream()
+        .filter(repository -> scanAccess.canBrowse(actor, repository))
+        .map(RepositoryRecord::id)
+        .toList();
+    if (repositoryId != null && !visibleRepositoryIds.contains(repositoryId)) {
+      throw notFound("Repository not found");
+    }
+    FindingGroupCursor after = FindingGroupPagination.decode(groupBy, cursor);
+    int safeLimit = limit(requestedLimit);
+    FindingFilter effective = filter == null ? FindingFilter.NONE : filter;
+    List<FindingGroup> groups = scans.listFindingGroups(
+        effective.query(visibleRepositoryIds, repositoryId, null, severity,
+            normalizedQuery(query), true, Instant.now()),
+        groupBy,
+        after,
+        safeLimit + 1);
+    List<FindingGroupView> items = groups.stream()
+        .limit(safeLimit)
+        .map(FindingGroupView::from)
+        .toList();
+    String nextCursor = groups.size() > safeLimit
+        ? FindingGroupPagination.encode(groupBy, groups.get(safeLimit - 1).cursor(groupBy))
+        : null;
+    return new CursorPage<>(items, null, nextCursor);
+  }
+
+  public FindingArtifactPage findingArtifacts(
+      AuthenticatedSubject actor,
+      long findingId,
+      long afterRepositoryId,
+      long afterAssetId,
+      int requestedLimit) {
+    return findingArtifacts(actor, findingId, afterRepositoryId, afterAssetId, requestedLimit, false);
+  }
+
+  public FindingArtifactPage findingArtifacts(
+      AuthenticatedSubject actor,
+      long findingId,
+      long afterRepositoryId,
+      long afterAssetId,
+      int requestedLimit,
+      boolean currentOnly) {
+    ScanFinding finding = scans.findFinding(findingId)
+        .orElseThrow(() -> notFound("Security scan finding not found"));
+    List<RepositoryRecord> repositoryRows = repositories.list();
+    Map<Long, RepositoryRecord> repositoriesById = new LinkedHashMap<>();
+    Map<Long, String> visibleRepositoryNames = new LinkedHashMap<>();
+    for (RepositoryRecord repository : repositoryRows) {
+      repositoriesById.put(repository.id(), repository);
+      if (scanAccess.canBrowse(actor, repository)) {
+        visibleRepositoryNames.put(repository.id(), repository.name());
+      }
+    }
+    boolean visible = scans.listRepositoryIdsForRun(finding.scanRunId()).stream()
+        .anyMatch(visibleRepositoryNames::containsKey);
+    if (!visible) {
+      throw notFound("Security scan finding not found");
+    }
+
+    int safeLimit = limit(requestedLimit);
+    List<ScanRunSubject> subjects = currentOnly ? scans.listCurrentRunSubjects(
+        finding.scanRunId(), visibleRepositoryNames.keySet().stream().toList(),
+        Math.max(0, afterRepositoryId), Math.max(0, afterAssetId), safeLimit + 1, true)
+        : scans.listCurrentRunSubjects(
+        finding.scanRunId(),
+        visibleRepositoryNames.keySet().stream().toList(),
+        Math.max(0, afterRepositoryId),
+        Math.max(0, afterAssetId),
+        safeLimit + 1);
+    List<FindingArtifactView> matches = findingArtifactViews(
+        subjects, visibleRepositoryNames, repositoriesById, safeLimit + 1);
+    boolean hasMore = matches.size() > safeLimit;
+    List<FindingArtifactView> items = hasMore
+        ? List.copyOf(matches.subList(0, safeLimit))
+        : List.copyOf(matches);
+    FindingArtifactView last = hasMore ? items.getLast() : null;
+    return new FindingArtifactPage(
+        items,
+        last == null ? null : last.repositoryId(),
+        last == null ? null : last.assetId());
+  }
+
+  private FindingArtifactSummary findingArtifactSummary(
+      long scanRunId,
+      Map<Long, String> visibleRepositoryNames,
+      Map<Long, RepositoryRecord> repositoriesById,
+      boolean currentOnly) {
+    List<Long> visibleRepositoryIds = visibleRepositoryNames.keySet().stream().toList();
+    long totalCount = currentOnly
+        ? scans.countCurrentRunSubjects(scanRunId, visibleRepositoryIds, true)
+        : scans.countCurrentRunSubjects(scanRunId, visibleRepositoryIds);
+    if (totalCount == 0) return new FindingArtifactSummary(List.of(), 0);
+    List<ScanRunSubject> previewSubjects = currentOnly ? scans.listCurrentRunSubjects(
+        scanRunId, visibleRepositoryIds, 0, 0, FINDING_ARTIFACT_PREVIEW_LIMIT, true)
+        : scans.listCurrentRunSubjects(
+        scanRunId, visibleRepositoryIds, 0, 0, FINDING_ARTIFACT_PREVIEW_LIMIT);
+    return new FindingArtifactSummary(
+        findingArtifactViews(
+            previewSubjects,
+            visibleRepositoryNames,
+            repositoriesById,
+            FINDING_ARTIFACT_PREVIEW_LIMIT),
+        totalCount);
+  }
+
+  private List<FindingArtifactView> findingArtifactViews(
+      List<ScanRunSubject> subjects,
+      Map<Long, String> visibleRepositoryNames,
+      Map<Long, RepositoryRecord> repositoriesById,
+      int maxItems) {
+    if (subjects == null || subjects.isEmpty() || maxItems <= 0) return List.of();
+    List<Long> assetIds = subjects.stream().map(ScanRunSubject::assetId).toList();
+    Map<Long, AssetRecord> assetsById = assets.findAssetsByIds(assetIds);
+    Map<Long, String> browsePaths = browseNodes.findPathsByAssetIds(assetIds);
+    if (browsePaths == null) browsePaths = Map.of();
+    Map<Long, String> dockerBrowsePaths = dockerBrowsePaths(assetIds);
+    List<FindingArtifactView> views = new ArrayList<>(Math.min(subjects.size(), maxItems));
+    for (ScanRunSubject subject : subjects) {
+      String repositoryName = visibleRepositoryNames.get(subject.repositoryId());
+      AssetRecord asset = assetsById.get(subject.assetId());
+      if (repositoryName == null || asset == null) continue;
+      RepositoryRecord context = repositoriesById.get(subject.repositoryId());
+      if (context == null || !scanAccess.isAssetInRepositoryContext(context, asset)) continue;
+      RepositoryRecord source = repositoriesById.get(asset.repositoryId());
+      String sourceRepository = source == null ? null : source.name();
+      if (sourceRepository == null || sourceRepository.isBlank()) continue;
+      views.add(new FindingArtifactView(
+          subject.repositoryId(),
+          repositoryName,
+          asset.repositoryId(),
+          sourceRepository,
+          subject.assetId(),
+          asset.path(),
+          findingBrowsePath(
+              asset,
+              browsePaths.get(subject.assetId()),
+              dockerBrowsePaths.get(subject.assetId()))));
+      if (views.size() >= maxItems) break;
+    }
+    return List.copyOf(views);
+  }
+
+  private Map<Long, String> dockerBrowsePaths(List<Long> assetIds) {
+    Map<Long, DockerManifestRecord> manifests = docker.findManifestsByAssetIds(assetIds);
+    if (manifests == null || manifests.isEmpty()) return Map.of();
+    List<Long> taggedManifestIds = manifests.values().stream()
+        .filter(manifest -> !manifest.hasDigestReference())
+        .map(DockerManifestRecord::id)
+        .filter(java.util.Objects::nonNull)
+        .toList();
+    Map<Long, List<DockerTagRecord>> tagsByManifestId = taggedManifestIds.isEmpty()
+        ? Map.of()
+        : docker.listTagsForManifests(taggedManifestIds);
+    if (tagsByManifestId == null) tagsByManifestId = Map.of();
+    Map<Long, String> paths = new LinkedHashMap<>();
+    for (Map.Entry<Long, DockerManifestRecord> entry : manifests.entrySet()) {
+      DockerManifestRecord manifest = entry.getValue();
+      String reference = manifest.hasDigestReference()
+          ? manifest.digest()
+          : tagsByManifestId.getOrDefault(manifest.id(), List.of()).stream()
+              .map(DockerTagRecord::tag)
+              .filter(tag -> tag != null && !tag.isBlank())
+              .findFirst()
+              .orElse(null);
+      if (manifest.imageName() != null && !manifest.imageName().isBlank()
+          && reference != null && !reference.isBlank()) {
+        paths.put(entry.getKey(), manifest.imageName() + "/manifests/" + reference);
+      }
+    }
+    return Map.copyOf(paths);
+  }
+
+  private static String findingBrowsePath(
+      AssetRecord asset, String projectedPath, String dockerBrowsePath) {
+    if (projectedPath != null && !projectedPath.isBlank()) {
+      return projectedPath;
+    }
+    if (dockerBrowsePath != null && !dockerBrowsePath.isBlank()) {
+      return dockerBrowsePath;
+    }
+    Object configured = asset.attributes() == null ? null : asset.attributes().get("browsePath");
+    if (configured != null && !configured.toString().isBlank()) {
+      return configured.toString();
+    }
+    String path = asset.path();
+    if (asset.format() == com.github.klboke.kkrepo.core.RepositoryFormat.PYPI
+        && path != null
+        && path.startsWith("packages/")) {
+      return path.substring("packages/".length());
+    }
+    return path;
+  }
+
+  public FindingWaiverContext findingWaiverContext(
+      AuthenticatedSubject actor, long findingId) {
+    return findingWaiverContext(actor, findingId, false);
+  }
+
+  public FindingWaiverContext findingWaiverContext(
+      AuthenticatedSubject actor, long findingId, boolean currentOnly) {
+    scanAccess.requireWaiverPermission(actor, "create");
+    ScanFinding finding = scans.findFinding(findingId)
+        .orElseThrow(() -> notFound("Security scan finding not found"));
+    Instant now = Instant.now();
+    List<ScanRunSubject> targetSubjects = new ArrayList<>();
+    List<WaiverTargetView> candidateTargets = new ArrayList<>();
+    Set<String> seen = new LinkedHashSet<>();
+    forEachRunSubject(finding.scanRunId(), currentOnly, subject -> {
+      RepositoryRecord repository = repositories.findById(subject.repositoryId()).orElse(null);
+      AssetRecord asset = assets.findAssetById(subject.assetId()).orElse(null);
+      if (repository == null
+          || asset == null
+          || !scanAccess.isAssetInRepositoryContext(repository, asset)
+          || !scanAccess.canAdministerRepository(actor, repository)) {
+        return;
+      }
+      String key = subject.repositoryId() + ":" + subject.assetId();
+      if (seen.add(key)) {
+        targetSubjects.add(subject);
+        candidateTargets.add(new WaiverTargetView(
+            subject.repositoryId(),
+            repository.name(),
+            subject.assetId(),
+            asset.path()));
+      }
+    });
+    BitSet waivedTargets = new BitSet(targetSubjects.size());
+    waiverOperations.forEachWaiverPageForFindings(List.of(finding), waiverPage -> {
+      for (int index = 0; index < targetSubjects.size(); index++) {
+        if (!waivedTargets.get(index)
+            && SecurityScanWaivers.isSubjectWaived(finding, targetSubjects.get(index), waiverPage, now)) {
+          waivedTargets.set(index);
+        }
+      }
+    });
+    List<WaiverTargetView> targets = new ArrayList<>();
+    for (int index = 0; index < candidateTargets.size(); index++) {
+      if (!waivedTargets.get(index)) {
+        targets.add(candidateTargets.get(index));
+      }
+    }
+    targets.sort(Comparator.comparing(WaiverTargetView::repository)
+        .thenComparing(WaiverTargetView::assetPath)
+        .thenComparingLong(WaiverTargetView::assetId));
+    if (targetSubjects.isEmpty()) {
+      throw notFound("No administrable artifact is associated with this finding");
+    }
+    return new FindingWaiverContext(
+        finding.id(),
+        finding.advisoryId(),
+        finding.packageUrl(),
+        finding.packageName(),
+        finding.installedVersion(),
+        finding.severity().name(),
+        targetSubjects.size(),
+        waivedTargets.cardinality(),
+        List.copyOf(targets));
+  }
+
+  public FindingWaiverDetail findingWaivers(
+      AuthenticatedSubject actor, long findingId) {
+    return findingWaivers(actor, findingId, false);
+  }
+
+  public FindingWaiverDetail findingWaivers(
+      AuthenticatedSubject actor, long findingId, boolean currentOnly) {
+    scanAccess.requireGlobalRead(actor);
+    ScanFinding finding = scans.findFinding(findingId)
+        .orElseThrow(() -> notFound("Security scan finding not found"));
+    List<RepositoryRecord> repositoryRows = repositories.list();
+    Set<Long> visibleRepositoryIds = repositoryRows.stream().filter(repository -> scanAccess.canBrowse(actor, repository))
+        .map(RepositoryRecord::id).collect(java.util.stream.Collectors.toSet());
+    var waiverViews = waiverOperations.views(actor, repositoryRows);
+    boolean[] visibleSubject = {false};
+    forEachRunSubject(finding.scanRunId(), currentOnly, subject -> {
+      if (visibleRepositoryIds.contains(subject.repositoryId())) {
+        visibleSubject[0] = true;
+      }
+    });
+    if (!visibleSubject[0]) throw notFound("Security scan finding not found");
+    Instant now = Instant.now();
+    List<WaiverView> waivers = new ArrayList<>();
+    waiverOperations.forEachWaiverPageForFindings(List.of(finding), waiverPage -> {
+      Set<Long> matchingPageIds = new LinkedHashSet<>();
+      forEachRunSubject(finding.scanRunId(), currentOnly, subject -> {
+        if (!visibleRepositoryIds.contains(subject.repositoryId())) {
+          return;
+        }
+        waiverPage.stream()
+            .filter(waiver -> SecurityScanWaiverMatcher.matchesFinding(waiver, finding))
+            .filter(waiver -> SecurityScanWaiverMatcher.matchesSubject(waiver, subject))
+            .map(ScanWaiver::id)
+            .filter(java.util.Objects::nonNull)
+            .forEach(matchingPageIds::add);
+      });
+      waiverPage.stream()
+          .filter(waiver -> matchingPageIds.contains(waiver.id()))
+          .map(waiver -> waiverViews.view(waiver, now))
+          .forEach(waivers::add);
+    });
+    int active = (int) waivers.stream().filter(WaiverView::active).count();
+    return new FindingWaiverDetail(
+        finding.id(),
+        finding.advisoryId(),
+        finding.packageName(),
+        finding.packageUrl(),
+        active,
+        waivers.size() - active,
+        List.copyOf(waivers));
+  }
+
+  private void forEachRunSubject(
+      long scanRunId, boolean currentOnly, Consumer<ScanRunSubject> consumer) {
+    forEachRunSubjectPage(scanRunId, currentOnly, page -> page.forEach(consumer));
+  }
+
+  private void forEachRunSubjectPage(
+      long scanRunId, boolean currentOnly, Consumer<List<ScanRunSubject>> consumer) {
+    forEachSubjectPage((afterRepository, afterAsset) -> currentOnly
+            ? scans.listRunSubjects(scanRunId, afterRepository, afterAsset, 1000, true)
+            : scans.listRunSubjects(scanRunId, afterRepository, afterAsset, 1000),
+        Function.identity(), consumer);
+  }
+
+  private <T> void forEachSubjectPage(
+      BiFunction<Long, Long, List<T>> fetch, Function<T, ScanRunSubject> subject,
+      Consumer<List<T>> consumer) {
+    long afterRepositoryId = 0;
+    long afterAssetId = 0;
+    while (true) {
+      List<T> page = fetch.apply(afterRepositoryId, afterAssetId);
+      if (page.isEmpty()) return;
+      consumer.accept(page);
+      ScanRunSubject last = subject.apply(page.getLast());
+      if (last.repositoryId() < afterRepositoryId
+          || (last.repositoryId() == afterRepositoryId && last.assetId() <= afterAssetId)) return;
+      afterRepositoryId = last.repositoryId();
+      afterAssetId = last.assetId();
+      if (page.size() < 1000) return;
+    }
+  }
+
+  private static final class FindingAccumulator {
+    private final Set<String> repositoryNames = new LinkedHashSet<>();
+    private final BitSet waivedTargets = new BitSet();
+    private final BitSet administrableTargets = new BitSet();
+    private int activeWaiverCount;
+    private int expiredWaiverCount;
+    private int targetCount;
+
+    private void acceptSubject(String repositoryName, boolean administrable) {
+      if (administrable) administrableTargets.set(targetCount);
+      targetCount++;
+      if (repositoryName != null && !repositoryName.isBlank()) {
+        repositoryNames.add(repositoryName);
+      }
+    }
+
+    private void acceptWaiverPage(
+        int subjectIndex,
+        ScanRunSubject subject,
+        ScanFinding finding,
+        List<ScanWaiver> waivers,
+        Instant evaluatedAt,
+        PageWaiverMatches matches) {
+      for (ScanWaiver waiver : waivers) {
+        if (!SecurityScanWaiverMatcher.isApproved(waiver)
+            || !SecurityScanWaiverMatcher.matchesFinding(waiver, finding)
+            || !SecurityScanWaiverMatcher.matchesSubject(waiver, subject)) {
+          continue;
+        }
+        if (SecurityScanWaiverMatcher.isActive(waiver, evaluatedAt)) {
+          if (waiver.id() != null) matches.activeWaiverIds.add(waiver.id());
+          waivedTargets.set(subjectIndex);
+        } else if (waiver.id() != null) {
+          matches.expiredWaiverIds.add(waiver.id());
+        }
+      }
+    }
+
+    private void acceptWaiverCounts(PageWaiverMatches matches) {
+      activeWaiverCount += matches.activeWaiverIds.size();
+      expiredWaiverCount += matches.expiredWaiverIds.size();
+    }
+
+    private FindingView view(
+        ScanFinding finding,
+        List<FindingArtifactView> affectedArtifacts,
+        long affectedArtifactCount) {
+      BitSet remaining = (BitSet) administrableTargets.clone();
+      remaining.andNot(waivedTargets);
+      return FindingView.from(
+          finding,
+          repositoryNames.stream().sorted().toList(),
+          affectedArtifacts,
+          affectedArtifactCount,
+          activeWaiverCount,
+          expiredWaiverCount,
+          targetCount,
+          waivedTargets.cardinality(),
+          !remaining.isEmpty());
+    }
+  }
+
+  private static final class PageWaiverMatches {
+    private final Set<Long> activeWaiverIds = new LinkedHashSet<>();
+    private final Set<Long> expiredWaiverIds = new LinkedHashSet<>();
+  }
+
+  private record FindingArtifactSummary(
+      List<FindingArtifactView> items,
+      long totalCount) {}
+
+  public AssetDetail asset(AuthenticatedSubject actor, long assetId) {
+    AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(assetId)
+        .orElseThrow(() -> notFound("Asset not found"));
+    RepositoryRecord repository = scanAccess.requireVisibleRepository(actor, content.asset().repositoryId());
+    ScanCandidate candidate = scans.findCandidate(assetId).orElse(null);
+    List<AssetSecurityState> states = scans.listAssetStates(assetId);
+    return new AssetDetail(
+        content.asset().id(),
+        repository.id(),
+        repository.name(),
+        content.asset().path(),
+        content.asset().format().name(),
+        content.asset().kind(),
+        content.asset().contentType(),
+        content.asset().size(),
+        content.blob() == null ? null : content.blob().sha256(),
+        candidate,
+        states);
+  }
+
+  @Transactional
+  public long rescan(AuthenticatedSubject actor, long assetId) {
+    AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(assetId)
+        .orElseThrow(() -> notFound("Asset not found"));
+    scanAccess.requireRepositoryAdmin(actor, content.asset().repositoryId());
+    if (content.blob() == null || content.blob().sha256() == null) {
+      throw conflict("Asset has no immutable blob identity");
+    }
+    RepositoryScanConfig config =
+        repositoryScope.effectiveConfigsForSource(content.asset().repositoryId()).stream()
+        .findFirst()
+        .orElseThrow(() -> conflict("Security scanning is not enabled for this repository"));
+    ScanProfile profile = scans.findProfile(config.profileId())
+        .filter(ScanProfile::enabled)
+        .orElseThrow(() -> conflict("Security scan profile is unavailable"));
+    ScanCandidate candidate = scans.findCandidate(assetId).orElseGet(() -> {
+      scans.markRepositoryAssetsForBackfill(
+          content.asset().repositoryId(), Math.max(0, assetId - 1), 1);
+      return scans.findCandidate(assetId)
+          .orElseThrow(() -> conflict("Unable to materialize scan candidate"));
+    });
+    var identity = classifier == null
+        ? new SecurityScanCandidateClassifier.SubjectIdentity(
+            "sha256:" + content.blob().sha256(), Map.of(), true)
+        : classifier.subjectIdentity(content.asset(), content.blob());
+    if (!identity.complete()) {
+      throw conflict("Conan package scan identity is waiting for conaninfo.txt");
+    }
+    String requestUuid = UUID.randomUUID().toString();
+    return scans.createTask(new TaskDraft(
+        content.asset().repositoryId(),
+        assetId,
+        subjectKind(content.asset()),
+        identity.key(),
+        candidate.contentGeneration(),
+        profile.id(),
+        profile.revision(),
+        null, // manual work acquires a verified ready snapshot when execution begins
+        ScanStage.CATALOG_AND_MATCH,
+        RequestReason.MANUAL,
+        ScanTaskPriorities.MANUAL,
+        properties.getWorker().getMaxAttempts(),
+        actor.userId(),
+        requestUuid,
+        "manual:" + assetId + ":" + candidate.contentGeneration() + ":" + requestUuid,
+        Instant.now()));
+  }
+
+  @Transactional
+  public void retry(AuthenticatedSubject actor, long taskId) {
+    ScanTask task = scans.findTask(taskId).orElseThrow(() -> notFound("Task not found"));
+    scanAccess.requireTaskAdmin(actor, task);
+    if (!scans.requeueTask(taskId, Instant.now(), actor.userId())) {
+      throw conflict("Only failed or cancelled tasks can be retried");
+    }
+  }
+
+  @Transactional
+  public String cancel(AuthenticatedSubject actor, long taskId) {
+    ScanTask task =
+        scans.findTaskForUpdate(taskId).orElseThrow(() -> notFound("Task not found"));
+    scanAccess.requireTaskAdmin(actor, task);
+    String executionId =
+        task.status() == TaskStatus.RUNNING && task.leaseToken() != null
+            ? SecurityScanExecutionId.from(task)
+            : null;
+    if (!scans.cancelTask(taskId, Instant.now())) {
+      throw conflict("Task is already terminal");
+    }
+    documentPersistence.releaseOwner(taskId);
+    return executionId;
+  }
+
+  public RepositoryScanConfig repositoryConfig(
+      AuthenticatedSubject actor, long repositoryId) {
+    scanAccess.requireVisibleRepository(actor, repositoryId);
+    return scans.findRepositoryConfig(repositoryId).orElseGet(() -> defaultConfig(repositoryId));
+  }
+
+  @Transactional
+  public RepositoryScanConfig updateRepositoryConfig(
+      AuthenticatedSubject actor, long repositoryId, ConfigCommand command) {
+    RepositoryRecord repository = scanAccess.requireRepositoryAdmin(actor, repositoryId);
+    if (command == null) throw badRequest("Configuration is required");
+    ScanProfile profile = scans.findProfile(command.profileId())
+        .orElseThrow(() -> badRequest("Unknown scan profile"));
+    if (!profile.enabled()) throw badRequest("Scan profile is disabled");
+    if (command.policyId() != null && scans.findPolicy(command.policyId()).isEmpty()) {
+      throw badRequest("Unknown scan policy");
+    }
+    RepositoryScanConfig previous =
+        scans.findRepositoryConfig(repositoryId).orElse(defaultConfig(repositoryId));
+    Instant now = Instant.now();
+    RepositoryScanConfig updated = scans.upsertRepositoryConfig(new RepositoryScanConfig(
+        repositoryId,
+        command.enabled(),
+        command.profileId(),
+        command.scanHostedContent(),
+        command.scanProxyContent(),
+        value(command.enforcementMode(), EnforcementMode.AUDIT),
+        value(command.pendingAction(), PolicyAction.ALLOW),
+        value(command.failureAction(), PolicyAction.ALLOW),
+        value(command.partialAction(), PolicyAction.ALLOW),
+        positive(command.maxResultAgeSeconds()),
+        command.policyId(),
+        Math.max(1, previous.configRevision() + 1),
+        previous.createdAt() == null ? now : previous.createdAt(),
+        now));
+    // Groups add policy contexts over member content. The durable policy reconciler reuses
+    // current results and discovers missing profiles/candidates without resetting completed scans.
+    if (repository.type() != RepositoryType.GROUP && requiresBackfill(previous, updated)) {
+      for (long sourceRepositoryId : repositoryScope.sourceRepositoryIds(repositoryId)) {
+        if (repositoryScope.appliesToSource(updated, sourceRepositoryId)) {
+          scans.createBackfillJob(sourceRepositoryId, actor.userId(), now);
+        }
+      }
+    }
+    return updated;
+  }
+
+  private static boolean requiresBackfill(
+      RepositoryScanConfig previous, RepositoryScanConfig updated) {
+    return updated.enabled()
+        && (!previous.enabled()
+            || previous.profileId() != updated.profileId()
+            || (!previous.scanHostedContent() && updated.scanHostedContent())
+            || (!previous.scanProxyContent() && updated.scanProxyContent()));
+  }
+
+  public List<ScanPolicy> policies(AuthenticatedSubject actor) {
+    scanAccess.requireGlobalRead(actor);
+    return scans.listPolicies();
+  }
+
+  public CursorPage<PolicyView> policyPage(
+      AuthenticatedSubject actor, String query, long afterId, int requestedLimit) {
+    scanAccess.requireGlobalRead(actor);
+    String normalizedQuery = normalizedQuery(query);
+    int safeLimit = limit(requestedLimit);
+    List<ScanPolicy> candidates =
+        scans.listPolicies(normalizedQuery, afterId, safeLimit + 1);
+    CursorPage<ScanPolicy> page = cursorPage(candidates, safeLimit, ScanPolicy::id);
+    Set<Long> latestIds = Set.copyOf(scans.findLatestPolicyIds(
+        page.items().stream().map(ScanPolicy::id).toList()));
+    // This is a display hint only: mutations still fence the current revision in the database.
+    return new CursorPage<>(page.items().stream()
+        .map(policy -> new PolicyView(policy, latestIds.contains(policy.id()))).toList(), page.nextAfter());
+  }
+
+  public CursorPage<ScanPolicy> policyOptionPage(
+      AuthenticatedSubject actor, Long assignedPolicyId, long afterId, int requestedLimit) {
+    scanAccess.requireGlobalRead(actor);
+    int safeLimit = limit(requestedLimit);
+    return cursorPage(scans.listPolicyOptions(assignedPolicyId, afterId, safeLimit + 1),
+        safeLimit, ScanPolicy::id);
+  }
+
+  @Transactional
+  public ScanPolicy createPolicy(AuthenticatedSubject actor, PolicyCommand command) {
+    scanAccess.requireGlobalWrite(actor);
+    if (command == null || blank(command.name())) throw badRequest("Policy name is required");
+    String name = command.name().trim();
+    if (name.length() > MAX_POLICY_NAME_LENGTH) {
+      throw badRequest("Policy name must be at most 128 characters");
+    }
+    return scans.createPolicyIfAbsent(policyDraft(actor, name, 1, command))
+        .orElseThrow(() ->
+            conflict("Policy already exists; edit it to create a new revision"));
+  }
+
+  @Transactional
+  public ScanPolicy revisePolicy(
+      AuthenticatedSubject actor, long policyId, PolicyCommand command) {
+    scanAccess.requireGlobalWrite(actor);
+    ScanPolicy current =
+        scans.findPolicy(policyId).orElseThrow(() -> notFound("Policy not found"));
+    if (command == null) throw badRequest("Policy configuration is required");
+    if (!blank(command.name())
+        && !current.name().equalsIgnoreCase(command.name().trim())) {
+      throw badRequest("Policy name cannot be changed when creating a revision");
+    }
+    ScanPolicy replacement = scans.createNextPolicyRevision(
+            current.id(), policyDraft(actor, current.name(), 1, command))
+        .orElseThrow(() ->
+            conflict("Policy has changed; refresh and revise the current version"));
+    scans.replaceRepositoryPolicy(current.id(), replacement.id(), Instant.now());
+    return replacement;
+  }
+
+  @Transactional
+  public ScanPolicy deletePolicy(AuthenticatedSubject actor, long policyId) {
+    scanAccess.requireGlobalWrite(actor);
+    ScanPolicy policy = scans.findPolicy(policyId)
+        .orElseThrow(() -> notFound("Policy not found"));
+    var outcome = scans.deletePolicyIfUnused(policyId);
+    return switch (outcome) {
+      case NOT_FOUND -> throw notFound("Policy not found");
+      case STALE_REVISION, IN_USE -> throw new ScanPolicyDeletionConflictException(outcome);
+      case DELETED -> policy;
+    };
+  }
+
+  private ScanPolicy policyDraft(
+      AuthenticatedSubject actor,
+      String name,
+      long revision,
+      PolicyCommand command) {
+    Instant now = Instant.now();
+    return new ScanPolicy(
+        null,
+        name,
+        command.enabled(),
+        value(command.blockSeverity(), Severity.CRITICAL),
+        command.onlyFixable(),
+        command.blockUnknownSeverity(),
+        command.requireCompleteInventory(),
+        positive(command.maxResultAgeSeconds()),
+        command.requiredPlatforms(),
+        Math.max(1, revision),
+        actor.userId(),
+        now,
+        now);
+  }
+
+  public List<WaiverView> waivers(
+      AuthenticatedSubject actor, Long repositoryId, long afterId, int limit) {
+    return waiverPage(actor, repositoryId, null, afterId, limit).items();
+  }
+
+  public CursorPage<WaiverView> waiverPage(
+      AuthenticatedSubject actor,
+      Long repositoryId,
+      String query,
+      long afterId,
+      int requestedLimit) {
+    return waiverOperations.waiverPage(actor, repositoryId, query, afterId, requestedLimit);
+  }
+
+  @Transactional
+  public ScanWaiver createWaiver(AuthenticatedSubject actor, WaiverCommand command) {
+    return waiverOperations.createWaiver(actor, command);
+  }
+
+  @Transactional
+  public ScanWaiver deleteWaiver(AuthenticatedSubject actor, long waiverId) {
+    return waiverOperations.deleteWaiver(actor, waiverId);
+  }
+
+  public PackageWaiverContext packageWaiverContext(
+      AuthenticatedSubject actor,
+      String packageName,
+      String installedVersion,
+      Long repositoryId,
+      boolean allRepositories) {
+    return waiverOperations.packageWaiverContext(
+        actor, packageName, installedVersion, repositoryId, allRepositories);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public PackageWaiverResult createPackageWaiver(
+      AuthenticatedSubject actor, PackageWaiverCommand command) {
+    return waiverOperations.createPackageWaiver(actor, command);
+  }
+
+  public SbomDownload sbom(AuthenticatedSubject actor, long sbomId) {
+    Sbom sbom = scans.findSbom(sbomId).orElseThrow(() -> notFound("SBOM not found"));
+    scanAccess.requireAnyVisibleRepository(actor, scans.listRepositoryIdsForSbom(sbomId));
+    try {
+      return new SbomDownload(sbom, documents.open(sbom.documentBlobId()));
+    } catch (IOException e) {
+      throw new ResponseStatusException(
+          HttpStatus.SERVICE_UNAVAILABLE, "SBOM document is unavailable", e);
+    }
+  }
+
+  private RepositoryScanConfig defaultConfig(long repositoryId) {
+    return defaultConfig(repositoryId, scans.listProfiles());
+  }
+
+  private RepositoryScanConfig defaultConfig(
+      long repositoryId, List<ScanProfile> profiles) {
+    ScanProfile profile = profiles.stream()
+        .filter(ScanProfile::enabled)
+        .findFirst()
+        .orElseThrow(() -> conflict("No enabled security scan profile exists"));
+    Instant now = Instant.now();
+    return new RepositoryScanConfig(
+        repositoryId,
+        false,
+        profile.id(),
+        true,
+        true,
+        EnforcementMode.AUDIT,
+        PolicyAction.ALLOW,
+        PolicyAction.ALLOW,
+        PolicyAction.ALLOW,
+        null,
+        null,
+        0,
+        now,
+        now);
+  }
+
+  private static SubjectKind subjectKind(AssetRecord asset) {
+    if (asset.format() == com.github.klboke.kkrepo.core.RepositoryFormat.CONAN) {
+      return SubjectKind.CONAN_PACKAGE;
+    }
+    if (asset.format() == com.github.klboke.kkrepo.core.RepositoryFormat.CONDA) {
+      return SubjectKind.CONDA_PACKAGE;
+    }
+    return asset.format() == com.github.klboke.kkrepo.core.RepositoryFormat.DOCKER
+        && asset.kind() != null
+        && asset.kind().toLowerCase(java.util.Locale.ROOT).contains("manifest")
+        ? SubjectKind.OCI_MANIFEST : SubjectKind.ASSET_BLOB;
+  }
+
+  private static boolean matchesRepositoryQuery(
+      RepositoryView repository, String query) {
+    if (query == null) return true;
+    RepositoryScanConfig config = repository.config();
+    return containsQuery(
+        query,
+        repository.id(),
+        repository.name(),
+        repository.format(),
+        repository.type(),
+        repository.profileName(),
+        repository.policyName(),
+        config == null ? null : config.enforcementMode(),
+        config != null && config.enabled() ? "enabled" : "disabled");
+  }
+
+  private static boolean containsQuery(String query, Object... values) {
+    String needle = query.toLowerCase(java.util.Locale.ROOT);
+    for (Object value : values) {
+      if (value != null
+          && String.valueOf(value).toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public record PolicyView(@JsonUnwrapped ScanPolicy policy, boolean latestRevision) {}
+
+  public record CursorPage<T>(List<T> items, Long nextAfter, String nextCursor) {
+    public CursorPage(List<T> items, Long nextAfter) {
+      this(items, nextAfter, null);
+    }
+
+    public CursorPage {
+      items = items == null ? List.of() : List.copyOf(items);
+    }
+  }
+
+  public record FindingArtifactPage(
+      List<FindingArtifactView> items,
+      Long nextRepositoryId,
+      Long nextAssetId) {
+    public FindingArtifactPage {
+      items = items == null ? List.of() : List.copyOf(items);
+    }
+  }
+
+  public record Overview(
+      boolean deploymentEnabled,
+      SecurityScanDao.ScannerSnapshot scanner,
+      SecurityScanDao.ScannerSnapshot matchingScanner,
+      SecurityScannerStatus scannerStatus,
+      ScanSummary summary,
+      int visibleRepositories) {}
+
+  public record RepositoryView(
+      long id,
+      String name,
+      String format,
+      String type,
+      String profileName,
+      String policyName,
+      RepositoryScanConfig config,
+      SecurityScanResultValidity resultValidity,
+      boolean policyEnabled,
+      boolean canConfigure) {}
+
+  public record TaskView(
+      long id,
+      long repositoryId,
+      String repository,
+      Long assetId,
+      String assetPath,
+      String browsePath,
+      String browseRepository,
+      String subjectKind,
+      String stage,
+      String reason,
+      int priority,
+      String status,
+      int attempts,
+      int maxAttempts,
+      Instant nextAttemptAt,
+      String claimedBy,
+      Instant leaseUntil,
+      String lastErrorCode,
+      String lastErrorSummary,
+      String requestedBy,
+      Instant requestedAt,
+      Instant startedAt,
+      Instant finishedAt,
+      boolean canManage,
+      boolean canRescan) {
+    static TaskView from(
+        ScanTask task, String repository, String assetPath, String browsePath,
+        String browseRepository, boolean canManage, boolean canRescan) {
+      return new TaskView(
+          task.id(), task.repositoryId(), repository, task.assetId(),
+          assetPath, browsePath, browseRepository, task.subjectKind().name(),
+          task.stage().name(), task.requestReason().name(), task.priority(), task.status().name(),
+          task.attempts(), task.maxAttempts(), task.nextAttemptAt(), task.claimedBy(),
+          task.leaseUntil(), task.lastErrorCode(), task.lastErrorSummary(), task.requestedBy(),
+          task.requestedAt(), task.startedAt(), task.finishedAt(), canManage, canRescan);
+    }
+  }
+
+  public record RunView(
+      long id,
+      Long taskId,
+      long sbomId,
+      long scannerSnapshotId,
+      String status,
+      String completeness,
+      int findingCount,
+      int fixableFindingCount,
+      int criticalCount,
+      int highCount,
+      int mediumCount,
+      int lowCount,
+      int unknownCount,
+      String maxSeverity,
+      Instant completedAt) {
+    static RunView from(ScanRun run) {
+      return new RunView(
+          run.id(), run.taskId(), run.sbomId(), run.scannerSnapshotId(), run.status().name(),
+          run.scanCompleteness().name(), run.findingCount(), run.fixableFindingCount(),
+          run.criticalCount(), run.highCount(), run.mediumCount(), run.lowCount(),
+          run.unknownCount(), run.maxSeverity().name(), run.completedAt());
+    }
+  }
+
+  public record FindingView(
+      long id,
+      long scanRunId,
+      List<String> repositories,
+      List<FindingArtifactView> affectedArtifacts,
+      long affectedArtifactCount,
+      String advisoryId,
+      List<String> aliases,
+      String dataSource,
+      String packageUrl,
+      String packageName,
+      String installedVersion,
+      List<String> fixedVersions,
+      String severity,
+      String severitySource,
+      String cvssVector,
+      Double cvssScore,
+      String title,
+      String primaryUrl,
+      List<String> locations,
+      String sourceStatus,
+      int activeWaiverCount,
+      int expiredWaiverCount,
+      int waiverTargetCount,
+      int waivedTargetCount,
+      boolean canCreateWaiver) {
+    public FindingView {
+      repositories = repositories == null ? List.of() : List.copyOf(repositories);
+      affectedArtifacts = affectedArtifacts == null ? List.of() : List.copyOf(affectedArtifacts);
+    }
+
+    static FindingView from(
+        ScanFinding finding,
+        List<String> repositories,
+        List<FindingArtifactView> affectedArtifacts,
+        long affectedArtifactCount,
+        int activeWaiverCount,
+        int expiredWaiverCount,
+        int waiverTargetCount,
+        int waivedTargetCount,
+        boolean canCreateWaiver) {
+      return new FindingView(
+          finding.id(), finding.scanRunId(), repositories, affectedArtifacts, affectedArtifactCount,
+          finding.advisoryId(), finding.aliases(),
+          finding.dataSource(), finding.packageUrl(), finding.packageName(),
+          finding.installedVersion(), finding.fixedVersions(), finding.severity().name(),
+          finding.severitySource(), finding.cvssVector(), finding.cvssScore(), finding.title(),
+          finding.primaryUrl(), finding.locations(), finding.sourceStatus(),
+          activeWaiverCount, expiredWaiverCount, waiverTargetCount, waivedTargetCount, canCreateWaiver);
+    }
+  }
+
+  /**
+   * Optional findings-view filters. Null strings do not restrict results; an empty string
+   * selects a missing key part, such as a package without an installed version.
+   */
+  public record FindingFilter(
+      boolean hideWaived,
+      String packageName,
+      String installedVersion,
+      String artifactFormat,
+      String artifactNamespace,
+      String artifactName,
+      String artifactVersion) {
+    public static final FindingFilter NONE =
+        new FindingFilter(false, null, null, null, null, null, null);
+
+    boolean isEmpty() {
+      return !hideWaived && packageName == null && installedVersion == null
+          && artifactFormat == null && artifactNamespace == null && artifactName == null
+          && artifactVersion == null;
+    }
+
+    FindingQuery query(
+        List<Long> visibleRepositoryIds,
+        Long repositoryId,
+        Long runId,
+        Severity severity,
+        String normalizedQuery,
+        boolean currentOnly,
+        Instant now) {
+      return new FindingQuery(
+          visibleRepositoryIds, repositoryId, runId, severity, normalizedQuery, currentOnly,
+          hideWaived ? now : null, packageName, installedVersion, artifactFormat,
+          artifactNamespace, artifactName, artifactVersion);
+    }
+  }
+
+  /**
+   * One findings group. Package groups set the package fields; artifact groups set the artifact
+   * fields, plus {@code artifactVersion} when grouped by version. Counts cover all matches.
+   */
+  public record FindingGroupView(
+      String packageName,
+      String installedVersion,
+      String artifactFormat,
+      String artifactNamespace,
+      String artifactName,
+      String artifactVersion,
+      String maxSeverity,
+      long findingCount,
+      long advisoryCount,
+      long artifactCount,
+      long criticalCount,
+      long highCount,
+      long mediumCount,
+      long lowCount,
+      long otherCount) {
+    static FindingGroupView from(FindingGroup group) {
+      return new FindingGroupView(
+          group.packageName(), group.installedVersion(), group.artifactFormat(),
+          group.artifactNamespace(), group.artifactName(), group.artifactVersion(),
+          group.maxSeverity().name(), group.findingCount(), group.advisoryCount(),
+          group.artifactCount(), group.criticalCount(), group.highCount(), group.mediumCount(),
+          group.lowCount(), group.otherCount());
+    }
+  }
+
+  public record FindingArtifactView(
+      long repositoryId,
+      String repository,
+      long sourceRepositoryId,
+      String sourceRepository,
+      long assetId,
+      String assetPath,
+      String browsePath) {}
+
+  public record FindingWaiverDetail(
+      long findingId,
+      String advisoryId,
+      String packageName,
+      String packageUrl,
+      int activeWaiverCount,
+      int expiredWaiverCount,
+      List<WaiverView> waivers) {
+    public FindingWaiverDetail {
+      waivers = waivers == null ? List.of() : List.copyOf(waivers);
+    }
+  }
+
+  public record WaiverView(
+      Long id,
+      boolean active,
+      String scopeType,
+      Long repositoryId,
+      String repository,
+      Long assetId,
+      String assetPath,
+      String advisorySelector,
+      String packageSelector,
+      String exception,
+      String reason,
+      Long policyId,
+      Long policyRevision,
+      String createdBy,
+      String approvedBy,
+      Instant expiresAt,
+      Instant createdAt,
+      boolean canDelete) {}
+
+  public record FindingWaiverContext(
+      long findingId,
+      String advisoryId,
+      String packageUrl,
+      String packageName,
+      String installedVersion,
+      String severity,
+      int targetCount,
+      int waivedTargetCount,
+      List<WaiverTargetView> targets) {
+    public FindingWaiverContext {
+      targets = targets == null ? List.of() : List.copyOf(targets);
+    }
+  }
+
+  public record WaiverTargetView(
+      long repositoryId,
+      String repository,
+      long assetId,
+      String assetPath) {}
+
+  public record AssetDetail(
+      long id,
+      long repositoryId,
+      String repository,
+      String path,
+      String format,
+      String kind,
+      String contentType,
+      Long size,
+      String sha256,
+      ScanCandidate candidate,
+      List<AssetSecurityState> states) {}
+
+  public record ConfigCommand(
+      boolean enabled,
+      long profileId,
+      boolean scanHostedContent,
+      boolean scanProxyContent,
+      EnforcementMode enforcementMode,
+      PolicyAction pendingAction,
+      PolicyAction failureAction,
+      PolicyAction partialAction,
+      Long maxResultAgeSeconds,
+      Long policyId) {}
+
+  public record PolicyCommand(
+      String name,
+      boolean enabled,
+      Severity blockSeverity,
+      boolean onlyFixable,
+      boolean blockUnknownSeverity,
+      boolean requireCompleteInventory,
+      Long maxResultAgeSeconds,
+      List<String> requiredPlatforms) {
+    public PolicyCommand {
+      requiredPlatforms =
+          requiredPlatforms == null ? List.of() : List.copyOf(requiredPlatforms);
+    }
+  }
+
+  public record WaiverCommand(
+      String scopeType,
+      Long repositoryId,
+      Long assetId,
+      Long findingId,
+      String advisorySelector,
+      String packageSelector,
+      Map<String, Object> selector,
+      String reason,
+      Long policyId,
+      Long policyRevision,
+      Instant expiresAt) {
+    public WaiverCommand {
+      selector = selector == null ? Map.of() : Map.copyOf(selector);
+    }
+  }
+
+  /**
+   * Creates a package waiver: one waiver per exact package URL of {@code packageName} at
+   * {@code installedVersion}, scoped to {@code repositoryId}, or to every repository when null.
+   * {@code replaceWaiverIds} are the existing waivers the caller confirmed for deletion, and
+   * {@code packageUrls} the package URLs the caller confirmed for waiving; null skips that check.
+   */
+  public record PackageWaiverCommand(
+      String packageName,
+      String installedVersion,
+      Long repositoryId,
+      String reason,
+      Instant expiresAt,
+      List<Long> replaceWaiverIds,
+      List<String> packageUrls) {}
+
+  public record PackageWaiverRepository(long id, String name) {}
+
+  /**
+   * Package waiver preview for one scope ({@code repositoryId}, or every repository when null).
+   * {@code missingPackageUrl} reports findings without a package URL, which a package waiver
+   * cannot select and which therefore stay waivable one by one.
+   */
+  public record PackageWaiverContext(
+      String packageName,
+      String installedVersion,
+      List<PackageWaiverRepository> repositories,
+      boolean canWaiveGlobally,
+      Long repositoryId,
+      List<String> packageUrls,
+      boolean missingPackageUrl,
+      List<WaiverView> replacedWaivers) {
+    public PackageWaiverContext {
+      repositories = repositories == null ? List.of() : List.copyOf(repositories);
+      packageUrls = packageUrls == null ? List.of() : List.copyOf(packageUrls);
+      replacedWaivers = replacedWaivers == null ? List.of() : List.copyOf(replacedWaivers);
+    }
+  }
+
+  public record PackageWaiverResult(List<ScanWaiver> created, List<ScanWaiver> replaced) {
+    public PackageWaiverResult {
+      created = created == null ? List.of() : List.copyOf(created);
+      replaced = replaced == null ? List.of() : List.copyOf(replaced);
+    }
+  }
+
+  public record SbomDownload(Sbom metadata, InputStream input) {}
+}

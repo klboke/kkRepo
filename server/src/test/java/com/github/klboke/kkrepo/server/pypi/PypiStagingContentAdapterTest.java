@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -19,10 +21,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -117,7 +119,7 @@ class PypiStagingContentAdapterTest {
     byte[] live = "<html><body><a href=\"demo/\">demo</a></body></html>"
         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
     when(pypiHosted.getRootIndex(any(), eq(false))).thenReturn(
-        PypiResponse.ok(new java.io.ByteArrayInputStream(live), live.length, "text/html", null, null));
+        RepositoryResponse.ok(new java.io.ByteArrayInputStream(live), live.length, "text/html", null, null));
     PypiStagingContentAdapter stagedAdapter =
         new PypiStagingContentAdapter(hosted, pypiHosted, dao);
 

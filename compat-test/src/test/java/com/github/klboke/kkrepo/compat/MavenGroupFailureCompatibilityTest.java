@@ -46,6 +46,40 @@ class MavenGroupFailureCompatibilityTest {
       """);
 
   @Test
+  void cachedGroupArtifactDisappearsAfterDeletingTheWinningMemberAsset() throws Exception {
+    assumeTrue(Boolean.parseBoolean(CompatDefaults.setting("compat.write.enabled", "COMPAT_WRITE_ENABLED")
+        .orElse("false")), "Set COMPAT_WRITE_ENABLED=true on disposable compatibility instances");
+    var nexus = new Endpoint(CompatDefaults.nexusBaseUrl().orElseThrow(),
+        CompatDefaults.nexusUsername().orElseThrow(), CompatDefaults.nexusPassword().orElseThrow(), true);
+    var kkrepo = new Endpoint(CompatDefaults.nexusPlusBaseUrl().orElseThrow(),
+        CompatDefaults.nexusPlusUsername().orElseThrow(), CompatDefaults.nexusPlusPassword().orElseThrow(), false);
+    for (Endpoint endpoint : List.of(nexus, kkrepo)) {
+      String hosted = "compat-unlink-" + UUID.randomUUID().toString().substring(0, 8);
+      String group = hosted + "-group";
+      endpoint.create(hosted, "hosted", null, List.of());
+      try {
+        endpoint.create(group, "group", null, List.of(hosted));
+        try {
+          assertEquals(201, endpoint.content(hosted, POM_PATH, "PUT", POM).statusCode());
+          assertArrayEquals(POM, endpoint.content(group, POM_PATH, "GET", null).body());
+          assertArrayEquals(POM, endpoint.content(group, POM_PATH, "GET", null).body());
+          if (endpoint.nexus()) {
+            assertEquals(204, endpoint.content(hosted, POM_PATH, "DELETE", null).statusCode());
+          } else {
+            assertEquals(200, endpoint.send("/internal/browse/" + hosted + "?path=" + POM_PATH,
+                "DELETE", null).statusCode());
+          }
+          assertEquals(404, endpoint.content(group, POM_PATH, "GET", null).statusCode(), endpoint.base());
+        } finally {
+          endpoint.delete(group);
+        }
+      } finally {
+        endpoint.delete(hosted);
+      }
+    }
+  }
+
+  @Test
   void manuallyBlockedProxyServesCachedContentAndStopsUpstreamRequestsLikeNexus() throws Exception {
     assumeTrue(Boolean.parseBoolean(CompatDefaults.setting("compat.write.enabled", "COMPAT_WRITE_ENABLED")
         .orElse("false")), "Set COMPAT_WRITE_ENABLED=true on disposable compatibility instances");

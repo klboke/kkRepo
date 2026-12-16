@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.gitlfs;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -9,9 +11,10 @@ import com.github.klboke.kkrepo.core.*;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.*;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsException;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.routing.*;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -33,12 +36,14 @@ class GitLfsProtocolHandlerTest {
   private MockMvc mvc;
 
   @BeforeEach void setup() throws Exception {
+    var runtime = new RepositoryRuntime(1, "lfs", RepositoryFormat.GITLFS, RepositoryType.HOSTED,
+        "gitlfs-hosted", true, 1L, "ALLOW", null, null, false, null, null, null, null, null, List.of());
     var handler = new GitLfsProtocolHandler(service, stores, policy, new ObjectMapper());
     handler.setStagingService(staging);
     var dispatcher = mock(RepositoryProtocolDispatcher.class);
     org.mockito.stubbing.Answer<org.springframework.http.ResponseEntity<?>> dispatch = call -> {
       jakarta.servlet.http.HttpServletRequest request = call.getArgument(1);
-      return handler.handle(new RepositoryProtocolRequest(GitLfsHostedServiceTest.repository(), "lfs",
+      return handler.handle(new RepositoryProtocolRequest(runtime, "lfs",
           request.getRequestURI().substring("/repository/lfs/".length()),
           call.getArgument(2), request, null, null));
     };
@@ -116,7 +121,7 @@ class GitLfsProtocolHandlerTest {
         .requestAttr(com.github.klboke.kkrepo.server.security.AuthenticatedSubject.REQUEST_ATTRIBUTE, subject)
         .content(new byte[] {1, 2, 3}));
     assertEquals(200, response.getStatus());
-    verify(staging).put(eq(GitLfsHostedServiceTest.repository()), eq(OID), eq("7"), any(), eq(subject), any());
+    verify(staging).put(eq(lfsRepository()), eq(OID), eq("7"), any(), eq(subject), any());
     verify(service, never()).put(any(), any(), any());
   }
 
@@ -124,17 +129,17 @@ class GitLfsProtocolHandlerTest {
     var subject = subject();
     var response = perform(put(URL)
         .requestAttr(com.github.klboke.kkrepo.server.security.AuthenticatedSubject.REQUEST_ATTRIBUTE, subject)
-        .requestAttr(com.github.klboke.kkrepo.server.staging.StagingCredentialService.SESSION_ATTRIBUTE, "7")
+        .requestAttr(com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE, "7")
         .content(new byte[] {1, 2, 3}));
     assertEquals(200, response.getStatus());
-    verify(staging).put(eq(GitLfsHostedServiceTest.repository()), eq(OID), eq("7"), any(), eq(subject), any());
+    verify(staging).put(eq(lfsRepository()), eq(OID), eq("7"), any(), eq(subject), any());
     verify(service, never()).put(any(), any(), any());
   }
 
   @Test void withoutASelectorTheUploadStaysOnTheLiveService() throws Exception {
     var response = perform(put(URL).content(new byte[] {1, 2, 3}));
     assertEquals(200, response.getStatus());
-    verify(service).put(eq(GitLfsHostedServiceTest.repository()), eq(OID), any());
+    verify(service).put(eq(lfsRepository()), eq(OID), any());
     verifyNoInteractions(staging);
   }
 
@@ -151,5 +156,12 @@ class GitLfsProtocolHandlerTest {
     return new com.github.klboke.kkrepo.server.security.AuthenticatedSubject(
         "Local", "alice", "local", null,
         new com.github.klboke.kkrepo.auth.PermissionSubject("Local", "alice", Set.of(), null));
+  }
+
+  private static com.github.klboke.kkrepo.server.runtime.RepositoryRuntime lfsRepository() {
+    return new com.github.klboke.kkrepo.server.runtime.RepositoryRuntime(
+        1, "lfs", com.github.klboke.kkrepo.core.RepositoryFormat.GITLFS,
+        com.github.klboke.kkrepo.core.RepositoryType.HOSTED, "gitlfs-hosted", true, 1L, "ALLOW",
+        null, null, false, null, null, null, null, null, java.util.List.of());
   }
 }

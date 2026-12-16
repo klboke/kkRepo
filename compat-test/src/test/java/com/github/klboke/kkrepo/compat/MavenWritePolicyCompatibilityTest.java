@@ -3,11 +3,11 @@ package com.github.klboke.kkrepo.compat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.protocol.maven.policy.LayoutPolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.LayoutPolicyValidator;
-import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicy;
 import com.github.klboke.kkrepo.protocol.maven.policy.WritePolicyGate;
 import org.junit.jupiter.api.Test;
 

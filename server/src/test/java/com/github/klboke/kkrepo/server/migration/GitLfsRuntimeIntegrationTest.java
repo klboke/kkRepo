@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -10,8 +12,8 @@ import com.github.klboke.kkrepo.server.BlobStoresController;
 import com.github.klboke.kkrepo.server.BlobStoresController.BlobStoreRequest;
 import com.github.klboke.kkrepo.server.KkRepoApplication;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsUploadCleanupWorker;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.AdminBootstrapCommand;
@@ -147,7 +149,7 @@ class GitLfsRuntimeIntegrationTest {
         "UPDATE gitlfs_upload SET expires_at = ? WHERE upload_id = ?",
         java.sql.Timestamp.from(Instant.parse("2000-01-01T00:00:00Z")), garbage.id());
     second.getBean(GitLfsUploadCleanupWorker.class).cleanup();
-    var storage = first.getBean(com.github.klboke.kkrepo.server.maven.BlobStorageRegistry.class)
+    var storage = first.getBean(com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry.class)
         .forBlobStoreId(garbage.blobStoreId());
     assertFalse(storage.exists(com.github.klboke.kkrepo.server.blob.BlobReferenceCodec.reference(
         garbage.blobRef(), garbage.objectKey(), garbage.oid(), garbage.size())));
