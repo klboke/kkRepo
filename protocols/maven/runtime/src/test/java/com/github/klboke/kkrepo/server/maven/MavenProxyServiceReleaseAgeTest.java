@@ -30,6 +30,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao.PublicationTime;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
+import com.github.klboke.kkrepo.persistence.jdbc.api.MavenPublicationTimesDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -418,6 +420,34 @@ class MavenProxyServiceReleaseAgeTest {
         () -> fixture.service.get(
             runtime(FORTY_EIGHT_HOURS, "https://other-upstream.example/maven2/"),
             path("com/acme/demo/1.2/demo-1.2.jar"), false));
+  }
+
+  @Test
+  void publishTimeOfThePlusVersionDoesNotAnswerForTheLiteralEscape() {
+    Fixture fixture = fixture();
+    var runtime = runtime(FORTY_EIGHT_HOURS);
+    var times = new HashMap<String, MavenPublicationTimesDao.PublicationTime>();
+    fixture.service.setPublicationTimes(new MavenPublicationTimesDao() {
+      @Override
+      public Optional<PublicationTime> find(long repositoryId, byte[] versionKey) {
+        return Optional.ofNullable(times.get(HexFormat.of().formatHex(versionKey)));
+      }
+
+      @Override
+      public void record(long repositoryId, byte[] versionKey, PublicationTime time) {
+        times.put(HexFormat.of().formatHex(versionKey), time);
+      }
+    });
+    // Recorded before paths were decoded, from the pom of 1.0+b.7.
+    times.put(
+        HexFormat.of().formatHex(PersistenceHashes.sha256(
+            runtime.proxyRemoteUrl(), "com.acme", "demo", "1.0%2Bb.7")),
+        new MavenPublicationTimesDao.PublicationTime(NOW.minus(Duration.ofDays(10)), NOW));
+    fixture.pom("1.0%2Bb.7", NOW.minus(Duration.ofHours(1)));
+
+    assertThrows(
+        ReleaseAgeDeniedException.class,
+        () -> fixture.service.get(runtime, path("com/acme/demo/1.0%2Bb.7/demo-1.0%2Bb.7.jar"), false));
   }
 
   @Test

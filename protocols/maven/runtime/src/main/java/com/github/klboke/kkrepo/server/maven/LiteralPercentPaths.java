@@ -1,8 +1,10 @@
 package com.github.klboke.kkrepo.server.maven;
 
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.web.util.UriUtils;
 
 /**
  * Cached Maven paths that contain a literal {@code %XX} after decoding.
@@ -32,6 +34,14 @@ final class LiteralPercentPaths {
     return entry.attributes() != null && entry.blobId() != null
         && entry.attributes().get(VERIFIED_BLOB) instanceof Number blobId
         && blobId.longValue() == entry.blobId();
+  }
+
+  /**
+   * Key for what is remembered about an upstream name outside the asset row. Older releases used the
+   * path as requested, so the encoded form is also the key under which they recorded the same file.
+   */
+  static String upstreamKey(String decoded) {
+    return matches(decoded) ? UriUtils.encodePath(decoded, StandardCharsets.UTF_8) : decoded;
   }
 
   private static boolean matches(String path) {

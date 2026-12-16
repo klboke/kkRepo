@@ -58,6 +58,8 @@ not checked, hosted assets are never marked or refused, and no migration is need
   it stores the same ambiguous bytes.
 - **Group.** Unmarked artifact references and merged metadata are rebuilt from the members. A group only references a
   hosted asset or a trusted proxy or group row.
+- **Negative cache and release age.** Both use the encoded name as key for these paths. Older releases recorded the
+  same upstream file under that key, so their entries stay valid and no longer answer for another file.
 
 An unmarked row stays visible in Browse until it is fetched again or deleted.
 

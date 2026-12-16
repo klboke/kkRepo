@@ -169,6 +169,19 @@ class MavenLiteralPercentCacheTest {
     assertEquals("percent file!", body(proxies.get(proxy, path(JAR), false)));
   }
 
+  @Test
+  void notFoundRememberedForThePlusFileDoesNotHideTheOther() throws Exception {
+    negativeCache.rememberNotFound(proxy, JAR);
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> proxies.get(proxy, path(JAR), false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> proxies.get(proxy, path(JAR), false));
+    assertEquals(1, upstream.requests.size());
+
+    negativeCache.invalidateRepository(proxy.id());
+    negativeCache.rememberNotFound(proxy, JAR);
+    upstream.serve(JAR, "percent file!");
+    assertEquals("percent file!", body(proxies.get(proxy, path(JAR), false)));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"1.0+b.7", "1.0", "1.0%zz", "1.0%"})
   void entriesWithoutAnEscapeStayCached(String version) throws Exception {
