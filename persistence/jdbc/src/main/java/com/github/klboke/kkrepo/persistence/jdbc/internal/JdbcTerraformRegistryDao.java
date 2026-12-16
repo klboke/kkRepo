@@ -4,7 +4,10 @@ import static com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRow
 import static com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRows.nullableTimestamp;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
@@ -14,9 +17,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcTerraformRegistryDao implements TerraformRegistryDao {
   private final JdbcTemplate jdbc;
+  private final DatabaseDialect dialect;
 
-  public JdbcTerraformRegistryDao(JdbcTemplate jdbc) {
+  public JdbcTerraformRegistryDao(JdbcTemplate jdbc, DatabaseDialect dialect) {
     this.jdbc = jdbc;
+    this.dialect = dialect;
   }
 
   @Override
@@ -103,6 +108,36 @@ public class JdbcTerraformRegistryDao implements TerraformRegistryDao {
         rs.getString("filename"), rs.getString("asset_path"), rs.getString("sha256"),
         rs.getString("protocols"), rs.getLong("revision"), nullableInstant(rs, "updated_at")),
         repositoryId, namespace, type);
+  }
+
+  @Override
+  public List<PublishedPlatform> publishedPlatforms(Collection<Long> componentIds) {
+    if (componentIds.isEmpty()) return List.of();
+    // The signing revision advances when another platform is added. Older platforms remain
+    // published. Also match the live archive and its digest. The original MySQL tables and
+    // the registry may use different collations, so compare those fields explicitly.
+    String parameters = String.join(",", Collections.nCopies(componentIds.size(), "?"));
+    return jdbc.query("""
+        SELECT c.id AS component_id, c.repository_id, a.id AS archive_id, p.asset_path,
+               p.os, p.arch, p.filename, s.shasums_path, s.signature_path
+        FROM component c
+        JOIN terraform_provider_signing_state s
+          ON s.repository_id = c.repository_id AND s.namespace = %s
+         AND s.provider_type = %s AND s.version = %s
+        JOIN terraform_provider_platform p
+          ON p.repository_id = s.repository_id AND p.namespace = s.namespace
+         AND p.provider_type = s.provider_type AND p.version = s.version AND p.status = 'READY'
+        JOIN asset a
+          ON a.repository_id = p.repository_id AND a.path_hash = %s AND a.component_id = c.id
+        JOIN asset_blob b ON b.id = a.asset_blob_id AND %s = p.sha256 AND b.deleted_at IS NULL
+        WHERE c.id IN (%s) AND c.kind = 'terraform-provider'
+        ORDER BY c.id, p.os, p.arch
+        """.formatted(dialect.caseSensitiveText("c.namespace"), dialect.caseSensitiveText("c.name"),
+            dialect.caseSensitiveText("c.version"), dialect.persistenceHash("p.asset_path"),
+            dialect.caseSensitiveText("b.sha256"), parameters), (rs, row) -> new PublishedPlatform(
+            rs.getLong("component_id"), rs.getLong("repository_id"), rs.getLong("archive_id"),
+            rs.getString("asset_path"), rs.getString("os"), rs.getString("arch"), rs.getString("filename"),
+            rs.getString("shasums_path"), rs.getString("signature_path")), componentIds.toArray());
   }
 
   @Override

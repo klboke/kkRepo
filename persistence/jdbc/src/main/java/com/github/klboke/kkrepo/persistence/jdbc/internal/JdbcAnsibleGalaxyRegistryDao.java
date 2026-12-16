@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -205,6 +206,22 @@ public class JdbcAnsibleGalaxyRegistryDao implements AnsibleGalaxyRegistryDao {
         SELECT * FROM ansible_collection_version
         WHERE repository_id = ? AND artifact_filename = ? AND state = 'READY'
         """, this::mapVersion, repositoryId, artifactFilename).stream().findFirst();
+  }
+
+  @Override
+  public Map<Long, ArtifactRef> publishedArtifacts(Collection<Long> componentIds) {
+    if (componentIds.isEmpty()) return Map.of();
+    Map<Long, ArtifactRef> result = new LinkedHashMap<>();
+    String parameters = String.join(",", Collections.nCopies(componentIds.size(), "?"));
+    jdbc.query("""
+        SELECT component_id, id, repository_id, artifact_asset_id, namespace_lc, name_lc,
+               version_normalized, artifact_filename, artifact_sha256, revision
+        FROM ansible_collection_version
+        WHERE component_id IN (%s) AND state = 'READY'
+        """.formatted(parameters), rs -> {
+          result.put(rs.getLong("component_id"), mapArtifactRef(rs, 0));
+        }, componentIds.toArray());
+    return result;
   }
 
   @Override
@@ -605,7 +622,7 @@ public class JdbcAnsibleGalaxyRegistryDao implements AnsibleGalaxyRegistryDao {
       repositoryIds.stream().filter(java.util.Objects::nonNull).forEach(ids::add);
     }
     if (ids.isEmpty()) return Map.of();
-    String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+    String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
     List<Object> arguments = new ArrayList<>(ids.size() + 2);
     arguments.add(namespaceLc);
     arguments.add(nameLc);
@@ -1097,7 +1114,7 @@ public class JdbcAnsibleGalaxyRegistryDao implements AnsibleGalaxyRegistryDao {
     LinkedHashMap<Long, Long> revisions = new LinkedHashMap<>();
     ids.forEach(id -> revisions.put(id, 0L));
     List<String> names = ids.stream().map(id -> prefix + id).toList();
-    String placeholders = String.join(",", java.util.Collections.nCopies(names.size(), "?"));
+    String placeholders = String.join(",", Collections.nCopies(names.size(), "?"));
     jdbc.query(
         "SELECT name, version FROM cache_version WHERE name IN (" + placeholders + ")",
         rs -> {

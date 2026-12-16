@@ -558,6 +558,27 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     assertTrue(asset.path(format).isObject(), format + " detail attributes must be an object");
   }
 
+  /** Use the archives already compared with Nexus by the hosted protocol tests. */
+  static void assertPublishedSearchDownload(
+      String base, String authorization, String repository, String format, String name, String version,
+      String path, byte[] expected) throws Exception {
+    Endpoint endpoint = new Endpoint(base, authorization, false);
+    String filters = "?repository=" + query(repository) + "&format=" + query(format)
+        + "&name=" + query(name) + "&version=" + query(version);
+    for (String suffix : List.of("", "/assets")) {
+      Exchange response = send(endpoint.request("/service/rest/v1/search" + suffix + filters).GET());
+      assertEquals(200, response.status());
+      List<JsonNode> files = new ArrayList<>();
+      for (JsonNode item : json(response.body()).path("items")) {
+        if (suffix.isEmpty()) item.path("assets").forEach(files::add);
+        else files.add(item);
+      }
+      List<JsonNode> matches = files.stream().filter(file -> path.equals(file.path("path").asText())).toList();
+      assertEquals(1, matches.size(), "published archive in search" + suffix + filters);
+      assertDownload(endpoint, matches.getFirst(), expected);
+    }
+  }
+
   private static void assertDownload(
       Endpoint endpoint, JsonNode asset, byte[] expected) throws Exception {
     Exchange download = send(endpoint.absolute(requiredText(asset, "downloadUrl")).GET());

@@ -367,6 +367,11 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is still absent.
 - Results come from kkRepo's component table and its `component_search` documents. Content whose
   format runtime does not record components (for example Docker images) is not returned.
+- Both component search and component-filtered asset search check the current publication records
+  for Ansible collections and hosted Terraform providers. They return the published collection
+  archive and the provider's platform downloads. The current checksum list and signature each
+  appear once, under the first browsable platform in OS and architecture order. Browse permissions
+  apply to each public download path. Staging files and superseded signing revisions stay hidden.
 - Query execution sits behind `NexusComponentSearchBackend` (match components of authorized
   repositories after a cursor and load their assets); request parsing, permissions and response
   shaping stay in `NexusComponentSearchService`, so another search backend can replace it.

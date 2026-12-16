@@ -11,7 +11,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextC
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedAssetSearchContinuation;
 import com.github.klboke.kkrepo.server.management.NexusAssetIdCodec.DecodedComponentContinuation;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
@@ -33,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -67,18 +67,21 @@ public class NexusComponentSearchService {
   private final NexusAssetAuthorizer authorizer;
   private final NexusAssetIdCodec idCodec;
   private final NexusAssetManagementService assetService;
+  private final NexusSearchPublications publications;
 
   public NexusComponentSearchService(
       RepositoryCatalogCache repositoryCatalog,
       NexusComponentSearchBackend backend,
       NexusAssetAuthorizer authorizer,
       NexusAssetIdCodec idCodec,
-      NexusAssetManagementService assetService) {
+      NexusAssetManagementService assetService,
+      NexusSearchPublications publications) {
     this.repositoryCatalog = repositoryCatalog;
     this.backend = backend;
     this.authorizer = authorizer;
     this.idCodec = idCodec;
     this.assetService = assetService;
+    this.publications = publications;
   }
 
   /**
@@ -126,6 +129,7 @@ public class NexusComponentSearchService {
           scope.repositories(), scope.filter(), cursor, PAGE_SIZE, MAX_EXAMINED_DOCUMENTS - examined);
       scanned += batch.items().size();
       examined += batch.examined();
+      var published = publications.load(batch.items());
       List<Candidate> pending = batch.items();
       long afterAssetId = start != null && !pending.isEmpty() && isAt(pending.getFirst(), start)
           ? start.lastAssetId() : 0;
@@ -133,13 +137,14 @@ public class NexusComponentSearchService {
         List<ComponentAsset> stored = backend.assets(pending, afterAssetId, PAGE_SIZE + 1);
         scanned += stored.size();
         for (ComponentAsset candidate : stored) {
-          if (!visible(candidate.owner(), candidate.asset(), scope.modes(), request)) {
+          AssetRecord visible = visible(published, candidate.owner(), candidate.asset(), scope.modes(), request);
+          if (visible == null) {
             continue;
           }
           if (found.size() == PAGE_SIZE) {
             return assetPage(found, request, assetToken(found.getLast()));
           }
-          found.add(candidate);
+          found.add(new ComponentAsset(candidate.owner(), visible));
         }
         if (stored.size() <= PAGE_SIZE) {
           break;
@@ -223,13 +228,15 @@ public class NexusComponentSearchService {
           repositories, filter, cursor, PAGE_SIZE, MAX_EXAMINED_DOCUMENTS - examined);
       scanned += batch.items().size();
       examined += batch.examined();
+      var published = publications.load(batch.items());
       Map<Long, List<AssetRecord>> stored = backend.assetsByComponent(batch.items());
       for (int position = 0; position < batch.items().size(); position++) {
         Candidate candidate = batch.items().get(position);
         cursor = new Cursor(candidate.repository().id(), candidate.component().id());
         // A component without a visible asset is not listed, like in Nexus search.
         List<AssetRecord> assets = stored.getOrDefault(candidate.component().id(), List.of()).stream()
-            .filter(asset -> visible(candidate, asset, modes, request))
+            .map(asset -> visible(published, candidate, asset, modes, request))
+            .filter(Objects::nonNull)
             .toList();
         if (assets.isEmpty()) {
           continue;
@@ -252,16 +259,12 @@ public class NexusComponentSearchService {
     return cursor == null ? null : idCodec.encodeComponentContinuation(cursor.repositoryId(), cursor.componentId());
   }
 
-  /** Whether the caller may browse an asset of this component. */
-  private boolean visible(
-      Candidate owner, AssetRecord asset, Map<Long, RepositoryAccessMode> modes, HttpServletRequest request) {
+  private AssetRecord visible(
+      NexusSearchPublications.Page published, Candidate owner, AssetRecord asset,
+      Map<Long, RepositoryAccessMode> modes, HttpServletRequest request) {
     RepositoryRecord repository = owner.repository();
-    return asset.repositoryId() == repository.id()
-        && asset.format() == repository.format()
-        && !BrowseAssetVisibility.hidden(repository.format(), owner.component().name())
-        && !BrowseAssetVisibility.hidden(repository.format(), asset.path())
-        && (modes.get(repository.id()) == RepositoryAccessMode.FULL
-            || authorizer.repositoryActionAllowed(request, repository, asset.path(), PermissionAction.BROWSE));
+    return published.visible(owner, asset, path -> modes.get(repository.id()) == RepositoryAccessMode.FULL
+        || authorizer.repositoryActionAllowed(request, repository, path, PermissionAction.BROWSE));
   }
 
   private List<RepositoryRecord> candidateRepositories(ParsedCriteria criteria) {
