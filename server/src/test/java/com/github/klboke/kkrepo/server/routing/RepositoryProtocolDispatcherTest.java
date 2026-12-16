@@ -13,9 +13,10 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -70,7 +71,7 @@ class RepositoryProtocolDispatcherTest {
               method, 0), ResponseEntity.ok().build());
           var dispatcher = dispatcher(proxy, handler);
           dispatcher.setRoutingPolicy(initializedPolicy(rules));
-          assertThrows(RepositoryRoutingPolicy.Blocked.class,
+          assertThrows(RepositoryPathPolicy.Blocked.class,
               () -> dispatcher.dispatchRead("repo", request(method.name(), "/repository/repo/" + alias), method),
               test.format() + " " + alias);
           assertEquals(0, handler.invocations);
@@ -106,7 +107,7 @@ class RepositoryProtocolDispatcherTest {
         request.setAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE,
             "v1/modules/private/m/aws/versions");
         if (target.isProxy()) {
-          assertThrows(RepositoryRoutingPolicy.Blocked.class,
+          assertThrows(RepositoryPathPolicy.Blocked.class,
               () -> dispatcher.dispatchRead("repo", request, method));
           assertEquals(0, handler.invocations);
         } else {
@@ -134,7 +135,7 @@ class RepositoryProtocolDispatcherTest {
             RepositoryFormat.NPM, RepositoryType.PROXY, method, 0), ResponseEntity.ok().build());
         var direct = dispatcher(proxy, denied);
         direct.setRoutingPolicy(initializedPolicy(rules));
-        assertThrows(RepositoryRoutingPolicy.Blocked.class,
+        assertThrows(RepositoryPathPolicy.Blocked.class,
             () -> direct.dispatchRead("repo", request(method.name(), "/repository/repo/" + path), method), path);
         assertEquals(0, denied.invocations);
         assertEquals(200, direct.dispatchRead("repo",
@@ -166,7 +167,7 @@ class RepositoryProtocolDispatcherTest {
           RepositoryFormat.RAW, RepositoryType.PROXY, method, 0), ResponseEntity.ok().build());
       var dispatcher = dispatcher(runtime, raw);
       dispatcher.setRoutingPolicy(initializedPolicy(rules));
-      assertThrows(RepositoryRoutingPolicy.Blocked.class,
+      assertThrows(RepositoryPathPolicy.Blocked.class,
           () -> dispatcher.dispatchRead("repo",
               request(method.name(), "/repository/repo/public;private/a"), method));
       assertEquals(0, raw.invocations);
@@ -215,7 +216,7 @@ class RepositoryProtocolDispatcherTest {
             RepositoryFormat.NPM, RepositoryType.PROXY, HttpMethod.PUT, 0),
         ResponseEntity.ok().build());
 
-    assertThrows(MavenExceptions.MethodNotAllowed.class, () -> dispatcher(
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> dispatcher(
         runtime, wrongType, wrongMethod).dispatchRead(
             runtime.name(), request("GET", "/repository/repo/pkg"), HttpMethod.GET));
   }
@@ -342,7 +343,7 @@ class RepositoryProtocolDispatcherTest {
             ResponseEntity.ok().build())));
 
     assertThrows(
-        MavenExceptions.MavenNotFoundException.class,
+        RepositoryExceptions.NotFoundException.class,
         () -> dispatcher.dispatchRead("repo", request, HttpMethod.GET));
     verifyNoInteractions(runtimes);
   }

@@ -38,6 +38,11 @@
   padding-top: 7px;
 }
 
+.form-grid .cleanup-policy-rules-section > .cleanup-policy-field {
+  grid-template-rows: 22px auto;
+  margin-bottom: 9px;
+}
+
 .cleanup-policy-rules-section .cleanup-policy-section-copy {
   margin-bottom: 4px;
 }
@@ -77,6 +82,19 @@
 
 .cleanup-policy-pattern-field {
   grid-column: span 2;
+}
+
+.form-grid .cleanup-policy-limits {
+  min-width: 0;
+  padding-top: 7px;
+}
+
+.cleanup-limit-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+
+.form-grid .cleanup-limit-fields .cleanup-policy-field {
+  grid-template-rows: 1fr auto;
 }
 
 .cleanup-policy-schedule-grid {
@@ -434,10 +452,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-.form-grid .cleanup-repository-search {
+.form-grid .cleanup-repository-picker .cleanup-repository-search {
   display: flex;
-  min-width: 180px;
-  flex: 1;
+  min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 7px;
   height: 34px;
@@ -502,7 +520,7 @@
   overscroll-behavior: contain;
 }
 
-.form-grid .cleanup-repository-option {
+.form-grid .cleanup-repository-picker .cleanup-repository-option {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -802,7 +820,7 @@
 }
 
 .cleanup-run-limit-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 16px 28px;
   margin-top: 18px;
 }
@@ -871,6 +889,14 @@
 
 .cleanup-run-notice {
   margin: 0 0 10px;
+}
+
+.cleanup-run-notes {
+  max-height: 12em;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .cleanup-run-detail-table-frame {

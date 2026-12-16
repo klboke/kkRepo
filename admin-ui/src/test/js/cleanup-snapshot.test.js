@@ -6,10 +6,12 @@ const vm = require('node:vm');
 function harness() {
   const fields = new Map();
   const element = id => {
-    if (!fields.has(id)) fields.set(id, { value: '', hidden: false, dataset: {}, setAttribute() {} });
+    if (!fields.has(id)) fields.set(id, { id, value: '', hidden: false, dataset: {},
+      setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; },
+      get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); } });
     return fields.get(id);
   };
-  const context = { document: { getElementById: element }, editingCleanupPolicyId: null,
+  const context = { document: { getElementById: element }, editingCleanupPolicyId: null, activeFieldHelpTrigger: null,
     repositories: [{ id: 1, name: 'hosted', format: 'maven2', type: 'hosted' },
       { id: 2, name: 'proxy', format: 'maven2', type: 'proxy' },
       { id: 3, name: 'group', format: 'maven2', type: 'group' }],
@@ -21,15 +23,72 @@ function harness() {
   declarations.context(context);
   vm.runInContext(declarations(
     "cleanupRuleBadges", "cleanupRepositoryCandidates", "refreshCleanupCapabilityHelp",
-    "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot",
+    "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot", "cleanupRunNotes",
+    "showEditCleanupPolicyForm", "saveCleanupPolicy",
   ), context);
   element('cleanup-policy-format').value = 'maven2';
   element('cleanup-policy-mode').value = 'MAVEN_SNAPSHOT_BUILDS';
   element('cleanup-policy-retain-count').value = '5';
   element('cleanup-policy-published-days').value = '10';
   element('cleanup-policy-downloaded-days').value = '7';
+  element('cleanup-policy-scan-limit').value = '1000';
+  element('cleanup-policy-delete-limit').value = '100';
+  element('cleanup-policy-metadata-limit').value = '64';
   return { context, element };
 }
+
+test('editing a policy restores limits and keeps the metadata setting scoped to SNAPSHOT builds', () => {
+  const { context, element } = harness();
+  const policy = { name: 'snapshots', revision: 9, format: 'maven2',
+    scanLimitPerRepository: 5000, deleteLimitPerRepository: 50,
+    criteria: { mode: 'MAVEN_SNAPSHOT_BUILDS', snapshot: { retainCount: 3, metadataScanLimitPerRepository: 256 } } };
+  Object.assign(context, {
+    cleanupPolicyView: () => ({ policy }), populateCleanupTimeZoneOptions() {}, populateCleanupFormatOptions() {},
+    refreshCleanupRepositoryOptions() {}, refreshCleanupScheduleFields() {}, scheduleCleanupSchedulePreview() {},
+    openFormModal() {},
+  });
+  context.showEditCleanupPolicyForm(17);
+  const payload = context.cleanupPolicyPayload();
+  assert.equal(payload.revision, 9);
+  assert.equal(payload.scanLimitPerRepository, 5000);
+  assert.equal(payload.deleteLimitPerRepository, 50);
+  assert.equal(payload.criteria.snapshot.metadataScanLimitPerRepository, 256);
+  assert.equal(element('cleanup-policy-metadata-limit').disabled, false);
+  delete policy.criteria.snapshot.metadataScanLimitPerRepository;
+  context.showEditCleanupPolicyForm(18);
+  assert.equal(context.cleanupPolicyPayload().criteria.snapshot.metadataScanLimitPerRepository, 64);
+  element('cleanup-policy-mode').value = 'COMPONENT';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(element('cleanup-policy-metadata-limit-field').hidden, true);
+  assert.equal(element('cleanup-policy-metadata-limit').disabled, true);
+  const component = context.cleanupPolicyPayload();
+  assert.equal(component.criteria.metadataScanLimitPerRepository, undefined);
+  assert.equal(component.criteria.snapshot, undefined);
+  assert.equal(component.scanLimitPerRepository, 5000);
+});
+
+test('an invalid execution limit reports the field error before saving', async () => {
+  const { context, element } = harness();
+  const limits = element('cleanup-policy-limits');
+  let reported = false;
+  limits.querySelector = selector => selector === 'input:invalid' ? {
+    reportValidity() { reported = true; }
+  } : null;
+  await context.saveCleanupPolicy({ preventDefault() {} });
+  assert.equal(reported, true);
+});
+
+test('run notes show the repository reasons even if the aggregate message was shortened', () => {
+  const { context } = harness();
+  const notes = context.cleanupRunNotes({ errorSummary: 'shortened' }, [
+    { repositoryName: 'builds', errorSummary: 'SNAPSHOT metadata scan limit reached (64)' },
+    { repositoryName: 'packages', errorSummary: 'Delete limit reached (100)' },
+  ]);
+  assert.match(notes, /builds.*metadata scan limit reached/);
+  assert.match(notes, /packages.*Delete limit reached/);
+  assert.doesNotMatch(notes, /shortened/);
+  assert.equal(context.cleanupRunNotes({}, []), '');
+});
 
 test('snapshot rules use a nested discriminator while legacy payloads keep their contract', () => {
   const { context, element } = harness();
@@ -56,6 +115,22 @@ test('snapshot mode permits hosted repositories and requires at least one build'
   assert.deepEqual(Array.from(context.cleanupRepositoryCandidates(), repo => repo.id), [1, 2]);
   assert.equal(element('cleanup-policy-retain-count').min, '0');
   assert.equal(element('cleanup-policy-retain-count').required, false);
+});
+
+test('switching away from SNAPSHOT builds dismisses the open help and clears the description', () => {
+  const { context, element } = harness();
+  const mode = element('cleanup-policy-mode');
+  const help = element('cleanup-policy-snapshot-help');
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(help.hidden, false);
+  assert.equal(mode['aria-describedby'], help.id);
+  context.activeFieldHelpTrigger = help;
+  context.hideFieldHelpPopover = () => { context.activeFieldHelpTrigger = null; };
+  mode.value = 'COMPONENT';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(help.hidden, true);
+  assert.equal(mode['aria-describedby'], undefined);
+  assert.equal(context.activeFieldHelpTrigger, null);
 });
 
 test('changing to another format clears snapshot mode', () => {

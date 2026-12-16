@@ -19,13 +19,12 @@ function positionFieldHelpPopover(trigger) {
   const gap = 7;
   let left = triggerRect.left + (triggerRect.width / 2) - (popoverRect.width / 2);
   left = Math.max(viewportPadding, Math.min(left, window.innerWidth - popoverRect.width - viewportPadding));
-  let top = triggerRect.bottom + gap;
-  if (top + popoverRect.height > window.innerHeight - viewportPadding
-      && triggerRect.top - popoverRect.height - gap >= viewportPadding) {
-    top = triggerRect.top - popoverRect.height - gap;
-  }
+  const below = triggerRect.bottom + gap;
+  const above = triggerRect.top - popoverRect.height - gap;
+  const preferAbove = trigger.dataset.tooltipPlacement === "top"
+    || below + popoverRect.height > window.innerHeight - viewportPadding;
   popover.style.left = `${Math.round(left)}px`;
-  popover.style.top = `${Math.round(top)}px`;
+  popover.style.top = `${Math.round(preferAbove && above >= viewportPadding ? above : below)}px`;
 }
 
 function showFieldHelpPopover(trigger) {
@@ -37,7 +36,8 @@ function showFieldHelpPopover(trigger) {
   }
   activeFieldHelpTrigger = trigger;
   const popover = document.getElementById("field-help-popover");
-  popover.textContent = message;
+  // Measure the localized text before positioning the popover.
+  popover.textContent = globalThis.kkrepoI18n?.text(message) ?? message;
   popover.hidden = false;
   trigger.setAttribute("aria-describedby", popover.id);
   positionFieldHelpPopover(trigger);

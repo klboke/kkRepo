@@ -23,6 +23,18 @@ Start local development dependencies when needed:
 docker compose -f docker-compose.dev.yml up -d
 ```
 
+The root POM lists each module by its relative path. Use the path or the Maven artifact
+ID to select a module. Both commands below run the APT service tests and their prerequisites.
+
+```sh
+mvn -pl protocols/apt/runtime -am test
+mvn -pl :kkrepo-protocol-apt-runtime -am test
+```
+
+For format rules alone, use `mvn -pl protocols/apt/spec -am test`. See the
+[module directory guide](docs/en/architecture.md#module-boundaries) for storage,
+persistence and management modules.
+
 Run focused server tests with the module dependency graph included:
 
 ```bash
