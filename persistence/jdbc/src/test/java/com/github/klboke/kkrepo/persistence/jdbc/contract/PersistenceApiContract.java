@@ -1573,7 +1573,8 @@ public abstract class PersistenceApiContract {
     long trailingSpace = insert.applyAsLong(new String[] {"main", "com.acme", "tool ", "1.0"});
     long longName = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "a", "1.0"});
     long longSibling = insert.applyAsLong(new String[] {"main", "com.acme", longPrefix + "b", "1.0"});
-    var components = stores().components();
+    SearchPages components = (repository, format, filter, after, maxItems) -> stores().components()
+        .listSearchPage(repository, format, filter, after, maxItems, 1_000).components();
     ToLongFunction<ComponentRecord> id = ComponentRecord::id;
 
     assertEquals(
@@ -1854,13 +1855,13 @@ public abstract class PersistenceApiContract {
     expected.forEach((keyword, matches) -> assertEquals(matches,
         stores().components().listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
                 new ComponentSearchFilter(null, null, null, new ComponentSearchFilter.KeywordCriterion(keyword)),
-                0, 100).stream()
+                0, 100, 1_000).components().stream()
             .map(ComponentRecord::name).toList(),
         keyword));
   }
 
   private List<Long> searchAll(long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
-    return stores().components().listSearchPage(repositoryId, format, filter, 0, 100).stream()
+    return stores().components().listSearchPage(repositoryId, format, filter, 0, 100, 1_000).components().stream()
         .map(ComponentRecord::id)
         .toList();
   }
@@ -1872,7 +1873,15 @@ public abstract class PersistenceApiContract {
         .count();
   }
 
-  /** Walks the whole repository two components at a time and compares with the reference filter. */
+  private interface SearchPages {
+    List<ComponentRecord> listSearchPage(
+        long repositoryId, RepositoryFormat format, ComponentSearchFilter filter, long after, int maxItems);
+  }
+
+  /**
+   * Walks the whole repository two components at a time and compares with the reference filter. The
+   * smaller document budgets end inside, at the end of and beyond runs of documents without a match.
+   */
   private void assertSearchPagesMatchReference(
       long repositoryId, RepositoryFormat format, ComponentSearchFilter filter) {
     List<Long> expected = stores().components().listByRepositoryId(repositoryId).stream()
@@ -1881,17 +1890,19 @@ public abstract class PersistenceApiContract {
         .map(ComponentRecord::id)
         .sorted()
         .toList();
-    List<Long> walked = new ArrayList<>();
-    long after = 0;
-    while (true) {
-      List<ComponentRecord> page = stores().components().listSearchPage(repositoryId, format, filter, after, 2);
-      page.forEach(component -> walked.add(component.id()));
-      if (page.size() < 2) {
-        break;
+    for (int maxExamined : List.of(1, 3, 1_000)) {
+      List<Long> walked = new ArrayList<>();
+      Long after = 0L;
+      while (after != null) {
+        var page = stores().components().listSearchPage(repositoryId, format, filter, after, 2, maxExamined);
+        page.components().forEach(component -> walked.add(component.id()));
+        assertTrue(page.examined() <= maxExamined, filter + " examined " + page.examined());
+        assertTrue(page.components().size() <= 2, filter.toString());
+        assertTrue(page.resumeAfter() == null || page.resumeAfter() > after, filter.toString());
+        after = page.resumeAfter();
       }
-      after = page.getLast().id();
+      assertEquals(expected, walked, filter + " examining " + maxExamined);
     }
-    assertEquals(expected, walked, filter.toString());
   }
 
   @Test

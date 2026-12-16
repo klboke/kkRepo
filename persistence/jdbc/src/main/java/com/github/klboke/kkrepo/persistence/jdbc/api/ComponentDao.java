@@ -81,22 +81,38 @@ public interface ComponentDao {
    *
    * <p>Used by the Nexus component search API. {@code format} is the repository format and
    * {@code filter} selects components with the semantics of {@link ComponentSearchFilter#matches};
-   * keyword words follow the backend full-text parser. The default keeps lightweight adapters
-   * source-compatible and must not be used for large repositories.
+   * keyword words follow the backend full-text parser. A keyword that no index narrows is decided
+   * on the stored documents; the page then stops after {@code maxExamined} of them, possibly
+   * without a match, and resumes at {@link SearchPage#resumeAfter()}. The default keeps
+   * lightweight adapters source-compatible and must not be used for large repositories.
    */
-  default List<ComponentRecord> listSearchPage(
+  default SearchPage listSearchPage(
       long repositoryId,
       RepositoryFormat format,
       ComponentSearchFilter filter,
       long afterComponentId,
-      int maxItems) {
-    return listByRepositoryId(repositoryId).stream()
+      int maxItems,
+      int maxExamined) {
+    return SearchPage.narrowed(listByRepositoryId(repositoryId).stream()
         .filter(component -> component.id() != null && component.id() > afterComponentId)
         .filter(component -> component.format() == format)
         .filter(filter::matches)
         .sorted(java.util.Comparator.comparingLong(ComponentRecord::id))
         .limit(Math.max(1, maxItems))
-        .toList();
+        .toList(), maxItems);
+  }
+
+  /**
+   * One page of {@link #listSearchPage}. {@code resumeAfter} is the component id after which the
+   * next page starts, or null when the repository is read to its end; {@code examined} counts the
+   * documents read to decide a keyword that no index narrows.
+   */
+  record SearchPage(List<ComponentRecord> components, Long resumeAfter, int examined) {
+    /** A page whose criteria are narrowed by indexes: only a full one may have more after it. */
+    public static SearchPage narrowed(List<ComponentRecord> components, int maxItems) {
+      return new SearchPage(
+          components, components.size() < Math.max(1, maxItems) ? null : components.getLast().id(), 0);
+    }
   }
 
   List<String> listDistinctNamesByRepositoryId(long repositoryId);

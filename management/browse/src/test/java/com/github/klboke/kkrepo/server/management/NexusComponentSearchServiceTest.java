@@ -26,6 +26,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.SearchPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -76,6 +77,7 @@ class NexusComponentSearchServiceTest {
   private long nextAssetId = 1;
   private int assetRowsLoaded;
   private int blobRowsLoaded;
+  private int documentsExamined;
 
   private ComponentDao componentDao;
   private AssetDao assetDao;
@@ -115,21 +117,37 @@ class NexusComponentSearchServiceTest {
     when(authorizer.repositoryActionAllowed(
         eq(request), any(RepositoryRecord.class), anyString(), eq(PermissionAction.BROWSE)))
         .thenAnswer(invocation -> selectorAllows.test(invocation.getArgument(2)));
-    when(componentDao.listSearchPage(anyLong(), any(), any(), anyLong(), anyInt()))
+    // Like MySQL, decides keywords made of short words on the documents, up to the given budget.
+    when(componentDao.listSearchPage(anyLong(), any(), any(), anyLong(), anyInt(), anyInt()))
         .thenAnswer(invocation -> {
           long repositoryId = invocation.getArgument(0);
           RepositoryFormat format = invocation.getArgument(1);
           ComponentSearchFilter filter = invocation.getArgument(2);
           long after = invocation.getArgument(3);
           int limit = invocation.getArgument(4);
-          return components.stream()
+          int maxExamined = invocation.getArgument(5);
+          assertTrue(maxExamined > 0);
+          List<ComponentRecord> documents = components.stream()
               .filter(component -> component.repositoryId() == repositoryId
                   && component.format() == format
-                  && component.id() > after
-                  && filter.matches(component))
+                  && component.id() > after)
               .sorted(Comparator.comparingLong(ComponentRecord::id))
-              .limit(limit)
               .toList();
+          if (filter.keyword() == null
+              || filter.keyword().words().stream().anyMatch(word -> word.text().length() > 2)) {
+            return SearchPage.narrowed(documents.stream().filter(filter::matches).limit(limit).toList(), limit);
+          }
+          List<ComponentRecord> found = new ArrayList<>();
+          int examined = 0;
+          while (examined < Math.min(maxExamined, documents.size()) && found.size() < limit) {
+            ComponentRecord document = documents.get(examined++);
+            if (filter.matches(document)) {
+              found.add(document);
+            }
+          }
+          documentsExamined += examined;
+          return new SearchPage(found, found.size() == limit || examined == maxExamined
+              ? documents.get(examined - 1).id() : null, examined);
         });
     when(assetDao.listAssetsByComponents(any())).thenAnswer(invocation -> {
       Set<Long> ids = new HashSet<>(invocation.<Collection<Long>>getArgument(0));
@@ -278,7 +296,8 @@ class NexusComponentSearchServiceTest {
     assertEquals(List.of(first), ids(service.search(
         criteria(null, "maven2", "com.acme", "tool", "1.0"), null, request)));
     verify(componentDao).listSearchPage(
-        3L, RepositoryFormat.MAVEN2, ComponentSearchFilter.exact(null, "tool", null), 0L, 51);
+        3L, RepositoryFormat.MAVEN2, ComponentSearchFilter.exact(null, "tool", null), 0L, 51,
+        NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS);
   }
 
   @Test
@@ -360,6 +379,136 @@ class NexusComponentSearchServiceTest {
         criteria(null, "maven2", null, null, null), first.continuationToken(), request);
     assertEquals(List.of(visible), ids(second));
     assertNull(second.continuationToken());
+  }
+
+  /** A short word that no index narrows, whose matches are behind more documents than one budget. */
+  @Test
+  void unindexedKeywordPagesResumeAfterTheLastExaminedDocument() {
+    int budget = NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS;
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord central = repository(8, "maven-central", RepositoryFormat.MAVEN2, RepositoryType.PROXY);
+    repositories.addAll(List.of(releases, central));
+    List<Long> expected = new ArrayList<>(List.of(componentWithAssets(releases, "com.acme", "go", "1.0")));
+    for (int index = 1; index < budget; index++) {
+      component(releases, "com.acme", "lib" + index, "1.0");
+    }
+    expected.add(componentWithAssets(releases, "com.acme", "go", "2.0"));
+    for (int index = 0; index < budget; index++) {
+      component(central, "com.acme", "dep" + index, "1.0");
+    }
+    for (int index = 0; index < 120; index++) {
+      expected.add(componentWithAssets(central, "com.acme", "go", "3." + index));
+    }
+
+    ComponentPage first = service.search(query("go"), null, request);
+
+    assertEquals(expected.subList(0, 1), ids(first));
+    var token = codec.decodeComponentContinuation(first.continuationToken());
+    assertEquals(3L, token.repositoryId());
+    assertEquals(components.get(budget - 1).id(), token.lastComponentId());
+    AssetPage firstAssets = service.searchAssets(query("go"), null, request);
+    assertEquals(List.of("com/acme/go/1.0/go-1.0.jar", "com/acme/go/1.0/go-1.0.pom"), paths(firstAssets));
+    assertEquals(components.get(budget).id(),
+        codec.decodeAssetSearchContinuation(firstAssets.continuationToken()).componentId());
+
+    // Page two ends in the second repository: its budget also counts the rest of the first one.
+    assertEquals(List.of(1, 1, 50, 50, 20), crawlWithinDocumentBudget(query("go"), expected));
+  }
+
+  @Test
+  void fullPageResumesAfterTheDocumentsReadBehindItsLastComponent() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    for (int index = 0; index < NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS + 1; index++) {
+      if (index < NexusComponentSearchService.PAGE_SIZE) {
+        componentWithAssets(releases, "com.acme", "go", "1." + index);
+      } else {
+        component(releases, "com.acme", "lib" + index, "1.0");
+      }
+    }
+
+    ComponentPage first = service.search(query("go"), null, request);
+
+    assertEquals(NexusComponentSearchService.PAGE_SIZE, first.items().size());
+    assertEquals(List.of(), service.search(query("go"), first.continuationToken(), request).items());
+    assertEquals(components.size(), documentsExamined);
+  }
+
+  @Test
+  void unindexedKeywordWithoutAMatchReadsEveryDocumentOnceAndEnds() {
+    int repositoryCount = 120;
+    int documents = 1_000;
+    for (int index = 1; index <= repositoryCount; index++) {
+      RepositoryRecord repository =
+          repository(index, "maven-" + index, RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+      repositories.add(repository);
+      for (int document = 0; document < documents; document++) {
+        component(repository, "com.acme", "lib" + document, "1.0");
+      }
+    }
+
+    assertEquals(List.of(0, 0, 0), crawlWithinDocumentBudget(query("zz"), List.of()));
+    // Both endpoints walked every document once.
+    assertEquals(2 * repositoryCount * documents, documentsExamined);
+    // The version is decided after the documents are read, so it does not make a request cheaper.
+    assertEquals(List.of(0, 0, 0), crawlWithinDocumentBudget(
+        new SearchCriteria(null, null, null, null, "9.9", "1.0"), List.of()));
+  }
+
+  @Test
+  void unindexedKeywordHiddenByPermissionsStaysWithinOneDocumentBudget() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    modes.put(3L, RepositoryAccessMode.CONTENT_SELECTOR);
+    selectorAllows = path -> path.startsWith("com/acme/");
+    // Each batch of 50 hidden components costs thousands of documents.
+    for (int index = 0; index < NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS + 10_000; index++) {
+      if (index % 100 == 0) {
+        componentWithAssets(releases, "com.secret", "go", "1." + index);
+      } else {
+        component(releases, "com.secret", "lib" + index, "1.0");
+      }
+    }
+    long visible = componentWithAssets(releases, "com.acme", "go", "1.0");
+
+    assertEquals(List.of(0, 1), crawlWithinDocumentBudget(query("go"), List.of(visible)));
+  }
+
+  /** Crawls both endpoints to the end, compares them with the expected components and returns the page sizes. */
+  private List<Integer> crawlWithinDocumentBudget(SearchCriteria criteria, List<Long> expected) {
+    List<String> walked = new ArrayList<>();
+    List<Integer> sizes = new ArrayList<>();
+    String token = null;
+    do {
+      int before = documentsExamined;
+      ComponentPage page = service.search(criteria, token, request);
+      assertTrue(documentsExamined - before <= NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS);
+      page.items().stream().map(ComponentView::id).forEach(walked::add);
+      sizes.add(page.items().size());
+      token = page.continuationToken();
+    } while (token != null && sizes.size() < 20);
+    assertNull(token);
+    Map<Long, String> names = new HashMap<>();
+    repositories.forEach(repository -> names.put(repository.id(), repository.name()));
+    assertEquals(components.stream()
+        .filter(component -> expected.contains(component.id()))
+        .map(component -> codec.encodeComponentId(names.get(component.repositoryId()), component.id()))
+        .toList(), walked);
+
+    List<String> paths = new ArrayList<>();
+    int pages = 0;
+    do {
+      int before = documentsExamined;
+      AssetPage page = service.searchAssets(criteria, token, request);
+      assertTrue(documentsExamined - before <= NexusComponentSearchService.MAX_EXAMINED_DOCUMENTS);
+      paths.addAll(paths(page));
+      token = page.continuationToken();
+    } while (token != null && ++pages < 20);
+    assertNull(token);
+    assertEquals(
+        assets.stream().filter(asset -> expected.contains(asset.componentId())).map(AssetRecord::path).toList(),
+        paths);
+    return sizes;
   }
 
   @Test

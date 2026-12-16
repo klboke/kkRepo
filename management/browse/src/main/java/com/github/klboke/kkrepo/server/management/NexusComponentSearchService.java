@@ -56,6 +56,11 @@ public class NexusComponentSearchService {
   static final int MAX_SCANNED_COMPONENTS = 50 * PAGE_SIZE;
   /** The same bound for one filtered asset search, counted in components and assets. */
   static final int MAX_SCANNED_ASSET_ROWS = 100 * PAGE_SIZE;
+  /**
+   * Bounds the search documents one request reads, over all its repositories, for a keyword that no
+   * index narrows (short words and stopwords on MySQL).
+   */
+  static final int MAX_EXAMINED_DOCUMENTS = 50_000;
 
   private final RepositoryCatalogCache repositoryCatalog;
   private final NexusComponentSearchBackend backend;
@@ -115,9 +120,12 @@ public class NexusComponentSearchService {
     List<ComponentAsset> found = new ArrayList<>(PAGE_SIZE);
     Cursor cursor = start == null ? null : new Cursor(start.repositoryId(), start.componentId() - 1);
     int scanned = 0;
+    int examined = 0;
     while (true) {
-      CandidatePage batch = backend.fetch(scope.repositories(), scope.filter(), cursor, PAGE_SIZE);
+      CandidatePage batch = backend.fetch(
+          scope.repositories(), scope.filter(), cursor, PAGE_SIZE, MAX_EXAMINED_DOCUMENTS - examined);
       scanned += batch.items().size();
+      examined += batch.examined();
       List<Candidate> pending = batch.items();
       long afterAssetId = start != null && !pending.isEmpty() && isAt(pending.getFirst(), start)
           ? start.lastAssetId() : 0;
@@ -147,7 +155,7 @@ public class NexusComponentSearchService {
         return assetPage(found, request, null);
       }
       cursor = batch.next();
-      if (scanned >= MAX_SCANNED_ASSET_ROWS) {
+      if (scanned >= MAX_SCANNED_ASSET_ROWS || examined >= MAX_EXAMINED_DOCUMENTS) {
         return assetPage(found, request, idCodec.encodeAssetSearchContinuation(
             cursor.repositoryId(), cursor.componentId() + 1, 0));
       }
@@ -205,13 +213,16 @@ public class NexusComponentSearchService {
       HttpServletRequest request) {
     List<FoundComponent> found = new ArrayList<>(PAGE_SIZE);
     int scanned = 0;
+    int examined = 0;
     Cursor cursor = start;
     while (true) {
-      if (scanned >= MAX_SCANNED_COMPONENTS) {
+      if (scanned >= MAX_SCANNED_COMPONENTS || examined >= MAX_EXAMINED_DOCUMENTS) {
         return page(found, request, token(cursor));
       }
-      CandidatePage batch = backend.fetch(repositories, filter, cursor, PAGE_SIZE);
+      CandidatePage batch = backend.fetch(
+          repositories, filter, cursor, PAGE_SIZE, MAX_EXAMINED_DOCUMENTS - examined);
       scanned += batch.items().size();
+      examined += batch.examined();
       Map<Long, List<AssetRecord>> stored = backend.assetsByComponent(batch.items());
       for (int position = 0; position < batch.items().size(); position++) {
         Candidate candidate = batch.items().get(position);
@@ -225,8 +236,9 @@ public class NexusComponentSearchService {
         }
         found.add(new FoundComponent(candidate, assets));
         if (found.size() == PAGE_SIZE) {
-          boolean more = position + 1 < batch.items().size() || batch.next() != null;
-          return page(found, request, more ? token(cursor) : null);
+          // The batch may have been read beyond its last component.
+          Cursor next = position + 1 < batch.items().size() ? cursor : batch.next();
+          return page(found, request, token(next));
         }
       }
       if (batch.next() == null) {

@@ -40,6 +40,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao {
   private static final int FULLTEXT_PLAN_PROBE_THRESHOLD = 5_000;
+  /**
+   * Documents one statement decides when no index narrows a keyword: about 10 ms on MySQL, while a
+   * frequent word still fills its page from a fraction of the first window.
+   */
+  private static final int SEARCH_DOCUMENT_WINDOW = 2_000;
   private static final String INSERT_SQL = """
       INSERT INTO component
         (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -266,12 +271,13 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   @Override
-  public List<ComponentRecord> listSearchPage(
+  public SearchPage listSearchPage(
       long repositoryId,
       RepositoryFormat format,
       ComponentSearchFilter filter,
       long afterComponentId,
-      int maxItems) {
+      int maxItems,
+      int maxExamined) {
     java.util.Objects.requireNonNull(format, "format");
     ComponentSearchFilter criteria = filter == null ? ComponentSearchFilter.NONE : filter;
     List<Object> arguments = new ArrayList<>();
@@ -283,11 +289,12 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       appendSearchPredicates(sql, arguments, repositoryId, format, criteria);
     } else {
       if (criteria.keyword().words().isEmpty()) {
-        return List.of();
+        return SearchPage.narrowed(List.of(), maxItems);
       }
       KeywordMatch match = searchDialect.matchKeyword("cs", criteria.keyword());
       if (!match.indexed() && criteria.namespace() == null && criteria.name() == null) {
-        return walkSearchDocuments(repositoryId, format, criteria, match, afterComponentId, maxItems);
+        return walkSearchDocuments(
+            repositoryId, format, criteria, match, afterComponentId, maxItems, maxExamined);
       }
       // Keyword words come from the full-text index of the component_search documents. The derived
       // table exposes only component_id, so the unqualified predicates below still name component.
@@ -301,31 +308,73 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     sql.append(" AND id > ? ORDER BY id LIMIT ?");
     arguments.add(Math.max(0, afterComponentId));
     arguments.add(Math.max(1, maxItems));
-    return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());
+    return SearchPage.narrowed(jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray()), maxItems);
   }
 
   /**
-   * Reads the repository's search documents in component id order and stops at a full page: the
-   * path of keywords that neither the full-text index nor a name index can narrow. The documents
-   * repeat the component coordinates, so the remaining criteria apply before the limit.
+   * Reads the repository's search documents in component id order, window by window, until the page
+   * is full or {@code maxExamined} documents are read: the path of keywords that neither the
+   * full-text index nor a name index can narrow. The ids of a window come from the index alone, so
+   * the criteria are decided on that many documents at most, whatever they match.
    */
-  private List<ComponentRecord> walkSearchDocuments(
+  private SearchPage walkSearchDocuments(
       long repositoryId,
       RepositoryFormat format,
       ComponentSearchFilter filter,
       KeywordMatch match,
       long afterComponentId,
+      int maxItems,
+      int maxExamined) {
+    List<ComponentRecord> found = new ArrayList<>();
+    long after = Math.max(0, afterComponentId);
+    int limit = Math.max(1, maxItems);
+    int budget = Math.max(1, maxExamined);
+    int examined = 0;
+    while (examined < budget) {
+      int window = Math.min(SEARCH_DOCUMENT_WINDOW, budget - examined);
+      List<Long> ids = jdbcTemplate.query("SELECT component_id FROM " + searchDocumentWalkTable
+              + " WHERE repository_id = ? AND component_id > ? ORDER BY component_id LIMIT ?",
+          (rs, rowNum) -> rs.getLong(1), repositoryId, after, window);
+      if (!ids.isEmpty()) {
+        found.addAll(matchSearchDocuments(
+            repositoryId, format, filter, match, after, ids.getLast(), limit - found.size()));
+      }
+      if (found.size() == limit) {
+        long last = found.getLast().id();
+        return new SearchPage(found, last, examined + (int) ids.stream().filter(id -> id <= last).count());
+      }
+      examined += ids.size();
+      if (ids.size() < window) {
+        return new SearchPage(found, null, examined);
+      }
+      after = ids.getLast();
+    }
+    return new SearchPage(found, after, examined);
+  }
+
+  /**
+   * The matching components of one window of search documents. The documents repeat the component
+   * coordinates, so every criterion applies before the limit.
+   */
+  private List<ComponentRecord> matchSearchDocuments(
+      long repositoryId,
+      RepositoryFormat format,
+      ComponentSearchFilter filter,
+      KeywordMatch match,
+      long afterComponentId,
+      long lastComponentId,
       int maxItems) {
     List<Object> arguments = new ArrayList<>();
     StringBuilder sql = new StringBuilder("SELECT c.* FROM component c JOIN (SELECT component_id FROM ")
         .append(searchDocumentWalkTable);
     appendSearchPredicates(sql, arguments, repositoryId, format, filter);
     sql.append(" AND ").append(match.sql())
-        .append(" AND component_id > ? ORDER BY component_id LIMIT ?")
+        .append(" AND component_id > ? AND component_id <= ? ORDER BY component_id LIMIT ?")
         .append(") matched ON matched.component_id = c.id ORDER BY c.id");
     arguments.addAll(match.arguments());
-    arguments.add(Math.max(0, afterComponentId));
-    arguments.add(Math.max(1, maxItems));
+    arguments.add(afterComponentId);
+    arguments.add(lastComponentId);
+    arguments.add(maxItems);
     return jdbcTemplate.query(sql.toString(), rowMapper, arguments.toArray());
   }
 

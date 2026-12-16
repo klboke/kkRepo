@@ -17,7 +17,7 @@ public interface SearchPersistenceDialect {
 
   /**
    * A keyword predicate and the values of its placeholders, in order. Without {@code indexed}, the
-   * full-text index cannot narrow it and every document of the repository has to be read.
+   * full-text index cannot narrow it and the caller has to bound the documents it is decided on.
    */
   record KeywordMatch(String sql, List<Object> arguments, boolean indexed) {
     public KeywordMatch {

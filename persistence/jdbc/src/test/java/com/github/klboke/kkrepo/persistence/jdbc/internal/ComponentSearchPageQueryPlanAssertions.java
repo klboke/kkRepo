@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.SearchPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
@@ -36,17 +37,17 @@ public final class ComponentSearchPageQueryPlanAssertions {
         recording, new JsonColumns(new ObjectMapper(), dialect), dialect);
     String keysetIndex = postgres ? "idx_component_repository_id" : "idx_component_repository_format";
 
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 51, 1_000);
     long resumeAfter = jdbc.queryForObject(
         "SELECT MIN(id) FROM component WHERE repository_id = ?", Long.class, repositoryId);
-    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, resumeAfter, 51);
+    dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, resumeAfter, 51, 1_000);
     assertPlans(jdbc, recording, postgres, keysetIndex::equals, true);
 
     recording.queries.clear();
     dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
-        ComponentSearchFilter.exact(null, name, null), 0, 51);
+        ComponentSearchFilter.exact(null, name, null), 0, 51, 1_000);
     dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2,
-        ComponentSearchFilter.exact(namespace, name, "1.0"), 0, 51);
+        ComponentSearchFilter.exact(namespace, name, "1.0"), 0, 51, 1_000);
     // Exact coordinates select a handful of rows, so sorting them is cheap; only the access path matters.
     // The optimizer may also look the name up across formats with (format, name, version).
     assertPlans(jdbc, recording, postgres,
@@ -69,21 +70,53 @@ public final class ComponentSearchPageQueryPlanAssertions {
         new Expected(new ComponentSearchFilter(null, new TextCriterion(name + "2", true), null, null),
             List.of(postgres ? "idx_component_repo_name_prefix" : "idx_component_repo_name")))) {
       recording.queries.clear();
-      dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, expected.filter(), 0, 51);
-      assertEquals(1, recording.queries.size());
-      Query query = recording.queries.getFirst();
-      List<String> plans = new ArrayList<>(List.of(explain(jdbc, postgres, query)));
-      if (postgres) {
-        plans.add(explainGeneric(jdbc, query));
+      dao.listSearchPage(repositoryId, RepositoryFormat.MAVEN2, expected.filter(), 0, 51, 1_000);
+      // A document walk reads the ids of a window before its documents.
+      assertEquals(
+          expected.indexes().contains("idx_component_search_repository") ? 2 : 1, recording.queries.size());
+      for (Query query : recording.queries) {
+        List<String> plans = new ArrayList<>(List.of(explain(jdbc, postgres, query)));
+        if (postgres) {
+          plans.add(explainGeneric(jdbc, query));
+        }
+        for (String plan : plans) {
+          JsonNode tree = read(plan);
+          assertFalse(scansComponentTable(tree, postgres), query.sql() + "\n" + plan);
+          assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
+                  .map(JsonNode::asText).anyMatch(index -> expected.indexes().isEmpty()
+                      || expected.indexes().contains(index)),
+              query.sql() + "\n" + plan);
+        }
       }
-      for (String plan : plans) {
-        JsonNode tree = read(plan);
-        assertFalse(scansComponentTable(tree, postgres), query.sql() + "\n" + plan);
-        assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
-                .map(JsonNode::asText).anyMatch(index -> expected.indexes().isEmpty()
-                    || expected.indexes().contains(index)),
-            query.sql() + "\n" + plan);
-      }
+    }
+    if (!postgres) {
+      verifyDocumentBudget(jdbc, dialect, repositoryId);
+    }
+  }
+
+  /** A keyword outside the full-text index reads no more documents than its budget allows. */
+  private static void verifyDocumentBudget(JdbcTemplate jdbc, DatabaseDialect dialect, long repositoryId) {
+    KeywordCriterion absent = new KeywordCriterion("zz");
+    for (ComponentSearchFilter filter : List.of(
+        new ComponentSearchFilter(null, null, null, absent),
+        new ComponentSearchFilter(null, null, TextCriterion.exact("1.0"), absent),
+        new ComponentSearchFilter(null, null, TextCriterion.exact("9.9"), new KeywordCriterion("com")))) {
+      SearchPage page = jdbc.execute((ConnectionCallback<SearchPage>) connection -> {
+        JdbcTemplate session = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+        long before = indexReads(session);
+        SearchPage read = new JdbcComponentDao(
+            session, new JsonColumns(new ObjectMapper(), dialect), dialect)
+            .listSearchPage(repositoryId, RepositoryFormat.MAVEN2, filter, 0, 51, 20);
+        long rows = indexReads(session) - before;
+        assertTrue(rows <= 100, filter + " read " + rows + " rows");
+        return read;
+      });
+      assertEquals(List.of(), page.components());
+      assertEquals(20, page.examined(), filter.toString());
+      assertEquals(jdbc.queryForObject(
+              "SELECT MAX(id) FROM (SELECT id FROM component WHERE repository_id = ? ORDER BY id LIMIT 20) first",
+              Long.class, repositoryId),
+          page.resumeAfter(), filter.toString());
     }
   }
 

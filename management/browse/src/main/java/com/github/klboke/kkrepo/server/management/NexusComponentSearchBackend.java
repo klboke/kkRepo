@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.management;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.SearchPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -40,26 +41,36 @@ public class NexusComponentSearchBackend {
   /**
    * Returns up to {@code limit} matching components after {@code after} (null: from the start),
    * without their assets. One more component is looked up to set {@link CandidatePage#next()},
-   * which is null when no further component matches.
+   * which is null when no further component matches. At most {@code maxExamined} (positive)
+   * documents are read for keywords that no index narrows; a page that stops there has a next
+   * position after the last document read, whatever it found.
    */
   public CandidatePage fetch(
-      List<RepositoryRecord> repositories, ComponentSearchFilter filter, Cursor after, int limit) {
+      List<RepositoryRecord> repositories, ComponentSearchFilter filter, Cursor after, int limit,
+      int maxExamined) {
     List<Candidate> found = new ArrayList<>(limit + 1);
+    int examined = 0;
     for (RepositoryRecord repository : repositories) {
       if (after != null && repository.id() < after.repositoryId()) {
         continue;
       }
       long cursor = after != null && repository.id() == after.repositoryId() ? after.componentId() : 0;
-      componentDao.listSearchPage(
-              repository.id(), repository.format(), filter, cursor, limit + 1 - found.size())
-          .forEach(component -> found.add(new Candidate(repository, component)));
+      // A repository read to its end leaves a part of the budget for the next one.
+      SearchPage page = componentDao.listSearchPage(repository.id(), repository.format(), filter, cursor,
+          limit + 1 - found.size(), maxExamined - examined);
+      examined += page.examined();
+      page.components().forEach(component -> found.add(new Candidate(repository, component)));
       if (found.size() > limit) {
         Candidate last = found.get(limit - 1);
+        return new CandidatePage(List.copyOf(found.subList(0, limit)),
+            new Cursor(last.repository().id(), last.component().id()), examined);
+      }
+      if (page.resumeAfter() != null) {
         return new CandidatePage(
-            List.copyOf(found.subList(0, limit)), new Cursor(last.repository().id(), last.component().id()));
+            List.copyOf(found), new Cursor(repository.id(), page.resumeAfter()), examined);
       }
     }
-    return new CandidatePage(List.copyOf(found), null);
+    return new CandidatePage(List.copyOf(found), null, examined);
   }
 
   /**
@@ -127,12 +138,13 @@ public class NexusComponentSearchBackend {
     return found;
   }
 
-  /** A position in the walk: the last component returned and its repository. */
+  /** A position in the walk: the last component returned or examined and its repository. */
   public record Cursor(long repositoryId, long componentId) {}
 
   public record Candidate(RepositoryRecord repository, ComponentRecord component) {}
 
   public record ComponentAsset(Candidate owner, AssetRecord asset) {}
 
-  public record CandidatePage(List<Candidate> items, Cursor next) {}
+  /** {@code examined} counts the documents read for keywords that no index narrows. */
+  public record CandidatePage(List<Candidate> items, Cursor next, int examined) {}
 }

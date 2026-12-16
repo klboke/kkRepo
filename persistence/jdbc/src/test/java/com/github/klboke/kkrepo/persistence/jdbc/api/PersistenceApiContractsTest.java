@@ -200,18 +200,24 @@ class PersistenceApiContractsTest {
                 ? List.of(npm, tool, toolbox) : InvocationHandler.invokeDefault(proxy, method, arguments));
 
     assertEquals(List.of(toolbox, tool), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 10));
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 10, 1).components());
     assertEquals(List.of(toolbox), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 1));
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 0, 1, 1).components());
     assertEquals(List.of(tool), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 2, 10));
+        1, RepositoryFormat.MAVEN2, ComponentSearchFilter.NONE, 2, 10, 1).components());
     assertEquals(List.of(tool), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, keyword("tool"), 0, 10));
+        1, RepositoryFormat.MAVEN2, keyword("tool"), 0, 10, 1).components());
     assertEquals(List.of(toolbox, tool), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, keyword("tool*"), 0, 10));
+        1, RepositoryFormat.MAVEN2, keyword("tool*"), 0, 10, 1).components());
     assertEquals(List.of(tool), components.listSearchPage(
-        1, RepositoryFormat.MAVEN2, keyword("packaging-jar"), 0, 10));
-    assertEquals(List.of(), components.listSearchPage(1, RepositoryFormat.MAVEN2, keyword("-*"), 0, 10));
+        1, RepositoryFormat.MAVEN2, keyword("packaging-jar"), 0, 10, 1).components());
+    assertEquals(List.of(), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("-*"), 0, 10, 1).components());
+    // A full page may have more components after it; the default examines no document on its own.
+    assertEquals(new ComponentDao.SearchPage(List.of(toolbox), 2L, 0), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("tool*"), 0, 1, 1));
+    assertEquals(new ComponentDao.SearchPage(List.of(tool), null, 0), components.listSearchPage(
+        1, RepositoryFormat.MAVEN2, keyword("tool*"), 2, 2, 1));
   }
 
   private static ComponentSearchFilter keyword(String value) {
