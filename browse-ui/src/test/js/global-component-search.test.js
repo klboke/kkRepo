@@ -239,13 +239,12 @@ test("Docker usage snippets use image references for path and connector routing"
 
 test("an empty Docker selector page offers continuation and renders older permitted images", async () => {
 
-  let continueSearch;
   const calls = [];
   const elements = {
     "component-keyword": {value: ""}, "component-total": {},
     "component-table": {innerHTML: "", insertAdjacentHTML(_, html) { this.innerHTML += html; }},
     "component-result-note": {}, "component-criteria-note": {},
-    "continue-search": {addEventListener(_, fn) { continueSearch = fn; }},
+    "component-pager": {}, "continue-search": {}, "component-page-error": {},
   };
   const context = declarations.context({
     searchRequestSeq: 0, activeCustomSearchFormat: "docker", componentsCache: [],
@@ -264,8 +263,11 @@ test("an empty Docker selector page offers continuation and renders older permit
   });
   vm.runInContext(declarations("renderSearch"), context);
   await context.renderSearch("docker");
-  assert.match(elements["component-table"].innerHTML, /Continue Docker search/);
-  await continueSearch();
+  assert.equal(elements["continue-search"].textContent, "Continue Docker search");
+  assert.equal(elements["component-pager"].hidden, false);
+  await elements["continue-search"].onclick();
+  assert.equal(elements["component-pager"].hidden, true);
+  assert.doesNotMatch(elements["component-table"].innerHTML, /No matching components/);
   assert.equal(calls[1][3], "next-page");
   assert.match(elements["component-table"].innerHTML, /public\/older/);
   assert.equal(elements["component-total"].textContent, "1");

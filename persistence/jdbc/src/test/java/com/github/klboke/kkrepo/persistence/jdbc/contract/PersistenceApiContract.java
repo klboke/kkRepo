@@ -1941,6 +1941,24 @@ public abstract class PersistenceApiContract {
         ComponentSearchFilter.exact("com.acme.g2", null, "9.9"))) {
       assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2, filter, 51, List.of(50_000));
     }
+    // "acme" exceeds the MySQL plan threshold. Both search orders must still narrow the
+    // same tied timestamps by group, case-sensitive name prefix and version.
+    var matching = wholeWords(new ComponentSearchFilter(TextCriterion.exact("com.acme.g1"),
+        new TextCriterion("lib62", true), TextCriterion.exact("1.0"), null), "acme");
+    assertSearchPagesMatchReference(largerRepositoryId, RepositoryFormat.MAVEN2, matching, 3, List.of(50_000));
+    var first = stores().components().searchPageByRepositoryIds(
+        List.of(largerRepositoryId), RepositoryFormat.MAVEN2, null, matching, null, 2, Map.of());
+    assertEquals(List.of("lib6294", "lib6287"), first.stream().map(row -> row.name()).toList());
+    var second = stores().components().searchPageByRepositoryIds(List.of(largerRepositoryId), RepositoryFormat.MAVEN2,
+        null, matching, ComponentSearchCursor.after(first.getLast()), 2, Map.of());
+    assertEquals(List.of("lib6280", "lib6273"), second.stream().map(row -> row.name()).toList());
+    for (var miss : List.of(ComponentSearchFilter.exact("COM.acme.g1", null, null),
+        ComponentSearchFilter.exact(null, null, "9.9"))) {
+      var filter = wholeWords(miss, "acme");
+      assertEquals(List.of(), searchNames(largerRepositoryId, RepositoryFormat.MAVEN2, null, filter));
+      assertEquals(List.of(), stores().components().listSearchPage(
+          largerRepositoryId, RepositoryFormat.MAVEN2, filter, 0, 51, 50_000).components());
+    }
     for (String word : List.of("go", "zz")) {
       var keyword = new ComponentSearchFilter.KeywordCriterion(word);
       for (int maxItems : List.of(1, 51)) {
