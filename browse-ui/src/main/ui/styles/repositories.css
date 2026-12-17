@@ -70,37 +70,41 @@
 }
 
 .search-criterion {
-  display: flex;
-  align-items: end;
-  gap: 4px;
+  position: relative;
+  width: min(220px, 100%);
+}
+
+.search-criterion label > span {
+  min-height: 20px;
+  padding-inline-end: 30px;
+  overflow-wrap: anywhere;
 }
 
 .search-form .search-criterion input {
-  width: 220px;
+  width: 100%;
+  min-width: 0;
 }
 
 .search-criterion .row-action {
+  position: absolute;
+  top: -2px;
+  inset-inline-end: 0;
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 36px;
+  width: 26px;
+  height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   color: var(--muted);
+  font-size: 15px;
   cursor: pointer;
 }
 
 .search-criterion .row-action:hover,
 .search-criterion .row-action:focus-visible {
-  background: var(--row-hover);
-  color: var(--text);
-}
-
-.search-criterion .row-action:focus-visible {
-  outline: 2px solid var(--active);
-  outline-offset: 1px;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 #component-pager td {
