@@ -155,7 +155,9 @@ function showCleanupTryRunDialog(policyId, trigger = null) {
   runState.cleanupTryRunSubmitting = false;
   document.getElementById("cleanup-try-run-policy-name").textContent = view.policy.name;
   document.getElementById("cleanup-try-run-repository-count").textContent = String((view.repositories || []).length);
-  document.getElementById("cleanup-try-run-scan-limit").value = String(view.policy.scanLimitPerRepository || 1000);
+  const input = document.getElementById("cleanup-try-run-scan-limit");
+  input.max = String(view.policy.scanLimitPerRepository ?? 1000);
+  input.value = input.max;
   setCleanupTryRunError();
   openFormModal("cleanup-try-run-form", "cleanup-try-run-scan-limit");
 }
@@ -208,8 +210,8 @@ async function submitCleanupTryRun(event) {
   event.preventDefault();
   const input = document.getElementById("cleanup-try-run-scan-limit");
   const scanLimit = Number(input.value);
-  if (!Number.isInteger(scanLimit) || scanLimit < 1 || scanLimit > 10000) {
-    setCleanupTryRunError("Enter a whole number between 1 and 10,000.");
+  if (!Number.isInteger(scanLimit) || scanLimit < 1 || scanLimit > Number(input.max)) {
+    setCleanupTryRunError(`Enter a whole number between 1 and ${input.max}.`);
     input.focus();
     return;
   }
@@ -384,6 +386,15 @@ function cleanupRunRepositorySnapshot(run, repositories) {
     </span>`).join("")}</div>`;
 }
 
+function cleanupRunNotes(run, repositories) {
+  // The aggregate summary can be shortened. Keep each repository's reason visible even with decisions.
+  const notes = repositories.filter(repository => repository.errorSummary)
+    .map(repository => `<li><strong>${escapeHtml(repository.repositoryName)}</strong> ${escapeHtml(repository.errorSummary)}</li>`);
+  if (!notes.length && run.errorSummary) notes.push(`<li>${escapeHtml(run.errorSummary)}</li>`);
+  return notes.length ? `<div class="form-note cleanup-run-notice"><strong>Run notes</strong>
+    <ul class="cleanup-run-notes">${notes.join("")}</ul></div>` : "";
+}
+
 async function renderCleanupRun(view, options = {}) {
   const run = view.run;
   if (!run || String(runState.activeCleanupRunDetailId) !== String(run.id)) return;
@@ -406,7 +417,6 @@ async function renderCleanupRun(view, options = {}) {
     if (items.length === 0) {
       const operational = [
         loadError ? `Items could not be loaded: ${loadError}` : null,
-        repository.errorSummary,
         repository.attemptCount ? `attempt ${repository.attemptCount}/${repository.maxAttempts}` : null,
         repository.leaseUntil ? `lease until ${formatDateTime(repository.leaseUntil)}` : null
       ].filter(Boolean).join(" · ");
@@ -431,6 +441,7 @@ async function renderCleanupRun(view, options = {}) {
   const policy = cleanupPolicyView(run.policyId)?.policy;
   const policyName = policy?.name || `Policy #${run.policyId}`;
   const tryRun = run.mode === "TRY_RUN";
+  const snapshot = run.criteriaSnapshot?.mode === "MAVEN_SNAPSHOT_BUILDS";
   const outcomeLabel = tryRun ? "Would delete" : "Deleted";
   const outcomeValue = tryRun ? run.wouldDeleteSubjects : run.deletedSubjects;
   const stateTone = run.state === "FAILED" ? "bad" : cleanupRunTerminal(run.state) ? "ok" : "warn";
@@ -466,6 +477,7 @@ async function renderCleanupRun(view, options = {}) {
       <dl class="cleanup-run-limit-grid">
         <div><dt>Scan limit / repository</dt><dd>${escapeHtml(run.scanLimitPerRepository)}</dd></div>
         <div><dt>Delete limit / repository</dt><dd>${tryRun ? "Not applied in Try Run" : escapeHtml(run.deleteLimitPerRepository)}</dd></div>
+        ${snapshot ? `<div><dt>SNAPSHOT metadata limit / repository</dt><dd>${escapeHtml(run.criteriaSnapshot.snapshot?.metadataScanLimitPerRepository ?? 64)}</dd></div>` : ""}
       </dl>
       <div class="cleanup-run-repository-snapshot">
         <strong>Target repositories</strong>
@@ -475,8 +487,8 @@ async function renderCleanupRun(view, options = {}) {
 
     <section class="cleanup-run-detail-section" aria-labelledby="cleanup-run-summary-title">
       <h3 id="cleanup-run-summary-title">Run summary</h3>
-      ${run.truncatedRepositories > 0 ? '<p class="form-note cleanup-run-notice"><strong>Scan was truncated.</strong> Results cover only the bounded scan range; incomplete version families were excluded.</p>' : ""}
-      ${run.errorSummary ? `<p class="form-note cleanup-run-notice"><strong>Run errors:</strong> ${escapeHtml(run.errorSummary)}</p>` : ""}
+      ${run.truncatedRepositories > 0 ? '<p class="form-note cleanup-run-notice"><strong>Scan was truncated.</strong> Results cover only the scanned range.</p>' : ""}
+      ${cleanupRunNotes(run, repositories)}
       <div class="cleanup-run-summary">
         <div><strong>${escapeHtml(run.scannedSubjects ?? 0)}</strong><span>Scanned</span></div>
         <div><strong>${escapeHtml(run.matchedSubjects ?? 0)}</strong><span>Matched</span></div>

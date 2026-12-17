@@ -1,5 +1,5 @@
 ---
-applyTo: "server/**,core/**,persistence-mysql/**,cache/**,storage-*/**,migration-nexus/**"
+applyTo: "server/**,core/**,persistence/mysql/**,cache/**,storage/**,management/storage/**,migration-nexus/**"
 ---
 
 # Java Server Instructions

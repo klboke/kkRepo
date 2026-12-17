@@ -11,13 +11,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.r.RService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -77,16 +76,16 @@ class RepositoryContentControllerRTest {
     RService r = mock(RService.class);
     byte[] archive = "r-package".getBytes(StandardCharsets.UTF_8);
     String path = "src/contrib/demo_1.0.0.tar.gz";
-    when(r.get(runtime, path, false)).thenReturn(MavenResponse.ok(
+    when(r.get(runtime, path, false)).thenReturn(RepositoryResponse.ok(
         new ByteArrayInputStream(archive), archive.length, "application/x-gzip",
         "package", Instant.EPOCH));
     when(r.get(runtime, "src/contrib/PACKAGES.gz", true)).thenReturn(
-        MavenResponse.noBody(200, 42, "application/x-gzip", "index", Instant.EPOCH));
+        RepositoryResponse.noBody(200, 42, "application/x-gzip", "index", Instant.EPOCH));
     when(r.put(eq(runtime), eq(path), any(), eq("application/x-gzip"),
         eq("anonymous"), eq("192.0.2.10"))).thenReturn(
-            MavenResponse.noBody(200).withHeader(HttpHeaders.LOCATION, path));
+            RepositoryResponse.noBody(200).withHeader(HttpHeaders.LOCATION, path));
     when(r.delete(runtime, path, "repository-content-delete", true))
-        .thenReturn(MavenResponse.noBody(204));
+        .thenReturn(RepositoryResponse.noBody(204));
     RepositoryProtocolController controller = controller(runtimes(runtime), r);
 
     ResponseEntity<StreamingResponseBody> get = controller.get(
@@ -141,24 +140,7 @@ class RepositoryContentControllerRTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, RService r) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
-    controller.setRService(r);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.r = r);
   }
 }

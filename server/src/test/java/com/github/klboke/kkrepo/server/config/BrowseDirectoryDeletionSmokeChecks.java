@@ -7,9 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -37,7 +37,7 @@ final class BrowseDirectoryDeletionSmokeChecks {
     for (String directory : List.of("Releases", "releases", "releases-old", "literalXX")) {
       assertEquals(201, request(first, "PUT", content(directory + "/nested/a.txt"), "original", true).statusCode());
     }
-    var runtime = first.getBean(com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry.class)
+    var runtime = first.getBean(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class)
         .resolve("directory-raw").orElseThrow();
     // Seed exact storage identities through the real writer; Raw HTTP retains URI escapes.
     for (String directory : List.of("réleases", "literal%_")) {
@@ -101,7 +101,7 @@ final class BrowseDirectoryDeletionSmokeChecks {
     first.getBean(RepositoryService.class).create(new CreateCommand(
         "directory-npm", "npm-hosted", true, "smoke-file", false,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null));
-    var runtime = first.getBean(com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry.class)
+    var runtime = first.getBean(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class)
         .resolve("directory-npm").orElseThrow();
     var npm = first.getBean(com.github.klboke.kkrepo.server.npm.NpmHostedService.class);
     for (String name : List.of("@scope/alpha", "@scope/bravo", "@other/keep")) {
@@ -165,7 +165,7 @@ final class BrowseDirectoryDeletionSmokeChecks {
     deleteInTransaction(first, service, "directory-npm", preview);
     assertTrue(reached.get());
     var npm = second.getBean(com.github.klboke.kkrepo.server.npm.NpmHostedService.class);
-    var runtime = second.getBean(com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry.class)
+    var runtime = second.getBean(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class)
         .resolve("directory-npm").orElseThrow();
     String name = "@other/keep";
     byte[] payload = JSON.writeValueAsBytes(Map.of("name", name,

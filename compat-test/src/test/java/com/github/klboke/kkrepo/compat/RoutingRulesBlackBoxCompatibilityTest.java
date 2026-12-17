@@ -205,14 +205,15 @@ class RoutingRulesBlackBoxCompatibilityTest {
       awaitCheck(e, "/repository/" + proxy + "/blocked/component/1.0/component-1.0.jar", 403);
       check(e, "HEAD", "/repository/" + proxy + "/blocked/component/1.0/component-1.0.jar", null, 403);
       check(e, "GET", "/repository/" + proxy + "/%62locked/component/1.0/component-1.0.jar", null, 403);
-      for (String alternate : List.of("//blocked/component/1.0/component-1.0.jar",
-          "/allowed/../blocked/component/1.0/component-1.0.jar")) {
-        check(e, "GET", "/repository/" + proxy + alternate, null, 403);
-        check(e, "HEAD", "/repository/" + proxy + alternate, null, 403);
-        if (alternate.startsWith("//")) {
-          assertEquals("fallback", check(e, "GET", "/repository/" + group + alternate, null, 200).body());
-        }
+      String doubleSlash = "//blocked/component/1.0/component-1.0.jar";
+      String dotSegment = "/allowed/../blocked/component/1.0/component-1.0.jar";
+      // Since #654 kkRepo rejects Maven dot segments as invalid paths. Nexus and Raw return 403.
+      int dotSegmentStatus = !e.nexus && e.format.equals("maven2") ? 400 : 403;
+      for (String method : List.of("GET", "HEAD")) {
+        check(e, method, "/repository/" + proxy + doubleSlash, null, 403);
+        check(e, method, "/repository/" + proxy + dotSegment, null, dotSegmentStatus);
       }
+      assertEquals("fallback", check(e, "GET", "/repository/" + group + doubleSlash, null, 200).body());
       assertEquals("fallback", check(e, "GET", "/repository/" + group + "/blocked/component/1.0/component-1.0.jar", null, 200).body());
       assertEquals("allowed", check(e, "GET", "/repository/" + proxy + "/allowed/component/1.0/component-1.0.jar", null, 200).body());
       check(e, "PUT", rules + "/" + rule, rule(rule, "ALLOW", List.of("/allowed/.*\\.jar")), 204);
