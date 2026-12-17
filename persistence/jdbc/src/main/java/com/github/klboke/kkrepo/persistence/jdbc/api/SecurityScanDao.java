@@ -467,6 +467,14 @@ public interface SecurityScanDao {
   record SnapshotRematchCandidate(
       long assetId, long contentGeneration, Long latestScanRunId, boolean alreadyScheduled) {}
 
+  record SnapshotRematch(TaskDraft task, long assetBlobId, long expectedScanRunId) {}
+
+  /**
+   * Rechecks a page from one profile revision under the publication locks. Marks only the
+   * still-current rows stale and schedules their rematches in the caller's cursor transaction.
+   */
+  int enqueueSnapshotRematches(List<SnapshotRematch> rematches, ScannerSnapshot snapshot);
+
   /**
    * Makes a terminal first-time scan pending again after scanner observation has recovered.
    *

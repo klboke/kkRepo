@@ -580,6 +580,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlSecurityPersistenceDialect
       implements SecurityPersistenceDialect {
+    @Override
+    public String insertScanTasksIfAbsent(String insertSql) {
+      return insertSql + " ON CONFLICT DO NOTHING";
+    }
+
     private final JsonPersistenceDialect json;
 
     private PostgreSqlSecurityPersistenceDialect(JsonPersistenceDialect json) {

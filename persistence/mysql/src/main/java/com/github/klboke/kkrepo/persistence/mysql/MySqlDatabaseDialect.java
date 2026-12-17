@@ -744,6 +744,11 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlSecurityPersistenceDialect
       implements SecurityPersistenceDialect {
+    @Override
+    public String insertScanTasksIfAbsent(String insertSql) {
+      return insertSql + " ON DUPLICATE KEY UPDATE id = id";
+    }
+
     private final JsonPersistenceDialect json;
 
     private MySqlSecurityPersistenceDialect(JsonPersistenceDialect json) {

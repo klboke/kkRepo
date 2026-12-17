@@ -47,6 +47,9 @@ public interface SecurityPersistenceDialect {
     return JdbcInserts.tryInsert(jdbc, sql, bind);
   }
 
+  /** Multi-row task insert. Preserve the winner of either unique key without masking other errors. */
+  String insertScanTasksIfAbsent(String insertSql);
+
   /** Inserts the first projection for a candidate when the generation still matches. */
   default boolean insertCandidateState(
       JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
