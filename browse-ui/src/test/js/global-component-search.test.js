@@ -252,6 +252,7 @@ test("an empty Docker selector page offers continuation and renders older permit
     DEFAULT_SEARCH_FORMAT: "all", normalizeSearchFormat: value => value,
     normalizeCustomSearchFormat: value => value, searchHash: () => "#browse/search/docker",
     enteredSearchCriteria: () => [], hasCoordinateCriteria: () => false,
+    selectedSearchFormat: () => "docker",
     window: {location: {pathname: "/browse/", search: "", hash: "#browse/search/docker"}},
     document: {getElementById: id => elements[id], querySelectorAll: () => []},
     fetchSearchComponents: async (...args) => {

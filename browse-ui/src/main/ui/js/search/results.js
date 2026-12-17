@@ -57,6 +57,7 @@ async function renderSearch(
   const normalizedFormat = normalizeSearchFormat(format);
   formatsState.activeCustomSearchFormat = normalizeCustomSearchFormat(customFormat);
   const criteria = enteredSearchCriteria();
+  const searchedFormat = selectedSearchFormat();
   const keyword = document.getElementById("component-keyword").value.trim();
   const byCoordinates = hasCoordinateCriteria(criteria);
   const target = `/browse/${searchHash(normalizedFormat, criteria, formatsState.activeCustomSearchFormat)}`;
@@ -70,7 +71,7 @@ async function renderSearch(
   let payload;
   try {
     payload = byCoordinates
-      ? await fetchCriteriaComponents(criteria, selectedSearchFormat(), cursor)
+      ? await fetchCriteriaComponents(criteria, searchedFormat, cursor)
       : await fetchSearchComponents(
           normalizedFormat,
           keyword,
@@ -115,7 +116,9 @@ async function renderSearch(
     const table = document.getElementById("component-table");
     table.insertAdjacentHTML("beforeend", '<tr><td colspan="7"><button type="button" id="continue-search">' + (byCoordinates ? "Show more" : "Continue Docker search") + '</button></td></tr>');
     document.getElementById("continue-search").addEventListener("click", () => {
-      const unchanged = JSON.stringify(enteredSearchCriteria()) === JSON.stringify(criteria);
+      // A cursor only continues the search that returned it.
+      const unchanged = selectedSearchFormat() === searchedFormat
+        && JSON.stringify(enteredSearchCriteria()) === JSON.stringify(criteria);
       return renderSearch(normalizedFormat, formatsState.activeCustomSearchFormat,
           unchanged ? nextCursor : null, unchanged ? rows : []);
     });

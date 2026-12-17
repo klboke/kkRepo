@@ -146,3 +146,64 @@ test("reads the pages of the component search", async () => {
   assert.deepEqual(requests, ["/internal/search/components?version=1&limit=50&continuationToken=token"]);
   assert.equal(page, response);
 });
+
+/** Runs the real search against a server that answers one page per format and token. */
+function searchPage(pages) {
+  const requests = [];
+  const listeners = {};
+  const elements = {
+    "component-keyword": { value: "" }, "component-total": {},
+    "component-result-note": {}, "component-criteria-note": {},
+    "component-table": { innerHTML: "", insertAdjacentHTML(_, html) { this.innerHTML += html; } },
+    "continue-search": { addEventListener: (_, listener) => { listeners.more = listener; } },
+  };
+  const fields = [{ dataset: { searchCriterion: "name.raw" }, value: "widget*" }];
+  const context = load({
+    searchRequestSeq: 0, componentsCache: [], activeCustomSearchFormat: "maven2", activeSearchFormat: "custom",
+    componentBrowsePath: () => "path",
+    window: { location: { pathname: "/browse/", search: "", hash: "" }, history: { replaceState() {} } },
+    document: {
+      getElementById: (id) => elements[id],
+      querySelectorAll: (selector) => selector === "[data-search-criterion]" ? fields : [],
+    },
+    fetch: async (url) => {
+      const params = new URL(url, "http://repo.example").searchParams;
+      requests.push(params);
+      return { ok: true, json: async () => pages(params) };
+    },
+  });
+  vm.runInContext(declarations("enteredSearchCriteria", "selectedSearchFormat", "renderSearch"), context);
+  return { context, requests, fields, more: () => listeners.more(), table: () => elements["component-table"].innerHTML };
+}
+
+const formatPage = (params) => ({
+  items: [{ name: `${params.get("format")}-${params.get("continuationToken") || "first"}` }],
+  continuationToken: params.has("continuationToken") ? null : "second",
+});
+
+test("Show more continues an unchanged search", async () => {
+  const page = searchPage(formatPage);
+  await page.context.renderSearch("custom", "maven2");
+  await page.more();
+  assert.equal(page.requests[1].get("continuationToken"), "second");
+  assert.match(page.table(), /maven2-first[\s\S]*maven2-second/);
+});
+
+test("Show more starts over once the custom format or a criterion changed", async () => {
+  for (const change of [
+    (page) => page.context.setCustomFormat("raw"),
+    (page) => { page.fields[0].value = "gadget"; },
+  ]) {
+    const page = searchPage(formatPage);
+    vm.runInContext("setCustomFormat = (format) => { formatsState.activeCustomSearchFormat = format; }", page.context);
+    await page.context.renderSearch("custom", "maven2");
+    change(page);
+    await page.more();
+    const format = page.context.selectedSearchFormat();
+    assert.equal(page.requests[1].get("format"), format);
+    assert.equal(page.requests[1].get("continuationToken"), null);
+    assert.equal(page.requests[1].get("name"), page.fields[0].value);
+    assert.equal(page.table().match(/component-result-row/g).length, 1);
+    assert.match(page.table(), new RegExp(`${format}-first`));
+  }
+});
