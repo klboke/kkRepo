@@ -1400,6 +1400,58 @@ class StagingServiceTest {
     verify(fixture.staging).updateGroupChangeStatus(5L, StagingDao.GROUP_VALIDATED);
   }
 
+  @Test
+  void sessionKeysMayBeNamesOrIds() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.findSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_OPEN, 0)));
+
+    assertEquals(1L, fixture.service.getByKey("release", ALICE).session().id());
+
+    when(fixture.staging.lockSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_OPEN, 0)));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.rawHosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(fixture.blob(11L, "a".repeat(64), 3L));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(51L));
+
+    assertEquals(51L, fixture.service.putRaw(
+        fixture.runtime, "release", "docs/b.bin",
+        new java.io.ByteArrayInputStream(new byte[] {1}), "text/plain",
+        ALICE, "127.0.0.1").itemId());
+  }
+
+  @Test
+  void promotionRejectsALiveAssetWithAnotherChecksum() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L))
+        .thenReturn(Optional.of(fixture.blob(20L, "b".repeat(64), 5L)));
+    when(fixture.rawHosted.linkInternalBlobWithComponentAtBrowsePathIfAbsent(
+        eq(fixture.runtime), eq("docs/a.bin"), any(), any(), any(), any(), any(), any()))
+        .thenReturn(false);
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
   private static void assertStatus(
       HttpStatus expected, org.junit.jupiter.api.function.Executable call) {
     org.springframework.web.server.ResponseStatusException error =
