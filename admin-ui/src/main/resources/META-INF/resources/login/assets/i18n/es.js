@@ -661,7 +661,7 @@ window.kkrepoI18n?.registerDictionary("es", {
     "Group ID": "ID de grupo",
     "Artifact ID": "ID de artefacto",
     "Show more": "Mostrar más",
-    "Oldest components first. Docker images can only be searched by keyword.": "Los componentes más antiguos primero. Las imágenes Docker solo se pueden buscar por palabra clave.",
+    "Docker images can only be searched by keyword.": "Las imágenes Docker solo se pueden buscar por palabra clave.",
     "Any": "Cualquiera",
     "Only showing the first 20 of": "Solo se muestran los primeros 20 de",
     "results": "resultados",

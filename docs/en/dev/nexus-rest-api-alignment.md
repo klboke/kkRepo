@@ -419,7 +419,7 @@ only its host changes: `/#browse/search[/<filter>]=<criteria>`. `<criteria>` is 
 `id=value AND id=value`, and `<filter>` is a Nexus filter such as `maven`, `npm` or `custom`.
 Former `#browse/search/<format>?q=` links still open.
 
-| Nexus criterion | `/v1/search` parameter |
+| Nexus criterion | `/internal/search/components` parameter |
 | --- | --- |
 | `keyword` | `q` |
 | `format` | `format` |
@@ -428,12 +428,17 @@ Former `#browse/search/<format>?q=` links still open.
 | `name.raw`, `attributes.maven2.artifactId`, `attributes.nuget.id` | `name` |
 | `version` | `version` |
 
-- A search by keyword and format alone keeps using `/internal/search/components`, which also covers
-  Docker tags and lists the newest components first. Any other criterion sends the whole search to
-  `/v1/search`, with the rules above: case-sensitive values, one trailing `*`, oldest components
-  first, no Docker images, and both `nexus:search:read` and browse permission required.
+- Every search uses `/internal/search/components`, so adding a criterion never changes which
+  components a keyword matches, and the newest components come first. `repository`, `group`, `name`
+  and `version` follow the rules of `/v1/search`: case-sensitive values, one trailing `*`, and a
+  group repository searches its members. These searches return pages of 50 components with a
+  `continuationToken`, and leave out Docker images.
 - Every word of a keyword must match. Unlike Nexus, an unquoted keyword also matches the beginning
-  of longer words; a quoted one matches whole words, in any order.
+  of longer words; a quoted one matches whole words, in any order. Docker tags contain the keyword
+  as typed, without its quotes.
+- MySQL's full-text index holds neither words of fewer than three characters nor stopwords. A quoted
+  keyword made only of such words is compared with the 50,000 newest components the caller can
+  browse, unless a `group` or `name` narrows the search.
 - Any other criterion (checksums, tags, base version, classifier, extension, Docker attributes...)
   and the filters of formats kkRepo does not have (`p2`, `bower`, `cocoapods`) are shown as not
   supported. The search does not run until they are removed, so a link never returns more than it

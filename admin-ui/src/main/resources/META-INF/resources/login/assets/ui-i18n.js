@@ -742,7 +742,7 @@
     "Group ID": "组 ID",
     "Artifact ID": "构件 ID",
     "Show more": "显示更多",
-    "Oldest components first. Docker images can only be searched by keyword.": "按组件从旧到新排列。Docker 镜像只能按关键字搜索。",
+    "Docker images can only be searched by keyword.": "Docker 镜像只能按关键字搜索。",
     "Any": "任意",
     "Only showing the first 20 of": "仅显示前 20 条，共",
     "results": "条结果",

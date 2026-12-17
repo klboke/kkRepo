@@ -661,7 +661,7 @@ window.kkrepoI18n?.registerDictionary("uk", {
     "Group ID": "ID групи",
     "Artifact ID": "ID артефакту",
     "Show more": "Показати більше",
-    "Oldest components first. Docker images can only be searched by keyword.": "Спочатку найстаріші компоненти. Образи Docker можна шукати лише за ключовим словом.",
+    "Docker images can only be searched by keyword.": "Образи Docker можна шукати лише за ключовим словом.",
     "Any": "Будь-який",
     "Only showing the first 20 of": "Показано лише перші 20 з",
     "results": "результатів",

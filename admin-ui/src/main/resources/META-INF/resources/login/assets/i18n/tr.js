@@ -661,7 +661,7 @@ window.kkrepoI18n?.registerDictionary("tr", {
     "Group ID": "Grup kimliği",
     "Artifact ID": "Yapıt kimliği",
     "Show more": "Daha fazla göster",
-    "Oldest components first. Docker images can only be searched by keyword.": "Önce en eski bileşenler. Docker imajları yalnızca anahtar sözcükle aranabilir.",
+    "Docker images can only be searched by keyword.": "Docker imajları yalnızca anahtar sözcükle aranabilir.",
     "Any": "Herhangi",
     "Only showing the first 20 of": "Yalnızca ilk 20 gösteriliyor; toplam",
     "results": "sonuç",

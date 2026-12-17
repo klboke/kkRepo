@@ -3,7 +3,7 @@ import { lucideIcon } from "../controls/icons.js";
 import { listState } from "../repositories/list.js";
 import { ALL_SEARCH_FORMAT } from "../shell/routes.js";
 
-// Nexus criterion IDs, as written in its #browse/search links, and the /service/rest/v1/search
+// Nexus criterion IDs, as written in its #browse/search links, and the component search
 // parameter that evaluates each one. Any other ID is shown as unsupported and never searched.
 const SEARCH_CRITERIA = {
   keyword: { label: "Keyword", parameter: "q" },
@@ -68,13 +68,13 @@ function searchCriterionProblem({ id, value }, format) {
   return "";
 }
 
-/** Whether the criteria need more than the keyword and format search of /internal/search. */
+/** Whether the criteria need more than the keyword and format search. */
 function hasCoordinateCriteria(criteria) {
   return criteria.some(({ id }) => id !== "keyword");
 }
 
-/** Builds the /service/rest/v1/search parameters; throws when a criterion cannot be honored. */
-function nexusSearchParams(criteria, format) {
+/** Builds the component search parameters; throws when a criterion cannot be honored. */
+function criteriaSearchParams(criteria, format) {
   const params = new URLSearchParams();
   let effectiveFormat = format;
   for (const criterion of criteria) {
@@ -82,23 +82,16 @@ function nexusSearchParams(criteria, format) {
     if (problem) throw new Error(problem);
     const { label, parameter, format: criterionFormat } = SEARCH_CRITERIA[criterion.id];
     if (criterionFormat) effectiveFormat = criterionFormat;
-    const value = unquoted(criterion.value);
-    if (/\?|\*./.test(value)) throw new Error(`${label} only supports a single * at the end`);
+    // The search itself reads the quotes of a keyword, with or without other criteria.
+    const value = criterion.id === "keyword" ? criterion.value : unquoted(criterion.value);
+    if (criterion.id !== "keyword" && /\?|\*./.test(value)) {
+      throw new Error(`${label} only supports a single * at the end`);
+    }
     if (params.has(parameter)) throw new Error(`${label} is set twice`);
-    params.set(parameter, parameter === "q" ? keywordQuery(criterion.value) : value);
+    params.set(parameter, value);
   }
   if (effectiveFormat !== ALL_SEARCH_FORMAT) params.set("format", effectiveFormat);
   return params;
-}
-
-/**
- * The endpoint takes one term whose words must all match. As in a search without other criteria,
- * an unquoted keyword also matches longer words.
- */
-function keywordQuery(keyword) {
-  const value = unquoted(keyword);
-  const term = value.trim().replace(/\s+/g, "-");
-  return value !== keyword || term.includes(":") || term.endsWith("*") ? term : `${term}*`;
 }
 
 function criterionRow({ id, value }, format) {
@@ -141,10 +134,10 @@ function addSearchCriterion(name, format) {
 
 export {
   addSearchCriterion,
+  criteriaSearchParams,
   encodeSearchCriteria,
   enteredSearchCriteria,
   hasCoordinateCriteria,
-  nexusSearchParams,
   parseSearchCriteria,
   showSearchCriteria,
 };

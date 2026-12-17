@@ -17,8 +17,8 @@ function load(globals = {}) {
     "SEARCH_ROUTE_FORMAT", "FORMAT_ROUTE_SEGMENT", "normalizeSearchFormat", "normalizeCustomSearchFormat",
     "searchHash", "parseBrowseHash", "parseNexusSearchRoute",
     "SEARCH_CRITERIA", "CRITERION_SEPARATOR", "parseSearchCriteria", "encodeSearchCriteria", "unquoted",
-    "searchCriterionProblem", "hasCoordinateCriteria", "nexusSearchParams", "keywordQuery", "criterionRow",
-    "fetchCriteriaComponents",
+    "searchCriterionProblem", "hasCoordinateCriteria", "criteriaSearchParams", "criterionRow",
+    "CRITERIA_PAGE_SIZE", "fetchCriteriaComponents",
   ), context);
   return context;
 }
@@ -89,15 +89,15 @@ test("still opens the previous kkrepo links", () => {
   assert.equal(open(context, "#browse/search/custom?format=go&q=x").customSearchFormat, "go");
 });
 
-test("sends every criterion to the Nexus search endpoint", () => {
+test("sends every criterion to the component search, with the keyword as typed", () => {
   const context = load();
-  const params = (criteria, format = "all") => context.nexusSearchParams(criteria, format).toString();
+  const params = (criteria, format = "all") => context.criteriaSearchParams(criteria, format).toString();
   assert.equal(
     params([{ id: "keyword", value: "acme" }, { id: "repository_name", value: "releases" }]),
-    "q=acme*&repository=releases");
+    "q=acme&repository=releases");
   assert.equal(
     params([{ id: "keyword", value: '"acme etl"' }, { id: "version", value: "1.*" }], "npm"),
-    "q=acme-etl&version=1.*&format=npm");
+    "q=%22acme+etl%22&version=1.*&format=npm");
   assert.equal(params([{ id: "keyword", value: "org.acme:widget" }, { id: "version", value: "1" }]),
     "q=org.acme%3Awidget&version=1");
   assert.equal(
@@ -109,7 +109,7 @@ test("sends every criterion to the Nexus search endpoint", () => {
 test("refuses what the endpoint cannot honor instead of ignoring it", () => {
   const context = load();
   const refused = (criteria, format, message) =>
-    assert.throws(() => context.nexusSearchParams(criteria, format), { message });
+    assert.throws(() => context.criteriaSearchParams(criteria, format), { message });
   refused([{ id: "assets.attributes.maven2.extension", value: "jar" }], "maven2",
     "Search criterion not supported: assets.attributes.maven2.extension");
   refused([{ id: "constructor", value: "x" }], "all", "Search criterion not supported: constructor");
@@ -133,25 +133,16 @@ test("shows an unsupported criterion as such", () => {
   assert.doesNotMatch(context.criterionRow({ id: "version", value: "1" }, "all"), /is-unsupported/);
 });
 
-test("reads the pages of the Nexus search endpoint", async () => {
+test("reads the pages of the component search", async () => {
   const requests = [];
+  const response = { items: [{ name: "widget" }], continuationToken: "next" };
   const context = load({
     fetch: async (url) => {
       requests.push(url);
-      return { ok: true, json: async () => ({
-        items: [
-          { repository: "releases", format: "maven2", group: "org.acme", name: "widget", version: "1",
-            assets: [{ path: "org/acme/widget/1/widget-1.jar" }] },
-          { repository: "harmony", format: "ohpm", group: "acme", name: "ui", version: "2", assets: [{ path: "x.har" }] },
-        ],
-        continuationToken: "next",
-      }) };
+      return { ok: true, json: async () => response };
     },
   });
-  const page = plain(await context.fetchCriteriaComponents([{ id: "version", value: "1" }], "all", "token"));
-  assert.deepEqual(requests, ["/service/rest/v1/search?version=1&continuationToken=token"]);
-  assert.equal(page.continuationToken, "next");
-  assert.deepEqual(page.items.map(({ browsePath }) => browsePath),
-    ["org/acme/widget/1/widget-1.jar", "@acme/ui/2"]);
-  assert.ok(!("assets" in page.items[0]));
+  const page = await context.fetchCriteriaComponents([{ id: "version", value: "1" }], "all", "token");
+  assert.deepEqual(requests, ["/internal/search/components?version=1&limit=50&continuationToken=token"]);
+  assert.equal(page, response);
 });
