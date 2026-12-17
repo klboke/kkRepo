@@ -3472,8 +3472,8 @@ public abstract class PersistenceApiContract {
         now));
     assertEquals(
         assetId,
-        scans.listAssetStatesNeedingSnapshot(
-                profileId, snapshot.id() + 1000, 0, 10)
+        scans.listSnapshotRematchCandidates(
+                profileId, profile.revision(), snapshot.id() + 1000, 0, 10)
             .getFirst()
             .assetId(),
         "group-only applicable policy state must participate in database rematching");
@@ -4591,7 +4591,7 @@ public abstract class PersistenceApiContract {
 
     assertEquals(
         assetId,
-        scans.listAssetStatesNeedingSnapshot(profile.id(), 99L, 0, 10)
+        scans.listSnapshotRematchCandidates(profile.id(), profile.revision(), 99L, 0, 10)
             .getFirst()
             .assetId());
     assertTrue(scans.requeueCandidateAfterObservationFailure(
@@ -5325,10 +5325,7 @@ public abstract class PersistenceApiContract {
     Instant now = Instant.parse("2026-07-24T12:00:00Z");
     long blobId = stores().assets().insertBlob(blob(blobStoreId, "scan/rematch.jar", "rematch"));
     String path = "com/acme/rematch/1.0/rematch-1.0.jar";
-    long assetId = stores().assets().insertAsset(new AssetRecord(
-        null, repositoryId, null, blobId, RepositoryFormat.MAVEN2, path,
-        PersistenceHashes.pathHash(path), "rematch-1.0.jar", "ARTIFACT",
-        "application/java-archive", 42L, null, now, Map.of()));
+    long assetId = insertPendingScanAsset(repositoryId, blobId, path, now);
     var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
         null, "rematch-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
         1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
@@ -5340,6 +5337,9 @@ public abstract class PersistenceApiContract {
     var old = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
         null, "adapter", "v1", "grype", "1", "old", now.minusSeconds(30),
         "1".repeat(64), "3".repeat(64), now.plusSeconds(1), true, Map.of()));
+    seedRematchResult(repositoryId, assetId, blobStoreId, profile.id(), now);
+    Supplier<SecurityScanDao.SnapshotRematchCandidate> oldPage = () ->
+        scans.listSnapshotRematchCandidates(profile.id(), 1, old.id(), 0, 1).getFirst();
     java.util.function.BiFunction<Long, String, Long> rematch = (snapshotId, request) ->
         scans.createTask(new SecurityScanDao.TaskDraft(
             repositoryId, assetId, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
@@ -5347,11 +5347,22 @@ public abstract class PersistenceApiContract {
             RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
             3, "contract", request, request, now));
     long retry = rematch.apply(old.id(), "old-retry");
+    var observed = oldPage.get();
+    assertFalse(observed.alreadyScheduled(), "a fresh publication still needs the stale marker");
+    assertTrue(inTransaction(() -> scans.markAssetStateStale(
+        assetId, profile.id(), observed.contentGeneration(), observed.latestScanRunId(), now)));
+    assertTrue(oldPage.get().alreadyScheduled(), "pending rematch");
+    assertFalse(scans.listSnapshotRematchCandidates(profile.id(), 2, old.id(), 0, 1)
+        .getFirst().alreadyScheduled(), "a profile revision needs its own rematch");
+    assertFalse(scans.listSnapshotRematchCandidates(profile.id(), 1, current.id(), 0, 1)
+        .getFirst().alreadyScheduled(), "an older queued snapshot cannot hide a new one");
     var first = inTransaction(() -> scans.claimTasks("replica-a", now, now.plusSeconds(30), 1))
         .getFirst();
     assertEquals(retry, first.id());
+    assertTrue(oldPage.get().alreadyScheduled(), "running rematch");
     assertTrue(scans.retryTask(
         retry, first.leaseToken(), now.plusSeconds(100), "SCANNER_SNAPSHOT_MISMATCH", "old", now));
+    assertTrue(oldPage.get().alreadyScheduled(), "retry backoff must be preserved");
     long running = rematch.apply(old.id(), "old-running");
     var lease = inTransaction(() -> scans.claimTasks("replica-b", now, now.plusSeconds(30), 1))
         .getFirst();
@@ -5377,6 +5388,37 @@ public abstract class PersistenceApiContract {
     assertTrue(scans.cancelClaimedTask(running, lease.leaseToken(), now));
 
     assertEquals(TaskStatus.PENDING, scans.findTask(replacement).orElseThrow().status());
+    assertFalse(oldPage.get().alreadyScheduled(), "terminal tasks must remain eligible for recovery");
+    assertTrue(scans.listSnapshotRematchCandidates(profile.id(), 1, current.id(), 0, 1)
+        .getFirst().alreadyScheduled());
+  }
+
+  private void seedRematchResult(
+      long repositoryId, long assetId, long blobStoreId, long profileId, Instant now) {
+    var scans = stores().securityScanning();
+    var config = scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+        repositoryId, true, profileId, true, true, EnforcementMode.AUDIT, PolicyAction.ALLOW,
+        PolicyAction.ALLOW, PolicyAction.ALLOW, 3600L, null, 1, now, now));
+    var snapshot = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "original", now.minusSeconds(60),
+        "1".repeat(64), "4".repeat(64), now, true, Map.of()));
+    long document = stores().assets().insertBlob(blob(blobStoreId, "scan/sbom", "rematch-sbom"));
+    long report = stores().assets().insertBlob(blob(blobStoreId, "scan/report", "rematch-report"));
+    var sbom = scans.insertSbomOrFindExisting(new SecurityScanDao.Sbom(
+        null, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64), null,
+        "syft", "1", "5".repeat(64), "6".repeat(64), document,
+        "7".repeat(64), "CycloneDX", "1.6", 1, 0, true, now));
+    var run = scans.insertRunOrFindExisting(new SecurityScanDao.ScanRun(
+        null, null, sbom.id(), snapshot.id(), "8".repeat(64), "9".repeat(64),
+        ScanState.COMPLETE, ScanCompleteness.COMPLETE, report, "a".repeat(64),
+        0, 0, 0, 0, 0, 0, 0, Severity.UNKNOWN, List.of(), List.of(), now, now, now));
+    scans.upsertAssetStateIfCurrent(new SecurityScanDao.AssetSecurityState(
+        assetId, profileId, 1, sbom.subjectIdentityHash(), run.id(), ScanState.COMPLETE,
+        ScanCompleteness.COMPLETE, true, Severity.UNKNOWN, Map.of(), null, null,
+        PolicyDecision.ALLOW, "ALLOW", null, now, 0));
+    scans.upsertAssetPolicyStateIfCurrent(new SecurityScanDao.AssetPolicyState(
+        assetId, profileId, repositoryId, 1, run.id(), null, null, config.configRevision(),
+        PolicyDecision.ALLOW, "ALLOW", 0, null, null, now, 0, scans.waiverRevision().currentRevision()));
   }
 
   @ParameterizedTest

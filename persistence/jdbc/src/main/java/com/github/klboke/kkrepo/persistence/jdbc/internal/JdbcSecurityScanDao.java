@@ -3464,23 +3464,35 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   }
 
   @Override
-  public List<AssetSecurityState> listAssetStatesNeedingSnapshot(
-      long profileId, long scannerSnapshotId, long afterAssetId, int maxItems) {
+  public List<SnapshotRematchCandidate> listSnapshotRematchCandidates(
+      long profileId, long profileRevision, long scannerSnapshotId, long afterAssetId, int maxItems) {
+    // Drive the page from (profile_id, asset_id). Correlated lookups avoid joining and sorting
+    // the whole backlog before LIMIT. A concurrent publication can clear the stale marker,
+    // so an active task alone cannot suppress the next stale transition.
     return jdbc.query("""
-        SELECT s.*
+        SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
+               s.scan_state = 'STALE' AND (
+                 SELECT 1 FROM security_scan_task task
+                 WHERE task.asset_id = s.asset_id
+                   AND task.profile_id = s.profile_id
+                   AND task.content_generation = s.content_generation
+                   AND task.profile_revision = ?
+                   AND task.requested_scanner_snapshot_id = ?
+                   AND task.stage = 'MATCH_ONLY'
+                   AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
+                   AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
+                 LIMIT 1
+               ) IS NOT NULL AS already_scheduled
         FROM asset_security_state s
-        JOIN asset a ON a.id = s.asset_id
-        JOIN repository source_repository ON source_repository.id = a.repository_id
-        JOIN security_scan_candidate candidate
-          ON candidate.asset_id = s.asset_id
-         AND candidate.content_generation = s.content_generation
-        LEFT JOIN security_scan_run run ON run.id = s.latest_scan_run_id
         WHERE s.profile_id = ?
           AND s.asset_id > ?
           AND (
             (
               s.latest_scan_run_id IS NOT NULL
-              AND (run.scanner_snapshot_id IS NULL OR run.scanner_snapshot_id <> ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM security_scan_run run
+                WHERE run.id = s.latest_scan_run_id AND run.scanner_snapshot_id = ?
+              )
             )
             OR (
               s.latest_scan_run_id IS NULL
@@ -3488,24 +3500,32 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
               AND s.policy_reason_code = ?
             )
           )
-          AND EXISTS (
+          AND (
             SELECT 1
-            FROM asset_security_policy_state policy_state
+            FROM security_scan_candidate candidate
+            JOIN asset_security_policy_state policy_state ON policy_state.asset_id = candidate.asset_id
             JOIN repository_security_scan_config config
               ON config.repository_id = policy_state.repository_id
              AND config.profile_id = policy_state.profile_id
              AND config.enabled = TRUE
-            WHERE policy_state.asset_id = s.asset_id
+            CROSS JOIN repository source_repository
+            WHERE source_repository.id = s.repository_id
+              AND candidate.asset_id = s.asset_id
+              AND candidate.content_generation = s.content_generation
               AND policy_state.profile_id = s.profile_id
               AND (
                 (source_repository.type = 'hosted' AND config.scan_hosted_content = TRUE)
                 OR (source_repository.type = 'proxy' AND config.scan_proxy_content = TRUE)
               )
-          )
+            LIMIT 1
+          ) IS NOT NULL
         ORDER BY s.asset_id
         LIMIT ?
-        """, stateMapper, profileId, Math.max(0, afterAssetId), scannerSnapshotId,
-        SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
+        """, (rs, rowNum) -> new SnapshotRematchCandidate(
+            rs.getLong("asset_id"), rs.getLong("content_generation"),
+            nullableLong(rs, "latest_scan_run_id"), rs.getBoolean("already_scheduled")),
+        profileRevision, scannerSnapshotId, profileId, Math.max(0, afterAssetId),
+        scannerSnapshotId, SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
   }
 
   @Override
