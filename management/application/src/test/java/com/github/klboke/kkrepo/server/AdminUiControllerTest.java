@@ -95,7 +95,7 @@ class AdminUiControllerTest {
 
     assertEquals(HttpStatus.FOUND.value(), response.getStatus());
     assertEquals(
-        "https://nexus.example.com/browse/#browse/welcome", response.getHeader("Location"));
+        "https://nexus.example.com/browse/", response.getHeader("Location"));
   }
 
   @Test
@@ -122,7 +122,7 @@ class AdminUiControllerTest {
 
     assertEquals(HttpStatus.FOUND.value(), response.getStatus());
     assertEquals(
-        "https://[2001:db8::1]:8443/browse/#browse/welcome",
+        "https://[2001:db8::1]:8443/browse/",
         response.getHeader("Location"));
   }
 
@@ -143,7 +143,7 @@ class AdminUiControllerTest {
     directRequest.addHeader("X-Forwarded-Host", "attacker.example.com");
     directRequest.addHeader("X-Forwarded-Port", "443");
 
-    assertEquals("redirect:/browse/#browse/welcome", controller.index(directRequest));
+    assertEquals("redirect:/browse/", controller.index(directRequest));
 
     var response = MockMvcBuilders.standaloneSetup(controller).build()
         .perform(get("/")
@@ -161,7 +161,7 @@ class AdminUiControllerTest {
         .getResponse();
 
     assertEquals(HttpStatus.FOUND.value(), response.getStatus());
-    assertEquals("/browse/#browse/welcome", response.getHeader("Location"));
+    assertEquals("/browse/", response.getHeader("Location"));
   }
 
   @Test
@@ -175,7 +175,7 @@ class AdminUiControllerTest {
     directRequest.setRemoteAddr("2001:db8::2");
     directRequest.setContextPath("/kkrepo");
 
-    assertEquals("redirect:/browse/#browse/welcome", controller.index(directRequest));
+    assertEquals("redirect:/browse/", controller.index(directRequest));
   }
 
   @Test
