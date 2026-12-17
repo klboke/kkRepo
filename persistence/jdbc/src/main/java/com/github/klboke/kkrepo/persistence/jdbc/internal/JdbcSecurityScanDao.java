@@ -3639,6 +3639,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     // Drive the page from (profile_id, asset_id). Correlated lookups avoid joining and sorting
     // the whole backlog before LIMIT. A concurrent publication can clear the stale marker,
     // so an active task alone cannot suppress the next stale transition.
+    // Keep the nullable snapshot comparison as a residual filter with COALESCE. Before
+    // ANALYZE sees a new snapshot, PostgreSQL can otherwise estimate a single matching
+    // task and rescan the growing snapshot index for every asset instead of probing
+    // (asset_id, profile_id, content_generation).
     return jdbc.query("""
         SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
                s.scan_state = 'STALE' AND (
@@ -3647,7 +3651,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
                    AND task.profile_id = s.profile_id
                    AND task.content_generation = s.content_generation
                    AND task.profile_revision = ?
-                   AND task.requested_scanner_snapshot_id = ?
+                   AND COALESCE(task.requested_scanner_snapshot_id = ?, FALSE)
                    AND task.stage = 'MATCH_ONLY'
                    AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
                    AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
