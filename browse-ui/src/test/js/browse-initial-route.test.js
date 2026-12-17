@@ -125,7 +125,7 @@ test("uses the latest route after navigation during startup", async () => {
   app.context.applyHashRoute();
   await app.finish();
   assert.equal(app.views.at(-1), "search");
-  assert.deepEqual(app.searches, [["npm", false, "new", undefined]]);
+  assert.deepEqual(app.searches, [["npm", false, "new", undefined, undefined]]);
   assert.ok(!app.views.includes("welcome"));
 });
 

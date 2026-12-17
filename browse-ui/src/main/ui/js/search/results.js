@@ -1,7 +1,8 @@
-import { fetchSearchComponents } from "./api.js";
+import { fetchCriteriaComponents, fetchSearchComponents } from "./api.js";
 import { lucideIcon } from "../controls/icons.js";
+import { enteredSearchCriteria, hasCoordinateCriteria, showSearchCriteria } from "./criteria.js";
 import { escapeHtml } from "../details/format.js";
-import { formatsState, selectSearchFormat, setSearchSubnavOpen } from "./formats.js";
+import { formatsState, selectSearchFormat, selectedSearchFormat, setSearchSubnavOpen } from "./formats.js";
 import {
   DEFAULT_SEARCH_FORMAT,
   componentBrowsePath,
@@ -23,7 +24,7 @@ function activateSearch(
     customFormat = formatsState.activeCustomSearchFormat) {
   const normalized = normalizeSearchFormat(format);
   formatsState.activeCustomSearchFormat = normalizeCustomSearchFormat(customFormat);
-  if (syncHash) pushBrowseRoute(searchHash(normalized, "", formatsState.activeCustomSearchFormat));
+  if (syncHash) pushBrowseRoute(searchHash(normalized, [], formatsState.activeCustomSearchFormat));
   setSearchSubnavOpen(true);
   switchView("search");
   selectSearchFormat(normalized, formatsState.activeCustomSearchFormat);
@@ -34,11 +35,12 @@ function showSearch(
     format = DEFAULT_SEARCH_FORMAT,
     syncHash = true,
     keyword = null,
-    customFormat = formatsState.activeCustomSearchFormat) {
+    customFormat = formatsState.activeCustomSearchFormat,
+    criteria = []) {
   if (keyword !== null) document.getElementById("component-keyword").value = keyword;
-  renderSearch(
-      activateSearch(format, syncHash, customFormat),
-      formatsState.activeCustomSearchFormat);
+  const activeFormat = activateSearch(format, syncHash, customFormat);
+  showSearchCriteria(criteria, selectedSearchFormat());
+  renderSearch(activeFormat, formatsState.activeCustomSearchFormat);
 }
 
 function openSearchResult(component) {
@@ -49,25 +51,32 @@ function openSearchResult(component) {
 async function renderSearch(
     format = DEFAULT_SEARCH_FORMAT,
     customFormat = formatsState.activeCustomSearchFormat,
-    dockerCursor = null,
+    cursor = null,
     previousRows = []) {
   const seq = ++searchRequestSeq;
   const normalizedFormat = normalizeSearchFormat(format);
   formatsState.activeCustomSearchFormat = normalizeCustomSearchFormat(customFormat);
-  const keyword = document.getElementById("component-keyword").value.trim().toLowerCase();
-  const target = `/browse/${searchHash(normalizedFormat, keyword, formatsState.activeCustomSearchFormat)}`;
+  const criteria = enteredSearchCriteria();
+  const searchedFormat = selectedSearchFormat();
+  const keyword = document.getElementById("component-keyword").value.trim();
+  const byCoordinates = hasCoordinateCriteria(criteria);
+  const target = `/browse/${searchHash(normalizedFormat, criteria, formatsState.activeCustomSearchFormat)}`;
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (current !== target) window.history.replaceState(null, "", target);
   window.kkrepoGlobalComponentSearch?.setKeyword(document, keyword);
+  document.getElementById("component-result-note").hidden = byCoordinates;
+  document.getElementById("component-criteria-note").hidden = !byCoordinates;
   document.getElementById("component-table").innerHTML =
     '<tr><td colspan="7" class="muted-row">Searching...</td></tr>';
   let payload;
   try {
-    payload = await fetchSearchComponents(
-        normalizedFormat,
-        keyword,
-        formatsState.activeCustomSearchFormat,
-        dockerCursor);
+    payload = byCoordinates
+      ? await fetchCriteriaComponents(criteria, searchedFormat, cursor)
+      : await fetchSearchComponents(
+          normalizedFormat,
+          keyword,
+          formatsState.activeCustomSearchFormat,
+          cursor);
   } catch (error) {
     if (seq !== searchRequestSeq) return;
     document.getElementById("component-total").textContent = "0";
@@ -79,9 +88,10 @@ async function renderSearch(
   const rows = [...previousRows, ...(payload.items || [])];
   componentsCache = rows;
   document.getElementById("component-total").textContent = rows.length.toLocaleString("en-US");
+  const nextCursor = payload.dockerCursor || payload.continuationToken;
   if (!rows.length) {
     document.getElementById("component-table").innerHTML =
-      `<tr><td colspan="7" class="muted-row">${payload.dockerCursor ? "No matching components in this page." : "No components found."}</td></tr>`;
+      `<tr><td colspan="7" class="muted-row">${nextCursor ? "No matching components in this page." : "No components found."}</td></tr>`;
   } else {
     document.getElementById("component-table").innerHTML = rows.map((component, index) => {
       const browsePath = componentBrowsePath(component);
@@ -102,13 +112,15 @@ async function renderSearch(
     `;
     }).join("");
   }
-  if (payload.dockerCursor) {
+  if (nextCursor) {
     const table = document.getElementById("component-table");
-    table.insertAdjacentHTML("beforeend", '<tr><td colspan="7"><button type="button" id="continue-docker-search">Continue Docker search</button></td></tr>');
-    document.getElementById("continue-docker-search").addEventListener("click", () => {
-      const unchanged = document.getElementById("component-keyword").value.trim().toLowerCase() === keyword;
+    table.insertAdjacentHTML("beforeend", '<tr><td colspan="7"><button type="button" id="continue-search">' + (byCoordinates ? "Show more" : "Continue Docker search") + '</button></td></tr>');
+    document.getElementById("continue-search").addEventListener("click", () => {
+      // A cursor only continues the search that returned it.
+      const unchanged = selectedSearchFormat() === searchedFormat
+        && JSON.stringify(enteredSearchCriteria()) === JSON.stringify(criteria);
       return renderSearch(normalizedFormat, formatsState.activeCustomSearchFormat,
-          unchanged ? payload.dockerCursor : null, unchanged ? rows : []);
+          unchanged ? nextCursor : null, unchanged ? rows : []);
     });
   }
   document.querySelectorAll("#component-table .component-result-row").forEach((tr) => {

@@ -14,6 +14,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchRow;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -402,6 +403,101 @@ class ComponentSearchControllerAuthorizedSearchTest {
     assertFalse(response.truncated());
   }
 
+  @Test
+  void coordinatePagesMergeFullAndSelectorRepositoriesWithoutSkippingOrRepeating() {
+    List<ComponentSearchRow> rows = new ArrayList<>();
+    Map<Long, List<AssetRecord>> assetRows = new LinkedHashMap<>();
+    // Two rows share each timestamp, and the hidden ones outnumber one selector scan.
+    for (long id = 1; id <= 2_400; id++) {
+      boolean full = id % 600 == 0;
+      rows.add(row(id, full ? 10L : 20L, full ? "public" : "partial", "component-" + id, id / 2));
+      assetRows.put(id, List.of(asset(id, full ? 10L : 20L, (id % 500 == 0 ? "shown/" : "hidden/") + id + ".jar")));
+    }
+    RecordingSecurityService security = new RecordingSecurityService(
+        Map.of("public", RepositoryAccessMode.FULL, "partial", RepositoryAccessMode.CONTENT_SELECTOR),
+        permission -> permission.pathPattern().startsWith("shown/"));
+    ComponentSearchController controller = controller(new StubComponentDao(rows), new StubAssetDao(assetRows),
+        security, catalog(List.of(hosted(10L, "public"), hosted(20L, "partial")), Map.of()));
+
+    List<String> names = new ArrayList<>();
+    String token = null;
+    int pages = 0;
+    do {
+      var page = coordinates(controller, "component", null, null, "com.acme", 3, token);
+      assertTrue(page.items().size() <= 3);
+      names.addAll(page.items().stream().map(ComponentSearchController.ComponentSearchItem::name).toList());
+      token = page.continuationToken();
+      assertTrue(++pages < 20);
+    } while (token != null);
+
+    assertEquals(List.of(2_400, 2_000, 1_800, 1_500, 1_200, 1_000, 600, 500).stream()
+        .map(id -> "component-" + id).toList(), names);
+  }
+
+  @Test
+  void repositoryCoordinateSearchesTheMembersOfAGroupUnderItsPermissions() {
+    StubComponentDao components = new StubComponentDao(List.of(
+        row(1L, 10L, "member", "grouped", 1), row(2L, 30L, "other", "elsewhere", 2)));
+    ComponentSearchController controller = controller(components, new StubAssetDao(Map.of()),
+        new RecordingSecurityService(
+            Map.of("public-group", RepositoryAccessMode.FULL, "other", RepositoryAccessMode.FULL),
+            permission -> false),
+        catalog(List.of(hosted(10L, "member"), group(20L, "public-group"), hosted(30L, "other")),
+            Map.of(20L, List.of("member"))));
+
+    var grouped = coordinates(controller, null, null, "public-group", null, 10, null);
+    assertEquals(List.of("grouped"),
+        grouped.items().stream().map(ComponentSearchController.ComponentSearchItem::name).toList());
+    assertEquals("public-group", grouped.items().getFirst().repository());
+    assertTrue(coordinates(controller, null, null, "member", null, 10, null).items().isEmpty());
+    assertTrue(coordinates(controller, null, null, "missing", null, 10, null).items().isEmpty());
+  }
+
+  @Test
+  void quotedKeywordsMatchWholeWordsWithOrWithoutCoordinates() {
+    StubComponentDao components = new StubComponentDao(List.of(row(1L, 10L, "public", "acme-etl", 1)));
+    ComponentSearchController controller = controller(components, new StubAssetDao(Map.of()),
+        new RecordingSecurityService(Map.of("public", RepositoryAccessMode.FULL), permission -> false),
+        catalog(List.of(hosted(10L, "public")), Map.of()));
+
+    controller.search("\"acme-etl\"", null, 10, request());
+    coordinates(controller, "\"acme-etl\"", null, "public", null, 10, null);
+    controller.search(" acme-etl ", null, 10, request());
+    coordinates(controller, " acme-etl ", null, "public", null, 10, null);
+
+    var quoted = new ComponentSearchFilter(
+        null, null, null, new ComponentSearchFilter.KeywordCriterion("acme-etl"));
+    assertEquals(List.of(quoted, quoted, ComponentSearchFilter.NONE, ComponentSearchFilter.NONE), components.filters);
+    assertEquals(java.util.Arrays.asList(null, null, "acme-etl", "acme-etl"), components.keywords);
+  }
+
+  @Test
+  void coordinateSearchRefusesWhatItCannotHonor() {
+    ComponentSearchController controller = controller(
+        new StubComponentDao(List.of()), new StubAssetDao(Map.of()),
+        new RecordingSecurityService(Map.of("public", RepositoryAccessMode.FULL), permission -> true),
+        catalog(List.of(hosted(10L, "public"), dockerRepository(20L, "images", RepositoryType.HOSTED)), Map.of()));
+
+    for (org.junit.jupiter.api.function.Executable refused : List.<org.junit.jupiter.api.function.Executable>of(
+        () -> coordinates(controller, null, "docker", null, "a", 10, null),
+        () -> coordinates(controller, null, null, "images", null, 10, null),
+        () -> coordinates(controller, null, null, null, "a*b", 10, null),
+        () -> coordinates(controller, null, null, null, "a?", 10, null),
+        () -> coordinates(controller, null, null, "public", null, 10, "invalid!"),
+        () -> coordinates(controller, "a", null, null, null, 10, "MXw"))) {
+      var failure = org.junit.jupiter.api.Assertions.assertThrows(
+          org.springframework.web.server.ResponseStatusException.class, refused);
+      assertEquals(400, failure.getStatusCode().value());
+    }
+  }
+
+  private static ComponentSearchController.ComponentSearchResponse coordinates(
+      ComponentSearchController controller, String keyword, String format, String repository, String group,
+      int limit, String continuationToken) {
+    return controller.search(keyword, format, limit, null, null, null, null, null,
+        repository, group, null, null, continuationToken, request());
+  }
+
   private static ComponentSearchController controller(
       StubComponentDao components,
       StubAssetDao assets,
@@ -559,6 +655,8 @@ class ComponentSearchControllerAuthorizedSearchTest {
   private static final class StubComponentDao extends ComponentDaoAdapter {
     private final List<ComponentSearchRow> rows;
     private final List<SearchCall> calls = new ArrayList<>();
+    private final List<String> keywords = new ArrayList<>();
+    private final List<ComponentSearchFilter> filters = new ArrayList<>();
 
     private StubComponentDao(List<ComponentSearchRow> rows) {
       this.rows = rows.stream()
@@ -566,6 +664,20 @@ class ComponentSearchControllerAuthorizedSearchTest {
               .comparing(ComponentSearchRow::lastUpdatedAt).reversed()
               .thenComparing(ComponentSearchRow::id, Comparator.reverseOrder()))
           .toList();
+    }
+
+    @Override
+    public List<ComponentSearchRow> searchPageByRepositoryIds(
+        List<Long> repositoryIds,
+        RepositoryFormat format,
+        String keyword,
+        ComponentSearchFilter filter,
+        ComponentSearchCursor after,
+        int limit,
+        Map<Long, com.github.klboke.kkrepo.persistence.jdbc.api.AssetPathFilter> paths) {
+      keywords.add(keyword);
+      filters.add(filter);
+      return searchPageByRepositoryIds(repositoryIds, format, keyword, after, limit);
     }
 
     @Override

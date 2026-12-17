@@ -64,7 +64,7 @@ class BrowseGlobalComponentSearchContractTest {
     assertTrue(javascript.contains("normalizeCustomSearchFormat(customFormat)"));
     assertTrue(javascript.contains("keyword: params.get(\"q\") || \"\""));
     assertTrue(javascript.contains(
-        "showSearch(route.searchFormat, false, route.keyword, route.customSearchFormat)"));
+        "showSearch(route.searchFormat, false, route.keyword, route.customSearchFormat, route.criteria)"));
     assertTrue(javascript.contains("document.getElementById(\"component-search-form\")"));
     assertTrue(javascript.contains("searchPageTitle(activeSearchFormat)"));
     assertTrue(javascript.contains("bindCustomSearchFormatCombobox();"));

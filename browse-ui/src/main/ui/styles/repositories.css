@@ -65,6 +65,33 @@
   width: 220px;
 }
 
+.search-criteria {
+  display: contents;
+}
+
+.search-criterion {
+  display: flex;
+  align-items: end;
+  gap: 4px;
+}
+
+.search-form .search-criterion input {
+  width: 220px;
+}
+
+.search-criterion .row-action {
+  height: 36px;
+  border: 1px solid #d3d3d3;
+}
+
+.search-criterion.is-unsupported input {
+  border-color: var(--danger);
+}
+
+.search-form .search-criterion-add {
+  width: 150px;
+}
+
 .search-format-field[hidden] {
   display: none;
 }

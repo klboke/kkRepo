@@ -225,7 +225,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlComponentPersistenceDialect
       implements ComponentPersistenceDialect {
-    private static final Pattern COLUMN = Pattern.compile("[a-z_]+");
+    private static final Pattern COLUMN = Pattern.compile("(?:[a-z_]+\\.)?[a-z_]+");
     private static final String UPSERT_RETURNING_ID_SQL = """
         INSERT INTO component
           (repository_id, format, namespace, name, version, kind, coordinate_hash,
