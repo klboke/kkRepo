@@ -39,6 +39,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationCheckpointRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
@@ -7035,6 +7036,59 @@ public abstract class PersistenceApiContract {
     assertEquals(migratedAlpinePackage,
         stores().components().search(migratedAlpinePackage, RepositoryFormat.ALPINE, 20)
             .getFirst().name());
+  }
+
+  @Test
+  void repositoryScopedSearchKeepsItsKeywordMatchesWhenCoordinatesAreAdded() {
+    long repository = createRepository("search-coordinates", RepositoryFormat.MAVEN2);
+    long other = createRepository("search-coordinates-other", RepositoryFormat.MAVEN2);
+    Instant start = Instant.parse("2026-12-01T00:00:00Z");
+    List<String> names = List.of("acme-etl", "acme-etl-core", "acme-etlong", "acmename-etl", "Acme-etl", "go");
+    for (int index = 0; index < names.size(); index++) {
+      stores().components().insert(component(repository, RepositoryFormat.MAVEN2, "org.demo", names.get(index),
+          "1." + index, Map.of(), start.minusSeconds(index)));
+    }
+    stores().components().insert(component(
+        other, RepositoryFormat.MAVEN2, "org.demo", "golang", "1.0", Map.of(), start));
+    var group = new TextCriterion("org.demo", false);
+    var anyName = new TextCriterion("", true);
+    var oneDot = new TextCriterion("1.", true);
+
+    for (RepositoryFormat format : java.util.Arrays.asList(null, RepositoryFormat.MAVEN2)) {
+      for (ComponentSearchFilter covering : List.of(
+          ComponentSearchFilter.NONE,
+          new ComponentSearchFilter(group, null, null, null),
+          new ComponentSearchFilter(null, anyName, null, null),
+          new ComponentSearchFilter(null, null, oneDot, null),
+          new ComponentSearchFilter(group, anyName, oneDot, null))) {
+        assertEquals(List.of("acme-etl", "acme-etl-core", "acme-etlong", "acmename-etl", "Acme-etl"),
+            searchNames(repository, format, "acme-etl", covering));
+        assertEquals(List.of("acme-etl", "acme-etl-core", "Acme-etl"),
+            searchNames(repository, format, null, wholeWords(covering, "acme-etl")));
+        // MySQL indexes neither short words nor stopwords.
+        assertEquals(List.of("go"), searchNames(repository, format, null, wholeWords(covering, "go")));
+        assertEquals(List.of(), searchNames(repository, format, null, wholeWords(covering, "--")));
+      }
+    }
+    assertEquals(List.of("acme-etl"), searchNames(repository, null, "acme-etl",
+        new ComponentSearchFilter(null, new TextCriterion("acme-etl", false), null, null)));
+    assertEquals(List.of("acme-etl-core", "acme-etlong"), stores().components().searchPageByRepositoryIds(
+            List.of(repository, other), null, "acme", new ComponentSearchFilter(group, null, null, null),
+            new ComponentSearchCursor(start, stores().components().listByName(repository, "acme-etl").getFirst().id()),
+            2, Map.of())
+        .stream().map(row -> row.name()).toList());
+  }
+
+  private static ComponentSearchFilter wholeWords(ComponentSearchFilter filter, String words) {
+    return new ComponentSearchFilter(
+        filter.namespace(), filter.name(), filter.version(), new ComponentSearchFilter.KeywordCriterion(words));
+  }
+
+  private List<String> searchNames(
+      long repository, RepositoryFormat format, String keyword, ComponentSearchFilter filter) {
+    return stores().components()
+        .searchPageByRepositoryIds(List.of(repository), format, keyword, filter, null, 20, Map.of())
+        .stream().map(row -> row.name()).toList();
   }
 
   @Test

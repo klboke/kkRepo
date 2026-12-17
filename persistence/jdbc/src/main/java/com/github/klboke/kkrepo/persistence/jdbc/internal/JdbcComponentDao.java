@@ -52,6 +52,8 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
    */
   private static final int SEARCH_COORDINATE_RANGE = 10_000;
   private static final int ORDERED_PAGE_WINDOW = 256;
+  /** Newest components read for whole words that no index narrows, when no group or name does. */
+  private static final int UNINDEXED_SEARCH_WINDOW = 50_000;
   // Avoid computing the virtual cleanup hashes for every candidate on MySQL.
   private static final String COMPONENT_COLUMNS =
       "id, repository_id, format, namespace, name, version, kind, coordinate_hash, attributes_json, last_updated_at";
@@ -663,38 +665,53 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       List<Long> repositoryIds, RepositoryFormat format, String keyword,
       ComponentSearchCursor after, int limit,
       Map<Long, AssetPathFilter> filters) {
+    return searchPageByRepositoryIds(
+        repositoryIds, format, keyword, ComponentSearchFilter.NONE, after, limit, filters);
+  }
+
+  @Override
+  public List<ComponentSearchRow> searchPageByRepositoryIds(
+      List<Long> repositoryIds, RepositoryFormat format, String keyword, ComponentSearchFilter filter,
+      ComponentSearchCursor after, int limit,
+      Map<Long, AssetPathFilter> filters) {
     if (repositoryIds == null || repositoryIds.isEmpty()) {
       return List.of();
     }
-    String normalized = keyword == null ? "" : keyword.trim();
-    int safeLimit = Math.max(1, Math.min(limit, 300));
-    String placeholders = String.join(",", Collections.nCopies(repositoryIds.size(), "?"));
-    String booleanQuery = normalized.isEmpty()
-        ? ""
-        : searchDialect.prepareComponentQuery(normalized);
-    if (!normalized.isEmpty() && booleanQuery.isBlank()) {
+    KeywordMatch match = searchKeywordMatch(keyword, filter.keyword());
+    if (match != null && match.sql().isEmpty()) {
       return List.of();
     }
-    boolean fullText = !booleanQuery.isBlank();
-    boolean denseFullText = fullText
+    int safeLimit = Math.max(1, Math.min(limit, 300));
+    String placeholders = String.join(",", Collections.nCopies(repositoryIds.size(), "?"));
+    boolean fullText = match != null;
+    // A group or a name selects few components: read those instead of every newer one.
+    boolean byCoordinate = filter.namespace() != null || filter.name() != null;
+    boolean windowed = fullText && !match.indexed() && !byCoordinate;
+    boolean denseFullText = fullText && match.indexed() && !byCoordinate
         && searchDialect.supportsAdaptiveComponentSearch()
-        && denseFullTextSearch(repositoryIds, format, booleanQuery, placeholders);
-    boolean orderedPlan = !fullText || denseFullText;
-    String hint = orderedPlan
+        && denseFullTextSearch(repositoryIds, format, match.indexQuery(), placeholders);
+    boolean orderedPlan = !byCoordinate && (!fullText || denseFullText || windowed);
+    String hint = orderedPlan && !windowed
         ? searchDialect.orderedComponentSearchHint(
             format != null, repositoryIds.size() == 1, fullText)
         : "";
-    List<Object> args = new ArrayList<>(repositoryIds);
+    List<Object> args = new ArrayList<>();
     StringBuilder sql = new StringBuilder(hintedSearchProjection(hint));
     if (!orderedPlan) {
-      sql.append("""
+      sql.append(fullText ? """
           FROM component_search cs
           JOIN component c ON c.id = cs.component_id
+          """ : """
+          FROM component c
           """);
     } else {
-      sql.append("""
-          FROM component search_order
-          """);
+      sql.append("FROM ");
+      if (windowed) {
+        appendNewestComponents(sql, args, repositoryIds, placeholders, format, after);
+      } else {
+        sql.append("component");
+      }
+      sql.append(" search_order\n");
       if (fullText) {
         sql.append("JOIN component_search cs ON cs.component_id = search_order.id\n");
       }
@@ -706,6 +723,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
         .append(orderedPlan ? "search_order" : "c")
         .append(".repository_id IN (\n");
     sql.append(placeholders).append(")\n");
+    args.addAll(repositoryIds);
     if (format != null) {
       sql.append("  AND ")
           .append(orderedPlan ? "search_order" : "c")
@@ -717,9 +735,13 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
       // component predicate above as the authoritative defense if a denormalized row ever drifts.
       sql.append("  AND cs.repository_id IN (").append(placeholders).append(")\n");
       args.addAll(repositoryIds);
-      sql.append("  AND ").append(searchDialect.componentSearchPredicate("cs")).append('\n');
-      args.add(booleanQuery);
+      sql.append("  AND ").append(match.sql()).append('\n');
+      args.addAll(match.arguments());
     }
+    appendTextCriterion(sql, args, "c.namespace", filter.namespace(), true);
+    appendTextCriterion(sql, args, "c.name", filter.name(), true);
+    appendTextCriterion(sql, args, "c.version", filter.version(), false);
+    sql.append('\n');
     if (!filters.isEmpty()) {
       sql.append(" AND EXISTS (SELECT 1 FROM asset selector_asset WHERE selector_asset.component_id = c.id")
           .append(" AND selector_asset.repository_id = c.repository_id AND ")
@@ -727,6 +749,47 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
     }
     sql.append("  AND ").append(SEARCH_VISIBLE_PREDICATE).append('\n');
     String orderAlias = orderedPlan ? "search_order" : "c";
+    appendSearchCursor(sql, args, orderAlias, after);
+    sql.append("ORDER BY ")
+        .append(searchDialect.componentSearchOrderBy(orderAlias))
+        .append("\nLIMIT ?\n");
+    args.add(safeLimit);
+    return jdbcTemplate.query(sql.toString(), searchRowMapper, args.toArray());
+  }
+
+  /** Null without a keyword; an empty predicate for a keyword that holds no word. */
+  private KeywordMatch searchKeywordMatch(String keyword, ComponentSearchFilter.KeywordCriterion wholeWords) {
+    if (wholeWords != null) {
+      return wholeWords.words().isEmpty()
+          ? new KeywordMatch("", List.of(), "") : searchDialect.matchKeyword("cs", wholeWords);
+    }
+    if (keyword == null || keyword.isBlank()) {
+      return null;
+    }
+    String query = searchDialect.prepareComponentQuery(keyword.trim());
+    return query.isBlank()
+        ? new KeywordMatch("", List.of(), "")
+        : new KeywordMatch(searchDialect.componentSearchPredicate("cs"), List.of(query), query);
+  }
+
+  /** The newest components of the scope after the cursor, read from the ordering indexes alone. */
+  private void appendNewestComponents(
+      StringBuilder sql, List<Object> args, List<Long> repositoryIds, String placeholders,
+      RepositoryFormat format, ComponentSearchCursor after) {
+    sql.append("(SELECT newest.id, newest.repository_id, newest.format, newest.last_updated_at FROM component newest")
+        .append(" WHERE newest.repository_id IN (").append(placeholders).append(")\n");
+    args.addAll(repositoryIds);
+    if (format != null) {
+      sql.append("  AND newest.format = ?\n");
+      args.add(EnumColumns.write(format));
+    }
+    appendSearchCursor(sql, args, "newest", after);
+    sql.append("ORDER BY ").append(searchDialect.componentSearchOrderBy("newest")).append(" LIMIT ?)");
+    args.add(UNINDEXED_SEARCH_WINDOW);
+  }
+
+  private static void appendSearchCursor(
+      StringBuilder sql, List<Object> args, String orderAlias, ComponentSearchCursor after) {
     if (after != null && after.lastUpdatedAt() != null) {
       sql.append("  AND (").append(orderAlias).append(".last_updated_at < ?\n")
           .append("       OR (").append(orderAlias).append(".last_updated_at = ? AND ")
@@ -740,11 +803,6 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
           .append(orderAlias).append(".id < ?\n");
       args.add(after.id());
     }
-    sql.append("ORDER BY ")
-        .append(searchDialect.componentSearchOrderBy(orderAlias))
-        .append("\nLIMIT ?\n");
-    args.add(safeLimit);
-    return jdbcTemplate.query(sql.toString(), searchRowMapper, args.toArray());
   }
 
   private boolean denseFullTextSearch(
