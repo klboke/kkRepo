@@ -52,6 +52,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -1250,6 +1251,155 @@ class StagingServiceTest {
     assertEquals(11L, content.get().blob().id());
   }
 
+  @Test
+  void stagedDockerTagsListsTheSessionTagsOfOneImage() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.DOCKER)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.DOCKER);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(
+        item(1L, RepositoryFormat.DOCKER, "manifest/team/app/1.0", 0L, StagingDao.ITEM_ADD),
+        item(2L, RepositoryFormat.DOCKER, "manifest/team/app/1.0", 0L, StagingDao.ITEM_ADD),
+        item(3L, RepositoryFormat.DOCKER, "manifest/team/app/2.0", 0L, StagingDao.ITEM_DELETE),
+        item(4L, RepositoryFormat.DOCKER, "manifest/other/app/3.0", 0L, StagingDao.ITEM_ADD),
+        item(5L, RepositoryFormat.DOCKER, "manifest/team/app/nested/tag", 0L, StagingDao.ITEM_ADD),
+        item(6L, RepositoryFormat.DOCKER, "blob/sha256:abc", 0L, StagingDao.ITEM_ADD)));
+
+    assertEquals(List.of("1.0"),
+        fixture.service.stagedDockerTags(fixture.runtime, "1", "team/app", ALICE));
+  }
+
+  @Test
+  void groupChangesResolveBothRepositoryNames() {
+    Fixture fixture = new Fixture();
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(
+        new StagingGroupChangeRecord(
+            5L, 1L, 9L, 1L, StagingDao.GROUP_ADD, 0, StagingDao.GROUP_STAGED,
+            Instant.now(), Instant.now())));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+
+    List<StagingService.GroupChangeView> views = fixture.service.groupChanges(1L, ALICE);
+
+    assertEquals(1, views.size());
+    assertEquals("raw-group", views.getFirst().groupRepository());
+    assertEquals("raw", views.getFirst().memberRepository());
+  }
+
+  @Test
+  void externalBlobIsRetainedForTheSession() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.assets.findBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 3L)));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(31L));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+
+    StagingService.StagingWriteResult result = fixture.service.stageExternalBlob(
+        fixture.runtime, "1", "docs/a.bin", 11L, "text/plain", Map.of("k", "v"),
+        ALICE, "127.0.0.1");
+
+    assertEquals(31L, result.itemId());
+    assertEquals(StagingDao.ITEM_ADD, result.action());
+    verify(fixture.staging).tryInsertItem(any());
+  }
+
+  @Test
+  void reportReadsTheLatestPromotionOrRejectsWhenThereIsNone() {
+    Fixture fixture = new Fixture();
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.report(1L, ALICE));
+
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        new StagingPromotionRecord(
+            9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64),
+            Map.of("promotable", true), Instant.now(), Instant.now(), Instant.now())));
+
+    StagingService.StagingReport report = fixture.service.report(1L, ALICE);
+
+    assertTrue(report.promotable());
+    assertEquals(StagingDao.PROMOTION_SUCCEEDED, report.state());
+  }
+
+  @Test
+  void rotatingTheCredentialRevokesThePreviousOne() {
+    Fixture fixture = new Fixture();
+    StagingCredentialService credentials = mock(StagingCredentialService.class);
+    fixture.service.setStagingCredentialService(credentials);
+    when(credentials.issue(any(), any()))
+        .thenReturn(new StagingCredentialService.IssuedCredential("token-1", 12L));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(true);
+
+    StagingCredentialService.IssuedCredential issued =
+        fixture.service.rotateCredential(1L, ALICE, "127.0.0.1");
+
+    assertEquals("token-1", issued.token());
+    verify(credentials).issue(any(), eq(ALICE));
+    verify(credentials).revoke(any());
+  }
+
+  @Test
+  void putRequestStagesAnAdapterUploadOrStreamsTheBody() throws Exception {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.MAVEN2)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(41L));
+    AssetBlobRecord blob = fixture.blob(11L, "a".repeat(64), 3L);
+    when(adapter.stageRequest(eq(fixture.runtime), eq("com/acme/a.jar"), any(), any(), any()))
+        .thenReturn(Optional.of(new StagingContentAdapter.StagedUpload(
+            blob, "com/acme/a.jar", "text/plain", Map.of())));
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("PUT", "/repository/raw/com/acme/a.jar");
+
+    StagingService.StagingWriteResult result = fixture.service.putRequest(
+        fixture.runtime, "1", "com/acme/a.jar", request, ALICE, "127.0.0.1");
+
+    assertEquals(41L, result.itemId());
+
+    // Without an adapter-provided upload the body is streamed through the adapter.
+    MockHttpServletRequest streamed =
+        new MockHttpServletRequest("PUT", "/repository/raw/com/acme/b.jar");
+    streamed.setContent(new byte[] {1, 2, 3});
+    when(adapter.stageRequest(eq(fixture.runtime), eq("com/acme/b.jar"), any(), any(), any()))
+        .thenReturn(Optional.empty());
+    when(adapter.stage(any(), any(), any(), any(), any(), any()))
+        .thenReturn(new StagingContentAdapter.StagedUpload(
+            blob, "com/acme/b.jar", "text/plain", Map.of()));
+
+    StagingService.StagingWriteResult streamedResult = fixture.service.putRequest(
+        fixture.runtime, "1", "com/acme/b.jar", streamed, ALICE, "127.0.0.1");
+
+    assertEquals(41L, streamedResult.itemId());
+  }
+
+  @Test
+  void preflightValidatesGroupChanges() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 0));
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    StagingGroupChangeRecord add = new StagingGroupChangeRecord(
+        5L, 1L, 9L, 1L, StagingDao.GROUP_ADD, 0, StagingDao.GROUP_STAGED,
+        Instant.now(), Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(add));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.repositories.listMembers(9L)).thenReturn(List.of());
+    when(fixture.staging.insertPromotion(any())).thenReturn(7L);
+
+    StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
+
+    assertTrue(report.promotable());
+    verify(fixture.staging).updateGroupChangeStatus(5L, StagingDao.GROUP_VALIDATED);
+  }
+
   private static void assertStatus(
       HttpStatus expected, org.junit.jupiter.api.function.Executable call) {
     org.springframework.web.server.ResponseStatusException error =
@@ -1263,6 +1413,15 @@ class StagingServiceTest {
     return new StagingSessionRecord(
         1L, "release", StagingDao.SESSION_OPEN, 0, "Local", user, now, now, null, null,
         now.plus(1, ChronoUnit.DAYS), null, Map.of());
+  }
+
+  private static StagingItemRecord item(
+      long id, RepositoryFormat format, String path, long blobId, String action) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, 1L, format, path, PersistenceHashes.pathHash(path),
+        action, "STAGED", 1L, blobId, "text/plain", 3L, null, null, null, path, null, null,
+        Map.of(), now, now);
   }
 
   private static StagingItemRecord itemWithBlob(
