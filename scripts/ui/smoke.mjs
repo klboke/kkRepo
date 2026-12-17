@@ -567,8 +567,13 @@ try {
     await page.goto(origin + "/browse/#browse/" + view);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "search") {
-      await verifyPageAlignment(page.locator("#search-view"), [".result-note", ".nx-table-frame"],
-        [".search-form > label"]);
+      for (const search of ["", "=repository_name%3Dsmoke", "=keyword%3Dsmoke"]) {
+        await page.goto(origin + "/browse/#browse/search" + search);
+        await expect(page.locator("#component-criteria-note")).toBeVisible({ visible: search.includes("repository") });
+        await expect(page.locator("#search-view .result-note:visible")).toHaveCount(1);
+        await verifyPageAlignment(page.locator("#search-view"), [".result-note:visible", ".nx-table-frame"],
+          [".search-form > label"]);
+      }
     }
   }
 
