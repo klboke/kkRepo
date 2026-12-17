@@ -2452,7 +2452,7 @@ public abstract class PersistenceApiContract {
         null,
         now);
     long taskId = scans.createTask(draft);
-    assertEquals(taskId, scans.createTask(draft), "automatic task creation must deduplicate");
+    assertEquals(taskId, replays.createTask(draft), "automatic task creation must deduplicate");
     SecurityScanDao.AssetSecurityState initialPendingState =
         scans.findAssetState(assetId, profileId).orElseThrow();
     assertEquals(ScanState.PENDING, initialPendingState.scanState());
@@ -2743,7 +2743,7 @@ public abstract class PersistenceApiContract {
         equalEpochSecond.id(),
         scans.latestReadyScannerSnapshot(now.plusSeconds(7)).orElseThrow().id(),
         "equal database epochs must use the immutable snapshot ID tie-breaker");
-    long snapshotTaskId = scans.createTask(new SecurityScanDao.TaskDraft(
+    SecurityScanDao.TaskDraft snapshotDraft = new SecurityScanDao.TaskDraft(
         repositoryId,
         assetId,
         SubjectKind.ASSET_BLOB,
@@ -2759,7 +2759,9 @@ public abstract class PersistenceApiContract {
         "contract",
         "snapshot-reactivation",
         "snapshot-reactivation",
-        now.plusSeconds(2)));
+        now.plusSeconds(2));
+    long snapshotTaskId = scans.createTask(snapshotDraft);
+    assertEquals(snapshotTaskId, replays.createTask(snapshotDraft), "a rematch replay must find its task");
     SecurityScanDao.ScanTask snapshotLease = inTransaction(() -> scans.claimTasks(
         "snapshot-replica", now.plusSeconds(2), now.plusSeconds(32), 1).getFirst());
     assertEquals(snapshotTaskId, snapshotLease.id());

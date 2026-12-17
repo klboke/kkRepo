@@ -639,6 +639,14 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
           PostgreSqlSecurityPersistenceDialect::insertedId);
     }
 
+    @Override
+    public OptionalLong insertScanTask(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      // A replay can hit the dedupe key or the idempotency key, so no conflict target is given.
+      return jdbc.query(sql + " ON CONFLICT DO NOTHING RETURNING id", bind,
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
     private static OptionalLong insertedId(ResultSet rs) throws SQLException {
       return rs.next() ? OptionalLong.of(rs.getLong(1)) : OptionalLong.empty();
     }
