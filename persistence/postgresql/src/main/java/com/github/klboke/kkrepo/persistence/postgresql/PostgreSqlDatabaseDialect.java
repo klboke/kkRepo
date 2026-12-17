@@ -580,6 +580,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlSecurityPersistenceDialect
       implements SecurityPersistenceDialect {
+    @Override
+    public String insertScanTasksIfAbsent(String insertSql) {
+      return insertSql + " ON CONFLICT DO NOTHING";
+    }
+
     private final JsonPersistenceDialect json;
 
     private PostgreSqlSecurityPersistenceDialect(JsonPersistenceDialect json) {
@@ -636,6 +641,14 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     public OptionalLong insertCandidateTask(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       return jdbc.query(sql + " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", bind,
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    @Override
+    public OptionalLong insertScanTask(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      // A replay can hit the dedupe key or the idempotency key, so no conflict target is given.
+      return jdbc.query(sql + " ON CONFLICT DO NOTHING RETURNING id", bind,
           PostgreSqlSecurityPersistenceDialect::insertedId);
     }
 

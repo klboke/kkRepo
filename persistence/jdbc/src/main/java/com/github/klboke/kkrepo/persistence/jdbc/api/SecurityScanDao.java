@@ -458,10 +458,22 @@ public interface SecurityScanDao {
   List<AssetSecurityState> listAssetStates(long assetId);
 
   /**
-   * Lists current assets that need a database rematch or a first-scan observation recovery.
+   * Pages through snapshot mismatches and first-scan observation failures. Already scheduled
+   * rows count towards the page limit so the cursor can advance through a large backlog.
    */
-  List<AssetSecurityState> listAssetStatesNeedingSnapshot(
-      long profileId, long scannerSnapshotId, long afterAssetId, int maxItems);
+  List<SnapshotRematchCandidate> listSnapshotRematchCandidates(
+      long profileId, long profileRevision, long scannerSnapshotId, long afterAssetId, int maxItems);
+
+  record SnapshotRematchCandidate(
+      long assetId, long contentGeneration, Long latestScanRunId, boolean alreadyScheduled) {}
+
+  record SnapshotRematch(TaskDraft task, long assetBlobId, long expectedScanRunId) {}
+
+  /**
+   * Rechecks a page from one profile revision under the publication locks. Marks only the
+   * still-current rows stale and schedules their rematches in the caller's cursor transaction.
+   */
+  int enqueueSnapshotRematches(List<SnapshotRematch> rematches, ScannerSnapshot snapshot);
 
   /**
    * Makes a terminal first-time scan pending again after scanner observation has recovered.
