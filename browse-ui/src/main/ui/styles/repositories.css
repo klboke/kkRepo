@@ -80,8 +80,37 @@
 }
 
 .search-criterion .row-action {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
   height: 36px;
-  border: 1px solid #d3d3d3;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.search-criterion .row-action:hover,
+.search-criterion .row-action:focus-visible {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.search-criterion .row-action:focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 1px;
+}
+
+#component-pager td {
+  text-align: center;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+#component-page-error {
+  color: var(--danger);
 }
 
 .search-criterion.is-unsupported input {
@@ -251,7 +280,7 @@
 }
 
 .criteria-button {
-  height: 32px;
+  height: 36px;
   border: 1px solid #c5c5c5;
   border-radius: 4px;
   background: #f5f5f5;

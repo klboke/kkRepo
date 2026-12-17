@@ -150,17 +150,17 @@ test("reads the pages of the component search", async () => {
 /** Runs the real search against a server that answers one page per format and token. */
 function searchPage(pages) {
   const requests = [];
-  const listeners = {};
+  const opened = [];
   const elements = {
     "component-keyword": { value: "" }, "component-total": {},
     "component-result-note": {}, "component-criteria-note": {},
     "component-table": { innerHTML: "", insertAdjacentHTML(_, html) { this.innerHTML += html; } },
-    "continue-search": { addEventListener: (_, listener) => { listeners.more = listener; } },
+    "component-pager": {}, "continue-search": {}, "component-page-error": {},
   };
   const fields = [{ dataset: { searchCriterion: "name.raw" }, value: "widget*" }];
   const context = load({
     searchRequestSeq: 0, componentsCache: [], activeCustomSearchFormat: "maven2", activeSearchFormat: "custom",
-    componentBrowsePath: () => "path",
+    componentBrowsePath: () => "path", openSearchResult: (component) => opened.push(component.name),
     window: { location: { pathname: "/browse/", search: "", hash: "" }, history: { replaceState() {} } },
     document: {
       getElementById: (id) => elements[id],
@@ -172,8 +172,13 @@ function searchPage(pages) {
       return { ok: true, json: async () => pages(params) };
     },
   });
-  vm.runInContext(declarations("enteredSearchCriteria", "selectedSearchFormat", "renderSearch"), context);
-  return { context, requests, fields, more: () => listeners.more(), table: () => elements["component-table"].innerHTML };
+  vm.runInContext(declarations(
+    "enteredSearchCriteria", "selectedSearchFormat", "renderSearch", "handleSearchResult"), context);
+  return {
+    context, requests, fields, elements, opened,
+    more: () => elements["continue-search"].onclick(),
+    table: () => elements["component-table"].innerHTML,
+  };
 }
 
 const formatPage = (params) => ({
@@ -181,10 +186,23 @@ const formatPage = (params) => ({
   continuationToken: params.has("continuationToken") ? null : "second",
 });
 
+test("the Docker exclusion note only appears for cross-format criteria", async () => {
+  const page = searchPage(formatPage);
+  await page.context.renderSearch("custom", "maven2");
+  assert.equal(page.elements["component-criteria-note"].hidden, true);
+  assert.equal(page.elements["component-result-note"].hidden, true);
+  page.context.activeSearchFormat = "all";
+  await page.context.renderSearch("all");
+  assert.equal(page.elements["component-criteria-note"].hidden, false);
+});
+
 test("Show more continues an unchanged search", async () => {
   const page = searchPage(formatPage);
   await page.context.renderSearch("custom", "maven2");
+  page.elements["component-table"].innerHTML += "<!-- existing row -->";
   await page.more();
+  assert.match(page.table(), /existing row/);
+  assert.equal(page.elements["component-pager"].hidden, true);
   assert.equal(page.requests[1].get("continuationToken"), "second");
   assert.match(page.table(), /maven2-first[\s\S]*maven2-second/);
 });
@@ -206,4 +224,62 @@ test("Show more starts over once the custom format or a criterion changed", asyn
     assert.equal(page.table().match(/component-result-row/g).length, 1);
     assert.match(page.table(), new RegExp(`${format}-first`));
   }
+});
+
+test("clicks and keyboard events open the matching result across appended pages", async () => {
+  const page = searchPage(formatPage);
+  await page.context.renderSearch("custom", "maven2");
+  await page.more();
+  const indices = Array.from(page.table().matchAll(/data-component-result-index="(\d+)"/g), match => match[1]);
+  assert.deepEqual(indices, ["0", "1"]);
+  const target = (index) => ({ closest: () => ({ dataset: { componentResultIndex: index } }) });
+  page.context.handleSearchResult({ type: "click", target: target("0") });
+  page.context.handleSearchResult({ type: "keydown", key: "Tab", target: target("1") });
+  for (const key of ["Enter", " "]) {
+    let prevented = false;
+    page.context.handleSearchResult({ type: "keydown", key, target: target("1"),
+      preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(page.opened, ["maven2-first", "maven2-second", "maven2-second"]);
+});
+
+test("a failed continuation keeps the previous rows and allows retrying the same cursor", async () => {
+  let failed = false;
+  const page = searchPage(params => {
+    if (params.has("continuationToken") && !failed) {
+      failed = true;
+      throw new Error("Try again");
+    }
+    return formatPage(params);
+  });
+  await page.context.renderSearch("custom", "maven2");
+  const first = page.table();
+  const next = page.more();
+  assert.equal(page.elements["continue-search"].disabled, true);
+  assert.equal(page.table(), first);
+  await next;
+  assert.equal(page.table(), first);
+  assert.equal(page.elements["component-total"].textContent, "1");
+  assert.equal(page.elements["component-page-error"].textContent, "Search failed: Try again");
+  assert.equal(page.elements["continue-search"].disabled, false);
+  await page.more();
+  assert.equal(page.requests[2].get("continuationToken"), "second");
+  assert.equal(page.elements["component-page-error"].textContent, "");
+  assert.equal(page.elements["component-total"].textContent, "2");
+});
+
+test("a late continuation cannot append to a new search or change its pager", async () => {
+  let finish;
+  const page = searchPage(params => params.has("continuationToken")
+    ? new Promise(resolve => { finish = resolve; }) : formatPage(params));
+  await page.context.renderSearch("custom", "maven2");
+  const pending = page.more();
+  await page.context.renderSearch("custom", "raw");
+  finish({ items: [{ name: "stale" }] });
+  await pending;
+  assert.doesNotMatch(page.table(), /stale|maven2/);
+  assert.match(page.table(), /raw-first/);
+  assert.equal(page.elements["component-pager"].hidden, false);
+  assert.equal(page.elements["continue-search"].disabled, false);
 });

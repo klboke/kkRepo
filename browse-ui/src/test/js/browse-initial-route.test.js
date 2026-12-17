@@ -270,3 +270,27 @@ for (const staleOutcome of ["success", "failure"]) {
 test("Browse loads shared scripts before their consumers", () => {
   assertSharedScriptOrder("browse");
 });
+
+test("back and forward apply a route once even when popstate is followed by hashchange", () => {
+  const events = {};
+  const visits = [];
+  const window = { location: { href: "/browse/#browse/search/maven2" },
+    addEventListener: (name, fn) => { events[name] = fn; } };
+  const context = declarations.context({
+    window, document: { querySelectorAll: () => [] }, handleLoginSuccess() {},
+    applyHashRoute() {
+      visits.push(window.location.href);
+      window.location.href = window.location.href.replace("maven2", "maven=");
+    },
+  });
+  vm.runInContext(declarations("bindShellEvents"), context);
+  context.bindShellEvents();
+  const oldLink = window.location.href;
+  events.popstate();
+  events.hashchange({ newURL: oldLink });
+  assert.deepEqual(visits, [oldLink]);
+  window.location.href = "/browse/#browse/welcome";
+  events.hashchange({ newURL: window.location.href });
+  events.popstate();
+  assert.deepEqual(visits, [oldLink, window.location.href, window.location.href]);
+});
