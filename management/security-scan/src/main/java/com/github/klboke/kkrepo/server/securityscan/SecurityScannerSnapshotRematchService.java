@@ -4,9 +4,9 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MaintenanceCursorDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.AssetSecurityState;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScannerSnapshot;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematchCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
@@ -70,17 +70,17 @@ public class SecurityScannerSnapshotRematchService {
     long cursor = locked.getAsLong();
     int scheduled = 0;
     for (int batch = 0; batch < maxBatches; batch++) {
-      List<AssetSecurityState> states = scans.listAssetStatesNeedingSnapshot(
-          profile.id(), snapshot.id(), cursor, batchSize);
+      List<SnapshotRematchCandidate> states = scans.listSnapshotRematchCandidates(
+          profile.id(), profile.revision(), snapshot.id(), cursor, batchSize);
       if (states.isEmpty()) {
         // Wrap on the following invocation. This avoids selecting the still-pending first page
         // again in the same bounded pass while ensuring newly eligible lower IDs are revisited.
         updateCursor(cursorName, 0);
         return scheduled;
       }
-      for (AssetSecurityState state : states) {
+      for (SnapshotRematchCandidate state : states) {
         cursor = state.assetId();
-        if (schedule(state, profile, snapshot)) {
+        if (!state.alreadyScheduled() && schedule(state, profile, snapshot)) {
           scheduled++;
         }
       }
@@ -99,10 +99,10 @@ public class SecurityScannerSnapshotRematchService {
   }
 
   private boolean schedule(
-      AssetSecurityState state, ScanProfile profile, ScannerSnapshot snapshot) {
+      SnapshotRematchCandidate state, ScanProfile profile, ScannerSnapshot snapshot) {
     if (state.latestScanRunId() == null) {
       return scans.requeueCandidateAfterObservationFailure(
-          state.assetId(), state.profileId(), state.contentGeneration(), Instant.now());
+          state.assetId(), profile.id(), state.contentGeneration(), Instant.now());
     }
     AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(state.assetId()).orElse(null);
     if (content == null || content.blob() == null || content.blob().sha256() == null) {
@@ -121,7 +121,7 @@ public class SecurityScannerSnapshotRematchService {
         : classifier.subjectIdentity(content.asset(), content.blob());
     if (!identity.complete()) return false;
     if (!scans.markAssetStateStale(
-        state.assetId(), state.profileId(), state.contentGeneration(), state.latestScanRunId(), now)) {
+        state.assetId(), profile.id(), state.contentGeneration(), state.latestScanRunId(), now)) {
       return false;
     }
     String requestUuid = snapshotRequestUuid(state, profile, snapshot);
@@ -156,7 +156,7 @@ public class SecurityScannerSnapshotRematchService {
   }
 
   private static String snapshotRequestUuid(
-      AssetSecurityState state, ScanProfile profile, ScannerSnapshot snapshot) {
+      SnapshotRematchCandidate state, ScanProfile profile, ScannerSnapshot snapshot) {
     String identity = String.join(
         "\0",
         "snapshot",

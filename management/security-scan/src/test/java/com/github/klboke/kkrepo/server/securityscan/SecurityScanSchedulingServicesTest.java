@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.securityscan;
 
-import static com.github.klboke.kkrepo.security.scan.ScanEnums.SCANNER_OBSERVATION_UNAVAILABLE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -30,6 +29,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.RepositoryS
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScannerSnapshot;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematchCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -505,14 +505,14 @@ class SecurityScanSchedulingServicesTest {
       durableCursor.set(invocation.getArgument(1));
       return 1;
     });
-    when(scans.listAssetStatesNeedingSnapshot(eq(3L), eq(2L), anyLong(), eq(1)))
+    when(scans.listSnapshotRematchCandidates(eq(3L), eq(1L), eq(2L), anyLong(), eq(1)))
         .thenAnswer(invocation -> {
-          long after = invocation.getArgument(2);
+          long after = invocation.getArgument(3);
           if (after >= 14) {
             return List.of();
           }
           long assetId = after == 0 ? 11 : after + 1;
-          return List.of(state(assetId, 3L, 1L, 100L + assetId));
+          return List.of(new SnapshotRematchCandidate(assetId, 1L, 100L + assetId, false));
         });
     for (long assetId = 11; assetId <= 14; assetId++) {
       long blobId = 200 + assetId;
@@ -539,7 +539,37 @@ class SecurityScanSchedulingServicesTest {
         .count());
     verify(scans, org.mockito.Mockito.times(4))
         .reactivateSnapshotTask(eq(0L), eq(2L), any(), eq("security-scan-worker"));
-    verify(scans).listAssetStatesNeedingSnapshot(3L, 2L, 12L, 1);
+    verify(scans).listSnapshotRematchCandidates(3L, 1L, 2L, 12L, 1);
+  }
+
+  @Test
+  void snapshotRematchAdvancesThroughAQueuedPageWithoutTouchingItsAssets() {
+    SecurityScanDao scans = mock(SecurityScanDao.class);
+    AssetDao assets = mock(AssetDao.class);
+    MaintenanceCursorDao cursors = mock(MaintenanceCursorDao.class);
+    var properties = new SecurityScanningProperties();
+    properties.getWorker().setSnapshotRematchBatchSize(2);
+    properties.getWorker().setSnapshotRematchMaxBatches(2);
+    var rematches = new SecurityScannerSnapshotRematchService(scans, assets, cursors, properties);
+    String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
+    when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 0L, 2)).thenReturn(List.of(
+        new SnapshotRematchCandidate(11L, 1L, 101L, true),
+        new SnapshotRematchCandidate(12L, 1L, 102L, true)));
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 12L, 2)).thenReturn(List.of(
+        new SnapshotRematchCandidate(13L, 1L, null, false),
+        new SnapshotRematchCandidate(14L, 1L, 104L, true)));
+    when(scans.requeueCandidateAfterObservationFailure(eq(13L), eq(3L), eq(1L), any()))
+        .thenReturn(true);
+    when(cursors.updateLastSeenId(cursorName, 14L)).thenReturn(1);
+
+    assertEquals(1, rematches.reconcileProfile(
+        profile(3L, true), snapshot(2L, true, "db-2", Instant.now(), "new")));
+
+    verify(cursors).updateLastSeenId(cursorName, 14L);
+    verify(assets, never()).findAssetWithBlobById(anyLong());
+    verify(scans, never()).markAssetStateStale(anyLong(), anyLong(), anyLong(), anyLong(), any());
+    verify(scans, never()).createTask(any());
   }
 
   @Test
@@ -552,8 +582,8 @@ class SecurityScanSchedulingServicesTest {
     String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
     when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
     when(cursors.updateLastSeenId(cursorName, 11L)).thenReturn(1);
-    when(scans.listAssetStatesNeedingSnapshot(eq(3L), eq(2L), eq(0L), anyInt()))
-        .thenReturn(List.of(state(11L, 3L, 4L, 111L)));
+    when(scans.listSnapshotRematchCandidates(eq(3L), eq(1L), eq(2L), eq(0L), anyInt()))
+        .thenReturn(List.of(new SnapshotRematchCandidate(11L, 4L, 111L, false)));
     AssetWithBlob currentContent = content(11L, 7, 211L);
     when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(currentContent));
     when(scans.findCandidate(11L)).thenReturn(Optional.of(
@@ -580,28 +610,11 @@ class SecurityScanSchedulingServicesTest {
             scans, mock(AssetDao.class), cursors, properties);
     ScanProfile profile = profile(3L, true);
     ScannerSnapshot snapshot = snapshot(2L, true, "db-2", Instant.now(), "new");
-    AssetSecurityState failed = new AssetSecurityState(
-        11L,
-        3L,
-        1L,
-        new byte[32],
-        null,
-        ScanState.FAILED,
-        ScanCompleteness.UNKNOWN,
-        false,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.Severity.UNKNOWN,
-        Map.of(),
-        null,
-        null,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision.ALLOW,
-        SCANNER_OBSERVATION_UNAVAILABLE,
-        null,
-        Instant.now(),
-        1L);
+    var failed = new SnapshotRematchCandidate(11L, 1L, null, false);
     String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
     when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
     when(cursors.updateLastSeenId(cursorName, 11L)).thenReturn(1);
-    when(scans.listAssetStatesNeedingSnapshot(3L, 2L, 0, 10))
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 0, 10))
         .thenReturn(List.of(failed));
     when(scans.requeueCandidateAfterObservationFailure(eq(11L), eq(3L), eq(1L), any()))
         .thenReturn(true);
@@ -983,28 +996,6 @@ class SecurityScanSchedulingServicesTest {
         Instant.now(),
         ready,
         Map.of());
-  }
-
-  private static AssetSecurityState state(
-      long assetId, long profileId, long generation, Long runId) {
-    return new AssetSecurityState(
-        assetId,
-        profileId,
-        generation,
-        new byte[32],
-        runId,
-        ScanState.COMPLETE,
-        ScanCompleteness.COMPLETE,
-        true,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.Severity.LOW,
-        Map.of(),
-        null,
-        null,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision.ALLOW,
-        "ALLOW",
-        null,
-        Instant.now(),
-        1);
   }
 
   private static MatchResponse matchResponse(Instant databaseUpdatedAt) {
