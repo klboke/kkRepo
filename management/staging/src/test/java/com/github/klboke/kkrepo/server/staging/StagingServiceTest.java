@@ -1452,6 +1452,865 @@ class StagingServiceTest {
         () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
   }
 
+  @Test
+  void promotionAppliesAStagedGroupAddAndReportsIt() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    StagingGroupChangeRecord change = groupChange(5L, 9L, 1L, StagingDao.GROUP_ADD);
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(), List.of(change)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(change));
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(9L, 1L));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(group)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.repositories.listMembers(9L)).thenReturn(List.of());
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertTrue(report.promotable());
+    assertEquals(StagingDao.PROMOTION_SUCCEEDED, report.state());
+    assertEquals("add", report.items().get(0).get("result"));
+    assertEquals(9L, report.items().get(0).get("groupRepositoryId"));
+    assertEquals(1L, report.items().get(0).get("memberRepositoryId"));
+    verify(fixture.repositoryService).replaceMembers("raw-group", List.of("raw"));
+    verify(fixture.staging).updateGroupChangeStatus(5L, StagingDao.GROUP_PROMOTED);
+    assertEquals(StagingDao.SESSION_PROMOTED, fixture.session.get().state());
+  }
+
+  @Test
+  void promotionAppliesGroupRemovalsAndReportsUnchangedMembership() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    RepositoryRecord group = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    StagingGroupChangeRecord add = groupChange(5L, 9L, 1L, StagingDao.GROUP_ADD);
+    StagingGroupChangeRecord remove = groupChange(6L, 9L, 1L, StagingDao.GROUP_REMOVE);
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null,
+        manifest(List.of(), List.of(add, remove)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(add, remove));
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(9L, 1L));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(group)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.repositories.listMembers(9L)).thenReturn(List.of(fixture.repository));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals(List.of("unchanged", "remove"),
+        report.items().stream().map(row -> row.get("result")).toList());
+    // The redundant ADD is not written back; the REMOVE empties the group.
+    verify(fixture.repositoryService).replaceMembers("raw-group", List.of());
+    verify(fixture.staging).updateGroupChangeStatus(5L, StagingDao.GROUP_PROMOTED);
+    verify(fixture.staging).updateGroupChangeStatus(6L, StagingDao.GROUP_PROMOTED);
+  }
+
+  @Test
+  void preflightReportsGroupValidationConflicts() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 0));
+    RepositoryRecord rawGroup = groupRepository(9L, "raw-group", RepositoryFormat.RAW);
+    RepositoryRecord mavenGroup = groupRepository(10L, "maven-group", RepositoryFormat.MAVEN2);
+    StagingGroupChangeRecord missing = groupChange(11L, 99L, 1L, StagingDao.GROUP_ADD);
+    StagingGroupChangeRecord wrongFormat = groupChange(12L, 10L, 1L, StagingDao.GROUP_ADD);
+    StagingGroupChangeRecord notPresent = groupChange(13L, 9L, 1L, StagingDao.GROUP_REMOVE);
+    StagingGroupChangeRecord valid = groupChange(14L, 9L, 2L, StagingDao.GROUP_ADD);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.listGroupChanges(1L))
+        .thenReturn(List.of(missing, wrongFormat, notPresent, valid));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(rawGroup));
+    when(fixture.repositories.findById(10L)).thenReturn(Optional.of(mavenGroup));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.repositories.findById(2L)).thenReturn(Optional.of(repository(2L, "raw2")));
+    when(fixture.staging.insertPromotion(any())).thenReturn(7L);
+
+    StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
+
+    assertFalse(report.promotable());
+    assertTrue(report.error().contains("Group or member repository no longer exists"));
+    assertTrue(report.error().contains("Group member format does not match"));
+    assertTrue(report.error().contains("Member is not currently in the group"));
+    verify(fixture.staging).updateGroupChangeStatus(11L, StagingDao.GROUP_CONFLICT);
+    verify(fixture.staging).updateGroupChangeStatus(12L, StagingDao.GROUP_CONFLICT);
+    verify(fixture.staging).updateGroupChangeStatus(13L, StagingDao.GROUP_CONFLICT);
+    verify(fixture.staging).updateGroupChangeStatus(14L, StagingDao.GROUP_VALIDATED);
+  }
+
+  @Test
+  void promotionRecordsThePreviousBlobOfAReplacedAsset() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(StagingDao.ITEM_REPLACE, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L))
+        .thenReturn(Optional.of(fixture.blob(20L, "b".repeat(64), 5L)));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    Map<String, Object> row = report.items().get(0);
+    assertEquals("replaced", row.get("result"));
+    assertEquals(20L, row.get("previousAssetBlobId"));
+    assertEquals(1L, row.get("previousBlobStoreId"));
+    assertEquals("b".repeat(64), row.get("previousSha256"));
+    assertEquals(5L, row.get("previousSize"));
+    assertEquals("text/plain", row.get("previousContentType"));
+    verify(fixture.rawHosted).linkInternalBlobWithComponentAtBrowsePath(
+        eq(fixture.runtime), eq("docs/a.bin"), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void preflightClassifiesEveryItemValidationBranch() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 0));
+    String shaA = "a".repeat(64);
+    String shaB = "b".repeat(64);
+    String shaC = "c".repeat(64);
+    String shaD = "d".repeat(64);
+    String shaE = "e".repeat(64);
+    String shaF = "f".repeat(64);
+    StagingItemRecord missingRepository =
+        item(1L, 2L, "missing.bin", StagingDao.ITEM_ADD, shaA, 5L, 30L);
+    StagingItemRecord notMember =
+        item(2L, 3L, "not-member.bin", StagingDao.ITEM_ADD, shaA, 5L, 30L);
+    StagingItemRecord unsupported =
+        item(3L, 4L, "proxy.bin", StagingDao.ITEM_ADD, shaA, 5L, 30L);
+    StagingItemRecord offline =
+        item(4L, 5L, "offline.bin", StagingDao.ITEM_ADD, shaA, 5L, 30L);
+    StagingItemRecord denied =
+        item(5L, 6L, "denied.bin", StagingDao.ITEM_ADD, shaA, 5L, 30L);
+    StagingItemRecord deletion =
+        item(6L, 1L, "docs/gone.bin", StagingDao.ITEM_DELETE, null, null, null);
+    StagingItemRecord noBlob =
+        item(7L, 1L, "docs/no-blob.bin", StagingDao.ITEM_ADD, shaA, 5L, null);
+    StagingItemRecord checksumMismatch =
+        item(8L, 1L, "docs/checksum.bin", StagingDao.ITEM_ADD, shaA, 5L, 11L);
+    StagingItemRecord storeMismatch =
+        item(9L, 7L, "docs/store.bin", StagingDao.ITEM_ADD, shaC, 5L, 12L);
+    StagingItemRecord adapterRejected =
+        item(10L, 1L, "docs/adapter.bin", StagingDao.ITEM_ADD, shaA, 5L, 13L);
+    StagingItemRecord liveSame =
+        item(11L, 1L, "docs/live-same.bin", StagingDao.ITEM_ADD, shaD, 5L, 14L);
+    StagingItemRecord liveDifferent =
+        item(12L, 1L, "docs/live-diff.bin", StagingDao.ITEM_ADD, shaE, 5L, 15L);
+    StagingItemRecord allowOnce =
+        item(13L, 8L, "docs/allow-once.bin", StagingDao.ITEM_REPLACE, shaF, 5L, 16L);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(
+        missingRepository, notMember, unsupported, offline, denied, deletion, noBlob,
+        checksumMismatch, storeMismatch, adapterRejected, liveSame, liveDifferent, allowOnce));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.hasRepository(1L, 4L)).thenReturn(true);
+    when(fixture.staging.hasRepository(1L, 5L)).thenReturn(true);
+    when(fixture.staging.hasRepository(1L, 6L)).thenReturn(true);
+    when(fixture.staging.hasRepository(1L, 7L)).thenReturn(true);
+    when(fixture.staging.hasRepository(1L, 8L)).thenReturn(true);
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    // repository 2 is unknown; 3 is not part of the session; 4 is a proxy
+    when(fixture.repositories.findById(3L)).thenReturn(Optional.of(repository(3L, "repo3")));
+    when(fixture.repositories.findById(4L)).thenReturn(Optional.of(new RepositoryRecord(
+        4L, "proxy", RepositoryFormat.RAW, RepositoryType.PROXY, "proxy", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of())));
+    when(fixture.repositories.findById(5L))
+        .thenReturn(Optional.of(hostedRepository(5L, "offline", "ALLOW", false, 1L)));
+    when(fixture.repositories.findById(6L))
+        .thenReturn(Optional.of(hostedRepository(6L, "denied", "DENY", true, 1L)));
+    when(fixture.repositories.findById(7L))
+        .thenReturn(Optional.of(hostedRepository(7L, "other-store", "ALLOW", true, 2L)));
+    when(fixture.repositories.findById(8L))
+        .thenReturn(Optional.of(hostedRepository(8L, "allow-once", "ALLOW_ONCE", true, 1L)));
+    when(fixture.assets.lockLiveBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, shaB, 5L)));
+    when(fixture.assets.lockLiveBlobById(12L))
+        .thenReturn(Optional.of(fixture.blob(12L, shaC, 5L)));
+    when(fixture.assets.lockLiveBlobById(13L))
+        .thenReturn(Optional.of(fixture.blob(13L, shaA, 5L)));
+    when(fixture.assets.lockLiveBlobById(14L))
+        .thenReturn(Optional.of(fixture.blob(14L, shaD, 5L)));
+    when(fixture.assets.lockLiveBlobById(15L))
+        .thenReturn(Optional.of(fixture.blob(15L, shaE, 5L)));
+    when(fixture.assets.lockLiveBlobById(16L))
+        .thenReturn(Optional.of(fixture.blob(16L, shaF, 5L)));
+    when(fixture.assets.findAssetByPath(1L, "docs/live-same.bin"))
+        .thenReturn(Optional.of(liveAsset(21L)));
+    when(fixture.assets.findBlobById(21L))
+        .thenReturn(Optional.of(fixture.blob(21L, shaD, 5L)));
+    when(fixture.assets.findAssetByPath(1L, "docs/live-diff.bin"))
+        .thenReturn(Optional.of(liveAsset(22L)));
+    when(fixture.assets.findBlobById(22L))
+        .thenReturn(Optional.of(fixture.blob(22L, shaF, 5L)));
+    when(fixture.assets.findAssetByPath(8L, "docs/allow-once.bin"))
+        .thenReturn(Optional.of(liveAsset(23L)));
+    when(adapter.validateItem(eq(fixture.repository), eq(adapterRejected), any()))
+        .thenReturn("adapter rejected the item");
+    when(fixture.staging.insertPromotion(any())).thenReturn(7L);
+
+    StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
+
+    assertFalse(report.promotable());
+    assertTrue(report.error().contains("Staged checksum no longer matches its blob"));
+    verify(fixture.staging).updateItemStatus(6L, StagingDao.ITEM_VALIDATED);
+    verify(fixture.staging).updateItemStatus(11L, StagingDao.ITEM_VALIDATED);
+    for (long id : new long[] {1L, 2L, 3L, 4L, 5L, 7L, 8L, 9L, 10L, 12L, 13L}) {
+      verify(fixture.staging).updateItemStatus(id, StagingDao.ITEM_CONFLICT);
+    }
+  }
+
+  @Test
+  void promotionCleansPreparedPayloadsWhenAStagedBlobDisappears() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingItemRecord deletion =
+        item(1L, 1L, "docs/gone.bin", StagingDao.ITEM_DELETE, null, null, null);
+    StagingItemRecord first =
+        item(2L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, "a".repeat(64), 5L, 11L);
+    StagingItemRecord second =
+        item(3L, 1L, "docs/b.bin", StagingDao.ITEM_ADD, "b".repeat(64), 5L, 12L);
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null,
+        manifest(List.of(deletion, first, second), List.of()),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(deletion, first, second));
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.assets.findBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+    when(fixture.assets.findBlobById(12L)).thenReturn(Optional.empty());
+
+    org.springframework.web.server.ResponseStatusException error =
+        assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    assertTrue(String.valueOf(error.getReason())
+        .contains("Staged blob is no longer available for docs/b.bin"));
+    // The payload prepared for the first item is read and then cleaned up on failure.
+    verify(fixture.blobStorage).get(any());
+    verify(fixture.staging, never()).transitionSession(
+        anyLong(), anyLong(), any(), eq(StagingDao.SESSION_PROMOTING), any(), any(), any());
+  }
+
+  @Test
+  void promotionDelegatesToTheAdapterAndHandlesUnindexedItems() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    when(adapter.materializeBeforePromotion()).thenReturn(false);
+    Fixture fixture = new Fixture(adapter);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingItemRecord published =
+        item(1L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, "a".repeat(64), 5L, 11L);
+    StagingItemRecord unindexed = withAttributes(
+        item(2L, 1L, "docs/u.bin", StagingDao.ITEM_ADD, "b".repeat(64), 5L, 12L),
+        Map.of(StagingComponents.UNINDEXED_ATTRIBUTE, true));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null,
+        manifest(List.of(published, unindexed), List.of()),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(published, unindexed));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.lockLiveBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+    when(fixture.assets.lockLiveBlobById(12L))
+        .thenReturn(Optional.of(fixture.blob(12L, "b".repeat(64), 5L)));
+    when(adapter.promote(
+        eq(fixture.runtime), eq(published), any(AssetBlobRecord.class),
+        any(com.github.klboke.kkrepo.staging.StagingBlobSource.class), any(), any()))
+        .thenReturn(Optional.of("published-by-adapter"));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals(List.of("published-by-adapter", "added"),
+        report.items().stream().map(row -> row.get("result")).toList());
+    verify(adapter).promote(
+        eq(fixture.runtime), eq(published), any(AssetBlobRecord.class),
+        any(com.github.klboke.kkrepo.staging.StagingBlobSource.class), any(), any());
+    verify(fixture.rawHosted).linkInternalBlobUnindexed(
+        eq(fixture.runtime), eq("docs/u.bin"), any(), any(), any(), any());
+  }
+
+  @Test
+  void aFailedPromotionWritesItsFailureReport() {
+    Fixture fixture = new Fixture();
+    StagingItemRecord item =
+        item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, "a".repeat(64), 5L, 11L);
+    Instant now = Instant.now();
+    fixture.session.set(new StagingSessionRecord(
+        1L, "release", StagingDao.SESSION_PREFLIGHTED, 2L, "Local", "alice", now, now,
+        now, null, now.plus(1, ChronoUnit.DAYS), 5L, Map.of()));
+    StagingPromotionRecord planned = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, now);
+    StagingPromotionRecord running = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_RUNNING, null, manifest(List.of(item)),
+        Map.of("promotable", true), now, null, now);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L))
+        .thenReturn(Optional.of(planned), Optional.of(planned), Optional.of(running));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.lockLiveBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    assertEquals(StagingDao.SESSION_FAILED, fixture.session.get().state());
+    verify(fixture.staging).updatePromotion(
+        eq(5L), eq(StagingDao.PROMOTION_FAILED), any(), any(), any(), any());
+  }
+
+  @Test
+  void compensateInvertsGroupChangesAndSkipsUnchangedRows() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    Map<String, Object> unchanged = Map.of(
+        "repositoryId", 1L, "path", "docs/a.bin", "action", StagingDao.ITEM_ADD,
+        "result", "unchanged");
+    Map<String, Object> groupAdd = Map.of(
+        "groupRepositoryId", 9L, "memberRepositoryId", 1L,
+        "action", StagingDao.GROUP_ADD, "result", "published");
+    Map<String, Object> groupUnchanged = Map.of(
+        "groupRepositoryId", 9L, "memberRepositoryId", 1L,
+        "action", StagingDao.GROUP_REMOVE, "result", "unchanged");
+    when(fixture.staging.findLatestPromotion(1L))
+        .thenReturn(Optional.of(succeededPromotion(List.of(unchanged, groupAdd, groupUnchanged))));
+    when(fixture.staging.insertSession(any())).thenReturn(12L);
+    when(fixture.staging.listRepositories(1L)).thenReturn(List.of(
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingRepositoryRecord(
+            1L, 1L, RepositoryFormat.RAW, Instant.now())));
+
+    fixture.service.compensate(1L, ALICE, "127.0.0.1");
+
+    verify(fixture.staging).addRepository(12L, 1L, "raw");
+    org.mockito.ArgumentCaptor<StagingGroupChangeRecord> change =
+        org.mockito.ArgumentCaptor.forClass(StagingGroupChangeRecord.class);
+    verify(fixture.staging).upsertGroupChange(change.capture());
+    assertEquals(StagingDao.GROUP_REMOVE, change.getValue().action());
+    assertEquals(12L, change.getValue().sessionId());
+    verify(fixture.staging, never()).tryInsertItem(any());
+  }
+
+  @Test
+  void compensateRejectsAPromotionReportWithoutItems() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        new StagingPromotionRecord(
+            9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64),
+            Map.of("promotable", true), Instant.now(), Instant.now(), Instant.now())));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+
+    verify(fixture.staging, never()).insertSession(any());
+  }
+
+  @Test
+  void compensateRejectsRowsWithoutTheDataNeededForTheInverse() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    when(fixture.staging.insertSession(any())).thenReturn(12L, 13L, 14L);
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        succeededPromotion(List.of(Map.of(
+            "repositoryId", 1L, "path", "docs/a.bin", "action", "MOVE",
+            "result", "published")))));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        succeededPromotion(List.of(Map.of(
+            "repositoryId", 99L, "path", "docs/a.bin", "action", StagingDao.ITEM_ADD,
+            "result", "published")))));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(
+        succeededPromotion(List.of(Map.of(
+            "repositoryId", 1L, "path", "docs/a.bin", "action", StagingDao.ITEM_REPLACE,
+            "result", "published")))));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void compensateHandlesInsertRacesAndBlobRetentionFailures() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PROMOTED, 4));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.assets.findBlobById(20L))
+        .thenReturn(Optional.of(fixture.blob(20L, "a".repeat(64), 5L)));
+    Map<String, Object> deleteRow = Map.of(
+        "repositoryId", 1L, "path", "docs/a.bin", "action", StagingDao.ITEM_DELETE,
+        "result", "deleted", "previousAssetBlobId", 20L);
+    when(fixture.staging.findLatestPromotion(1L))
+        .thenReturn(Optional.of(succeededPromotion(List.of(deleteRow))));
+
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.empty());
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(32L));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(false);
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.compensate(1L, ALICE, "127.0.0.1"));
+
+    // A blob deleted from the catalogue is recovered by its recorded checksum.
+    Map<String, Object> recoverRow = Map.of(
+        "repositoryId", 1L, "path", "docs/b.bin", "action", StagingDao.ITEM_DELETE,
+        "result", "deleted", "previousSha256", "b".repeat(64),
+        "previousSize", 5L, "previousBlobStoreId", 1L);
+    when(fixture.staging.findLatestPromotion(1L))
+        .thenReturn(Optional.of(succeededPromotion(List.of(recoverRow))));
+    when(fixture.assets.recoverDeletedBlobBySha256(1L, "b".repeat(64), 5L))
+        .thenReturn(Optional.of(fixture.blob(21L, "b".repeat(64), 5L)));
+    when(fixture.blobReferences.retain(any(), anyLong(), anyLong())).thenReturn(true);
+
+    fixture.service.compensate(1L, ALICE, "127.0.0.1");
+
+    verify(fixture.blobReferences).retain(
+        eq(StagingServiceImpl.BLOB_OWNER_TYPE), eq(32L), eq(21L));
+  }
+
+  @Test
+  void deleteItemByKeyUnstagesAnItemOfTheSession() {
+    Fixture fixture = new Fixture();
+    StagingItemRecord item = itemWithBlob(5L, "docs/a.bin", 11L, StagingDao.ITEM_ADD);
+    when(fixture.staging.lockItem(5L)).thenReturn(Optional.of(item));
+
+    assertEquals(1, fixture.service.deleteItemByKey("1", 5L, ALICE, "127.0.0.1"));
+
+    verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 5L);
+    verify(fixture.staging).deleteItem(5L);
+
+    when(fixture.staging.lockItem(99L)).thenReturn(Optional.empty());
+    assertStatus(HttpStatus.NOT_FOUND,
+        () -> fixture.service.deleteItemByKey("1", 99L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void itemByKeyReturnsOnlyAnItemOfTheSession() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.findSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_OPEN, 0)));
+    StagingItemRecord first = itemWithBlob(7L, "docs/a.bin", 11L, StagingDao.ITEM_ADD);
+    StagingItemRecord second = itemWithBlob(8L, "docs/b.bin", 12L, StagingDao.ITEM_ADD);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(first, second));
+
+    assertEquals(8L, fixture.service.itemByKey("release", 8L, ALICE).orElseThrow().id());
+    assertTrue(fixture.service.itemByKey("release", 99L, ALICE).isEmpty());
+  }
+
+  @Test
+  void readStagedBodyServesTheBlobAndRejectsMissingContent() {
+    Fixture fixture = new Fixture();
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.readStagedBody(null));
+
+    AssetBlobRecord blob = fixture.blob(11L, "a".repeat(64), 3L);
+    org.junit.jupiter.api.Assertions.assertArrayEquals(
+        new byte[] {1, 2, 3}, fixture.service.readStagedBody(blob));
+
+    when(fixture.blobStorage.get(any())).thenReturn(Optional.empty());
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.readStagedBody(blob));
+
+    when(fixture.blobStorage.get(any())).thenReturn(Optional.of(new java.io.InputStream() {
+      @Override
+      public int read() throws java.io.IOException {
+        throw new java.io.IOException("read failed");
+      }
+    }));
+    assertThrows(
+        java.io.UncheckedIOException.class, () -> fixture.service.readStagedBody(blob));
+  }
+
+  @Test
+  void promotionRequiresApprovalByAnotherUser() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(
+        StagingDao.SESSION_PREFLIGHTED, 2, Map.of("approvalRequired", true)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    fixture.session.set(session(
+        StagingDao.SESSION_PREFLIGHTED, 2,
+        Map.of("approvalRequired", true, "approvedByUserId", "alice")));
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void approveAndDeleteRejectUnknownSessions() {
+    Fixture fixture = new Fixture();
+    when(fixture.security.decide(eq(ALICE), eq("nexus:staging:admin")))
+        .thenReturn(com.github.klboke.kkrepo.auth.AccessDecision.allow());
+    when(fixture.staging.lockSession(99L)).thenReturn(Optional.empty());
+
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.delete(99L, ALICE, "127.0.0.1"));
+    assertStatus(HttpStatus.NOT_FOUND, () -> fixture.service.approve(99L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void promotionDeletesStagedItems() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingItemRecord gone =
+        item(1L, 1L, "docs/gone.bin", StagingDao.ITEM_DELETE, null, null, null);
+    StagingItemRecord absent =
+        item(2L, 1L, "docs/absent.bin", StagingDao.ITEM_DELETE, null, null, null);
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null,
+        manifest(List.of(gone, absent), List.of()),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(gone, absent));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.rawHosted.deleteInternal(fixture.runtime, "docs/gone.bin"))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(fixture.rawHosted.deleteInternal(fixture.runtime, "docs/absent.bin"))
+        .thenReturn(RepositoryResponse.noBody(404));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals(List.of("already-absent", "deleted"),
+        report.items().stream().map(row -> row.get("result")).toList());
+  }
+
+  @Test
+  void promotionUsesTheAdapterToDeleteAStagedItem() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingItemRecord item =
+        item(1L, 1L, "docs/gone.bin", StagingDao.ITEM_DELETE, null, null, null);
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item), List.of()),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(adapter.delete(fixture.runtime, "docs/gone.bin")).thenReturn(true);
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals("deleted", report.items().get(0).get("result"));
+    verify(adapter).delete(fixture.runtime, "docs/gone.bin");
+  }
+
+  @Test
+  void promotionReportsAnUnchangedAddWhenTheLiveAssetAlreadyMatches() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, sha, 5L)));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals("unchanged", report.items().get(0).get("result"));
+  }
+
+  @Test
+  void promotionFailsWhenALiveAssetWithAnotherChecksumAppearsDuringApply() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    // Preflight sees no live asset and then the same checksum; the asset is replaced by
+    // another payload only when the item is linked.
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
+        .thenReturn(Optional.empty(), Optional.of(liveAsset(20L)),
+            Optional.of(liveAsset(20L)), Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L))
+        .thenReturn(Optional.of(fixture.blob(20L, sha, 5L)),
+            Optional.of(fixture.blob(20L, sha, 5L)),
+            Optional.of(fixture.blob(20L, "b".repeat(64), 5L)));
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void promotionRejectsAWritePolicyThatTurnedToDeny() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_REPLACE, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    // The repository policy changed after preflight: applying the item must re-check it.
+    when(fixture.runtime.writePolicy()).thenReturn("DENY");
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void promotionRejectsAWritePolicyThatTurnedToAllowOnce() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_REPLACE, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.runtime.writePolicy()).thenReturn("ALLOW", "ALLOW_ONCE");
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
+        .thenReturn(Optional.empty(), Optional.empty(), Optional.of(liveAsset(20L)));
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void promotionFailsWhenTheStagedBlobDisappearsDuringApply() {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    // Present during both preflights, gone when the item is linked.
+    when(fixture.assets.lockLiveBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, sha, 5L)),
+            Optional.of(fixture.blob(11L, sha, 5L)), Optional.empty());
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void promotionRejectsAnAdapterItemWithoutAComponentProjection() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    // The adapter neither promoted the item nor projected it into a component.
+    when(adapter.promote(any(), any(), any(), any(), any(), any()))
+        .thenReturn(Optional.empty());
+
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void createFiltersRepositoriesAndIssuesACredential() {
+    Fixture fixture = new Fixture();
+    StagingCredentialService credentials = mock(StagingCredentialService.class);
+    fixture.service.setStagingCredentialService(credentials);
+    when(fixture.staging.insertSession(any())).thenReturn(1L);
+    when(fixture.repositories.findByName("raw")).thenReturn(Optional.of(fixture.repository));
+    when(credentials.issue(any(), any()))
+        .thenReturn(new StagingCredentialService.IssuedCredential("token-1", 9L));
+    when(credentials.withToken(any(), any())).thenReturn(Map.of("stagingTokenId", 9L));
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(true);
+
+    StagingService.CreateResult result = fixture.service.createWithCredential(
+        new StagingService.CreateSessionRequest(
+            "release", java.util.Arrays.asList(null, " ", "raw", "raw"), null, 3, null, null),
+        ALICE, "127.0.0.1");
+
+    assertEquals("token-1", result.token());
+    verify(fixture.staging).addRepository(1L, 1L, "raw");
+
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(false);
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.createWithCredential(
+        new StagingService.CreateSessionRequest("release", null, null, null, null, null),
+        ALICE, "127.0.0.1"));
+
+    assertStatus(HttpStatus.BAD_REQUEST,
+        () -> fixture.service.create(null, ALICE, "127.0.0.1"));
+  }
+
+  @Test
+  void anUploadInsertRaceReleasesTheWinnerAndRetainsTheUpload() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.rawHosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(fixture.blob(11L, "a".repeat(64), 3L));
+    when(fixture.assets.findAssetByPath(eq(1L), any())).thenReturn(Optional.empty());
+    when(fixture.staging.findItem(eq(1L), eq(1L), any()))
+        .thenReturn(Optional.empty(),
+            Optional.of(itemWithBlob(21L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.empty());
+    when(fixture.blobReferences.retain(
+        eq(StagingServiceImpl.UPLOAD_BLOB_OWNER_TYPE), anyLong(), anyLong())).thenReturn(true);
+    when(fixture.blobReferences.retain(
+        eq(StagingServiceImpl.BLOB_OWNER_TYPE), anyLong(), anyLong())).thenReturn(false);
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.putRaw(
+        fixture.runtime, "1", "docs/a.bin",
+        new java.io.ByteArrayInputStream(new byte[] {1}), " ", ALICE, "127.0.0.1"));
+
+    verify(fixture.blobReferences)
+        .releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 21L);
+    org.mockito.ArgumentCaptor<StagingItemRecord> updated =
+        org.mockito.ArgumentCaptor.forClass(StagingItemRecord.class);
+    verify(fixture.staging).updateItem(updated.capture());
+    // A blank upload content type falls back to the stored blob's type.
+    assertEquals("text/plain", updated.getValue().contentType());
+  }
+
+  @Test
+  void deleteRawUpdatesAnExistingStagedDeletion() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/a.bin")))
+        .thenReturn(Optional.of(itemWithBlob(5L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+
+    assertEquals(1, fixture.service.deleteRaw(
+        fixture.runtime, "1", "docs/a.bin", ALICE, "127.0.0.1"));
+
+    verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 5L);
+    verify(fixture.staging).updateItem(any());
+  }
+
+  @Test
+  void deleteRawRecoversFromAnInsertRace() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/b.bin")))
+        .thenReturn(Optional.empty(),
+            Optional.of(itemWithBlob(7L, "docs/b.bin", 12L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findAssetByPath(1L, "docs/b.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.empty());
+
+    assertEquals(1, fixture.service.deleteRaw(
+        fixture.runtime, "1", "docs/b.bin", ALICE, "127.0.0.1"));
+
+    verify(fixture.staging).tryInsertItem(any());
+  }
+
+  @Test
+  void deleteRawRequiresAConcreteAdapterPath() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.MAVEN2)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
+    when(adapter.normalizePath("bad")).thenReturn(Optional.empty());
+
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> fixture.service.deleteRaw(
+            fixture.runtime, "1", "bad", ALICE, "127.0.0.1"));
+  }
+
+  private static StagingPromotionRecord succeededPromotion(List<Map<String, Object>> rows) {
+    return new StagingPromotionRecord(
+        9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64),
+        Map.of("items", rows), Instant.now(), Instant.now(), Instant.now());
+  }
+
   private static void assertStatus(
       HttpStatus expected, org.junit.jupiter.api.function.Executable call) {
     org.springframework.web.server.ResponseStatusException error =
@@ -1490,6 +2349,73 @@ class StagingServiceTest {
     return new RepositoryRecord(
         id, name, format, RepositoryType.GROUP, name, true, 1L, null, null, null, null,
         "ALLOW", true, Map.of());
+  }
+
+  private static StagingGroupChangeRecord groupChange(
+      long id, long groupId, long memberId, String action) {
+    return new StagingGroupChangeRecord(
+        id, 1L, groupId, memberId, action, null, StagingDao.GROUP_STAGED,
+        Instant.now(), Instant.now());
+  }
+
+  private static StagingItemRecord item(
+      long id,
+      long repositoryId,
+      String path,
+      String action,
+      String sha256,
+      Long size,
+      Long blobId) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, repositoryId, RepositoryFormat.RAW, path, PersistenceHashes.pathHash(path),
+        action, StagingDao.ITEM_STAGED, 1L, blobId, "text/plain", size, sha256, null, null,
+        path, null, null, Map.of(), now, now);
+  }
+
+  private static StagingItemRecord withAttributes(
+      StagingItemRecord item, Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        item.id(), item.sessionId(), item.repositoryId(), item.format(), item.logicalPath(),
+        item.logicalPathHash(), item.action(), item.status(), item.blobStoreId(),
+        item.assetBlobId(), item.contentType(), item.size(), item.sha256(), item.md5(),
+        item.sha1(), item.sourcePath(), item.expectedSha256(), item.expectedSize(),
+        attributes, item.createdAt(), item.updatedAt());
+  }
+
+  private static RepositoryRecord hostedRepository(
+      long id, String name, String writePolicy, boolean online, Long blobStoreId) {
+    return new RepositoryRecord(
+        id, name, RepositoryFormat.RAW, RepositoryType.HOSTED, name, online,
+        blobStoreId, null, null, null, null, writePolicy, true, Map.of());
+  }
+
+  private static String manifest(
+      List<StagingItemRecord> items, List<StagingGroupChangeRecord> groups) {
+    StringBuilder value = new StringBuilder();
+    items.stream()
+        .sorted(java.util.Comparator.comparingLong(StagingItemRecord::repositoryId)
+            .thenComparing(StagingItemRecord::logicalPath))
+        .forEach(item -> value.append("item").append('\u0000')
+            .append(item.repositoryId()).append('\u0000')
+            .append(item.logicalPath()).append('\u0000')
+            .append(item.action()).append('\u0000')
+            .append(item.sha256() == null ? "" : item.sha256()).append('\u0000')
+            .append(item.size() == null ? "" : item.size()).append('\n'));
+    groups.stream()
+        .sorted(java.util.Comparator.comparingLong(StagingGroupChangeRecord::groupRepositoryId)
+            .thenComparingLong(StagingGroupChangeRecord::memberRepositoryId))
+        .forEach(change -> value.append("group").append('\u0000')
+            .append(change.groupRepositoryId()).append('\u0000')
+            .append(change.memberRepositoryId()).append('\u0000')
+            .append(change.action()).append('\u0000')
+            .append(change.position() == null ? "" : change.position()).append('\n'));
+    try {
+      return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+          .digest(value.toString().getBytes(StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   private static StagingSessionRecord sessionWithExpiry(String state, Instant expiresAt) {
