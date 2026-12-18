@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.staging;
 
+import com.github.klboke.kkrepo.staging.StagingComponents;
 import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
 import com.github.klboke.kkrepo.staging.StagingService;
