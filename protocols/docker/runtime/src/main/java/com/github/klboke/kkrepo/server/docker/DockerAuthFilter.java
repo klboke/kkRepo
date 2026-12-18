@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
@@ -37,6 +39,13 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final DockerPathParser parser = new DockerPathParser();
+  private com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setStagingCredentialService(
+      com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials) {
+    this.stagingCredentials = stagingCredentials;
+  }
 
   public DockerAuthFilter(
       RepositoryRuntimeRegistry registry,
@@ -119,6 +128,11 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       return;
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
+    if (stagingCredentials != null) {
+      // Docker clients cannot send X-KkRepo-Staging, so a staging token must bind its session on
+      // every step of the push flow (upload start, blob upload, manifest PUT).
+      stagingCredentials.bind(request, subject.get());
+    }
     if (scannerToken) {
       request.setAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST, true);
     }
