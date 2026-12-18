@@ -609,6 +609,63 @@ class RawAssetWriterTest {
         new RawAssetWriter(assetDao, componentDao, browseNodeDao, cache, null));
   }
 
+  @Test
+  void stagedBlobIsPersistedWithoutLiveRows() {
+    Fixture fixture = fixture();
+    stubUploadedBlob(fixture);
+
+    AssetBlobRecord blob = fixture.writer.storeStagedBlob(runtime(), fixture.storage, 1L, PATH,
+        new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8)), "text/plain",
+        Map.of("stagingItem", "7"), "alice", "127.0.0.1");
+
+    assertNotNull(blob);
+    assertEquals(2L, blob.id());
+    // The whole point of a staged write: no asset, component or browse row is created.
+    verify(fixture.assetDao, never()).tryInsertAsset(any());
+    verifyNoInteractions(fixture.componentDao);
+    verifyNoInteractions(fixture.browseNodeDao);
+    verify(fixture.assetDao, never()).hasLiveBlobForObjectKeyHash(anyLong(), any());
+    verify(fixture.storage, never()).delete(any());
+  }
+
+  @Test
+  void stagedFileBlobIsPersistedWithoutLiveRows(@TempDir Path directory) throws Exception {
+    Fixture fixture = fixture();
+    when(fixture.storage.putFile(eq("raw"), anyString(), any(Path.class), anyString()))
+        .thenAnswer(invocation -> new BlobReference(
+            "bucket", invocation.getArgument(1), invocation.getArgument(3), 4L));
+    when(fixture.assetDao.insertBlobOrFindExisting(any()))
+        .thenAnswer(invocation -> ((AssetBlobRecord) invocation.getArgument(0)).withId(2L));
+    Path file = Files.writeString(directory.resolve("content.apk"), "body");
+
+    AssetBlobRecord blob = fixture.writer.storeStagedBlobFile(runtime(), fixture.storage, 1L, PATH,
+        file, "application/octet-stream", Map.of(), "alice", "127.0.0.1");
+
+    assertNotNull(blob);
+    verify(fixture.assetDao, never()).tryInsertAsset(any());
+    verifyNoInteractions(fixture.componentDao);
+    verifyNoInteractions(fixture.browseNodeDao);
+  }
+
+  @Test
+  void aFailedStagedPersistReleasesTheUploadedBlob() {
+    Fixture fixture = fixture();
+    stubUploadedBlob(fixture);
+    when(fixture.assetDao.findReusableBlobBySha256(anyLong(), anyString(), anyLong()))
+        .thenReturn(Optional.empty());
+    org.mockito.Mockito.doThrow(new IllegalStateException("insert failed"))
+        .when(fixture.assetDao).insertBlobOrFindExisting(any());
+    when(fixture.assetDao.hasLiveBlobForObjectKeyHash(anyLong(), any())).thenReturn(false);
+
+    assertThrows(IllegalStateException.class, () -> fixture.writer.storeStagedBlob(
+        runtime(), fixture.storage, 1L, PATH,
+        new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8)), "text/plain",
+        Map.of(), "alice", "127.0.0.1"));
+
+    // The upload is not left orphaned in the object store.
+    verify(fixture.storage).delete(any());
+  }
+
   private static void stubUploadedBlob(Fixture fixture) {
     when(fixture.assetDao.findReusableBlobBySha256(eq(1L), anyString(), anyLong()))
         .thenReturn(Optional.empty());

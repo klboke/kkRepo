@@ -87,6 +87,7 @@ point remain at the root.
 | `storage/file` | Local/test file blob storage implementation |
 | `cache` | Rebuildable in-process TTL cache abstractions |
 | `protocols/maven/spec` | Maven parsing, metadata, layout, and policy helpers |
+| `protocols/openvsx/spec` | Open VSX registry paths, identities, and version ordering |
 | `protocols/npm/spec` | npm path and metadata helpers |
 | `protocols/pypi/spec` | PyPI name normalization, paths, simple index parsing/rendering, remote index path, request path decoding, and errors |
 | `protocols/go/spec` | Go module path/version validation plus hosted, proxy, and group protocol helpers |

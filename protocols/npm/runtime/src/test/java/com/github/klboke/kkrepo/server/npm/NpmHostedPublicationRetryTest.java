@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.npm;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
