@@ -1,4 +1,4 @@
-package com.github.klboke.kkrepo.server.staging;
+package com.github.klboke.kkrepo.staging;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
