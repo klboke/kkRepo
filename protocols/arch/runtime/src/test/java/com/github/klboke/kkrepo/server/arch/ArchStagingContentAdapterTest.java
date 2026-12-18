@@ -144,6 +144,74 @@ class ArchStagingContentAdapterTest {
     verify(hosted).deleteInternal(runtime, fileName + ".sig");
   }
 
+  @Test
+  void rejectsUnknownPathsWhenNormalizing() {
+    assertTrue(adapter.normalizePath("..").isEmpty());
+    assertTrue(adapter.normalizePath("unknown.bin").isEmpty());
+    assertTrue(adapter.supports(RepositoryFormat.ARCH));
+    assertFalse(adapter.supports(RepositoryFormat.RAW));
+  }
+
+  @Test
+  void rejectsUnreadableAndOversizedUploads() {
+    String fileName = "demo-1.0.0-1-x86_64.pkg.tar.zst.sig";
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "unknown.bin", new ByteArrayInputStream(new byte[] {1}),
+            null, "alice", "ip"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, fileName,
+            new ByteArrayInputStream(new byte[1024 * 1024 + 1]), null, "alice", "ip"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, fileName, failingStream(), null, "alice", "ip"));
+  }
+
+  @Test
+  void generatesMetadataOnlyForGeneratedPathsWithStagedOrDeletedItems() {
+    when(staging.listItems(3L)).thenReturn(List.of());
+    assertTrue(adapter.generatedMetadata(runtime, 3L, "..", false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 3L,
+        "demo-1.0.0-1-x86_64.pkg.tar.zst", false).isEmpty());
+
+    StagingItemRecord foreign =
+        item(2L, "ADD", "demo-1.0.0-1-x86_64.pkg.tar.zst", Map.of());
+    StagingItemRecord deleted = item(1L, "DELETE", "core.db", Map.of());
+    when(staging.listItems(4L)).thenReturn(List.of(foreign, deleted));
+    when(archHosted.stagedDatabase(any(), any(), eq(List.of()), eq(Set.of("core.db")),
+        eq(false))).thenReturn(RepositoryResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 4L, "core.db", false).isPresent());
+  }
+
+  @Test
+  void deleteReportsMissingPathsAndLeavesNonPackageSignaturesAlone() {
+    when(hosted.deleteInternal(runtime, "core.db"))
+        .thenReturn(RepositoryResponse.noBody(404));
+
+    assertFalse(adapter.delete(runtime, "core.db"));
+
+    verify(hosted, org.mockito.Mockito.never()).deleteInternal(runtime, "core.db.sig");
+  }
+
+  private static StagingItemRecord item(
+      long repositoryId, String action, String logicalPath, Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 1L, repositoryId, RepositoryFormat.ARCH, logicalPath, new byte[32], action,
+        "STAGED", 1L, 1L, ArchMediaTypes.PACKAGE_ZSTD, 1L, "2".repeat(64), "3".repeat(32),
+        "4".repeat(64), null, null, null, attributes, Instant.now(), Instant.now());
+  }
+
+  private static java.io.InputStream failingStream() {
+    return new java.io.InputStream() {
+      @Override
+      public int read() throws java.io.IOException {
+        throw new java.io.IOException("boom");
+      }
+    };
+  }
+
   private static AssetBlobRecord blob(long id, String contentType) {
     Instant now = Instant.now();
     return new AssetBlobRecord(

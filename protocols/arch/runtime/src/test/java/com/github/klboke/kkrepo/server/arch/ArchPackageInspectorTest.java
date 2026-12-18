@@ -71,6 +71,64 @@ class ArchPackageInspectorTest {
             empty, "empty-1.0.0-1-any.pkg.tar", 1, "md5", "sha256"));
   }
 
+  @Test
+  void rejectsInvalidFilenamesAndMissingIdentityFields() throws Exception {
+    ArchPackageInspector inspector = new ArchPackageInspector();
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> inspector.inspect(
+            tempDir.resolve("missing"), "not-a-package.txt", 1, "md5", "sha256"));
+
+    Path packageFile = tempDir.resolve("demo-1.0.0-1-x86_64.pkg.tar");
+    Files.write(packageFile, packageWithPkginfo("""
+        pkgname = demo
+        arch = x86_64
+        """));
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> inspector.inspect(
+            packageFile, "demo-1.0.0-1-x86_64.pkg.tar", 1, "md5", "sha256"));
+  }
+
+  @Test
+  void rejectsUnsupportedCompressionAndOversizedPkginfo() throws Exception {
+    ArchPackageInspector inspector = new ArchPackageInspector();
+    Path unsupported = tempDir.resolve("demo-1.0.0-1-x86_64.pkg.tar.lrz");
+    Files.write(unsupported, new byte[] {1});
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> inspector.inspect(
+            unsupported, "demo-1.0.0-1-x86_64.pkg.tar.lrz", 1, "md5", "sha256"));
+
+    Path oversized = tempDir.resolve("big-1.0.0-1-any.pkg.tar");
+    byte[] pkginfo = new byte[1024 * 1024 + 1];
+    java.util.Arrays.fill(pkginfo, (byte) '#');
+    Files.write(oversized, tar(entry(".PKGINFO", pkginfo)));
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> inspector.inspect(
+            oversized, "big-1.0.0-1-any.pkg.tar", 1, "md5", "sha256"));
+  }
+
+  @Test
+  void stripsDotSlashPrefixesAndSkipsMalformedPkginfoLines() throws Exception {
+    Path packageFile = tempDir.resolve("demo-1.0.0-1-x86_64.pkg.tar");
+    Files.write(packageFile, tar(
+        entry("usr/bin/demo", new byte[] {1}),
+        entry("./.PKGINFO", ("""
+            # comment
+            garbage
+             = orphan
+            empty =
+            pkgname = demo
+            pkgver = 1.0.0-1
+            arch = x86_64
+            size = not-a-number
+            """).getBytes(StandardCharsets.UTF_8))));
+
+    ArchPackageInspector.Inspected inspected = new ArchPackageInspector().inspect(
+        packageFile, "demo-1.0.0-1-x86_64.pkg.tar", 1, "md5", "sha256");
+
+    assertEquals("demo", inspected.desc().name());
+    assertEquals(null, inspected.desc().installedSize());
+  }
+
   private static byte[] packageWithPkginfo(String pkginfo) throws Exception {
     return tar(entry(".PKGINFO", pkginfo.getBytes(StandardCharsets.UTF_8)));
   }

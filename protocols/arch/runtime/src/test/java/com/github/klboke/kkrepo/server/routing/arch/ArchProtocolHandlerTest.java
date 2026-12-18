@@ -103,6 +103,9 @@ class ArchProtocolHandlerTest {
     org.junit.jupiter.api.Assertions.assertThrows(
         com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
         () -> handler.handle(request(runtime, "PUT", "core.db", new byte[0])));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> handler.handle(request(runtime, "PUT", "core.db.sig", new byte[0])));
   }
 
   @Test
@@ -111,6 +114,120 @@ class ArchProtocolHandlerTest {
     org.junit.jupiter.api.Assertions.assertThrows(
         com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
         () -> handler.handle(request(runtime, "GET", "bad%2Fpath", null)));
+  }
+
+  @Test
+  void exposesRoutesForEveryRepositoryTypeAndMethod() {
+    assertEquals(RepositoryType.values().length * 5, handler.routes().size());
+  }
+
+  @Test
+  void rejectsWritesOnNonHostedRepositoriesAndUnsupportedPaths() {
+    byte[] body = new byte[] {1};
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime(RepositoryType.PROXY), "PUT",
+            "demo-1.0.0-1-x86_64.pkg.tar.zst", body)));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> handler.handle(request(runtime(RepositoryType.HOSTED), "PUT", "public-key",
+            body)));
+  }
+
+  @Test
+  void handlesDeletesHeadsAndRejectsPosts() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(service.delete(eq(runtime), any(), eq(true))).thenReturn(
+        RepositoryResponse.noBody(204));
+
+    assertEquals(204, handler.handle(request(runtime, "DELETE",
+        "demo-1.0.0-1-x86_64.pkg.tar.zst", null)).getStatusCode().value());
+
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime, "POST", "core.db", new byte[0])));
+
+    when(service.get(eq(runtime), any(), eq(true))).thenReturn(
+        RepositoryResponse.noBody(200));
+    assertEquals(200, handler.handle(request(runtime, "HEAD", "core.db", null))
+        .getStatusCode().value());
+  }
+
+  @Test
+  void passesThroughProtocolExceptions() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    when(service.get(eq(runtime), any(), eq(false))).thenThrow(
+        new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException(
+            "missing"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
+        () -> handler.handle(request(runtime, "GET", "missing", null)));
+
+    when(service.get(eq(runtime), any(), eq(false))).thenThrow(
+        new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed(
+            "nope"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> handler.handle(request(runtime, "GET", "missing", null)));
+
+    when(service.get(eq(runtime), any(), eq(false))).thenThrow(
+        new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.WritePolicyDenied(
+            "denied"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.WritePolicyDenied.class,
+        () -> handler.handle(request(runtime, "GET", "missing", null)));
+  }
+
+  @Test
+  void servesConditionalStreamingAndRawContentTypeResponses() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    byte[] body = new byte[] {1, 2, 3};
+    when(service.get(eq(runtime), any(), eq(false))).thenReturn(RepositoryResponse.ok(
+        new ByteArrayInputStream(body), body.length, "text/plain", "etag", null));
+
+    MockHttpServletRequest conditional =
+        new MockHttpServletRequest("GET", "/repository/demo/core.db");
+    conditional.addHeader("If-None-Match", "etag");
+    ResponseEntity<?> notModified = handler.handle(new RepositoryProtocolRequest(
+        runtime, runtime.name(), "core.db", HttpMethod.GET, conditional, null, null));
+    assertEquals(304, notModified.getStatusCode().value());
+
+    when(service.get(eq(runtime), any(), eq(false))).thenReturn(RepositoryResponse.ok(
+        new ByteArrayInputStream(body), body.length, "text/plain", "etag", null));
+    ResponseEntity<?> ok = handler.handle(request(runtime, "GET", "core.db", null));
+    assertEquals(200, ok.getStatusCode().value());
+    java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+    ((org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody) ok.getBody())
+        .writeTo(output);
+    org.junit.jupiter.api.Assertions.assertArrayEquals(body, output.toByteArray());
+
+    when(service.get(eq(runtime), any(), eq(false))).thenReturn(RepositoryResponse.ok(
+        new ByteArrayInputStream(body), body.length, "not a media type;", "etag", null));
+    ResponseEntity<?> rawContentType =
+        handler.handle(request(runtime, "GET", "core.db", null));
+    assertEquals("not a media type;",
+        rawContentType.getHeaders().getFirst("Content-Type"));
+  }
+
+  @Test
+  void resolvesTheAuthenticatedActorForWrites() throws Exception {
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED);
+    MockHttpServletRequest servlet = new MockHttpServletRequest(
+        "PUT", "/repository/demo/demo-1.0.0-1-x86_64.pkg.tar.zst");
+    servlet.setContent(new byte[] {1});
+    servlet.setAttribute(
+        com.github.klboke.kkrepo.server.security.AuthenticatedSubject.REQUEST_ATTRIBUTE,
+        new com.github.klboke.kkrepo.server.security.AuthenticatedSubject(
+            "test", "alice", null, null, null));
+    when(service.publish(eq(runtime), eq("demo-1.0.0-1-x86_64.pkg.tar.zst"), any(),
+        eq("alice"), any())).thenReturn(
+            new ArchService.Published("demo-1.0.0-1-x86_64.pkg.tar.zst"));
+
+    ResponseEntity<?> response = handler.handle(new RepositoryProtocolRequest(
+        runtime, runtime.name(), "demo-1.0.0-1-x86_64.pkg.tar.zst", HttpMethod.PUT, servlet,
+        null, null));
+
+    assertEquals(201, response.getStatusCode().value());
   }
 
   private static RepositoryRuntime runtime(RepositoryType type) {

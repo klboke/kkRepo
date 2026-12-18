@@ -2,26 +2,47 @@ package com.github.klboke.kkrepo.server.arch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ArchSigningKeyDao;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import org.bouncycastle.bcpg.ArmoredOutputStream;
+import org.bouncycastle.bcpg.HashAlgorithmTags;
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags;
+import org.bouncycastle.bcpg.sig.KeyFlags;
+import org.bouncycastle.openpgp.PGPKeyPair;
+import org.bouncycastle.openpgp.PGPKeyRingGenerator;
+import org.bouncycastle.openpgp.PGPPublicKey;
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection;
 import org.bouncycastle.openpgp.PGPSignature;
 import org.bouncycastle.openpgp.PGPSignatureList;
+import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator;
 import org.bouncycastle.openpgp.PGPUtil;
+import org.bouncycastle.openpgp.operator.PGPDigestCalculator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentSignerBuilder;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPDigestCalculatorProviderBuilder;
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair;
+import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyEncryptorBuilder;
 import org.junit.jupiter.api.Test;
 
 class ArchSigningServiceTest {
@@ -60,6 +81,89 @@ class ArchSigningServiceTest {
         () -> service.rotate(runtime(), " ", null));
     assertThrows(IllegalArgumentException.class,
         () -> service.rotate(runtime(), "not a key", ""));
+  }
+
+  @Test
+  void importsAKeyAndSignsWithIt() throws Exception {
+    ArchSigningService service = new ArchSigningService(new InMemoryKeys());
+    RepositoryRuntime runtime = runtime();
+
+    ArchSigningKeyDao.SigningKey row = service.rotate(runtime, generatePrivateKeyArmor(), null);
+
+    assertEquals(1, row.revision());
+    assertTrue(row.publicKey().contains("BEGIN PGP PUBLIC KEY BLOCK"));
+    assertEquals(row.fingerprint(), service.activeRow(runtime).orElseThrow().fingerprint());
+    assertEquals(row.fingerprint(), service.status(runtime).fingerprint());
+    assertEquals(row.fingerprint(), service.active(runtime).orElseThrow().fingerprint());
+
+    ArchSigningService.SigningMaterial material = service.active(runtime).orElseThrow();
+    byte[] signature = service.sign(
+        "database".getBytes(StandardCharsets.UTF_8), material, null);
+    assertTrue(new String(signature, StandardCharsets.UTF_8)
+        .contains("BEGIN PGP SIGNATURE"));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.sign(null, material, Instant.EPOCH));
+  }
+
+  @Test
+  void publicKeyArmorSkipsBlankKeysAndSeparatesBlocks() {
+    ArchSigningKeyDao keys = mock(ArchSigningKeyDao.class);
+    ArchSigningService service = new ArchSigningService(keys);
+    RepositoryRuntime runtime = runtime();
+    ArchSigningKeyDao.SigningKey active = new ArchSigningKeyDao.SigningKey(
+        7L, 2, "id", "fp", "enc", "PUBLIC-ACTIVE", true, Instant.EPOCH);
+
+    assertNull(service.status(runtime));
+    when(keys.findActiveSigningKey(7L)).thenReturn(Optional.of(active));
+    when(keys.listSigningKeys(7L, 2)).thenReturn(List.of(
+        active,
+        new ArchSigningKeyDao.SigningKey(7L, 1, "id", "fp", "enc", " \n", false,
+            Instant.EPOCH),
+        new ArchSigningKeyDao.SigningKey(7L, 0, "id", "fp", "enc", "PUBLIC-OLD\n", false,
+            Instant.EPOCH)));
+    assertEquals("PUBLIC-ACTIVE\nPUBLIC-OLD\n", service.publicKeyArmor(runtime));
+
+    when(keys.listSigningKeys(7L, 2)).thenReturn(List.of(
+        new ArchSigningKeyDao.SigningKey(7L, 2, "id", "fp", "enc", "PUBLIC-ACTIVE\n", true,
+            Instant.EPOCH),
+        new ArchSigningKeyDao.SigningKey(7L, 1, "id", "fp", "enc", "PUBLIC-OLD", false,
+            Instant.EPOCH)));
+    assertEquals("PUBLIC-ACTIVE\nPUBLIC-OLD", service.publicKeyArmor(runtime));
+  }
+
+  @Test
+  void publicKeyArmorFailsWhenRetainedKeysAreEmpty() {
+    ArchSigningKeyDao keys = mock(ArchSigningKeyDao.class);
+    when(keys.findActiveSigningKey(7L)).thenReturn(Optional.of(
+        new ArchSigningKeyDao.SigningKey(
+            7L, 2, "id", "fp", "enc", "PUBLIC", true, Instant.EPOCH)));
+    when(keys.listSigningKeys(7L, 2)).thenReturn(List.of());
+
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> new ArchSigningService(keys).publicKeyArmor(runtime()));
+  }
+
+  private static String generatePrivateKeyArmor() throws Exception {
+    KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+    rsa.initialize(2048, new SecureRandom());
+    PGPKeyPair pair = new JcaPGPKeyPair(
+        PGPPublicKey.RSA_SIGN, rsa.generateKeyPair(), new Date());
+    PGPDigestCalculator sha1 =
+        new JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1);
+    PGPSignatureSubpacketGenerator certification = new PGPSignatureSubpacketGenerator();
+    certification.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
+    JcaPGPContentSignerBuilder signer = new JcaPGPContentSignerBuilder(
+        pair.getPublicKey().getAlgorithm(), HashAlgorithmTags.SHA256);
+    JcePBESecretKeyEncryptorBuilder encryptor = new JcePBESecretKeyEncryptorBuilder(
+        SymmetricKeyAlgorithmTags.AES_256, sha1);
+    PGPKeyRingGenerator rings = new PGPKeyRingGenerator(
+        PGPSignature.POSITIVE_CERTIFICATION, pair, "test <test@example.test>", sha1,
+        certification.generate(), null, signer, encryptor.build(new char[0]));
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ArmoredOutputStream armor = new ArmoredOutputStream(bytes)) {
+      rings.generateSecretKeyRing().encode(armor);
+    }
+    return bytes.toString(StandardCharsets.UTF_8);
   }
 
   private static void verify(byte[] data, byte[] signature, String publicArmor) throws Exception {
