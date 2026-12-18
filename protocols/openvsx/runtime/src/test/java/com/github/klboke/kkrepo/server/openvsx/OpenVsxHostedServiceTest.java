@@ -1,0 +1,397 @@
+package com.github.klboke.kkrepo.server.openvsx;
+
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.component;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.hosted;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.path;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.proxy;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.query;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.runtime;
+import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.vsix;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
+import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxPath;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class OpenVsxHostedServiceTest {
+  private static final String BASE = "https://repo.test";
+  private static final String REPOSITORY = "demo";
+  private static final String PACKAGE_JSON =
+      "{\"publisher\":\"acme\",\"name\":\"demo\",\"version\":\"1.2.3\"}";
+
+  private final ComponentDao components = mock(ComponentDao.class);
+  private final OpenVsxAssetSupport assets = mock(OpenVsxAssetSupport.class);
+  private final ObjectMapper objectMapper = new ObjectMapper();
+  private final OpenVsxMetadata metadata = new OpenVsxMetadata(objectMapper);
+  private final OpenVsxVsixInspector inspector = new OpenVsxVsixInspector(objectMapper);
+  private final OpenVsxHostedService service =
+      new OpenVsxHostedService(components, assets, inspector, metadata, 1024 * 1024);
+  private final RepositoryRuntime hosted = hosted(1L, REPOSITORY);
+
+  @Test
+  void rootAndRegistryVersionAreServedForGetAndHead() throws Exception {
+    RepositoryResponse root =
+        service.get(hosted, path(OpenVsxPath.Kind.ROOT), query(), BASE, REPOSITORY, false);
+    assertEquals(200, root.status());
+    assertEquals("text/plain", root.contentType());
+    assertTrue(new String(root.body().readAllBytes(), StandardCharsets.UTF_8)
+        .contains("Open VSX repository"));
+
+    RepositoryResponse head =
+        service.get(hosted, path(OpenVsxPath.Kind.ROOT), query(), BASE, REPOSITORY, true);
+    assertEquals(200, head.status());
+    assertFalse(head.hasBody());
+
+    RepositoryResponse registry = service.get(
+        hosted, path(OpenVsxPath.Kind.REGISTRY_VERSION), query(), BASE, REPOSITORY, false);
+    Map<?, ?> json = objectMapper.readValue(registry.body(), Map.class);
+    assertEquals("kkrepo-openvsx-1", json.get("version"));
+    assertEquals(1024 * 1024, ((Number) json.get("maxExtensionSize")).intValue());
+  }
+
+  @Test
+  void namespaceListsOnlyMatchingHostedExtensions() throws Exception {
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component("acme", "demo", "1.2.0"),
+        component("other", "tool", "1.0.0")));
+
+    RepositoryResponse response = service.get(
+        hosted, path(OpenVsxPath.Kind.NAMESPACE, "acme", null), query(), BASE, REPOSITORY, false);
+
+    Map<?, ?> json = objectMapper.readValue(response.body(), Map.class);
+    assertEquals("acme", json.get("name"));
+    assertEquals(true, json.get("verified"));
+    assertTrue(((Map<?, ?>) json.get("extensions")).containsKey("demo"));
+    assertFalse(((Map<?, ?>) json.get("extensions")).containsKey("tool"));
+  }
+
+  @Test
+  void extensionMetadataSelectsTheLatestVersion() throws Exception {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(
+        component("acme", "demo", "1.0.0"),
+        component("acme", "demo", "1.2.0")));
+
+    RepositoryResponse response = service.get(
+        hosted, path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE, REPOSITORY, false);
+
+    Map<?, ?> json = objectMapper.readValue(response.body(), Map.class);
+    assertEquals("1.2.0", json.get("version"));
+    assertEquals(2, ((Map<?, ?>) json.get("allVersions")).size());
+  }
+
+  @Test
+  void extensionVersionAndVersionsListingResolveTheRequestedView() throws Exception {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(
+        component("acme", "demo", "1.0.0"),
+        component("acme", "demo", "1.2.0")));
+
+    RepositoryResponse version = service.get(hosted,
+        path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "1.0.0", null, null, null),
+        query(), BASE, REPOSITORY, false);
+    assertEquals("1.0.0", objectMapper.readValue(version.body(), Map.class).get("version"));
+
+    RepositoryResponse versions = service.get(hosted,
+        path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
+        false);
+    Map<?, ?> json = objectMapper.readValue(versions.body(), Map.class);
+    assertEquals(2, json.get("totalSize"));
+    assertEquals(2, ((Map<?, ?>) json.get("versions")).size());
+
+    RepositoryResponse references = service.get(hosted,
+        path(OpenVsxPath.Kind.VERSION_REFERENCES, "acme", "demo"), query(), BASE, REPOSITORY,
+        false);
+    assertEquals(2, objectMapper.readValue(references.body(), Map.class).get("totalSize"));
+  }
+
+  @Test
+  void missingExtensionOrVersionIsNotFound() {
+    when(components.listByName(1L, "demo")).thenReturn(List.of());
+
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(
+        hosted, path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE, REPOSITORY,
+        false));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(hosted,
+        path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "9.9.9", null, null, null),
+        query(), BASE, REPOSITORY, false));
+  }
+
+  @Test
+  void searchAndQueryApplyTheTextAndCategoryFilters() throws Exception {
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component("acme", "demo", "1.0.0", null,
+            Map.of("displayName", "Demo", "categories", List.of("Testing"))),
+        component("acme", "other", "2.0.0", null,
+            Map.of("description", "Unrelated", "categories", List.of("Other")))));
+
+    RepositoryResponse search = service.get(hosted, path(OpenVsxPath.Kind.SEARCH),
+        query("demo", "Testing", null), BASE, REPOSITORY, false);
+    Map<?, ?> searchJson = objectMapper.readValue(search.body(), Map.class);
+    assertEquals(1, ((List<?>) searchJson.get("extensions")).size());
+
+    RepositoryResponse queryResponse = service.get(hosted, path(OpenVsxPath.Kind.QUERY),
+        query("unrelated", null, null), BASE, REPOSITORY, false);
+    Map<?, ?> queryJson = objectMapper.readValue(queryResponse.body(), Map.class);
+    assertEquals(1, ((List<?>) queryJson.get("extensions")).size());
+
+    RepositoryResponse vscodeQuery = service.get(hosted, path(OpenVsxPath.Kind.VSCODE_QUERY),
+        query(), BASE, REPOSITORY, false);
+    assertTrue(objectMapper.readValue(vscodeQuery.body(), Map.class).containsKey("results"));
+  }
+
+  @Test
+  void vscodeLatestAndReviewsAreProjected() throws Exception {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component("acme", "demo", "1.0.0")));
+
+    RepositoryResponse latest = service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_LATEST, "acme", "demo"), query(), BASE, REPOSITORY, false);
+    assertEquals("1.0.0", objectMapper.readValue(latest.body(), Map.class).get("version"));
+
+    RepositoryResponse reviews = service.get(hosted, path(OpenVsxPath.Kind.REVIEWS), query(),
+        BASE, REPOSITORY, false);
+    Map<?, ?> json = objectMapper.readValue(reviews.body(), Map.class);
+    assertEquals(0, json.get("totalSize"));
+    assertEquals(List.of(), json.get("reviews"));
+  }
+
+  @Test
+  void fileRoutesServeOrExtractFromTheStoredVsix() {
+    ComponentRecord component = component("acme", "demo", "1.0.0");
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component));
+    when(assets.serve(eq(hosted), any(), eq(false))).thenReturn(RepositoryResponse.noBody(200));
+    when(assets.extract(eq(hosted), any(), any(), eq(false)))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    service.get(hosted,
+        path(OpenVsxPath.Kind.FILE, "acme", "demo", "1.0.0", null, null, null), query(), BASE,
+        REPOSITORY, false);
+    service.get(hosted,
+        path(OpenVsxPath.Kind.FILE, "acme", "demo", "1.0.0", null, "extension/README.md", null),
+        query(), BASE, REPOSITORY, false);
+    service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_VSPACKAGE, "acme", "demo", "1.0.0", null, null, null),
+        query(), BASE, REPOSITORY, false);
+    service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_ASSET, "acme", "demo", "1.0.0", null, null,
+            "Microsoft.VisualStudio.Code.Manifest"), query(), BASE, REPOSITORY, false);
+    service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_UNPKG, "acme", "demo", "1.0.0", null,
+            "extension/CHANGELOG.md", null), query(), BASE, REPOSITORY, false);
+
+    verify(assets, org.mockito.Mockito.times(2)).serve(eq(hosted), any(), eq(false));
+    verify(assets).extract(eq(hosted), any(), eq("extension/README.md"), eq(false));
+    verify(assets).extract(eq(hosted), any(), eq("extension/package.json"), eq(false));
+    verify(assets).extract(eq(hosted), any(), eq("extension/CHANGELOG.md"), eq(false));
+  }
+
+  @Test
+  void unknownKindsAndIneligibleRepositoriesAreRejected() {
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(
+        hosted, path(OpenVsxPath.Kind.UNKNOWN), query(), BASE, REPOSITORY, false));
+
+    RepositoryRuntime proxy = proxy(2L, "upstream", "https://open-vsx.org/");
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.get(
+        proxy, path(OpenVsxPath.Kind.ROOT), query(), BASE, REPOSITORY, false));
+
+    RepositoryRuntime offline =
+        runtime(3L, "offline", RepositoryType.HOSTED, false, "ALLOW", null, List.of());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.get(
+        offline, path(OpenVsxPath.Kind.ROOT), query(), BASE, REPOSITORY, false));
+  }
+
+  @Test
+  void itemLookupReturnsTheSelectedExtensionOrNotFound() throws Exception {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component("acme", "demo", "1.0.0")));
+
+    RepositoryResponse item = service.getItem(hosted, "acme", "demo", query(), BASE, REPOSITORY,
+        false);
+    assertEquals("acme.demo", objectMapper.readValue(item.body(), Map.class).get("itemName"));
+
+    when(components.listByName(1L, "demo")).thenReturn(List.of());
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.getItem(
+        hosted, "acme", "demo", query(), BASE, REPOSITORY, false));
+  }
+
+  @Test
+  void deletionHonoursTheWritePolicyAndAssetPresence() {
+    RepositoryRuntime deny =
+        runtime(4L, "deny", RepositoryType.HOSTED, true, "DENY", null, List.of());
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class,
+        () -> service.delete(deny, "acme/demo/1.0.0/demo-1.0.0.vsix", true));
+
+    when(assets.find(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix")).thenReturn(Optional.empty());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.delete(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix", true));
+
+    when(assets.find(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix"))
+        .thenReturn(Optional.of(asset("acme/demo/1.0.0/demo-1.0.0.vsix")));
+    RepositoryResponse response =
+        service.delete(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix", true);
+    assertEquals(204, response.status());
+    verify(assets).delete(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix");
+  }
+
+  @Test
+  void deleteExtensionResolvesTheVersionFirst() {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component("acme", "demo", "1.0.0")));
+    when(assets.find(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix"))
+        .thenReturn(Optional.of(asset("acme/demo/1.0.0/demo-1.0.0.vsix")));
+
+    assertEquals(204,
+        service.deleteExtension(hosted, "acme", "demo", "1.0.0", null, true).status());
+  }
+
+  @Test
+  void publishStoresTheVsixAndReturnsCreatedWithoutMetadata() throws Exception {
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(components.listByName(1L, "demo")).thenReturn(List.of());
+    when(assets.storeHosted(eq(hosted), any(), any(),
+        eq("acme/demo/1.2.3/acme.demo-1.2.3.vsix"), any(), any(), anyLong(), eq("alice"),
+        eq("127.0.0.1"))).thenReturn(true);
+
+    OpenVsxHostedService.Published published = service.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY);
+
+    assertEquals(201, published.response().status());
+    assertEquals("acme/demo/1.2.3/acme.demo-1.2.3.vsix", published.path());
+  }
+
+  @Test
+  void publishAdvertisesTheLocationWhenTheExtensionIsVisible() throws Exception {
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(components.listByName(1L, "demo"))
+        .thenReturn(List.of(component("acme", "demo", "1.2.3")));
+    when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
+        .thenReturn(true);
+
+    OpenVsxHostedService.Published published = service.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY);
+
+    assertEquals(201, published.response().status());
+    assertEquals(BASE + "/" + REPOSITORY + "/api/acme/demo/1.2.3",
+        published.response().headers().get("Location"));
+  }
+
+  @Test
+  void publishRejectsDuplicatesAndLosingTheStorageRace() throws Exception {
+    when(components.findByCoordinateHash(eq(1L), any()))
+        .thenReturn(Optional.of(component("acme", "demo", "1.2.3")));
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
+        .thenReturn(false);
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+  }
+
+  @Test
+  void publishRejectsOversizedAndUnreadableUploads() throws Exception {
+    OpenVsxHostedService tiny =
+        new OpenVsxHostedService(components, assets, inspector, metadata, 1);
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> tiny.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+
+    InputStream unreadable = new InputStream() {
+      @Override
+      public int read() throws IOException {
+        throw new IOException("broken upload");
+      }
+    };
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.publish(hosted,
+        unreadable, "alice", "127.0.0.1", BASE, REPOSITORY));
+  }
+
+  @Test
+  void publishHonoursRepositoryEligibilityAndWritePolicy() throws Exception {
+    RepositoryRuntime proxy = proxy(2L, "upstream", "https://open-vsx.org/");
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.publish(proxy,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+
+    RepositoryRuntime offline =
+        runtime(3L, "offline", RepositoryType.HOSTED, false, "ALLOW", null, List.of());
+    assertThrows(RepositoryExceptions.BadUpstreamException.class, () -> service.publish(offline,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+
+    RepositoryRuntime deny =
+        runtime(4L, "deny", RepositoryType.HOSTED, true, "DENY", null, List.of());
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.publish(deny,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+  }
+
+  @Test
+  void publishRemovesTheStoredAssetWhenTheResponseCannotBeBuilt() throws Exception {
+    OpenVsxMetadata failing = mock(OpenVsxMetadata.class);
+    when(failing.extensionJson(any(), any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("cannot project"));
+    OpenVsxHostedService failingService =
+        new OpenVsxHostedService(components, assets, inspector, failing, 1024);
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(components.listByName(1L, "demo"))
+        .thenReturn(List.of(component("acme", "demo", "1.2.3")));
+    when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
+        .thenReturn(true);
+
+    assertThrows(IllegalStateException.class, () -> failingService.publish(hosted,
+        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+    verify(assets).delete(hosted, "acme/demo/1.2.3/acme.demo-1.2.3.vsix");
+  }
+
+  @Test
+  void stagedGetMergesStagedComponentsIntoTheProjection() throws Exception {
+    when(components.listByRepositoryId(1L))
+        .thenReturn(List.of(component("acme", "demo", "1.0.0")));
+    ComponentRecord raw = new ComponentRecord(9L, 1L, com.github.klboke.kkrepo.core.RepositoryFormat.RAW,
+        "acme", "demo", "3.0.0", "raw", new byte[] {9}, Map.of(),
+        java.time.Instant.EPOCH);
+    List<ComponentRecord> staged = List.of(component("acme", "demo", "2.0.0"), raw);
+
+    RepositoryResponse namespace = service.stagedGet(hosted,
+        path(OpenVsxPath.Kind.NAMESPACE, "acme", null), query(), BASE, REPOSITORY, staged, false);
+    Map<?, ?> namespaceJson = objectMapper.readValue(namespace.body(), Map.class);
+    assertEquals(true, namespaceJson.get("verified"));
+    assertEquals(1, ((Map<?, ?>) namespaceJson.get("extensions")).size());
+
+    RepositoryResponse version = service.stagedGet(hosted,
+        path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "2.0.0", null, null, null),
+        query(), BASE, REPOSITORY, staged, false);
+    assertEquals("2.0.0", objectMapper.readValue(version.body(), Map.class).get("version"));
+
+    RepositoryResponse versions = service.stagedGet(hosted,
+        path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
+        staged, false);
+    assertEquals(2, objectMapper.readValue(versions.body(), Map.class).get("totalSize"));
+
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.stagedGet(hosted,
+        path(OpenVsxPath.Kind.REVIEWS), query(), BASE, REPOSITORY, staged, false));
+  }
+
+  private static AssetRecord asset(String path) {
+    return new AssetRecord(1L, 1L, 1L, 1L,
+        com.github.klboke.kkrepo.core.RepositoryFormat.OPENVSX, path, new byte[] {1}, "demo.vsix",
+        "file", "application/octet-stream", 10L, null, java.time.Instant.EPOCH, Map.of());
+  }
+}
