@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.migration.nexus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import com.github.klboke.kkrepo.migration.nexus.NexusMigrationPlan.NexusMigrationPlanItem;
 import com.github.klboke.kkrepo.migration.nexus.NexusMigrationPlan.SupportStatus;
@@ -84,6 +85,14 @@ class MigrationPlanBuilderTest {
 
     assertEquals(SupportStatus.FULL, repositoryStatus(plan, "terraform-proxy"));
     assertEquals(SupportStatus.CONFIG_ONLY, repositoryStatus(plan, "other-terraform-proxy"));
+
+    NexusMigrationPlan otherPlan = new MigrationPlanBuilder().build(
+        profile,
+        new MigrationPlanBuilder.MigrationScope(List.of(), true, true, List.of("other-terraform-proxy")));
+
+    assertEquals(SupportStatus.CONFIG_ONLY, repositoryStatus(otherPlan, "terraform-proxy"));
+    assertEquals(SupportStatus.FULL, repositoryStatus(otherPlan, "other-terraform-proxy"));
+    assertNotEquals(plan.planHash(), otherPlan.planHash());
   }
 
   private static SupportStatus repositoryStatus(NexusMigrationPlan plan, String name) {
