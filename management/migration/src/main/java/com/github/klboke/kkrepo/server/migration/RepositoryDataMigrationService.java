@@ -72,12 +72,14 @@ class RepositoryDataMigrationService {
         request.sourcePassword(),
         objectMapper).readInventory();
     NexusSourceProfile sourceProfile = NexusSourceProfile.fromInventory(inventory, request.sourceNexusVersion());
+    List<String> backupProxyNames = normalizeNames(request.backupProxyRepositories());
     NexusMigrationPlan migrationPlan = new MigrationPlanBuilder().build(
         sourceProfile,
         new MigrationScope(
             requestedScope(request.repositories(), request.backupProxyRepositories()),
             true,
-            !normalizeNames(request.backupProxyRepositories()).isEmpty()));
+            !backupProxyNames.isEmpty(),
+            backupProxyNames));
     List<SourceRepository> sourceRepositories = sourceRepositories(
         inventory,
         request.repositories(),
