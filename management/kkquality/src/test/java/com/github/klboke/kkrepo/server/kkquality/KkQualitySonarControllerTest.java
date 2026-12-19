@@ -252,6 +252,58 @@ class KkQualitySonarControllerTest {
     assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
   }
 
+  @Test
+  void projectSearchUsesTheGlobalReadPrivilege() {
+    when(authorizer.hasGlobalRead(any())).thenReturn(true);
+    when(dao.listProjects(null, "ord", 10, 0)).thenReturn(List.of(PROJECT));
+    when(dao.countProjects(null, "ord")).thenReturn(1L);
+
+    Map<String, Object> body = controller.searchProjects("ord", null, null, 10, null, request);
+
+    assertEquals(1L, body.get("total"));
+    verify(dao).listProjects(null, "ord", 10, 0);
+    verify(authorizer, org.mockito.Mockito.never()).readableRepositoryIds(any());
+  }
+
+  @Test
+  void issueNodesExposeOptionalFieldsAndRulesSkipIncompleteKeys() {
+    when(authorizer.hasGlobalRead(any())).thenReturn(true);
+    when(dao.countIssues(eq(5L), eq(9L), any(IssueFilter.class))).thenReturn(1L);
+    Issue complete = new Issue(1L, 5L, 9L, "fp", 11L, "src/App.java", null, null,
+        "semgrep", "rule-1", "MAJOR", "BUG", "message", "OPEN", "FIXED", "alice",
+        CREATED, CREATED, null);
+    Issue incomplete = new Issue(2L, 5L, 9L, "fp2", 11L, "src/Other.java", null, null,
+        null, null, "MAJOR", "BUG", "message", "OPEN", null, null, CREATED, CREATED, null);
+    when(dao.listIssues(eq(5L), eq(9L), any(IssueFilter.class), anyInt(), anyInt()))
+        .thenReturn(List.of(complete, incomplete));
+
+    Map<String, Object> body = controller.searchIssues(
+        null, "orders", null, null, null, null, null, null, null, null, null, null, null, null,
+        request);
+
+    List<Map<String, Object>> issues = (List<Map<String, Object>>) body.get("issues");
+    assertEquals("FIXED", issues.get(0).get("resolution"));
+    assertEquals("alice", issues.get(0).get("assignee"));
+    assertEquals(null, issues.get(0).get("textRange"));
+    List<Map<String, Object>> rules = (List<Map<String, Object>>) body.get("rules");
+    assertEquals(1, rules.size());
+    assertEquals("semgrep:rule-1", rules.get(0).get("key"));
+  }
+
+  @Test
+  void aProjectKeyIsRequired() {
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> controller.measures(null, null, null, request)).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> controller.searchIssues(" ", null, null, null, null, null, null, null,
+            null, null, null, null, null, null, request)).getStatusCode());
+  }
+
+  @Test
+  void sonarDateFormatterIsExposedForPayloads() {
+    assertNotNull(KkQualitySonarController.sonarDateFormatter());
+  }
+
   private static Issue issue() {
     return new Issue(
         1L, 5L, 9L, "fp", 11L, "src/App.java", 42, 45, "semgrep", "rule-1", "MAJOR",

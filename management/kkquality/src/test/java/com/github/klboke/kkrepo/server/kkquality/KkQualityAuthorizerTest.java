@@ -125,6 +125,33 @@ class KkQualityAuthorizerTest {
     assertTrue(authorizer.findRepository(null).isEmpty());
   }
 
+  @Test
+  void requireSubjectUsesTheAuthenticatedRequestAttribute() {
+    var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE)).thenReturn(subject);
+    assertEquals(subject, authorizer.requireSubject(request));
+
+    var anonymous = mock(jakarta.servlet.http.HttpServletRequest.class);
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> authorizer.requireSubject(anonymous));
+    assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+  }
+
+  @Test
+  void requireProjectReadAllowsAndRejects() {
+    when(security.decide(any(), eq(KkQualityAuthorizer.READ_PRIVILEGE)))
+        .thenReturn(AccessDecision.allow());
+    authorizer.requireProjectRead(subject, project(null));
+
+    when(security.decide(any(), eq(KkQualityAuthorizer.READ_PRIVILEGE)))
+        .thenReturn(AccessDecision.deny("no application grant"));
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> authorizer.requireProjectRead(subject, project(null)));
+
+    assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
+    assertTrue(error.getReason().contains("orders"));
+  }
+
   /** Grants read+edit on repo-a only. */
   private static AccessDecision decision(RepositoryPermission permission) {
     boolean allowed = "repo-a".equals(permission.repository());

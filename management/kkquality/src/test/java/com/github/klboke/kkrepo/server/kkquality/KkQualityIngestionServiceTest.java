@@ -64,6 +64,7 @@ class KkQualityIngestionServiceTest {
       """;
 
   private KkQualityDao dao;
+  private BlobStoreDao blobStores;
   private BlobStorage storage;
   private ObjectMapper objectMapper;
   private KkQualityProperties properties;
@@ -72,7 +73,7 @@ class KkQualityIngestionServiceTest {
   @BeforeEach
   void setUp() {
     dao = mock(KkQualityDao.class);
-    BlobStoreDao blobStores = mock(BlobStoreDao.class);
+    blobStores = mock(BlobStoreDao.class);
     BlobStorageRegistry storages = mock(BlobStorageRegistry.class);
     storage = mock(BlobStorage.class);
     objectMapper = new ObjectMapper();
@@ -259,6 +260,141 @@ class KkQualityIngestionServiceTest {
     ResponseStatusException error = assertThrows(ResponseStatusException.class,
         () -> ingest(request(SARIF_TWO_ISSUES)));
     assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, error.getStatusCode());
+  }
+
+  @Test
+  void aConcurrentDuplicateKeyRetriesTheWholeTransactionOnce() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L);
+    when(dao.listBranchIssues(5L, 9L))
+        .thenThrow(new org.springframework.dao.DuplicateKeyException("concurrent rule"))
+        .thenReturn(List.of());
+    when(dao.countNewIssues(5L, 9L, 11L)).thenReturn(0L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 0, 0)));
+
+    var view = ingest(request(SARIF));
+
+    assertEquals("COMPLETE", view.status());
+    verify(dao, org.mockito.Mockito.times(2)).insertAnalysis(any());
+    verify(dao, org.mockito.Mockito.times(2)).listBranchIssues(5L, 9L);
+  }
+
+  @Test
+  void nullRequestsAreRejected() {
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> service.ingest(null, null));
+    assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+  }
+
+  @Test
+  void aBranchThatDisappearsUnderTheLockIsNotFound() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(false);
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> ingest(request(SARIF)));
+    assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+  }
+
+  @Test
+  void projectsAndBranchesAreCreatedWhenAbsent() {
+    when(dao.findProjectByKey("orders")).thenReturn(Optional.empty());
+    when(dao.insertProject(anyString(), eq("orders"), eq("Orders"), eq(null), eq("private"),
+        eq(null), any())).thenReturn(5L);
+    when(dao.findProject(5L)).thenReturn(Optional.of(
+        new Project(5L, "ext-5", "orders", "Orders", null, "private", null, CREATED, CREATED)));
+    when(dao.findBranch(5L, "main")).thenReturn(Optional.empty());
+    when(dao.insertBranch(eq(5L), eq("main"), eq(true), any())).thenReturn(9L);
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.of(analysis(11L, 1, 1)));
+
+    var view = ingest(request(SARIF));
+
+    assertEquals("analysis-11", view.analysisId());
+    verify(dao).insertProject(anyString(), eq("orders"), eq("Orders"), eq(null), eq("private"),
+        eq(null), any());
+    verify(dao).insertBranch(eq(5L), eq("main"), eq(true), any());
+  }
+
+  @Test
+  void missingBlobStoresAndRejectedDigestsFailIngestion() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(blobStores.list()).thenReturn(List.of());
+
+    assertEquals(IllegalStateException.class, assertThrows(IllegalStateException.class,
+        () -> ingest(request(SARIF))).getClass());
+
+    when(blobStores.list()).thenReturn(List.of(
+        new BlobStoreRecord(1L, "default", "S3", null, null, "bucket", null, Map.of())));
+    when(storage.put(anyString(), anyString(), any(InputStream.class), anyLong(), anyString()))
+        .thenReturn(new BlobReference("bucket", "key", "different", 1));
+    assertEquals(IllegalStateException.class, assertThrows(IllegalStateException.class,
+        () -> ingest(request(SARIF))).getClass());
+  }
+
+  @Test
+  void sarifDocumentsMustBeObjectsOrValidJsonText() {
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> ingest(new KkQualityIngestionService.IngestRequest(
+            "orders", null, "main", null, null, null))).getStatusCode());
+
+    var invalid = objectMapper.getNodeFactory().textNode("not json");
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> ingest(new KkQualityIngestionService.IngestRequest(
+            "orders", null, "main", null, null, invalid))).getStatusCode());
+  }
+
+  @Test
+  void parsingSkipsIncompleteEntriesAndCoversEverySeverity() throws Exception {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L);
+    when(dao.listBranchIssues(5L, 9L)).thenReturn(List.of());
+    when(dao.countNewIssues(5L, 9L, 11L)).thenReturn(0L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 5, 0)));
+    String sarif = """
+        {"version":"2.1.0","runs":[{
+          "tool":{"driver":{"name":"custom","rules":[
+            {"id":""},
+            {"id":"r1","properties":{"security-severity":"9.5"}},
+            {"id":"r2","properties":{"security-severity":"5.0"}},
+            {"id":"r3","properties":{"security-severity":"2.0"}},
+            {"id":"r4","properties":{"security-severity":"0.5"}},
+            {"id":"r5","properties":{"security-severity":"bogus"}},
+            {"id":"r6","properties":{"tags":["bug"]}}]}},
+          "results":[
+            {"ruleId":"r1","message":{"text":""},"locations":[]},
+            {"ruleId":"r2","level":"warning","locations":[{"physicalLocation":{"artifactLocation":{"uri":"a.ts"}}}]},
+            {"ruleId":"r3","level":"note","locations":[{"physicalLocation":{"artifactLocation":{"uri":"b.ts"}}}]},
+            {"ruleId":"r4","level":"none","locations":[{"physicalLocation":{"artifactLocation":{"uri":"c.ts"}}}]},
+            {"ruleId":"r5","level":"unknown","locations":[{"physicalLocation":{"artifactLocation":{"uri":"d.ts"}}}]},
+            {"ruleId":"r6","level":"error","locations":[{"physicalLocation":{"artifactLocation":{"uri":"e.ts"}}}]},
+            {"ruleId":"missing","locations":[{"physicalLocation":{"artifactLocation":{"uri":"f.ts"}}}]}
+          ]}]}
+        """;
+
+    var view = ingest(request(sarif));
+
+    assertEquals("COMPLETE", view.status());
+    assertEquals(5, view.issueCount());
+    verify(dao, org.mockito.Mockito.times(6)).upsertRule(
+        anyString(), anyString(), anyString(), anyString(), any(), any(), any(), any());
+  }
+
+  @Test
+  void staticCatalogsExposeTheNormalizedOrders() {
+    assertEquals(List.of("BLOCKER", "CRITICAL", "MAJOR", "MINOR", "INFO"),
+        KkQualityIngestionService.severities());
+    assertEquals(List.of("BUG", "VULNERABILITY", "CODE_SMELL"),
+        KkQualityIngestionService.types());
+    assertEquals(0, KkQualityIngestionService.severityRank("BLOCKER"));
+    assertEquals(5, KkQualityIngestionService.severityRank(null));
+    assertEquals(5, KkQualityIngestionService.severityRank("unknown"));
   }
 
   private KkQualityIngestionService.IngestRequest request(String sarif) {
