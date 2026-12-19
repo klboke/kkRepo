@@ -33,6 +33,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1574,6 +1575,15 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
             ? PREFERRED_AUTOMATIC_SORT_PRIORITY : candidate.priority())
         .reversed().thenComparing(CLAIM_TIME_ORDER));
 
+    // Spend idle policy turns on new uploads. The regular content turn still drains old retries.
+    if (preferredPriority == ScanTaskPriorities.POLICY && !candidates.isEmpty()
+        && candidates.getFirst().priority() != ScanTaskPriorities.MANUAL
+        && candidates.getFirst().priority() != ScanTaskPriorities.POLICY) {
+      List<ClaimCandidate> recent = recentContentCandidates(now, limit);
+      candidates.removeAll(recent);
+      candidates.addAll(0, recent);
+    }
+
     List<ScanTask> claimed = new ArrayList<>(limit);
     for (ClaimCandidate candidate : candidates) {
       if (claimed.size() >= limit) break;
@@ -1632,15 +1642,32 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     args.add(preferredPriority);
     args.add(PREFERRED_AUTOMATIC_SORT_PRIORITY);
     args.add(limit);
-    return jdbc.query(
-        sql.toString(),
-        (rs, rowNum) -> new ClaimCandidate(
-            rs.getLong("id"),
-            status,
-            rs.getInt("priority"),
-            java.util.Objects.requireNonNull(nullableInstant(rs, "eligible_at")),
-            java.util.Objects.requireNonNull(nullableInstant(rs, "requested_at"))),
-        args.toArray());
+    return jdbc.query(sql.toString(), claimCandidateMapper(status), args.toArray());
+  }
+
+  private List<ClaimCandidate> recentContentCandidates(Instant now, int limit) {
+    return jdbc.query("""
+        SELECT id, priority, requested_at, next_attempt_at AS eligible_at
+        FROM security_scan_task
+        WHERE status = 'PENDING' AND attempts_remaining = TRUE AND priority = ?
+          AND next_attempt_at BETWEEN ? AND ?
+        ORDER BY next_attempt_at, requested_at, id
+        LIMIT ?
+        """,
+        claimCandidateMapper(TaskStatus.PENDING),
+        ScanTaskPriorities.CONTENT,
+        nullableTimestamp(now.minus(1, ChronoUnit.DAYS)),
+        nullableTimestamp(now),
+        limit);
+  }
+
+  private RowMapper<ClaimCandidate> claimCandidateMapper(TaskStatus status) {
+    return (rs, rowNum) -> new ClaimCandidate(
+        rs.getLong("id"),
+        status,
+        rs.getInt("priority"),
+        Objects.requireNonNull(nullableInstant(rs, "eligible_at")),
+        Objects.requireNonNull(nullableInstant(rs, "requested_at")));
   }
 
   private boolean lockEligibleClaimCandidate(ClaimCandidate candidate, Instant now) {
