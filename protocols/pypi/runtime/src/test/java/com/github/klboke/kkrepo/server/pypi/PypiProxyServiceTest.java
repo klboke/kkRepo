@@ -14,6 +14,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
@@ -47,8 +48,31 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class PypiProxyServiceTest {
+  @Test
+  void replicaServesStaleIndexAndWheelLocallyAndNeverFetchesMisses() throws Exception {
+    var fixture = fixture();
+    ReflectionTestUtils.setField(fixture.service, "readOnly", true);
+    var runtime = runtime(1, 7L);
+    String wheel = "packages/demo/1.0.0/demo-1.0.0.whl";
+    for (String path : List.of("simple/demo/", wheel)) {
+      var stale = snapshot(path, Instant.EPOCH, Map.of());
+      when(fixture.cache.find(eq(runtime.id()), eq(path), any()))
+          .thenReturn(Optional.of(stale), Optional.empty());
+      when(fixture.reader.serveSnapshot(stale, true, path)).thenReturn(RepositoryResponse.noBody(200));
+    }
+
+    assertEquals(200, fixture.service.getIndex(runtime, "demo", true).status());
+    assertEquals(200, fixture.service.getPackage(runtime, wheel, true).status());
+    assertThrows(PypiExceptions.PypiNotFoundException.class,
+        () -> fixture.service.getIndex(runtime, "demo", true));
+    assertThrows(PypiExceptions.PypiNotFoundException.class,
+        () -> fixture.service.getPackage(runtime, wheel, true));
+    verifyNoInteractions(fixture.fetcher, fixture.proxyStateDao);
+  }
+
   @Test
   void manualBlockServesStaleProjectAndPackageWithoutChangingRemoteState() throws Exception {
     var fixture = fixture();

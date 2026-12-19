@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.ssl.DefaultSslBundleRegistry;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundleKey;
@@ -59,6 +60,17 @@ class DockerConnectorRuntimeTest {
     trust = KeyStore.getInstance("PKCS12");
     trust.load(null, null);
     trust.setCertificateEntry("server", keys.getCertificate("server"));
+  }
+
+  @Test
+  void replicaSkipsDedicatedConnectorStartup() {
+    var manager = mock(DockerConnectorManager.class);
+    var runtime = new DockerConnectorRuntime(manager);
+    var event = mock(ApplicationReadyEvent.class);
+    ReflectionTestUtils.setField(runtime, "readOnly", true);
+    runtime.onApplicationEvent(event);
+    runtime.reconcile();
+    verifyNoInteractions(manager, event);
   }
 
   @Test

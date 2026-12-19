@@ -2,17 +2,30 @@ package com.github.klboke.kkrepo.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.github.klboke.kkrepo.server.nativeimage.RepositoryRuntimeHints;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.aot.AotDetector;
 import org.springframework.context.annotation.ImportRuntimeHints;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 class KkRepoApplicationTest {
+  @Test
+  void replicaRejectsGeneratedWriterConfiguration() {
+    var env = new StandardEnvironment();
+    env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("kkrepo.read-only", true)));
+    try (var aot = mockStatic(AotDetector.class)) {
+      aot.when(AotDetector::useGeneratedArtifacts).thenReturn(true);
+      assertThrows(IllegalStateException.class, () -> KkRepoApplication.configureReadOnly(env));
+    }
+  }
+
   @Test
   void replicaDisablesWritersButPreservesDownloadPolicyEvaluation() {
     var env = new StandardEnvironment();

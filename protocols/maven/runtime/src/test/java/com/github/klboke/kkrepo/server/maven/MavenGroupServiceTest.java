@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
@@ -34,9 +35,39 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class MavenGroupServiceTest {
   private static final MavenPathParser PARSER = new MavenPathParser();
+
+  @Test
+  void replicaMergesMetadataInMemoryWithoutWritingGroupAssets() throws IOException {
+    var hosted = mock(MavenHostedService.class);
+    var writer = mock(MavenAssetWriter.class);
+    var cache = mock(AssetMetadataCache.class);
+    var service = new MavenGroupService(hosted, new FailingProxyService(),
+        new EmptyAssetDao(), null, writer, cache, null, null, id -> false);
+    ReflectionTestUtils.setField(service, "readOnly", true);
+    var path = PARSER.parsePath("org/acme/demo/maven-metadata.xml");
+    var member = hosted();
+    var repo = group(1L, "group", List.of(member));
+    byte[] xml = """
+        <metadata><groupId>org.acme</groupId><artifactId>demo</artifactId>
+          <versioning><versions><version>1.0</version></versions></versioning>
+        </metadata>
+        """.getBytes(StandardCharsets.UTF_8);
+    when(hosted.get(member, path, false))
+        .thenReturn(RepositoryResponse.bytes(200, xml, "application/xml", null, Instant.now(), false))
+        .thenThrow(new RepositoryExceptions.NotFoundException(path.path()));
+
+    var response = service.get(repo, path, false);
+    assertEquals(200, response.status());
+    try (var body = response.body()) {
+      assertTrue(new String(body.readAllBytes(), StandardCharsets.UTF_8).contains("<version>1.0</version>"));
+    }
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(repo, path, false));
+    verifyNoInteractions(writer);
+  }
 
   @Test
   void emptyGroupsAndGroupsWithoutAReadableMemberReturnNotFound() {

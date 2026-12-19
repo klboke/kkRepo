@@ -11,11 +11,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.StoredSubjectAuthenticator;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,26 @@ class ConanAuthServiceTest {
   private final ConanRegistryDao registry = mock(ConanRegistryDao.class);
   private final StoredSubjectAuthenticator authentication =
       mock(StoredSubjectAuthenticator.class);
+
+  @Test
+  void replicaUsesShortLivedRepositoryScopedTokensWithoutDatabaseWrites() {
+    var cache = mock(SharedCache.class);
+    var service = new ConanAuthService(registry, authentication, 60);
+    service.configureReplicaTokens(true, cache);
+    var subject = new AuthenticatedSubject("LOCAL", "alice", "realm", 7L, null);
+    String token = service.issue(42L, subject);
+    var row = ArgumentCaptor.forClass(ConanRegistryDao.AuthToken.class);
+    verify(cache).putJson(eq("replica-conan-tokens"), anyString(), row.capture(), eq(Duration.ofSeconds(60)));
+    when(cache.getJson("replica-conan-tokens", row.getValue().tokenHash(), ConanRegistryDao.AuthToken.class))
+        .thenReturn(Optional.of(row.getValue()));
+    when(authentication.authenticateStoredSubject("LOCAL", "alice", "realm", 7L, null))
+        .thenReturn(Optional.of(subject));
+    var request = new MockHttpServletRequest();
+    request.addHeader("Authorization", "Bearer " + token);
+    assertTrue(service.authenticate(request, 41L).isEmpty());
+    assertSame(subject, service.authenticate(request, 42L).orElseThrow());
+    verifyNoInteractions(registry);
+  }
 
   @Test
   void resetOfTheIssuingKeyRevokesItsTokens() {

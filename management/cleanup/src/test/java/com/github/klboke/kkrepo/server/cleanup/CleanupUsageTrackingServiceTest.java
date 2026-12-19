@@ -24,12 +24,24 @@ import java.util.Map;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class CleanupUsageTrackingServiceTest {
+
+  @Test
+  void replicaSkipsUsageProjectionAtStartup() {
+    var dao = mock(CleanupPolicyDao.class);
+    var transactions = mock(TransactionTemplate.class);
+    var service = new CleanupUsageTrackingService(
+        dao, mock(CleanupMetrics.class), Clock.systemUTC(), transactions);
+    ReflectionTestUtils.setField(service, "readOnly", true);
+    service.run(null);
+    verifyNoInteractions(dao, transactions);
+  }
 
   @Test
   void reconcilesTheDurableProjectionInsideAnExplicitTransaction() {

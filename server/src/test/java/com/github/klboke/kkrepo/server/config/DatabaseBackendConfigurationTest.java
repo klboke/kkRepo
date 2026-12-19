@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
@@ -16,8 +18,20 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.database.postgresql.PostgreSQLConfigurationExtension;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class DatabaseBackendConfigurationTest {
+  @Test
+  void replicaValidatesSchemaWithoutRunningMigrations() throws Exception {
+    var config = new DatabaseBackendConfiguration();
+    ReflectionTestUtils.setField(config, "readOnly", true);
+    var flyway = mock(Flyway.class);
+    config.validatingFlywayMigrationStrategy(dataSource("PostgreSQL"),
+        config.databaseDialect("postgresql"), null).migrate(flyway);
+    verify(flyway).validate();
+    verifyNoMoreInteractions(flyway);
+  }
+
   @Test
   void configuresPostgreSqlOnlineMigrations() {
     DatabaseDialect dialect = mock(DatabaseDialect.class);

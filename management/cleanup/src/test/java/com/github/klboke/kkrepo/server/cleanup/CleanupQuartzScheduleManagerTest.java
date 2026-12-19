@@ -32,6 +32,7 @@ import org.quartz.JobKey;
 import org.quartz.Scheduler;
 import org.quartz.Trigger;
 import org.quartz.impl.matchers.GroupMatcher;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -41,6 +42,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class CleanupQuartzScheduleManagerTest {
   private static final Instant NOW = Instant.parse("2026-08-02T03:00:00Z");
+
+  @Test
+  void replicaSkipsScheduleReconciliationAtStartup() {
+    var dao = mock(CleanupPolicyDao.class);
+    var scheduler = mock(Scheduler.class);
+    var manager = new CleanupQuartzScheduleManager(dao, scheduler, true);
+    ReflectionTestUtils.setField(manager, "readOnly", true);
+    manager.run(null);
+    verifyNoInteractions(dao, scheduler);
+  }
 
   @Test
   void materializesEnabledPolicyAsDurableCronJob() throws Exception {

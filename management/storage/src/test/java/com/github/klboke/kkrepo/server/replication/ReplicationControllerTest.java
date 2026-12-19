@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.replication;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -23,6 +24,24 @@ class ReplicationControllerTest {
   private final SecurityManagementService security = mock(SecurityManagementService.class);
   private final MockHttpServletRequest request = new MockHttpServletRequest();
   private final ObjectMapper json = new ObjectMapper();
+
+  @Test
+  void interruptedOrUnreachableWorkerRejectsUpdates() throws Exception {
+    var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    worker.start();
+    var controller = new ReplicationController(true,
+        "http://127.0.0.1:" + worker.getAddress().getPort() + "/fetch", "private",
+        "mysql", json, security);
+    try {
+      Thread.currentThread().interrupt();
+      assertEquals(503, controller.update(Map.of("interval", 60)).getStatusCode().value());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+      worker.stop(0);
+    }
+    assertEquals(503, controller.update(Map.of("interval", 60)).getStatusCode().value());
+  }
 
   @Test
   void writerHasNoWorkerAndDoesNotExposeSecrets() {

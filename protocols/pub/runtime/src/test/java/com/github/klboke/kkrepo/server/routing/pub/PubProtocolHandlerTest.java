@@ -26,6 +26,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockPart;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class PubProtocolHandlerTest {
   private static final String UPLOAD = "api/packages/versions/upload/session";
@@ -34,6 +35,17 @@ class PubProtocolHandlerTest {
   private final PubGroupService group = mock(PubGroupService.class);
   private final PubProtocolHandler handler = new PubProtocolHandler(hosted, proxy, group, http());
   private final RepositoryRuntime local = repository(RepositoryFormat.PUB, RepositoryType.HOSTED);
+
+  @Test
+  void replicaRejectsGetAndHeadPublishRoutesBeforeOpeningASession() {
+    ReflectionTestUtils.setField(handler, "readOnly", true);
+    for (var method : new org.springframework.http.HttpMethod[]{GET, HEAD}) {
+      for (String path : new String[]{"api/packages/versions/new", "api/packages/versions/finalize/session"}) {
+        assertThrows(PubExceptions.MethodNotAllowed.class, () -> handler.handle(request(local, method, path)));
+      }
+    }
+    verifyNoInteractions(hosted, proxy, group);
+  }
 
   @Test
   void routesMetadataByRepositoryTypeAndKeepsHeadBodyless() throws Exception {

@@ -1,6 +1,9 @@
 package com.github.klboke.kkrepo.server.replication;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -13,8 +16,41 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 class ReadOnlyFilterTest {
+  @Test
+  void servletFilterHandlesContextPathsAndStopsRejectedRequests() throws Exception {
+    var filter = new ReadOnlyFilter(mock(RepositoryDao.class));
+    var chain = new MockFilterChain();
+    var health = new MockHttpServletRequest("GET", "/ctx/actuator/health");
+    health.setContextPath("/ctx");
+    filter.doFilter(health, new MockHttpServletResponse(), chain);
+    assertSame(health, chain.getRequest());
+
+    chain.reset();
+    var response = new MockHttpServletResponse();
+    filter.doFilter(new MockHttpServletRequest("HEAD", "/repository/raw/%zz"), response, chain);
+    assertEquals(404, response.getStatus());
+    assertNull(response.getHeader("Allow"));
+    assertNull(chain.getRequest());
+
+    response = new MockHttpServletResponse();
+    filter.doFilter(new MockHttpServletRequest("PUT", "/repository/raw/file"), response, chain);
+    assertEquals(405, response.getStatus());
+    assertEquals("GET, HEAD", response.getHeader("Allow"));
+    assertNull(chain.getRequest());
+  }
+
+  @Test
+  void missingReplicaFilesAreRetryable() {
+    var response = new ReplicaErrorAdvice().unavailable();
+    assertEquals(503, response.getStatusCode().value());
+    assertEquals("5", response.getHeaders().getFirst("Retry-After"));
+  }
+
   @Test
   void allRecipesSupportReadsButRejectWrites() {
     RepositoryDao dao = mock(RepositoryDao.class);

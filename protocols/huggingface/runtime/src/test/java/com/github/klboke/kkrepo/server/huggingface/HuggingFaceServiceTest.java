@@ -52,9 +52,31 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class HuggingFaceServiceTest {
   private static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
+
+  @Test
+  void replicaServesOnlyReadyFilesFromTheReplicatedRevision() throws Exception {
+    var fixture = fixture();
+    ReflectionTestUtils.setField(fixture.service, "readOnly", true);
+    var ready = file("config.json", 77L, "b".repeat(64), 12L, HuggingFaceRegistryDao.FILE_READY, 4L);
+    String path = canonical("config.json");
+    String base = "https://repo.example/repository/hf";
+    when(fixture.registry.findRevision(fixture.runtime.id(), "org/model", COMMIT))
+        .thenReturn(Optional.of(revision(55L)));
+    when(fixture.registry.findFile(fixture.runtime.id(), "org/model", COMMIT, "config.json"))
+        .thenReturn(Optional.of(ready), Optional.empty());
+    when(fixture.cache.find(fixture.runtime, path))
+        .thenReturn(Optional.of(mock(CachedAssetMetadata.class)));
+    when(fixture.cache.serve(fixture.runtime, path, true, "attachment"))
+        .thenReturn(RepositoryResponse.noBody(200, 12L, "application/json", "etag", null));
+    assertEquals(200, fixture.service.get(fixture.runtime, path, "", base, true).status());
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(fixture.runtime, path, "", base, true));
+    verify(fixture.fetcher, never()).fetch(any());
+  }
 
   @Test
   void manualBlockServesStaleMetadataAndDoesNotBackOffMissingFiles() throws Exception {

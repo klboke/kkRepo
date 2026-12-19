@@ -22,6 +22,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConf
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityUserRecord;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
 import com.sun.net.httpserver.HttpServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
@@ -56,6 +57,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class SecurityAuthenticationServiceTest {
@@ -69,6 +71,35 @@ class SecurityAuthenticationServiceTest {
   @AfterEach
   void closeTransportFactory() {
     transportFactory.close();
+  }
+
+  @Test
+  void replicaRequiresAnExistingOidcUserAndLeavesItsProfileUntouched() throws Exception {
+    var key = rsaKeyPair();
+    var jwks = jwksServer(jwksJson(key, "replica"));
+    jwks.start();
+    try {
+      var dao = new FakeSecurityDao();
+      String issuer = "https://issuer.example.com";
+      dao.realm(new SecurityRealmRecord(1L, "oidc", "OIDC", "OIDC", true, 0,
+          Map.of("source", "OIDC", "issuer", issuer, "audience", "kkrepo",
+              "jwksUri", "http://jwks.rebind.invalid:" + jwks.getAddress().getPort() + "/jwks",
+              "userIdClaim", "preferred_username")));
+      var reader = service(dao, "nx-anonymous", LoopbackPolicy.pinned());
+      ReflectionTestUtils.setField(reader, "readOnly", true);
+      String token = signedJwt(key, "replica", Map.of(
+          "iss", issuer, "aud", "kkrepo", "sub", "subject-123", "preferred_username", "alice",
+          "given_name", "Changed", "exp", Instant.now().plusSeconds(300).getEpochSecond()));
+
+      assertThrows(SecurityValidationException.class, () -> reader.authenticateOidcToken(token));
+      assertTrue(dao.findUser("OIDC", "alice").isEmpty());
+      var original = user(2L, "OIDC", "alice", null);
+      dao.user(original);
+      assertEquals("alice", reader.authenticateOidcToken(token).orElseThrow().userId());
+      assertEquals(original, dao.findUser("OIDC", "alice").orElseThrow());
+    } finally {
+      jwks.stop(0);
+    }
   }
 
   @Test
