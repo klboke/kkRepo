@@ -2307,6 +2307,153 @@ class StagingServiceTest {
             fixture.runtime, "1", "bad", ALICE, "127.0.0.1"));
   }
 
+  @Test
+  void credentialRotationRequiresTheServiceAndDetectsConcurrentChanges() {
+    Fixture fixture = new Fixture();
+    var unavailable = assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> fixture.service.rotateCredential(1L, ALICE, "127.0.0.1"));
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getStatusCode());
+
+    StagingCredentialService credentials = mock(StagingCredentialService.class);
+    when(credentials.issue(any(), any())).thenReturn(
+        new StagingCredentialService.IssuedCredential("token", 7L));
+    when(credentials.withToken(any(), any())).thenReturn(Map.of());
+    fixture.service.setStagingCredentialService(credentials);
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(false);
+
+    var conflict = assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> fixture.service.rotateCredential(1L, ALICE, "127.0.0.1"));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+    verify(credentials).revoke(fixture.session.get());
+  }
+
+  @Test
+  void rollbackIsCancel() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+
+    assertEquals(StagingDao.SESSION_CANCELLED,
+        fixture.service.rollback(1L, ALICE, "127.0.0.1").session().state());
+  }
+
+  @Test
+  void updateValidatesExpiryAndDetectsConcurrentMetadataChanges() {
+    Fixture fixture = new Fixture();
+
+    var past = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> fixture.service.update(1L,
+            new StagingService.UpdateSessionRequest(Instant.now().minusSeconds(60), null),
+            ALICE, "127.0.0.1"));
+    assertEquals(HttpStatus.BAD_REQUEST, past.getStatusCode());
+
+    when(fixture.staging.updateSessionMetadata(anyLong(), anyLong(), any(), any()))
+        .thenReturn(false);
+    var conflict = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> fixture.service.update(1L,
+            new StagingService.UpdateSessionRequest(null, Map.of("k", "v")),
+            ALICE, "127.0.0.1"));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+  }
+
+  @Test
+  void closeCancelAndExpireReportLostRaces() {
+    Fixture close = new Fixture();
+    when(close.staging.transitionSession(anyLong(), anyLong(), any(), any(), any(), any(), any()))
+        .thenReturn(false);
+    assertEquals(HttpStatus.CONFLICT, assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> close.service.close(1L, ALICE, "127.0.0.1")).getStatusCode());
+    when(close.staging.listItems(1L)).thenReturn(List.of());
+    assertEquals(HttpStatus.CONFLICT, assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> close.service.cancel(1L, ALICE, "127.0.0.1")).getStatusCode());
+
+    Fixture expire = new Fixture();
+    expire.session.set(sessionWithExpiry(StagingDao.SESSION_OPEN, Instant.now().minusSeconds(60)));
+    when(expire.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+    when(expire.staging.transitionSession(anyLong(), anyLong(), any(), any(), any(), any(), any()))
+        .thenReturn(false);
+    assertFalse(expire.service.expire(1L));
+    verify(expire.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 4L);
+  }
+
+  @Test
+  void emptySessionListsShortCircuit() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listSessions(null, 10)).thenReturn(List.of());
+
+    assertTrue(fixture.service.list(null, 10, ALICE).isEmpty());
+  }
+
+  @Test
+  void itemsAreListedByNumericSessionIdAndKey() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(4L, "docs/a.bin")));
+
+    assertEquals(1, fixture.service.items(1L, ALICE).size());
+    assertEquals(1, fixture.service.itemsByKey("1", ALICE).size());
+  }
+
+  @Test
+  void stagedContentReadsCoverTheFallbackBranches() {
+    StagingContentAdapter adapter = mock(StagingContentAdapter.class);
+    when(adapter.supports(RepositoryFormat.RAW)).thenReturn(true);
+    Fixture fixture = new Fixture(adapter);
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+
+    assertTrue(fixture.service.getStagedContent(
+        fixture.runtime, "1", " ", false, ALICE).isEmpty());
+
+    when(adapter.normalizePath("bad")).thenReturn(Optional.empty());
+    assertTrue(fixture.service.getStagedContent(
+        fixture.runtime, "1", "bad", false, ALICE).isEmpty());
+    assertTrue(fixture.service.findStagedContent(
+        fixture.runtime, "1", "bad", ALICE).isEmpty());
+
+    when(adapter.normalizePath("ok")).thenReturn(Optional.of("ok"));
+    when(fixture.staging.findItem(anyLong(), anyLong(), any())).thenReturn(Optional.empty());
+    when(adapter.generatedMetadata(any(), anyLong(), eq("ok"),
+        org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(Optional.empty());
+    assertTrue(fixture.service.getStagedContent(
+        fixture.runtime, "1", "ok", false, ALICE, "http://localhost/").isEmpty());
+    assertTrue(fixture.service.findStagedContent(fixture.runtime, "1", "ok", ALICE).isEmpty());
+
+    when(fixture.staging.findItem(anyLong(), anyLong(), any())).thenReturn(
+        Optional.of(item(1L, 1L, "ok", StagingDao.ITEM_DELETE, null, null, null)));
+    assertEquals(404, fixture.service.getStagedContent(
+        fixture.runtime, "1", "ok", false, ALICE).orElseThrow().status());
+
+    when(fixture.staging.findItem(anyLong(), anyLong(), any())).thenReturn(
+        Optional.of(item(2L, 1L, "ok", StagingDao.ITEM_ADD, null, null, null)));
+    assertEquals(404, fixture.service.getStagedContent(
+        fixture.runtime, "1", "ok", false, ALICE).orElseThrow().status());
+    assertEquals(null, fixture.service.findStagedContent(
+        fixture.runtime, "1", "ok", ALICE).orElseThrow().blob());
+  }
+
+  @Test
+  void groupMembershipCyclesAreRejected() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(session(StagingDao.SESSION_FROZEN, 0));
+    RepositoryRecord group = groupRepository(9L, "group", RepositoryFormat.RAW);
+    RepositoryRecord member = groupRepository(10L, "member", RepositoryFormat.RAW);
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(
+        groupChange(11L, 9L, 10L, StagingDao.GROUP_ADD)));
+    when(fixture.repositories.findById(9L)).thenReturn(Optional.of(group));
+    when(fixture.repositories.findById(10L)).thenReturn(Optional.of(member));
+    // The member already contains the group, so adding it back would create a cycle.
+    when(fixture.repositories.listMembers(10L)).thenReturn(List.of(group));
+    when(fixture.staging.insertPromotion(any())).thenReturn(7L);
+
+    StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
+
+    assertFalse(report.promotable());
+  }
+
   private static StagingPromotionRecord succeededPromotion(List<Map<String, Object>> rows) {
     return new StagingPromotionRecord(
         9L, 1L, StagingDao.PROMOTION_SUCCEEDED, "fence", "a".repeat(64),

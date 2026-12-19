@@ -61,6 +61,60 @@ class NpmStagingContentAdapterTest {
     assertEquals(packagePath, upload.logicalPath());
   }
 
+  @Test
+  void supportsOnlyNpm() {
+    assertTrue(adapter.supports(RepositoryFormat.NPM));
+    org.junit.jupiter.api.Assertions.assertFalse(adapter.supports(RepositoryFormat.MAVEN2));
+  }
+
+  @Test
+  void unparseableAndNonPackagePathsAreNotStagedAssets() {
+    assertTrue(adapter.normalizePath("acme-demo/-/acme-demo-1.0.0.tgz").isEmpty());
+    assertTrue(adapter.normalizePath("bad%").isEmpty());
+    assertTrue(adapter.generatedMetadataPreferred(runtime, "acme-demo"));
+    org.junit.jupiter.api.Assertions.assertFalse(
+        adapter.generatedMetadataPreferred(runtime, "bad%"));
+  }
+
+  @Test
+  void stageRejectsNonPublishPaths() {
+    org.junit.jupiter.api.Assertions.assertThrows(NpmExceptions.MethodNotAllowed.class,
+        () -> adapter.stage(runtime, "acme-demo/-/acme-demo-1.0.0.tgz",
+            new ByteArrayInputStream(new byte[] {1}), "application/json", "alice", "127.0.0.1"));
+  }
+
+  @Test
+  void generatedMetadataNeedsTheFullCollaboratorSet() {
+    assertTrue(adapter.generatedMetadata(
+        runtime, 1L, "acme-demo", false, "http://localhost/").isEmpty());
+    assertTrue(adapter.generatedMetadata(
+        runtime, 1L, "acme-demo", false, " ").isEmpty());
+  }
+
+  @Test
+  void deleteDispatchesByPathKind() {
+    when(npmHosted.deletePackage(any(), any(), any()))
+        .thenReturn(RepositoryResponse.noBody(200));
+    when(npmHosted.deleteTarball(any(), any(), any(), any()))
+        .thenReturn(RepositoryResponse.noBody(404));
+
+    assertTrue(adapter.delete(runtime, "acme-demo"));
+    org.junit.jupiter.api.Assertions.assertFalse(
+        adapter.delete(runtime, "acme-demo/-/acme-demo-1.0.0.tgz"));
+  }
+
+  @Test
+  void promoteRejectsNonPackageItems() {
+    StagingItemRecord tarball = new StagingItemRecord(
+        1L, 1L, 1L, RepositoryFormat.NPM, "acme-demo/-/acme-demo-1.0.0.tgz", new byte[32],
+        "ADD", "STAGED", 1L, 1L, "application/octet-stream", 1L, "2".repeat(64),
+        "3".repeat(32), "1".repeat(40), null, null, null, Map.of(), Instant.now(), Instant.now());
+
+    org.junit.jupiter.api.Assertions.assertThrows(NpmExceptions.MethodNotAllowed.class,
+        () -> adapter.promote(runtime, tarball, () -> new ByteArrayInputStream(new byte[] {1}),
+            "alice", "127.0.0.1"));
+  }
+
   private StagingItemRecord item() {
     return new StagingItemRecord(
         1L, 1L, 1L, RepositoryFormat.NPM, packagePath, new byte[32], "ADD", "STAGED",
