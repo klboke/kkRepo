@@ -9,4 +9,12 @@ import java.io.IOException;
 public interface GitLfsAuthorization {
   boolean authorize(HttpServletRequest request, HttpServletResponse response,
       RepositoryRecord repository, String path) throws IOException;
+
+  /**
+   * Request to pass down the filter chain after {@link #authorize} succeeded, for example one whose
+   * consumed body is replayed. The default keeps the original request.
+   */
+  default HttpServletRequest authorizedRequest(HttpServletRequest request) {
+    return request;
+  }
 }
