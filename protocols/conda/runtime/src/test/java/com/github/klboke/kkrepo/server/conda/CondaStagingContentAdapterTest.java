@@ -188,6 +188,52 @@ class CondaStagingContentAdapterTest {
     assertTrue(!adapter.delete(runtime, path));
   }
 
+  @Test
+  void supportsOnlyCondaAndRejectsMalformedPaths() {
+    assertTrue(adapter.supports(RepositoryFormat.CONDA));
+    assertTrue(!adapter.supports(RepositoryFormat.MAVEN2));
+    assertTrue(adapter.normalizePath("bad%").isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 6L, "bad%", false).isEmpty());
+  }
+
+  @Test
+  void stageInspectsPackageFilesAndStoresTheirCanonicalPath() throws Exception {
+    CondaArchiveInspector.InspectedPackage inspected =
+        mock(CondaArchiveInspector.InspectedPackage.class);
+    when(inspector.inspect(any(), eq("demo-1.0-py_0.conda"), eq("noarch")))
+        .thenReturn(inspected);
+    when(inspected.file()).thenReturn(java.nio.file.Path.of("demo.conda"));
+    when(inspected.filename()).thenReturn("demo-1.0-py_0.conda");
+    when(inspected.archiveFormat()).thenReturn("conda");
+    when(inspected.name()).thenReturn("demo");
+    when(inspected.version()).thenReturn("1.0");
+    when(inspected.build()).thenReturn("py_0");
+    when(inspected.buildNumber()).thenReturn(3L);
+    Map<String, Object> metadata = new LinkedHashMap<>();
+    metadata.put("base_url", "stale");
+    metadata.put("download_url", "stale");
+    metadata.put("name", "demo");
+    when(inspected.metadata()).thenReturn(metadata);
+    when(inspected.md5()).thenReturn("a".repeat(32));
+    when(inspected.sha256()).thenReturn("b".repeat(64));
+    when(inspected.size()).thenReturn(42L);
+    when(hosted.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord.class));
+
+    var upload = adapter.stage(runtime, path, new ByteArrayInputStream(new byte[] {1}),
+        "application/octet-stream", "alice", "127.0.0.1");
+
+    assertEquals(path, upload.logicalPath());
+    Map<?, ?> descriptor = (Map<?, ?>) upload.attributes().get("condaPackage");
+    assertEquals("demo-1.0-py_0.conda", descriptor.get("filename"));
+    assertEquals(3L, descriptor.get("buildNumber"));
+    assertEquals(42L, descriptor.get("size"));
+    Map<?, ?> sanitized = (Map<?, ?>) descriptor.get("metadata");
+    assertTrue(!sanitized.containsKey("base_url") && !sanitized.containsKey("download_url"));
+    assertEquals("noarch", sanitized.get("subdir"));
+    assertEquals("demo", sanitized.get("name"));
+  }
+
   private StagingItemRecord staged(
       String logicalPath, long repositoryId, RepositoryFormat format, String action,
       Map<String, Object> attributes) {

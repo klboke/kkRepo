@@ -734,6 +734,104 @@ class DockerRegistryControllerTest {
         String.valueOf(response.getHeaders()));
   }
 
+  @Test
+  void stagedManifestReadsServeStagedContentForGetAndHead() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    var item = stagedItem(com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao.ITEM_ADD);
+    var blob = stagedBlob(item.sha256(), item.size());
+    when(staging.findStagedContent(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"), any()))
+        .thenReturn(Optional.of(new StagingService.StagedContent(item, blob)));
+    when(staging.readStagedBody(blob)).thenReturn(new byte[] {1, 2, 3});
+
+    var get = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    get.addHeader("X-KkRepo-Staging", "7");
+    ResponseEntity<?> response = controller.get(get, 100, null, null);
+
+    assertEquals(HttpStatus.OK, response.getStatusCode());
+    assertArrayEquals(new byte[] {1, 2, 3}, (byte[]) response.getBody());
+    assertEquals("application/vnd.oci.image.manifest.v1+json",
+        response.getHeaders().getContentType().toString());
+    assertEquals("sha256:" + item.sha256(),
+        response.getHeaders().getFirst("Docker-Content-Digest"));
+    assertEquals("\"sha256:" + item.sha256() + "\"", response.getHeaders().getETag());
+    assertEquals(3, response.getHeaders().getContentLength());
+
+    var head = new MockHttpServletRequest(
+        "HEAD", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    head.addHeader("X-KkRepo-Staging", "7");
+    ResponseEntity<?> headResponse = controller.head(head, List.of());
+
+    assertEquals(HttpStatus.OK, headResponse.getStatusCode());
+    assertNull(headResponse.getBody());
+    // Without an authenticated subject the host still resolves the session, with a null subject.
+    verify(staging, org.mockito.Mockito.times(2)).findStagedContent(eq(runtime), eq("7"),
+        eq("manifest/library/alpine/1.0"), org.mockito.ArgumentMatchers.isNull());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void aStagedManifestDeletionIsReportedAsNotFound() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    var item = stagedItem(com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao.ITEM_DELETE);
+    when(staging.findStagedContent(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"), any()))
+        .thenReturn(Optional.of(new StagingService.StagedContent(item, mock(
+            com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord.class))));
+
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    ResponseEntity<?> response = controller.get(request, 100, null, null);
+
+    assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void contradictorySelectorsOnAManifestReadAreProtocolErrors() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerRegistryController controller = controller(runtime, mock(DockerHostedService.class));
+    StagingService staging = mock(StagingService.class);
+    controller.setStagingService(staging);
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setParameter("stagingSession", "8");
+
+    DockerProtocolException error = assertThrows(DockerProtocolException.class,
+        () -> controller.get(request, 100, null, null));
+
+    assertEquals(400, error.status());
+    assertTrue(error.getMessage().contains("Conflicting"));
+    verifyNoInteractions(staging);
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord stagedItem(
+      String action) {
+    Instant now = Instant.now();
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord(
+        4L, 1L, 1L, RepositoryFormat.DOCKER, "manifest/library/alpine/1.0", new byte[32],
+        action, "STAGED", 1L, 7L, "application/vnd.oci.image.manifest.v1+json", 3L,
+        "a".repeat(64), null, null, null, null, null, Map.of(), now, now);
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord stagedBlob(
+      String sha256, long size) {
+    Instant now = Instant.now();
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord(
+        7L, 1L, "blob-7", new byte[32], "objects/7", new byte[32],
+        "d".repeat(40), sha256, "c".repeat(32), size, "application/octet-stream", "alice",
+        "127.0.0.1", now, now, Map.of());
+  }
+
   private static DockerRegistryController controller(RepositoryRuntime runtime, DockerHostedService hosted) {
     return controller(runtime, hosted, null);
   }
