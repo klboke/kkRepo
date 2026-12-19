@@ -7,7 +7,7 @@ function setup(repository, deploymentEnabled = true) {
   const table = { innerHTML: '', querySelectorAll: () => [] };
   const popover = { hidden: false };
   const context = {
-    securityScanState: { repositories: repository ? [repository] : [], summary: { deploymentEnabled } },
+    securityScanState: { repositories: repository ? [repository] : [], deploymentEnabled },
     document: { getElementById: id => id === 'field-help-popover' ? popover : table },
     showFieldHelpPopover: () => { popover.hidden = false; },
     hideFieldHelpPopover: () => { popover.hidden = true; },

@@ -23,7 +23,7 @@ fallback backend for deployments that do not run Dependency-Track.
 ## Architecture
 
 ```text
-CI client ── Nexus-IQ-compatible API ──> kkGuard (server/kkguard)
+CI client ── Nexus-IQ-compatible API ──> kkGuard (management/kkguard)
                                           │
                        ┌──────────────────┼───────────────────┐
                        │                  │                   │

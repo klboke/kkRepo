@@ -70,6 +70,7 @@ public class MigrationPlanBuilder {
       MigrationScope scope) {
     String format = lower(repository.format());
     String type = lower(repository.type());
+    boolean migrateProxyArtifacts = scope.migratesProxyArtifacts(repository.name());
     boolean supportedRecipe = NexusRepositorySupport.supportedRecipe(repository.format(), repository.type());
     List<String> reasons = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
@@ -81,7 +82,7 @@ public class MigrationPlanBuilder {
       readMode = "none";
       checksumMode = "none";
       reasons.add(NexusRepositorySupport.unsupportedReason(repository.format(), repository.type()));
-    } else if ("proxy".equals(type) && !scope.migrateProxyArtifacts()) {
+    } else if ("proxy".equals(type) && !migrateProxyArtifacts) {
       status = adapter.repositoryStatus(profile, repository.format(), repository.type(), false);
       readMode = adapter.repositoryReadMode(profile, repository.format(), repository.type(), false);
       checksumMode = adapter.checksumMode(profile, repository.format(), repository.type(), false);
@@ -91,17 +92,17 @@ public class MigrationPlanBuilder {
       readMode = "repository-config-rest";
       checksumMode = "not-applicable";
       reasons.add("Group repositories migrate member configuration only; no hosted package/blob content is exported.");
-    } else if (adapter.repositoryStatus(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts())
+    } else if (adapter.repositoryStatus(profile, repository.format(), repository.type(), migrateProxyArtifacts)
         == SupportStatus.FULL) {
       status = SupportStatus.FULL;
-      readMode = adapter.repositoryReadMode(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts());
-      checksumMode = adapter.checksumMode(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts());
+      readMode = adapter.repositoryReadMode(profile, repository.format(), repository.type(), migrateProxyArtifacts);
+      checksumMode = adapter.checksumMode(profile, repository.format(), repository.type(), migrateProxyArtifacts);
       reasons.add(contentExporterReason(readMode));
     } else if (profile.metadataEngine() == NexusSourceProfile.MetadataEngine.DATASTORE_H2
         || profile.metadataEngine() == NexusSourceProfile.MetadataEngine.DATASTORE_POSTGRESQL) {
-      status = adapter.repositoryStatus(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts());
-      readMode = adapter.repositoryReadMode(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts());
-      checksumMode = adapter.checksumMode(profile, repository.format(), repository.type(), scope.migrateProxyArtifacts());
+      status = adapter.repositoryStatus(profile, repository.format(), repository.type(), migrateProxyArtifacts);
+      readMode = adapter.repositoryReadMode(profile, repository.format(), repository.type(), migrateProxyArtifacts);
+      checksumMode = adapter.checksumMode(profile, repository.format(), repository.type(), migrateProxyArtifacts);
       if ("swift".equals(format) && "hosted".equals(type)) {
         reasons.add("Nexus Swift hosted content model was not proven by the datastore schema fingerprint; content migration requires manual action.");
         warnings.add("Swift hosted archives and manifests are not imported until the source datastore profile is verified.");
@@ -227,23 +228,45 @@ public class MigrationPlanBuilder {
     return value == null ? "" : value;
   }
 
+  /**
+   * @param proxyArtifactRepositoryNames proxies whose cached artifacts are migrated when
+   *     {@code migrateProxyArtifacts} is set; empty applies the flag to every proxy in scope
+   */
   public record MigrationScope(
       List<String> repositoryNames,
       boolean includeSecurity,
-      boolean migrateProxyArtifacts) {
+      boolean migrateProxyArtifacts,
+      List<String> proxyArtifactRepositoryNames) {
 
     public MigrationScope {
-      repositoryNames = repositoryNames == null
-          ? List.of()
-          : repositoryNames.stream()
-              .filter(value -> value != null && !value.isBlank())
-              .map(String::trim)
-              .distinct()
-              .toList();
+      repositoryNames = normalizeNames(repositoryNames);
+      proxyArtifactRepositoryNames = normalizeNames(proxyArtifactRepositoryNames);
+    }
+
+    public MigrationScope(
+        List<String> repositoryNames,
+        boolean includeSecurity,
+        boolean migrateProxyArtifacts) {
+      this(repositoryNames, includeSecurity, migrateProxyArtifacts, List.of());
     }
 
     public boolean includesRepository(String name) {
       return repositoryNames.isEmpty() || repositoryNames.contains(name);
+    }
+
+    public boolean migratesProxyArtifacts(String name) {
+      return migrateProxyArtifacts
+          && (proxyArtifactRepositoryNames.isEmpty() || proxyArtifactRepositoryNames.contains(name));
+    }
+
+    private static List<String> normalizeNames(List<String> names) {
+      return names == null
+          ? List.of()
+          : names.stream()
+              .filter(value -> value != null && !value.isBlank())
+              .map(String::trim)
+              .distinct()
+              .toList();
     }
 
     static MigrationScope defaultScope() {

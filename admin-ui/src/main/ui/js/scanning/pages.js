@@ -9,6 +9,7 @@ import { renderSecurityScanWaivers } from "./waivers.js";
 import { fetchJson } from "../shell/http.js";
 
 let securityScanState = {
+  deploymentEnabled: null,
   summary: null,
   tasks: [],
   runs: [],
@@ -406,22 +407,18 @@ async function resizeSecurityScanPage(key, size) {
 
 export {
   clearSecurityScanListSearch,
-  fetchSecurityScanPage,
   filterCurrentSecurityScanFindings,
   filterSecurityScanFindings,
   findSecurityScanFindingNode,
   loadSecurityScanList,
   moveSecurityScanPage,
-  renderSecurityScanPagination,
   resetSecurityScanPage,
   resizeSecurityScanPage,
   searchSecurityScanList,
   securityScanFindingRootGroupBy,
   securityScanListEndpoints,
-  securityScanListItems,
   securityScanPages,
   securityScanState,
-  setSecurityScanListItems,
   showMoreSecurityScanFindingNode,
   sortSecurityScanPage,
   toggleSecurityScanFindingNode,

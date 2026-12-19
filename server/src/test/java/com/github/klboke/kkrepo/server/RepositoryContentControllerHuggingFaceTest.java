@@ -11,22 +11,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
-import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -105,7 +107,7 @@ class RepositoryContentControllerHuggingFaceTest {
             eq("https://repo.example/repository/hf"),
             eq(requestBody),
             eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(responseBody), responseBody.length,
             MediaType.APPLICATION_JSON_VALUE, "paths-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -139,7 +141,7 @@ class RepositoryContentControllerHuggingFaceTest {
             eq("download=true"),
             eq("https://repo.example/repository/hf"),
             eq(true)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(new byte[0]), 123L,
             MediaType.APPLICATION_OCTET_STREAM_VALUE, "config-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -164,14 +166,14 @@ class RepositoryContentControllerHuggingFaceTest {
     when(huggingFace.get(
             eq(runtime), eq("api/models/org/model"), eq(null),
             eq("https://repo.example/repository/hf"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(metadata), metadata.length,
             MediaType.APPLICATION_JSON_VALUE, "model-etag", null));
     byte[] artifact = "weights".getBytes(StandardCharsets.UTF_8);
     when(huggingFace.get(
             eq(runtime), eq("org/model/resolve/main/model.safetensors"), eq(null),
             eq("https://repo.example/repository/hf"), eq(false)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(artifact), artifact.length,
             MediaType.APPLICATION_OCTET_STREAM_VALUE, "file-etag", null));
     RepositoryProtocolController controller = controller(runtimes, huggingFace);
@@ -193,6 +195,31 @@ class RepositoryContentControllerHuggingFaceTest {
   }
 
   @Test
+  void byteRangesApplyOnlyToResolveDownloadsAndPreserveTheRawQuery() throws Exception {
+    var runtime = proxy();
+    var service = mock(HuggingFaceService.class);
+    var controller = controller(runtimes(runtime), service);
+    String query = "revision=a%2Fb&download=true";
+    for (String path : List.of("api/models/org/repo/resolve/main", "org/repo/resolve/main/weights")) {
+      var request = request("GET", "/repository/hf/" + path);
+      request.setQueryString(query);
+      request.addHeader("Range", "bytes=1-3");
+      byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
+      when(service.get(runtime, path, query, "https://repo.example/repository/hf", false))
+          .thenReturn(RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length,
+              MediaType.APPLICATION_OCTET_STREAM_VALUE, "v1", null));
+
+      var response = controller.get("hf", request);
+      var body = new ByteArrayOutputStream();
+      response.getBody().writeTo(body);
+      boolean metadata = path.startsWith("api/");
+      assertEquals(metadata ? 200 : 206, response.getStatusCode().value());
+      assertEquals(metadata ? null : "bytes 1-3/6", response.getHeaders().getFirst("Content-Range"));
+      assertEquals(metadata ? "abcdef" : "bcd", body.toString(StandardCharsets.UTF_8));
+    }
+  }
+
+  @Test
   void rejectsUnreadablePathsInfoBody() {
     RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
     when(runtimes.resolve("hf")).thenReturn(Optional.of(proxy()));
@@ -208,7 +235,7 @@ class RepositoryContentControllerHuggingFaceTest {
     }
 
     assertThrows(
-        MavenExceptions.BadRequestException.class,
+        RepositoryExceptions.BadRequestException.class,
         () -> controller.post("hf", request));
   }
 
@@ -261,27 +288,9 @@ class RepositoryContentControllerHuggingFaceTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, HuggingFaceService huggingFace) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
-    controller.setHuggingFaceService(huggingFace);
-    return controller;
+    var http = new RepositoryRouteSupport(new ForwardedHeaderPolicy(""), null);
+    var handler = new HuggingFaceProtocolHandler(huggingFace, http);
+    return new RepositoryProtocolController(new RepositoryProtocolDispatcher(
+        runtimes, List.of(handler)));
   }
 }

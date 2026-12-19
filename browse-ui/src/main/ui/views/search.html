@@ -100,9 +100,18 @@
               <span>Keyword</span>
               <input id="component-keyword" type="search" placeholder="Any">
             </label>
+            <div class="search-criteria" id="component-criteria"></div>
+            <select class="search-criterion-add" id="component-criterion-add" aria-label="Add criterion">
+              <option value="">Add criterion</option>
+              <option value="repository_name">Repository</option>
+              <option value="group">Group</option>
+              <option value="name">Name</option>
+              <option value="version">Version</option>
+            </select>
             <button class="criteria-button" id="component-search-button" type="submit">Search</button>
           </form>
-          <div class="result-note"><span class="lucide-icon icon-info" aria-hidden="true"></span> Only showing the first 20 of <span id="component-total">0</span> results</div>
+          <div class="result-note" id="component-result-note"><span class="lucide-icon icon-info" aria-hidden="true"></span> Only showing the first 20 of <span id="component-total">0</span> results</div>
+          <div class="result-note" id="component-criteria-note" hidden><span class="lucide-icon icon-info" aria-hidden="true"></span> <span>Docker images can only be searched by keyword.</span></div>
           <div class="nx-table-frame">
             <table class="nx-table">
               <thead>
@@ -117,6 +126,14 @@
                 </tr>
               </thead>
               <tbody id="component-table"></tbody>
+              <tfoot id="component-pager" hidden>
+                <tr>
+                  <td colspan="7">
+                    <button class="secondary-button" type="button" id="continue-search"></button>
+                    <span id="component-page-error" role="alert"></span>
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </section>

@@ -93,7 +93,7 @@ dry-run 的目标检查是当时的观察；正式导入在 package 行锁内重
 验证入口：
 
 ```bash
-mvn -pl persistence-mysql,persistence-postgresql -am \
+mvn -pl persistence/mysql,persistence/postgresql -am \
   -Dtest='OhpmImport*Test' -Dsurefire.failIfNoSpecifiedTests=false test
 mvn -pl server -am -Dtest='Ohpm*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false \

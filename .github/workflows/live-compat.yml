@@ -539,24 +539,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install postgresql@17
-          pg_bin="$(brew --prefix postgresql@17)/bin"
-          echo "$pg_bin" >> "$GITHUB_PATH"
-          brew services start postgresql@17
-          for _ in $(seq 1 60); do
-            if "$pg_bin/pg_isready" -h 127.0.0.1 >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-          "$pg_bin/pg_isready" -h 127.0.0.1
-          if ! "$pg_bin/psql" postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='kkrepo'" | grep -q 1; then
-            "$pg_bin/createuser" kkrepo
-          fi
-          "$pg_bin/psql" postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE kkrepo WITH LOGIN PASSWORD 'kkrepo'"
-          if ! "$pg_bin/psql" postgres -tAc "SELECT 1 FROM pg_database WHERE datname='kkrepo'" | grep -q 1; then
-            "$pg_bin/createdb" -O kkrepo kkrepo
-          fi
+          # Homebrew builds the entire dependency tree on Intel macOS. Build just PostgreSQL
+          # from the official release so the Xcode tests have time to run.
+          cd "$RUNNER_TEMP"
+          version=17.12
+          sha256=9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55
+          archive="postgresql-$version.tar.bz2"
+          curl -fsSL --retry 3 "https://ftp.postgresql.org/pub/source/v$version/$archive" -o "$archive"
+          echo "$sha256  $archive" | shasum -a 256 --check
+          tar -xjf "$archive"
+          cd "postgresql-$version"
+          prefix="$RUNNER_TEMP/pgsql"
+          ./configure --quiet --prefix="$prefix" --without-icu --without-readline
+          make -s -j "$(sysctl -n hw.ncpu)"
+          make -s install
+          export PATH="$prefix/bin:$PATH"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          initdb -D "$prefix/data" --locale=en_US.UTF-8 -E UTF8 --auth-local=trust --auth-host=scram-sha-256
+          pg_ctl -D "$prefix/data" -l "$prefix/postgres.log" -o "-h 127.0.0.1 -k '$prefix/data'" -w start
+          psql -h "$prefix/data" -v ON_ERROR_STOP=1 -d postgres -c "CREATE ROLE kkrepo LOGIN PASSWORD 'kkrepo'"
+          createdb -h "$prefix/data" -O kkrepo kkrepo
+          pg_isready -h 127.0.0.1 -U kkrepo -d kkrepo
 
       - name: Run hosted publish, SwiftPM, and Xcode registry E2E
         shell: bash
@@ -564,6 +567,14 @@ jobs:
           set -euo pipefail
           jar="$(find artifacts/swift-platform-server -name 'kkrepo-server.jar' -type f -print -quit)"
           scripts/ci/run-swift-platform-e2e.sh "$jar" macos
+
+      - name: Stop PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/pgsql/data/postmaster.pid" ]]; then
+            "$RUNNER_TEMP/pgsql/bin/pg_ctl" -D "$RUNNER_TEMP/pgsql/data" -m fast -w stop
+          fi
 
       - name: Upload macOS Swift E2E logs
         if: always()
