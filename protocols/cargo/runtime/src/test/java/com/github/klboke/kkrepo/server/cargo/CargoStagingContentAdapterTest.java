@@ -13,8 +13,10 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -75,11 +77,60 @@ class CargoStagingContentAdapterTest {
   }
 
   @Test
-  void fallsBackToTheLiveIndexWhenNothingIsStaged() {
-    when(cargoHosted.indexEntries(any(), any())).thenReturn(List.of(indexEntry("1.0.0")));
+  void supportsOnlyCargoAndRejectsDeletion() {
+    assertTrue(adapter.supports(RepositoryFormat.CARGO));
+    assertTrue(!adapter.supports(RepositoryFormat.RAW));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> adapter.delete(runtime, "crates/demo/1.0.0/demo-1.0.0.crate"));
+  }
+
+  @Test
+  void generatedMetadataIgnoresNonIndexPathsAndEmptyIndexes() {
+    when(cargoHosted.indexEntries(any(), any())).thenReturn(List.of());
     when(staging.listItems(7L)).thenReturn(List.of());
+
+    assertTrue(adapter.generatedMetadata(runtime, 7L,
+        "crates/demo/1.0.0/demo-1.0.0.crate", false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 7L, "de/mo/demo", false).isEmpty());
+  }
+
+  @Test
+  void stagedEntriesFromOtherRepositoriesOrCratesAreIgnored() {
+    when(cargoHosted.indexEntries(any(), any())).thenReturn(List.of(indexEntry("1.0.0")));
+    StagingItemRecord otherRepository = new StagingItemRecord(
+        1L, 1L, 2L, RepositoryFormat.CARGO, "crates/demo/1.1.0/demo-1.1.0.crate",
+        new byte[32], "ADD", "STAGED", 1L, 1L, "application/octet-stream", 1L,
+        "2".repeat(64), "3".repeat(32), "1".repeat(40), null, null, null,
+        Map.of("indexEntry", indexEntry("1.1.0")), Instant.now(), Instant.now());
+    StagingItemRecord otherCrate = new StagingItemRecord(
+        2L, 1L, 1L, RepositoryFormat.CARGO, "crates/other/1.1.0/other-1.1.0.crate",
+        new byte[32], "ADD", "STAGED", 1L, 1L, "application/octet-stream", 1L,
+        "2".repeat(64), "3".repeat(32), "1".repeat(40), null, null, null,
+        Map.of("indexEntry", indexEntry("1.1.0")), Instant.now(), Instant.now());
+    when(staging.listItems(7L)).thenReturn(List.of(otherRepository, otherCrate));
+
     var response = adapter.generatedMetadata(runtime, 7L, "de/mo/demo", false).orElseThrow();
+
     assertTrue(response.hasBody());
+  }
+
+  @Test
+  void promotionReplaysTheCargoPublisher() throws Exception {
+    when(cargoHosted.publish(any(), any(), any(), any()))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    assertEquals("published", adapter.promote(runtime, item("ADD"),
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1").orElseThrow());
+  }
+
+  @Test
+  void malformedPublishBodiesAreBadRequests() {
+    org.junit.jupiter.api.Assertions.assertThrows(
+        CargoExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "api/v1/crates/new",
+            new ByteArrayInputStream("garbage".getBytes(StandardCharsets.UTF_8)),
+            "application/octet-stream", "alice", "127.0.0.1"));
   }
 
   private static Map<String, Object> indexEntry(String version) {

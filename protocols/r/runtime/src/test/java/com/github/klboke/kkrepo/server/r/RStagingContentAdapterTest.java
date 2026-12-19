@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.r;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -96,6 +97,50 @@ class RStagingContentAdapterTest {
     when(staging.listItems(4L)).thenReturn(List.of());
     assertTrue(adapter.generatedMetadata(
         runtime, 4L, "src/contrib/PACKAGES.gz", false).isEmpty());
+  }
+
+  @Test
+  void stageInspectsSourcePackagesAndStoresTheFile() throws Exception {
+    RSourcePackageInspector inspector = mock(RSourcePackageInspector.class);
+    RStagingContentAdapter withInspector = new RStagingContentAdapter(
+        hosted, rHosted, inspector, staging);
+    RSourcePackageInspector.InspectedPackage inspected =
+        mock(RSourcePackageInspector.InspectedPackage.class);
+    com.github.klboke.kkrepo.protocol.r.RPackageMetadata metadata =
+        mock(com.github.klboke.kkrepo.protocol.r.RPackageMetadata.class);
+    when(inspector.inspect(any(), any())).thenReturn(inspected);
+    when(inspected.file()).thenReturn(java.nio.file.Path.of("demo_1.0.0.tar.gz"));
+    when(inspected.filename()).thenReturn("demo_1.0.0.tar.gz");
+    when(inspected.metadata()).thenReturn(metadata);
+    when(metadata.packageName()).thenReturn("demo");
+    when(metadata.version()).thenReturn("1.0.0");
+    when(metadata.indexFields(any(), any())).thenReturn(Map.of("Package", "demo"));
+    when(inspected.md5()).thenReturn("a".repeat(32));
+    when(inspected.sha256()).thenReturn("b".repeat(64));
+    when(inspected.size()).thenReturn(42L);
+    when(hosted.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord.class));
+
+    var upload = withInspector.stage(runtime, path,
+        new ByteArrayInputStream(new byte[] {1}), "application/gzip", "alice", "127.0.0.1");
+
+    assertEquals(path, upload.logicalPath());
+    assertEquals("demo", ((Map<?, ?>) upload.attributes().get("rPackage")).get("name"));
+    verify(hosted).storeStagedBlobFile(eq(runtime), eq(path), any(), eq("application/gzip"),
+        eq(Map.of()), eq("alice"), eq("127.0.0.1"));
+    verify(inspected).close();
+  }
+
+  @Test
+  void stageRejectsMalformedAndNonSourcePaths() {
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "other/file.txt", new ByteArrayInputStream(new byte[] {1}),
+            "application/gzip", "alice", "127.0.0.1"));
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "bad%", new ByteArrayInputStream(new byte[] {1}),
+            "application/gzip", "alice", "127.0.0.1"));
   }
 
   private StagingItemRecord item() {
