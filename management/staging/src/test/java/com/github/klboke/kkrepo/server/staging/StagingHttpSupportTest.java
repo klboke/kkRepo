@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -15,6 +17,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.staging.StagingService;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -91,6 +94,122 @@ class StagingHttpSupportTest {
         () -> support.dispatch(runtime, "docs/a.bin", request("POST")));
     assertThrows(RepositoryExceptions.MethodNotAllowed.class,
         () -> support.dispatch(runtime, "docs/a.bin", request("PATCH")));
+  }
+
+  @Test
+  void postPublicationsAreStagedWhenTheFormatSupportsThem() throws Exception {
+    when(staging.supportsPublication(runtime.format(), "docs/a.bin")).thenReturn(true);
+    when(staging.putRequest(any(), eq("7"), eq("docs/a.bin"), any(), any(), any()))
+        .thenReturn(new StagingService.StagingWriteResult(7L, 3L, "ADD", "sha", 3L));
+
+    var response = support.dispatch(runtime, "docs/a.bin", request("POST"));
+
+    assertEquals(201, response.orElseThrow().getStatusCode().value());
+  }
+
+  @Test
+  void stagedReadsFallThroughWhenNothingIsStaged() throws Exception {
+    when(staging.getStagedContent(any(), any(), any(), anyBoolean(), any(), any()))
+        .thenReturn(Optional.empty());
+
+    assertTrue(support.dispatch(runtime, "docs/a.bin", request("GET")).isEmpty());
+  }
+
+  @Test
+  void stagedReadsServeHeadStreamingAndEmptyBodies() throws Exception {
+    byte[] body = {1, 2, 3};
+    when(staging.getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(true), eq(ALICE), any()))
+        .thenReturn(Optional.of(
+            RepositoryResponse.noBody(200, body.length, "text/plain", "etag", Instant.EPOCH)));
+
+    var head = support.dispatch(runtime, "docs/a.bin", request("HEAD")).orElseThrow();
+
+    assertEquals(200, head.getStatusCode().value());
+
+    when(staging.getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.ok(
+            new ByteArrayInputStream(body), body.length, "text/plain", "etag", Instant.EPOCH)));
+    MockHttpServletRequest conditional = request("GET");
+    conditional.addHeader("If-None-Match", "etag");
+
+    var notModified = support.dispatch(runtime, "docs/a.bin", conditional).orElseThrow();
+
+    assertEquals(304, notModified.getStatusCode().value());
+
+    var streamed = support.dispatch(runtime, "docs/a.bin", request("GET")).orElseThrow();
+    java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+    ((org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody)
+        streamed.getBody()).writeTo(output);
+
+    assertTrue(java.util.Arrays.equals(body, output.toByteArray()));
+
+    when(staging.getStagedContent(
+        eq(runtime), eq("7"), eq("docs/b.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(200)));
+
+    var empty = support.dispatch(runtime, "docs/b.bin", request("GET")).orElseThrow();
+
+    assertEquals(null, empty.getBody());
+  }
+
+  @Test
+  void anUnparseableContentTypeIsKeptVerbatim() throws Exception {
+    when(staging.getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(true), eq(ALICE), any()))
+        .thenReturn(Optional.of(
+            RepositoryResponse.noBody(200, 3, "not-a-media-type", "etag", Instant.EPOCH)));
+
+    var response = support.dispatch(runtime, "docs/a.bin", request("HEAD")).orElseThrow();
+
+    assertEquals("not-a-media-type", response.getHeaders().getFirst("Content-Type"));
+  }
+
+  @Test
+  void requestsWithoutAnAuthenticatedSubjectPassANullSubject() throws Exception {
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("GET", "/repository/raw/docs/a.bin");
+    request.addHeader(StagingService.HEADER, "7");
+    when(staging.getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(false),
+        org.mockito.ArgumentMatchers.isNull(), any()))
+        .thenReturn(Optional.empty());
+
+    assertTrue(support.dispatch(runtime, "docs/a.bin", request).isEmpty());
+  }
+
+  @Test
+  void repositoryBaseUrlUsesTheForwardedPolicy() throws Exception {
+    ForwardedHeaderPolicy policy = mock(ForwardedHeaderPolicy.class);
+    when(policy.serverBaseUrl(any())).thenReturn("https://repo.example.com");
+    StagingHttpSupport withPolicy = new StagingHttpSupport(staging, policy);
+    when(staging.getStagedContent(any(), any(), any(), anyBoolean(), any(), any()))
+        .thenReturn(Optional.empty());
+
+    withPolicy.dispatch(runtime, "docs/a.bin", request("GET"));
+
+    org.mockito.ArgumentCaptor<String> base =
+        org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(staging).getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), base.capture());
+    assertTrue(base.getValue().startsWith("https://repo.example.com"));
+  }
+
+  @Test
+  void repositoryBaseUrlIncludesANonDefaultRequestPort() throws Exception {
+    when(staging.getStagedContent(any(), any(), any(), anyBoolean(), any(), any()))
+        .thenReturn(Optional.empty());
+    MockHttpServletRequest request = request("GET");
+    request.setServerPort(8080);
+
+    support.dispatch(runtime, "docs/a.bin", request);
+
+    org.mockito.ArgumentCaptor<String> base =
+        org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(staging).getStagedContent(
+        eq(runtime), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), base.capture());
+    assertTrue(base.getValue().contains(":8080"));
   }
 
   private static MockHttpServletRequest request(String method) {
