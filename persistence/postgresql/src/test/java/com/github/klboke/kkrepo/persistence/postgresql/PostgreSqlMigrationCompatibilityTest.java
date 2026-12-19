@@ -215,4 +215,28 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
         java.time.OffsetDateTime.class,
         blobId));
   }
+
+  /** Versioned migrations present on the classpath, sorted ascending. */
+  private static java.util.List<Integer> classpathVersions() {
+    try {
+      var resources = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+          .getResources("classpath:db/migration/postgresql/V*.sql");
+      java.util.List<Integer> versions = new java.util.ArrayList<>();
+      var pattern = java.util.regex.Pattern.compile("^V(\\d+)__.*\\.sql$");
+      for (var resource : resources) {
+        String name = resource.getFilename();
+        var matcher = pattern.matcher(name == null ? "" : name);
+        if (matcher.matches()) {
+          versions.add(Integer.parseInt(matcher.group(1)));
+        }
+      }
+      java.util.Collections.sort(versions);
+      if (versions.isEmpty()) {
+        throw new IllegalStateException("No versioned migrations found for postgresql");
+      }
+      return java.util.List.copyOf(versions);
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
 }
