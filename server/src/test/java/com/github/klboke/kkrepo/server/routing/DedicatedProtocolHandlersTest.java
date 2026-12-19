@@ -167,11 +167,11 @@ class DedicatedProtocolHandlersTest {
 
   @Test
   void eachRouteHasExactlyOneOwnerAcrossAllRepositoryTypes() {
-    assertEquals(EnumSet.allOf(RepositoryFormat.class), handlers.keySet());
+    // Git LFS routes are owned by the built-in protocol plugin, not by a legacy handler.
+    assertEquals(EnumSet.complementOf(EnumSet.of(RepositoryFormat.GITLFS)), handlers.keySet());
     var methods = List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.POST);
     handlers.forEach((format, handler) -> {
-      var types = format == RepositoryFormat.GITLFS
-          ? List.of(RepositoryType.HOSTED) : List.of(RepositoryType.values());
+      var types = List.of(RepositoryType.values());
       assertEquals(types.size() * methods.size(), handler.routes().size());
       for (RepositoryType type : types) {
         for (HttpMethod method : methods) {
