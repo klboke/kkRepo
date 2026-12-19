@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.server.securityscan.SecurityScanFinalizer.LostSe
 import jakarta.annotation.PreDestroy;
 import java.net.InetAddress;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +43,7 @@ public class SecurityScanTaskWorker {
   private final Adapter adapter;
   private final String workerId;
   private final ExecutorService taskExecutor;
+  private final List<Future<?>> inFlight = new ArrayList<>();
   private final ScheduledExecutorService heartbeatExecutor;
 
   public SecurityScanTaskWorker(
@@ -75,33 +77,34 @@ public class SecurityScanTaskWorker {
   @Scheduled(
       fixedDelayString = "${kkrepo.security-scanning.task-delay-ms:1000}",
       initialDelayString = "${kkrepo.security-scanning.initial-delay-ms:5000}")
-  public void runOnce() {
-    if (!properties.isEnabled()) {
+  public synchronized void runOnce() {
+    if (!properties.isEnabled() || taskExecutor.isShutdown()) {
       return;
     }
+    int slots = availableSlots();
+    if (slots == 0) return;
     reapExpiredExhaustedTasks();
     List<ScanTask> tasks;
     try {
-      // Fixed-delay polling waits for this batch to finish before claiming the next one.
-      tasks = coordinator.claim(workerId, responseMemoryBudget.maxConcurrentTasks());
+      tasks = coordinator.claim(workerId, slots);
     } catch (RuntimeException e) {
       log.warn("Failed claiming security scan tasks", e);
       return;
     }
-    List<Future<?>> futures = new java.util.ArrayList<>(tasks.size());
     for (ScanTask task : tasks) {
-      futures.add(taskExecutor.submit(() -> executeOne(task)));
+      inFlight.add(taskExecutor.submit(() -> executeOne(task)));
     }
-    for (Future<?> future : futures) {
-      try {
-        future.get();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return;
-      } catch (java.util.concurrent.ExecutionException e) {
-        log.warn("Security scan worker execution escaped its task boundary", e.getCause());
+  }
+
+  synchronized int availableSlots() {
+    inFlight.removeIf(future -> {
+      if (!future.isDone()) return false;
+      if (future.state() == Future.State.FAILED) {
+        log.warn("Security scan worker execution escaped its task boundary", future.exceptionNow());
       }
-    }
+      return true;
+    });
+    return responseMemoryBudget.maxConcurrentTasks() - inFlight.size();
   }
 
   private void reapExpiredExhaustedTasks() {
@@ -335,7 +338,7 @@ public class SecurityScanTaskWorker {
   }
 
   @PreDestroy
-  void shutdown() {
+  synchronized void shutdown() {
     heartbeatExecutor.shutdownNow();
     taskExecutor.shutdownNow();
     try {

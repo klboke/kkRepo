@@ -4981,6 +4981,40 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningUsesIdlePolicyTurnsForNewUploads() {
+    SecurityScanDao scans = stores().securityScanning();
+    long repositoryId = createRepository("scan-recent", RepositoryFormat.MAVEN2);
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "recent-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    java.util.function.BiFunction<RequestReason, Integer, Long> enqueue = (reason, age) -> {
+      String request = reason.name() + "-" + age;
+      int priority = reason == RequestReason.CONTENT_CHANGED
+          ? ScanTaskPriorities.CONTENT : ScanTaskPriorities.VULNERABILITY_DATABASE;
+      return scans.createTask(new SecurityScanDao.TaskDraft(
+          repositoryId, null, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+          1, profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+          reason, priority, 3, "contract", request, request, now.minusSeconds(age)));
+    };
+    long oldest = enqueue.apply(RequestReason.CONTENT_CHANGED, 200000);
+    enqueue.apply(RequestReason.CONTENT_CHANGED, 150000);
+    long rematch = enqueue.apply(RequestReason.VULNERABILITY_DB_CHANGED, 300000);
+    enqueue.apply(RequestReason.VULNERABILITY_DB_CHANGED, 250000);
+    long recent = enqueue.apply(RequestReason.CONTENT_CHANGED, 60);
+    enqueue.apply(RequestReason.CONTENT_CHANGED, 1);
+    enqueue.apply(RequestReason.CONTENT_CHANGED, -30);
+
+    Set<Long> observed = new HashSet<>();
+    for (int round = 0; round < 3; round++) {
+      observed.add(inTransaction(() ->
+          scans.claimTasks("replica-a", now, now.plusSeconds(30), 1)).getFirst().id());
+    }
+    assertEquals(Set.of(oldest, rematch, recent), observed);
+  }
+
+  @Test
   void securityScanningDefersCapacityWithoutSpendingAttempts() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("scan-capacity", RepositoryFormat.MAVEN2);

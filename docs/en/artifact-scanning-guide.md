@@ -451,6 +451,14 @@ including gzip, xz, and zstd layers, and those bounds are checked before Syft st
 - Vulnerability-database rematching and policy reconciliation keep row-locked shared cursors in
   the database. Bounded passes therefore continue beyond slow early tasks and remain fair across
   repository contexts on multi-replica deployments.
+- Each poll fills free worker slots up to the configured batch size and response memory budget.
+  A slow scan can keep its slot while other slots take more work. If the latest shared observation
+  reports the scanner as unavailable, workers pause new claims until a ready observation arrives
+  or the 30-second observation expires. Waiting tasks keep their remaining attempts during the pause.
+- Manual requests take priority. Automatic polls rotate between content changes, vulnerability
+  database updates, and policy changes. If a policy turn has no manual or policy work, it prefers
+  pending content first eligible in the last 24 hours, oldest first. Regular content turns still
+  process older work and retries.
 - Tasks, leases, and retry state live in the shared database, so another kkRepo replica can take
   over safely.
 

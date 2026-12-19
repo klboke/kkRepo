@@ -25,6 +25,7 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
+      "securityScanningUsesIdlePolicyTurnsForNewUploads",
       "securityScanningDefersCapacityWithoutSpendingAttempts",
       "securityScanningRecoversFinalAttemptsAndCleansUnreferencedHistory");
 
