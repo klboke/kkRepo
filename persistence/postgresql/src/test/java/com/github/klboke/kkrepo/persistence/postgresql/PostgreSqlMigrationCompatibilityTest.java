@@ -12,7 +12,10 @@ import org.junit.jupiter.api.Test;
 
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 77;
+  /** Derived from the classpath so adding a migration never needs a constant bump (see PR #472). */
+  private static final java.util.List<Integer> MIGRATION_VERSIONS = classpathVersions();
+  private static final String LATEST_MIGRATION =
+      Integer.toString(MIGRATION_VERSIONS.get(MIGRATION_VERSIONS.size() - 1));
 
   @Test
   void completionIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
@@ -130,9 +133,7 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
     assertTrue(flyway().validateWithResult().validationSuccessful);
     var result = flyway().migrate();
     assertEquals(0, result.migrationsExecuted);
-    assertEquals(
-        Integer.toString(LATEST_MIGRATION),
-        flyway().info().current().getVersion().getVersion());
+    assertEquals(LATEST_MIGRATION, flyway().info().current().getVersion().getVersion());
   }
 
   @Test
