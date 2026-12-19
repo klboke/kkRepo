@@ -13,7 +13,11 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -41,6 +45,53 @@ class JdbcSecurityScanDaoSchedulingTest {
           jdbc.claimQueries.get(offset + 1), "RETRY_WAIT", "next_attempt_at <= ?", preferredPriority);
       assertClaimQuery(
           jdbc.claimQueries.get(offset + 2), "RUNNING", "lease_until < ?", preferredPriority);
+    }
+  }
+
+  @Test
+  void skipsLockedRecentContentWithoutTryingTheSameRowTwice() {
+    List<Long> lockOrder = new ArrayList<>();
+    JdbcSecurityScanDao dao = dao(new JdbcTemplate() {
+      @Override
+      public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
+        if (sql.contains("next_attempt_at BETWEEN")) {
+          assertEquals(List.of(ScanTaskPriorities.CONTENT,
+              Timestamp.from(NOW.minus(1, ChronoUnit.DAYS)), Timestamp.from(NOW), 2),
+              Arrays.asList(args));
+          return List.of(contentRow(mapper, 2L, NOW.minusSeconds(30)));
+        }
+        if (!"PENDING".equals(args[0])) return List.of();
+        return List.of(contentRow(mapper, 1L, NOW.minus(2, ChronoUnit.DAYS)),
+            contentRow(mapper, 2L, NOW.minusSeconds(30)));
+      }
+
+      @Override
+      public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+        assertTrue(sql.contains("FOR UPDATE SKIP LOCKED"));
+        lockOrder.add((Long) args[0]);
+        return List.of();
+      }
+    });
+
+    for (int round = 0; round < 3; round++) {
+      lockOrder.clear();
+      assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 2).isEmpty());
+      assertEquals(round == 2 ? List.of(2L, 1L) : List.of(1L, 2L), lockOrder);
+    }
+  }
+
+  private static <T> T contentRow(RowMapper<T> mapper, long id, Instant eligibleAt) {
+    ResultSet row = (ResultSet) Proxy.newProxyInstance(ResultSet.class.getClassLoader(),
+        new Class<?>[] {ResultSet.class}, (proxy, method, args) -> switch (method.getName()) {
+          case "getLong" -> id;
+          case "getInt" -> ScanTaskPriorities.CONTENT;
+          case "getTimestamp" -> Timestamp.from(eligibleAt);
+          default -> throw new AssertionError(method.getName());
+        });
+    try {
+      return mapper.mapRow(row, 0);
+    } catch (SQLException e) {
+      throw new AssertionError(e);
     }
   }
 

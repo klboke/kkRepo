@@ -94,6 +94,24 @@ class SecurityScanTaskWorkerTest {
   }
 
   @Test
+  void reusesSlotAfterFailureBeforeTaskExecution() {
+    Fixture fixture = new Fixture();
+    try {
+      when(fixture.assets.findAssetById(10L))
+          .thenThrow(new IllegalStateException("asset lookup failed"))
+          .thenReturn(Optional.empty());
+
+      fixture.runAndWait();
+      verify(fixture.executor, never()).execute(any());
+      fixture.runAndWait();
+      verify(fixture.coordinator, times(2)).claim(anyString(), eq(1));
+      verify(fixture.executor).execute(fixture.task);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
   void containsClaimFailureAndSupersededTask() {
     Fixture claimFailure = new Fixture();
     try {
