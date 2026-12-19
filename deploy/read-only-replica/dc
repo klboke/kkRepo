@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+case "${DB_ENGINE:-postgresql}" in
+  postgresql) ;;
+  mysql) set -- -f deploy/read-only-replica/mysql.yml "$@" ;;
+  *) echo "Use DB_ENGINE=mysql or postgresql" >&2; exit 1 ;;
+esac
+exec docker compose --env-file .local/lab.env -f deploy/read-only-replica/compose.yml "$@"

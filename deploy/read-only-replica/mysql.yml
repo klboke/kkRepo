@@ -1,0 +1,34 @@
+name: kkro-mysql
+x-mysql: &mysql
+  image: mysql:8.0
+  entrypoint: !reset null
+  user: !reset null
+  environment: !override
+    MYSQL_ROOT_PASSWORD: ${DBPASS:?}
+  healthcheck:
+    test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot -Nse 'SELECT 1'"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
+services:
+  pg:
+    <<: *mysql
+    command: ["mysqld","--server-id=1","--gtid-mode=ON","--enforce-gtid-consistency=ON","--log-bin=mysql-bin","--binlog-format=ROW","--performance-schema=OFF"]
+    volumes: !override ["primarypg:/var/lib/mysql"]
+  replica:
+    <<: *mysql
+    command: ["mysqld","--server-id=2","--gtid-mode=ON","--enforce-gtid-consistency=ON","--relay-log=replica-relay-bin"]
+    volumes: !override ["replicapg:/var/lib/mysql"]
+  primary:
+    environment:
+      KKREPO_DATABASE_TYPE: mysql
+      SPRING_DATASOURCE_URL: jdbc:mysql://pg:3306/kkrepo?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+  reader:
+    environment:
+      KKREPO_DATABASE_TYPE: mysql
+      SPRING_DATASOURCE_URL: jdbc:mysql://replica:3306/kkrepo?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    volumes: ["../../.local/dst-mysql:/blobs:ro"]
+  worker:
+    environment:
+      DB_ENGINE: mysql
+    volumes: ["../../.local/dst-mysql:/blobs"]

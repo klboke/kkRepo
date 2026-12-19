@@ -1,0 +1,150 @@
+name: kkro-local
+x-pg: &pg
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_DB: kkrepo
+    POSTGRES_USER: kkrepo
+    POSTGRES_PASSWORD: ${DBPASS:?}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kkrepo -d kkrepo"]
+    interval: 2s
+    timeout: 3s
+    retries: 45
+x-app: &app
+  image: eclipse-temurin:25-jre
+  entrypoint: [java, -XX:ActiveProcessorCount=3, -Xmx768m, -jar, /app.jar]
+  mem_limit: 1500m
+x-env: &env
+  KKREPO_CREDENTIAL_SECRET: ${CREDENTIAL:?}
+  KKREPO_API_KEY_PAYLOAD_SECRET: ${PAYLOAD:?}
+  KKREPO_DATABASE_TYPE: postgresql
+  KKREPO_FILE_BASE_DIR: /blobs
+  KKREPO_SECURITY_SCANNING_ENABLED: "false"
+  KKREPO_HIKARI_MINIMUM_IDLE: 2
+  KKREPO_HIKARI_MAXIMUM_POOL_SIZE: 8
+services:
+  prepare:
+    image: alpine:3.22
+    volumes: ["source:/blobs"]
+    command: ["chown", "1000:1000", "/blobs"]
+  origin:
+    image: nginx:stable-trixie@sha256:4ae8e7915c1090d5ee53327d3cad10c255241d02a7762925186176f579159cbf
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        mkdir -p /tls
+        cp /keys/* /tls/
+        chown -R 1000:1000 /tls
+        exec setpriv --reuid=1000 --regid=1000 --clear-groups nginx -e stderr -g 'daemon off;'
+    volumes:
+      - "source:/blobs:ro"
+      - "./origin.conf:/etc/nginx/nginx.conf:ro"
+      - "../../.local/keys/origin.key:/keys/origin.key:ro"
+      - "../../.local/keys/origin.pem:/keys/origin.pem:ro"
+      - "../../.local/keys/ca.pem:/keys/ca.pem:ro"
+    networks: [transfer]
+  origin-ssh:
+    image: kkro-local-ssh
+    build:
+      context: .
+      dockerfile: sshd.Dockerfile
+    volumes:
+      - "source:/exports/blobs:ro"
+      - "./sshd.conf:/etc/ro_sshd_config:ro"
+      - "../../.local/keys/server_key:/etc/ssh/ro_host_key:ro"
+      - "../../.local/keys/id_mirror.pub:/etc/ssh/mirror.pub:ro"
+    networks: [transfer]
+  worker:
+    image: kkro-local-worker
+    init: true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1',8999),1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+    build:
+      context: .
+      dockerfile: worker.Dockerfile
+    environment:
+      PGHOST: replica
+      PGUSER: kkreader
+      PGDATABASE: kkrepo
+      PGPASSWORD: ${ROPASS}
+      FETCH_TOKEN: ${FETCH_TOKEN}
+      TRANSPORT: ${TRANSPORT:-}
+      FILE_STORES: default,packages
+      INTERVAL: ${INTERVAL:-}
+      ON_DEMAND: ${ON_DEMAND:-}
+    command: ["python3","-u","/worker.py","serve"]
+    volumes:
+      - "../../.local/dst:/blobs"
+      - "./worker.py:/worker.py:ro"
+      - "./benchmark.py:/benchmark.py:ro"
+      - "../../.local/keys/worker.key:/keys/worker.key:ro"
+      - "../../.local/keys/worker.pem:/keys/worker.pem:ro"
+      - "../../.local/keys/ca.pem:/keys/ca.pem:ro"
+      - "../../.local/keys/id_mirror:/keys/id_mirror:ro"
+      - "../../.local/keys/known_hosts:/keys/known_hosts:ro"
+    networks: [default, transfer]
+    depends_on:
+      replica: {condition: service_healthy}
+  pg:
+    <<: *pg
+    volumes: [primarypg:/var/lib/postgresql/data, "./replication.sh:/replication.sh:ro"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /replication.sh /docker-entrypoint-initdb.d/10-replication.sh
+        chmod 644 /docker-entrypoint-initdb.d/10-replication.sh
+        exec docker-entrypoint.sh postgres -c wal_keep_size=128MB
+  replica:
+    <<: *pg
+    user: postgres
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        export PGPASSWORD="$$POSTGRES_PASSWORD"
+        if [ ! -f "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h pg -U kkrepo -D "$$PGDATA" -R -X stream
+        fi
+        chmod 700 "$$PGDATA"
+        exec postgres -c 'log_line_prefix=%m [%p] %u@%d ' -c log_statement=mod -c log_min_error_statement=error
+    volumes: [replicapg:/var/lib/postgresql/data]
+    depends_on:
+      pg: {condition: service_healthy}
+  primary:
+    <<: *app
+    user: "1000:1000"
+    environment:
+      <<: *env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://pg:5432/kkrepo
+      SPRING_DATASOURCE_USERNAME: kkrepo
+      SPRING_DATASOURCE_PASSWORD: ${DBPASS}
+    volumes: ["../../.local/primary.jar:/app.jar:ro", "source:/blobs"]
+    ports: ["127.0.0.1:39170:8080"]
+    depends_on:
+      pg: {condition: service_healthy}
+      prepare: {condition: service_completed_successfully}
+  reader:
+    <<: *app
+    environment:
+      <<: *env
+      KKREPO_REPLICA_FETCH_URL: http://worker:8999/fetch
+      KKREPO_REPLICA_FETCH_TOKEN: ${FETCH_TOKEN}
+      KKREPO_READ_ONLY: "true"
+      KKREPO_SECURITY_SCANNING_ENABLED: "true"
+      KKREPO_SECURITY_SCANNING_SERVICE_CREDENTIAL: ${SCANNER_CREDENTIAL:?}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://replica:5432/kkrepo
+      SPRING_DATASOURCE_USERNAME: kkreader
+      SPRING_DATASOURCE_PASSWORD: ${ROPASS:?}
+    volumes: ["../../.local/reader.jar:/app.jar:ro", "../../.local/dst:/blobs:ro"]
+    ports: ["127.0.0.1:39171:8080"]
+    depends_on:
+      replica: {condition: service_healthy}
+volumes:
+  source:
+  primarypg:
+  replicapg:
+networks:
+  transfer:
+    internal: true

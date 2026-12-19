@@ -2,6 +2,8 @@
 
 This document covers local startup, release builds, archive package deployment, production deployment architecture, and resource sizing for kkrepo. Hot-reload development and protocol testing are documented in the [Development Guide](development-guide.md).
 
+For download-only JVMs backed by database replication, see [Read-only artifact replica](read-only-replica.md).
+
 ## Prerequisites
 
 - JDK 25
