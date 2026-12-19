@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.docker;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
  * Registry operations are served separately under /v2.
  */
 @Component
-public final class DockerRepositoryProtocolHandler implements RepositoryProtocolHandler {
+public final class DockerRepositoryProtocolHandler implements LegacyRepositoryProtocolHandler {
   private static final List<RepositoryProtocolRoute> ROUTES =
       RepositoryProtocolRoute.forFormat(RepositoryFormat.DOCKER, 1_000);
 

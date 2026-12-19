@@ -60,7 +60,6 @@ import com.github.klboke.kkrepo.server.routing.composer.ComposerProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
-import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
@@ -106,7 +105,7 @@ class DedicatedProtocolHandlersTest {
   private final NugetService nuget = mock(NugetService.class);
   private final RubygemsService ruby = mock(RubygemsService.class);
   private final HuggingFaceService huggingFace = mock(HuggingFaceService.class);
-  private final Map<RepositoryFormat, RepositoryProtocolHandler> handlers = Map.ofEntries(
+  private final Map<RepositoryFormat, LegacyRepositoryProtocolHandler> handlers = Map.ofEntries(
       Map.entry(RepositoryFormat.MAVEN2, new MavenProtocolHandler(
           mock(MavenHostedService.class), mock(MavenProxyService.class), mock(MavenGroupService.class), http)),
       Map.entry(RepositoryFormat.DOCKER, new DockerRepositoryProtocolHandler(http)),
@@ -131,7 +130,6 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.COMPOSER, new ComposerProtocolHandler(
           mock(ComposerHostedService.class), mock(ComposerProxyService.class), mock(ComposerGroupService.class), http)),
       Map.entry(RepositoryFormat.YUM, new YumProtocolHandler(mock(YumService.class), http)),
-      Map.entry(RepositoryFormat.GITLFS, mock(GitLfsProtocolHandler.class, CALLS_REAL_METHODS)),
       Map.entry(RepositoryFormat.OHPM, mock(OhpmProtocolHandler.class, CALLS_REAL_METHODS)),
       Map.entry(RepositoryFormat.HELM, new HelmProtocolHandler(
           mock(HelmHostedService.class), mock(HelmProxyService.class), mock(HelmGroupService.class), http)),
