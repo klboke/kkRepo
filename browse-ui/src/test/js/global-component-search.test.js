@@ -29,7 +29,8 @@ function loadBrowseSearchHelpers() {
       "searchHash",
     )}
     ${declarations("repositoryBrowseHash", "componentBrowsePath")}
-    ${declarations("parseBrowseHash")}
+    ${declarations("parseBrowseHash", "parseNexusSearchRoute")}
+    ${declarations("CRITERION_SEPARATOR", "parseSearchCriteria", "encodeSearchCriteria")}
     ${declarations("componentSearchParams")}
     ${declarations("openSearchResult")}
     globalThis.searchHash = searchHash;
@@ -98,16 +99,16 @@ test("all route omits format while custom and quick searches keep one format", (
   const helpers = loadBrowseSearchHelpers();
 
   assert.equal(
-    helpers.searchHash("all", " grpcur "),
-    "#browse/search/all?q=grpcur",
+    helpers.searchHash("all", [{ id: "keyword", value: "grpcur" }]),
+    "#browse/search=keyword%3Dgrpcur",
   );
   assert.equal(
     helpers.componentSearchParams("all", "grpcur").toString(),
     "q=grpcur&limit=20",
   );
   assert.equal(
-    helpers.searchHash("custom", " nginx ", "docker"),
-    "#browse/search/custom?format=docker&q=nginx",
+    helpers.searchHash("custom", [{ id: "keyword", value: "nginx" }], "docker"),
+    "#browse/search/custom=format%3Ddocker%20AND%20keyword%3Dnginx",
   );
   assert.equal(
     helpers.componentSearchParams("custom", "nginx", "docker").toString(),
@@ -238,17 +239,19 @@ test("Docker usage snippets use image references for path and connector routing"
 
 test("an empty Docker selector page offers continuation and renders older permitted images", async () => {
 
-  let continueSearch;
   const calls = [];
   const elements = {
     "component-keyword": {value: ""}, "component-total": {},
     "component-table": {innerHTML: "", insertAdjacentHTML(_, html) { this.innerHTML += html; }},
-    "continue-docker-search": {addEventListener(_, fn) { continueSearch = fn; }},
+    "component-result-note": {}, "component-criteria-note": {},
+    "component-pager": {}, "continue-search": {}, "component-page-error": {},
   };
   const context = declarations.context({
     searchRequestSeq: 0, activeCustomSearchFormat: "docker", componentsCache: [],
     DEFAULT_SEARCH_FORMAT: "all", normalizeSearchFormat: value => value,
     normalizeCustomSearchFormat: value => value, searchHash: () => "#browse/search/docker",
+    enteredSearchCriteria: () => [], hasCoordinateCriteria: () => false,
+    selectedSearchFormat: () => "docker",
     window: {location: {pathname: "/browse/", search: "", hash: "#browse/search/docker"}},
     document: {getElementById: id => elements[id], querySelectorAll: () => []},
     fetchSearchComponents: async (...args) => {
@@ -260,8 +263,11 @@ test("an empty Docker selector page offers continuation and renders older permit
   });
   vm.runInContext(declarations("renderSearch"), context);
   await context.renderSearch("docker");
-  assert.match(elements["component-table"].innerHTML, /Continue Docker search/);
-  await continueSearch();
+  assert.equal(elements["continue-search"].textContent, "Continue Docker search");
+  assert.equal(elements["component-pager"].hidden, false);
+  await elements["continue-search"].onclick();
+  assert.equal(elements["component-pager"].hidden, true);
+  assert.doesNotMatch(elements["component-table"].innerHTML, /No matching components/);
   assert.equal(calls[1][3], "next-page");
   assert.match(elements["component-table"].innerHTML, /public\/older/);
   assert.equal(elements["component-total"].textContent, "1");

@@ -251,6 +251,45 @@ class MavenRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void hostedEncodedPlusRoundTripMatchesNexusWhenConfigured() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured(),
+        "Set NEXUS_COMPAT_BASE_URL and KKREPO_COMPAT_BASE_URL to run black-box compatibility");
+    assumeTrue(config.writeEnabled(),
+        "Set COMPAT_WRITE_ENABLED=true to run write/delete compatibility against disposable repos");
+
+    assertPlusRoundTrip(config, "encoded-put", "%2B", "+");
+    assertPlusRoundTrip(config, "literal-put", "+", "%2B");
+  }
+
+  /** Each direction has its own artifact, so a GET can only return the bytes of its own PUT. */
+  private static void assertPlusRoundTrip(
+      CompatConfig config, String direction, String putPlus, String getPlus) throws Exception {
+    String artifactId = "kkrepo-compat-" + direction + "-" + System.currentTimeMillis();
+    String path = "com/github/klboke/compat/" + artifactId + "/1.0+build.7/" + artifactId + "-1.0+build.7.jar";
+    String putPath = path.replace("+", putPlus);
+    String getPath = path.replace("+", getPlus);
+    byte[] jar = ("kkrepo compatibility fixture " + artifactId + "\n").getBytes(StandardCharsets.UTF_8);
+    List<Endpoint> endpoints = List.of(config.nexusRelease(), config.nexusPlusRelease());
+    try {
+      List<Exchange> reads = new ArrayList<>();
+      for (Endpoint endpoint : endpoints) {
+        String label = endpoint.name() + " " + direction;
+        assert2xx(label + " PUT", put(endpoint, putPath, jar, "application/java-archive"));
+        Exchange read = get(endpoint, getPath);
+        assertEquals(200, read.status(), label + " GET status");
+        assertArrayEquals(jar, read.body(), label + " GET body");
+        reads.add(read);
+      }
+      assertSameExchange(direction + " GET", reads.get(0), reads.get(1), true);
+    } finally {
+      for (Endpoint endpoint : endpoints) {
+        delete(endpoint, putPath);
+      }
+    }
+  }
+
+  @Test
   void hostedSnapshotDeployRoundTripMatchesNexusWhenConfigured() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured(),
@@ -521,6 +560,10 @@ class MavenRepositoryBlackBoxCompatibilityTest {
 
     String jarPath() {
       return fixture.jarPath();
+    }
+
+    String version() {
+      return fixture.version();
     }
 
     @Override

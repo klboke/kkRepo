@@ -14,66 +14,102 @@
 
   <modules>
     <module>core</module>
-    <module>storage-s3</module>
-    <module>storage-file</module>
-    <module>storage-azure</module>
+    <module>storage/s3</module>
+    <module>storage/file</module>
+    <module>storage/azure</module>
     <module>cache</module>
-    <module>protocol-maven</module>
-    <module>protocol-npm</module>
-    <module>protocol-ohpm</module>
-    <module>protocol-pypi</module>
-    <module>protocol-cargo</module>
-    <module>protocol-pub</module>
-    <module>protocol-composer</module>
-    <module>protocol-terraform</module>
-    <module>protocol-swift</module>
-    <module>protocol-ansible</module>
-    <module>protocol-conda</module>
-    <module>protocol-conan</module>
-    <module>protocol-apt</module>
-    <module>protocol-alpine</module>
-    <module>protocol-r</module>
-    <module>protocol-huggingface</module>
-    <module>protocol-gitlfs</module>
-    <module>protocol-go</module>
-    <module>protocol-helm</module>
-    <module>protocol-docker</module>
-    <module>protocol-nuget</module>
-    <module>protocol-rubygems</module>
-    <module>protocol-yum</module>
+    <module>protocols/maven/spec</module>
+    <module>protocols/npm/spec</module>
+    <module>protocols/ohpm/spec</module>
+    <module>protocols/pypi/spec</module>
+    <module>protocols/cargo/spec</module>
+    <module>protocols/pub/spec</module>
+    <module>protocols/composer/spec</module>
+    <module>protocols/terraform/spec</module>
+    <module>protocols/swift/spec</module>
+    <module>protocols/ansible/spec</module>
+    <module>protocols/conda/spec</module>
+    <module>protocols/conan/spec</module>
+    <module>protocols/apt/spec</module>
+    <module>protocols/alpine/spec</module>
+    <module>protocols/r/spec</module>
+    <module>protocols/huggingface/spec</module>
+    <module>protocols/gitlfs/spec</module>
+    <module>protocols/go/spec</module>
+    <module>protocols/helm/spec</module>
+    <module>protocols/docker/spec</module>
+    <module>protocols/nuget/spec</module>
+    <module>protocols/rubygems/spec</module>
+    <module>protocols/yum/spec</module>
     <module>migration-nexus</module>
     <module>security-scan</module>
     <module>scanner-adapter</module>
-    <module>persistence-jdbc</module>
-    <module>persistence-mysql</module>
-    <module>persistence-postgresql</module>
+    <module>persistence/jdbc</module>
+    <module>persistence/mysql</module>
+    <module>persistence/postgresql</module>
     <module>admin-ui</module>
     <module>browse-ui</module>
+    <module>repository-runtime</module>
+    <module>protocols/raw/runtime</module>
+    <module>protocols/nuget/runtime</module>
+    <module>protocols/rubygems/runtime</module>
+    <module>protocols/huggingface/runtime</module>
+    <module>protocols/yum/runtime</module>
+    <module>protocols/gitlfs/runtime</module>
+    <module>protocols/ohpm/runtime</module>
+    <module>protocols/helm/runtime</module>
+    <module>protocols/pypi/runtime</module>
+    <module>protocols/npm/runtime</module>
+    <module>protocols/cargo/runtime</module>
+    <module>protocols/pub/runtime</module>
+    <module>protocols/composer/runtime</module>
+    <module>protocols/go/runtime</module>
+    <module>protocols/terraform/runtime</module>
+    <module>protocols/swift/runtime</module>
+    <module>protocols/conda/runtime</module>
+    <module>protocols/ansible/runtime</module>
+    <module>protocols/apt/runtime</module>
+    <module>protocols/alpine/runtime</module>
+    <module>protocols/r/runtime</module>
+    <module>protocols/conan/runtime</module>
+    <module>protocols/maven/runtime</module>
+    <module>protocols/docker/runtime</module>
+    <module>repository-catalog</module>
+    <module>management/security</module>
+    <module>management/repository</module>
+    <module>management/migration</module>
+    <module>management/browse</module>
+    <module>management/cleanup</module>
+    <module>management/security-scan</module>
+    <module>management/kkquality</module>
+    <module>management/component-upload</module>
+    <module>management/storage</module>
+    <module>management/application</module>
     <module>server</module>
     <module>compat-test</module>
   </modules>
 
   <properties>
-    <revision>1.5.2</revision>
+    <revision>1.6.0</revision>
     <java.version>25</java.version>
     <spring.boot.version>4.1.2</spring.boot.version>
-    <native-build-tools-plugin.version>1.1.19</native-build-tools-plugin.version>
+    <native-build-tools-plugin.version>1.1.21</native-build-tools-plugin.version>
     <apollo.client.version>2.5.0</apollo.client.version>
     <guava.version>33.8.0-jre</guava.version>
     <guice.version>7.0.0</guice.version>
-    <re2j.version>1.8</re2j.version>
-    <maven.artifact.version>3.10.2</maven.artifact.version>
-    <aws.sdk.version>2.59.5</aws.sdk.version>
+    <re2j.version>1.9</re2j.version>
+    <maven.artifact.version>3.10.3</maven.artifact.version>
+    <aws.sdk.version>2.60.4</aws.sdk.version>
     <azure.sdk.bom.version>1.3.10</azure.sdk.bom.version>
     <commons.compress.version>1.28.0</commons.compress.version>
     <json5.java.version>3.0.0</json5.java.version>
     <xz.version>1.12</xz.version>
-    <zstd.jni.version>1.5.7-28</zstd.jni.version>
+    <zstd.jni.version>1.6.0-1</zstd.jni.version>
     <commons.lang3.version>3.22.0</commons.lang3.version>
     <bouncycastle.version>1.87</bouncycastle.version>
     <jacoco.version>0.8.16</jacoco.version>
     <archunit.version>1.5.1</archunit.version>
-    <flatten.maven.plugin.version>1.9.0</flatten.maven.plugin.version>
+    <flatten.maven.plugin.version>1.10.1</flatten.maven.plugin.version>
     <maven.compiler.release>${java.version}</maven.compiler.release>
     <kkrepo.dist.version>${project.version}</kkrepo.dist.version>
     <kkrepo.dist.suffix></kkrepo.dist.suffix>
@@ -366,6 +402,186 @@
         <artifactId>kkrepo-browse-ui</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-repository-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-raw-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-nuget-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-rubygems-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-huggingface-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-yum-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-gitlfs-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-ohpm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-helm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-pypi-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-npm-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-cargo-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-pub-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-composer-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-go-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-terraform-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-swift-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-conda-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-ansible-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-apt-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-alpine-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-r-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-conan-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-maven-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-docker-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-repository-catalog</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-security-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-repository-management-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-migration-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-browse-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-cleanup-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-security-scan-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-kkquality-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-component-upload-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-storage-management-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-application-management-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 
@@ -383,7 +599,7 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>3.6.1</version>
+          <version>3.7.0</version>
         </plugin>
         <plugin>
           <groupId>org.springframework.boot</groupId>

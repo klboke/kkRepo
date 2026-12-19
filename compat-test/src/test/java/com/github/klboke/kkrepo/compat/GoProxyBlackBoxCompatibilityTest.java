@@ -486,7 +486,12 @@ class GoProxyBlackBoxCompatibilityTest {
           new Probe("GET", "github.com/!burnt!sushi/toml/@v/v1.4.0.info", "literal uppercase info", true),
           new Probe("GET", "github.com/%21burnt%21sushi/toml/@v/v1.4.0.mod", "encoded uppercase mod", true),
           new Probe("GET", "github.com/%21burnt%21sushi/toml/@v/v1.4.0.zip", "encoded uppercase zip", true),
-          new Probe("HEAD", "github.com/%21burnt%21sushi/toml/@v/v1.4.0.zip", "encoded uppercase HEAD", false));
+          new Probe("HEAD", "github.com/%21burnt%21sushi/toml/@v/v1.4.0.zip", "encoded uppercase HEAD", false),
+          new Probe("GET", "gopkg.in/yaml.v2/@v/v2.4.0.mod", "gopkg.in mod", true),
+          new Probe("GET", "gopkg.in/go-playground/validator.v8/@v/list", "gopkg.in v-leaf list", true),
+          new Probe("GET", "gopkg.in/go-playground/validator.v8/@v/v8.18.2.info", "gopkg.in v-leaf info", true),
+          new Probe("GET", "gopkg.in/go-playground/validator.v8/@v/v8.18.2.mod", "gopkg.in v-leaf mod", true),
+          new Probe("GET", "gopkg.in/go-playground/validator.v8/@v/v8.18.2.zip", "gopkg.in v-leaf zip", true));
     }
   }
 

@@ -3,15 +3,15 @@ package com.github.klboke.kkrepo.server.pypi;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
@@ -117,20 +117,11 @@ class PypiRepositoryControllerRangeTest {
       PypiHostedService hosted,
       PypiProxyService proxy) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(new SingleRepositoryDao(type), 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        hosted, proxy, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(new SingleRepositoryDao(type), 0), new ForwardedHeaderPolicy(""),
+        services -> {
+          services.pypiHosted = hosted;
+          services.pypiProxy = proxy;
+        });
   }
 
   private static MockHttpServletRequest request(String uri) {
@@ -145,10 +136,10 @@ class PypiRepositoryControllerRangeTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
       byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
-      return PypiResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream(bytes),
           bytes.length,
           "application/octet-stream",
@@ -165,9 +156,9 @@ class PypiRepositoryControllerRangeTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
-      return PypiResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     }
   }
 

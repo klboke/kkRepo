@@ -33,16 +33,16 @@ import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService.ScheduleComm
 import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyService;
 import com.github.klboke.kkrepo.server.cleanup.CleanupRunService.RunCommand;
 import com.github.klboke.kkrepo.server.cleanup.CleanupRunService;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.HostedSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.AdminBootstrapCommand;
@@ -401,6 +401,7 @@ class DatabaseServerSmokeTest {
       exerciseSharedApplicationFlows(first, second);
       verifyUpgradedProxyDownload(second);
       YumRepositoryDeletionSmokeChecks.exercise(first, second);
+      GroupCacheReclamationSmokeChecks.exercise(first, second);
       MavenSnapshotCleanupSmokeChecks.exercise(first, second, repositoryId -> {
         JdbcTemplate jdbc = first.getBean(JdbcTemplate.class);
         jdbc.update("UPDATE asset SET last_updated_at = ? WHERE repository_id = ?",
@@ -722,7 +723,7 @@ class DatabaseServerSmokeTest {
     while (System.nanoTime() < deadline) {
       try {
         maven.get(runtime, path, false);
-      } catch (MavenNotFoundException missing) {
+      } catch (NotFoundException missing) {
         return;
       }
       Thread.sleep(50);

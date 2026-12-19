@@ -120,10 +120,15 @@ is also an explicit opt-in to bounded indexed reconciliation of current artifact
 repository's durable historical backfill and actual scan tasks begin only after its UI activation.
 Plan database and scanner capacity before enabling it on a large existing installation.
 
-By default, two kkRepo replicas each claim one task per batch and share two scanner execution
-slots. When scaling, size `replicaCount × securityScanning.worker.batchSize` against
-`securityScanning.replicaCount × securityScanning.limits.maxConcurrentScans`, accounting for
-the scratch-space limit as well. The adapter waits up to five seconds for queued admission.
+By default, two kkRepo replicas each claim and execute one task at a time and share two scanner
+slots. Compute worker concurrency per replica as the smaller of `securityScanning.worker.batchSize`
+and the number of full task reservations that fit in `securityScanning.limits.responseMemoryBudgetBytes`.
+Each task reserves `3 × maxResponseBytes + 256 × maxResponseTokens` (256 MiB by default).
+The budget must fit at least one task and stay within half the process max heap. When scaling,
+multiply effective worker concurrency by `replicaCount` and compare it with
+`securityScanning.replicaCount × securityScanning.limits.maxConcurrentScans`. Scratch-space
+admission can reduce the available scanner slots. The adapter waits up to five seconds for queued
+admission.
 After a capacity rejection, kkRepo reschedules the task using the adapter's `Retry-After` delay
 with jitter and preserves the scan's retry budget.
 

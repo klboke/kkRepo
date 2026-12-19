@@ -76,7 +76,7 @@ SQL
 
   while IFS= read -r migration; do
     mysql_client < "${migration}"
-  done < <(find "${repository_root}/persistence-mysql/src/main/resources/db/migration/mysql" \
+  done < <(find "${repository_root}/persistence/mysql/src/main/resources/db/migration/mysql" \
     -maxdepth 1 -name '*.sql' | sort -V)
 
   {
@@ -153,7 +153,7 @@ seed_postgresql() {
   while IFS= read -r migration; do
     postgresql_client < "${migration}"
   done < <(find \
-    "${repository_root}/persistence-postgresql/src/main/resources/db/migration/postgresql" \
+    "${repository_root}/persistence/postgresql/src/main/resources/db/migration/postgresql" \
     -maxdepth 1 -name '*.sql' | sort -V)
 
   postgresql_client \

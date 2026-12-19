@@ -5,14 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayInputStream;
@@ -148,22 +150,10 @@ class RepositoryContentControllerRubygemsTest {
 
   private static RepositoryProtocolController controller(
       FakeRepositoryDao repositories, RubygemsService rubygems) {
-    return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(repositories, 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, rubygems, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+    var http = new RepositoryRouteSupport(new ForwardedHeaderPolicy(""), null);
+    var handler = new RubygemsProtocolHandler(rubygems, http);
+    return new RepositoryProtocolController(new RepositoryProtocolDispatcher(
+        new RepositoryRuntimeRegistry(repositories, 0), List.of(handler)));
   }
 
   private static RepositoryRecord repository(String name, RepositoryType type) {
@@ -218,16 +208,16 @@ class RepositoryContentControllerRubygemsTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
       getCalls++;
       this.rawPath = rawPath;
       this.headOnly = headOnly;
       byte[] bytes = "ruby specs".getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
-        return MavenResponse.noBody(
+        return RepositoryResponse.noBody(
             200, bytes.length, MediaType.APPLICATION_OCTET_STREAM_VALUE, null, null);
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           new ByteArrayInputStream(bytes),
           bytes.length,
           MediaType.APPLICATION_OCTET_STREAM_VALUE,

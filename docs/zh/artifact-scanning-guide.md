@@ -578,7 +578,7 @@ Waivers 页签用于查看 Active/Expired、scope、仓库、制品、exception�
 | `KKREPO_SECURITY_SCANNING_MAX_RESPONSE_BYTES` | `67108864` | kkRepo 接收 adapter JSON 响应的上限，包含原始文档 Base64、JSON 字段和投影 |
 | `KKREPO_SECURITY_SCANNING_MAX_RESPONSE_TOKENS` | `262144` | 解码单个 adapter 响应时强制执行的 JSON token 总量上限 |
 | `KKREPO_SECURITY_SCANNING_RESPONSE_MEMORY_BUDGET_BYTES` | `268435456` | 根据 byte/token 上限推导的进程内准入预算；必须至少容纳一个有界响应，且不得超过 JVM 最大堆的一半 |
-| `KKREPO_SECURITY_SCANNING_WORKER_BATCH_SIZE` | `4` | 每轮任务领取上限 |
+| `KKREPO_SECURITY_SCANNING_WORKER_BATCH_SIZE` | `1` | 每轮任务领取上限，同时受响应内存预算限制 |
 | `KKREPO_SECURITY_SCANNING_WORKER_MAX_ATTEMPTS` | `5` | 自动尝试上限 |
 | `KKREPO_SECURITY_SCANNING_ARTIFACT_RECONCILE_BATCH_SIZE` | `1000` | 每轮最近变更与主键循环校对各自的最大 asset 数量 |
 | `KKREPO_SECURITY_SCANNING_ARTIFACT_RECONCILE_RECENT_WINDOW` | `1d` | 优先校对最近发生内容变化的时间窗口 |
@@ -635,6 +635,13 @@ partial。
 校验与持久化结束。若提高 `KKREPO_SCANNER_MAX_OUTPUT_BYTES`，必须同步为 Base64 膨胀和
 投影提高 envelope，并一起提高内存预算和 JVM 堆。预算必须至少容纳一个推导后的预留，
 且不得超过 JVM 最大堆的一半。
+
+每个 kkRepo 进程每轮最多领取
+`min(WORKER_BATCH_SIZE, floor(RESPONSE_MEMORY_BUDGET_BYTES / 单任务预留))`
+个任务。默认每个任务预留 256 MiB，每个进程一次领取并执行一个任务。剩余任务留在数据库中等待
+有空闲容量的 worker。RUNNING 表示持有数据库租约，可能处于准备、等待 adapter 准入或持久化阶段。
+扩容时，用单进程有效并发数乘以 kkRepo 副本数，并与所有 scanner 副本的执行槽位比较，同时考虑
+临时空间的准入限制。只增大 worker batch size 无法突破响应内存预算。
 
 ## 监控与告警
 

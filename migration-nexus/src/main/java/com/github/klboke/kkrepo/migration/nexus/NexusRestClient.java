@@ -698,6 +698,9 @@ public class NexusRestClient {
             return emptyPage(['source content repository not found: ' + repositoryName + ' (' + prefix + ')'])
           }
           def datastoreAfterPath = sourcePathCursor(afterPath)
+          // H2 needs a path range even on the first page and the full index order to stop
+          // at LIMIT without joining and sorting every remaining asset in the repository.
+          def pathOperator = datastoreAfterPath == null ? '>=' : '>'
           def sql = '''
               select
                 a.asset_id as asset_id,
@@ -728,15 +731,13 @@ public class NexusRestClient {
               from ''' + prefix + '''_ASSET a
               left join ''' + prefix + '''_ASSET_BLOB b on a.asset_blob_id = b.asset_blob_id
               left join ''' + prefix + '''_COMPONENT c on a.component_id = c.component_id
-              where a.repository_id = ? ''' + (datastoreAfterPath == null ? '' : 'and a.path > ? ') + '''
-              order by a.path
+              where a.repository_id = ? and a.path ''' + pathOperator + ''' ?
+              order by a.repository_id, a.path
               limit ''' + pageSize
           def statement = connection.prepareStatement(sql)
           try {
             statement.setObject(1, contentRepositoryId)
-            if (datastoreAfterPath != null) {
-              statement.setString(2, datastoreAfterPath)
-            }
+            statement.setString(2, datastoreAfterPath ?: '')
             def rows = statement.executeQuery()
             try {
               def assets = []

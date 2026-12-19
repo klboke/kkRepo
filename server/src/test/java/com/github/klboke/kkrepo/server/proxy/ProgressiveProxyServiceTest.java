@@ -4,16 +4,17 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.github.klboke.kkrepo.server.docker.DockerProgressiveFetch;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
-import com.github.klboke.kkrepo.server.maven.BlobStorageRegistry;
-import com.github.klboke.kkrepo.server.maven.HttpRemoteFetcher;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -81,6 +82,19 @@ class ProgressiveProxyServiceTest {
 
   @AfterEach void cleanUp() { service.stop(); RequestContextHolder.resetRequestAttributes(); }
 
+  @Test void pypiRetainsBufferedRetriesWhenStreamingIsDisabled() throws Exception {
+    when(runtime.streamingEnabled()).thenReturn(false);
+    var response = ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
+        true, null, null, result -> RepositoryResponse.ok(
+            new ByteArrayInputStream(result.body().readAllBytes()), content.length, null, null, null));
+    try (var body = response.body()) {
+      assertArrayEquals(content, body.readAllBytes());
+    }
+    verify(fetcher).fetchWithBodyRetry(eq(request), eq("pkg.bin"), any());
+    verify(fetcher, never()).fetch(any());
+    assertNoStagedFiles();
+  }
+
   @Test void progressiveResponseDoesNotInheritTheMvcTotalDeadline() throws Exception {
     var client = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
     ((MockHttpServletRequest) client).setAsyncSupported(true);
@@ -101,7 +115,7 @@ class ProgressiveProxyServiceTest {
     async.setTimeout(600_000L);
     WebAsyncUtils.getAsyncManager(client).setAsyncWebRequest(async);
     when(runtime.streamingEnabled()).thenReturn(false);
-    fetch(null, null, result -> MavenResponse.noBody(200));
+    fetch(null, null, result -> RepositoryResponse.noBody(200));
     async.startAsync();
     assertEquals(600_000, client.getAsyncContext().getTimeout());
   }
@@ -127,7 +141,7 @@ class ProgressiveProxyServiceTest {
         new SlowDownloadController(() -> fetch(null, null, result -> {
           assertArrayEquals(content, result.body().readAllBytes());
           published.countDown();
-          return MavenResponse.noBody(200);
+          return RepositoryResponse.noBody(200);
         }))));
     var factory = new org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory(0);
     factory.setBaseDirectory(tomcatDirectory.toFile());
@@ -161,7 +175,7 @@ class ProgressiveProxyServiceTest {
     }
   }
 
-  @FunctionalInterface interface Download { MavenResponse get() throws IOException; }
+  @FunctionalInterface interface Download { RepositoryResponse get() throws IOException; }
 
   @org.springframework.web.bind.annotation.RestController
   class SlowDownloadController {
@@ -186,7 +200,7 @@ class ProgressiveProxyServiceTest {
         assertTrue(release.await(5, TimeUnit.SECONDS));
       } catch (InterruptedException e) { throw new IOException(e); }
       finally { done.countDown(); }
-      return MavenResponse.noBody(200, content.length, "application/octet-stream", null, null);
+      return RepositoryResponse.noBody(200, content.length, "application/octet-stream", null, null);
     });
     try (var body = response.body()) {
       byte[] first = body.readNBytes(1024);
@@ -270,10 +284,10 @@ class ProgressiveProxyServiceTest {
 
   @Test void disabledOrScanEnforcedRequestsUseBufferedPath() throws Exception {
     when(runtime.streamingEnabled()).thenReturn(false);
-    fetch(null, null, result -> MavenResponse.noBody(200, 0, null, null, null));
+    fetch(null, null, result -> RepositoryResponse.noBody(200, 0, null, null, null));
     when(runtime.streamingEnabled()).thenReturn(true);
     when(policy.allowsProgressiveRead(1L)).thenReturn(false);
-    fetch(null, null, result -> MavenResponse.noBody(200, 0, null, null, null));
+    fetch(null, null, result -> RepositoryResponse.noBody(200, 0, null, null, null));
     verify(fetcher, never()).fetch(any());
     verify(fetcher, times(2)).fetchWithBodyRetry(any(), eq("pkg.bin"), any());
   }
@@ -281,17 +295,17 @@ class ProgressiveProxyServiceTest {
   @Test void internalMetadataPrefetchKeepsSynchronousPublication() throws Exception {
     MockHttpServletRequest client = new MockHttpServletRequest("GET", "/repository/proxy/index.json");
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(client));
-    fetch(null, null, result -> MavenResponse.noBody(200, 0, null, null, null));
+    fetch(null, null, result -> RepositoryResponse.noBody(200, 0, null, null, null));
     verify(fetcher, never()).fetch(any());
   }
 
   @Test void backgroundAndScannerReadsStayBuffered() throws Exception {
     RequestContextHolder.resetRequestAttributes();
-    fetch(null, null, result -> MavenResponse.noBody(200));
+    fetch(null, null, result -> RepositoryResponse.noBody(200));
     var scanner = new MockHttpServletRequest("GET", "/repository/proxy/pkg.bin");
     scanner.setAttribute(ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST_ATTRIBUTE, true);
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(scanner));
-    fetch(null, null, result -> MavenResponse.noBody(200));
+    fetch(null, null, result -> RepositoryResponse.noBody(200));
     verify(fetcher, never()).fetch(any());
     verify(fetcher, times(2)).fetchWithBodyRetry(any(), anyString(), any());
   }
@@ -314,10 +328,10 @@ class ProgressiveProxyServiceTest {
     client.addHeader("Range", "bytes=100000-");
     client.addHeader("If-Range", "\"obsolete\"");
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(client));
-    var response = fetch(null, null, result -> MavenResponse.noBody(200));
+    var response = fetch(null, null, result -> RepositoryResponse.noBody(200));
     assertEquals(200, response.status());
     assertEquals(content.length, response.contentLength());
-    assertSame(response, new com.github.klboke.kkrepo.server.maven.MavenPartialFetchSupport().apply(client, response));
+    assertSame(response, new com.github.klboke.kkrepo.server.http.RepositoryRangeSupport().apply(client, response));
     response.body().close();
     assertNoStagedFiles();
   }
@@ -334,7 +348,7 @@ class ProgressiveProxyServiceTest {
     AtomicBoolean validated = new AtomicBoolean(), published = new AtomicBoolean();
     CountDownLatch observed = new CountDownLatch(1);
     var response = fetch(null, null, result -> {
-      assertTrue(validated.get()); published.set(true); return MavenResponse.noBody(200);
+      assertTrue(validated.get()); published.set(true); return RepositoryResponse.noBody(200);
     });
     assertTrue(ProgressiveProxyService.onCached(response,
         file -> { assertEquals(content.length, Files.size(file)); validated.set(true); },
@@ -345,12 +359,12 @@ class ProgressiveProxyServiceTest {
   }
 
   @Test void concurrentLimitFallsBackAndCancellationMakesCapacityAvailable() throws Exception {
-    var first = fetch(null, null, result -> MavenResponse.noBody(200));
-    var second = fetch(null, null, result -> MavenResponse.noBody(200));
-    fetch(null, null, result -> MavenResponse.noBody(200));
+    var first = fetch(null, null, result -> RepositoryResponse.noBody(200));
+    var second = fetch(null, null, result -> RepositoryResponse.noBody(200));
+    fetch(null, null, result -> RepositoryResponse.noBody(200));
     verify(fetcher, times(1)).fetchWithBodyRetry(any(), anyString(), any());
     first.body().close(); second.body().close();
-    var next = fetch(null, null, result -> MavenResponse.noBody(200));
+    var next = fetch(null, null, result -> RepositoryResponse.noBody(200));
     next.body().close();
     verify(fetcher, times(1)).fetchWithBodyRetry(any(), anyString(), any());
     assertNoStagedFiles();
@@ -379,7 +393,7 @@ class ProgressiveProxyServiceTest {
     var response = fetch(null, null, result -> {
       assertArrayEquals(content, result.body().readAllBytes());
       replaced.set(true);
-      return MavenResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     });
     assertTrue(replaced.get(), "replacement must finish before returning to the caller");
     assertFalse(response.hasBody());
@@ -394,9 +408,9 @@ class ProgressiveProxyServiceTest {
     var upstreamBody = spy(new ByteArrayInputStream(content));
     when(fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(200,
         Map.of("Content-Length", "200000", "Content-Type", "text/html; charset=utf-8"), upstreamBody));
-    assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException.class,
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
         () -> fetch(null, null, result -> {
-          throw new com.github.klboke.kkrepo.server.maven.MavenExceptions.MavenNotFoundException("pkg.bin");
+          throw new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException("pkg.bin");
         }));
     verify(upstreamBody, atLeastOnce()).close();
     verify(fetcher).fetchWithBodyRetry(any(), eq("pkg.bin"), any());
@@ -426,7 +440,7 @@ class ProgressiveProxyServiceTest {
     service.stop();
     service = new ProgressiveProxyService(repositories, assets, stores, policy, 4, 500_000);
     when(runtime.format()).thenReturn(RepositoryFormat.DOCKER);
-    var buffered = ProgressiveProxyService.fetchDocker(service, fetcher::fetch, request, "pkg.bin",
+    var buffered = DockerProgressiveFetch.fetch(service, fetcher::fetch, request, "pkg.bin",
         runtime, true, "00".repeat(32), result -> {
           assertArrayEquals(content, result.body().readAllBytes());
           return com.github.klboke.kkrepo.server.docker.DockerResponse.noBody(200);
@@ -434,11 +448,11 @@ class ProgressiveProxyServiceTest {
     assertNull(buffered.body(), "600000 bytes of staging do not fit in 500000 bytes");
     assertNoStagedFiles();
     when(runtime.format()).thenReturn(RepositoryFormat.RAW);
-    var first = fetch(null, null, result -> MavenResponse.noBody(200));
-    var second = fetch(null, null, result -> MavenResponse.noBody(200));
+    var first = fetch(null, null, result -> RepositoryResponse.noBody(200));
+    var second = fetch(null, null, result -> RepositoryResponse.noBody(200));
     assertFalse(second.hasBody(), "two 400000-byte reservations exceed the shared budget");
     first.closeBodyIfOpen();
-    var replacement = fetch(null, null, result -> MavenResponse.noBody(200));
+    var replacement = fetch(null, null, result -> RepositoryResponse.noBody(200));
     assertTrue(replacement.hasBody());
     replacement.closeBodyIfOpen();
     assertNoStagedFiles();
@@ -450,10 +464,10 @@ class ProgressiveProxyServiceTest {
             "Content-Disposition", "attachment", "Last-Modified", "Sun, 15 Nov 2026 12:00:00 GMT"),
         new ByteArrayInputStream(content)));
     CountDownLatch pypiCached = new CountDownLatch(1);
-    var pypi = ProgressiveProxyService.fetchPypi(service, fetcher, request, "pkg.bin", runtime,
+    var pypi = ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
         true, null, null, result -> {
           pypiCached.countDown();
-          return com.github.klboke.kkrepo.server.pypi.PypiResponse.ok(
+          return RepositoryResponse.ok(
               InputStream.nullInputStream(), 0, null, null, null);
         });
     assertEquals("\"version\"", pypi.etag());
@@ -466,7 +480,7 @@ class ProgressiveProxyServiceTest {
     when(runtime.format()).thenReturn(RepositoryFormat.DOCKER);
     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
     CountDownLatch dockerCached = new CountDownLatch(1);
-    var docker = ProgressiveProxyService.fetchDocker(service, fetcher::fetch, request, "pkg.bin", runtime,
+    var docker = DockerProgressiveFetch.fetch(service, fetcher::fetch, request, "pkg.bin", runtime,
         true, sha, result -> {
           dockerCached.countDown();
           return com.github.klboke.kkrepo.server.docker.DockerResponse.body(200,
@@ -481,17 +495,17 @@ class ProgressiveProxyServiceTest {
   @Test void invalidatedRepositoryAndUnsupportedResponsesStayBuffered() throws Exception {
     var snapshot = repositories.findById(1L);
     when(repositories.findById(1L)).thenReturn(Optional.empty());
-    assertFalse(fetch(null, null, result -> MavenResponse.noBody(200)).hasBody());
+    assertFalse(fetch(null, null, result -> RepositoryResponse.noBody(200)).hasBody());
     when(repositories.findById(1L)).thenReturn(snapshot);
     for (var headers : java.util.List.of(Map.of("Content-Length", "-1"),
         Map.of("Content-Length", "200000", "Content-Encoding", "gzip"))) {
       when(fetcher.fetch(any())).thenReturn(new HttpRemoteFetcher.Result(200, headers, new ByteArrayInputStream(content)));
-      assertFalse(fetch(null, null, result -> MavenResponse.noBody(200)).hasBody());
+      assertFalse(fetch(null, null, result -> RepositoryResponse.noBody(200)).hasBody());
     }
     var range = new MockHttpServletRequest("GET", "/repository/proxy/pkg.bin");
     range.addHeader("Range", "bytes=0-1,4-5");
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(range));
-    assertFalse(fetch(null, null, result -> MavenResponse.noBody(200)).hasBody());
+    assertFalse(fetch(null, null, result -> RepositoryResponse.noBody(200)).hasBody());
     assertNoStagedFiles();
   }
 
@@ -510,10 +524,10 @@ class ProgressiveProxyServiceTest {
     var broken = directory.resolve("not-a-directory");
     Files.writeString(broken, "file");
     when(stores.forBlobStoreId(2L).stagingDirectory()).thenReturn(Optional.of(broken));
-    assertThrows(IOException.class, () -> fetch(null, null, result -> MavenResponse.noBody(200)));
+    assertThrows(IOException.class, () -> fetch(null, null, result -> RepositoryResponse.noBody(200)));
     Files.delete(broken);
     when(stores.forBlobStoreId(2L).stagingDirectory()).thenReturn(Optional.of(directory));
-    var response = fetch(null, null, result -> MavenResponse.noBody(200));
+    var response = fetch(null, null, result -> RepositoryResponse.noBody(200));
     response.closeBodyIfOpen();
     assertNoStagedFiles();
   }
@@ -577,9 +591,9 @@ class ProgressiveProxyServiceTest {
     assertNoStagedFiles();
   }
 
-  private MavenResponse fetch(String checksum, ProgressiveProxyService.Validator validator,
-      HttpRemoteFetcher.ResultHandler<MavenResponse> handler) throws IOException {
-    return ProgressiveProxyService.fetchMaven(service, fetcher, request, "pkg.bin", runtime,
+  private RepositoryResponse fetch(String checksum, ProgressiveProxyService.Validator validator,
+      HttpRemoteFetcher.ResultHandler<RepositoryResponse> handler) throws IOException {
+    return ProgressiveProxyService.fetchArtifact(service, fetcher, request, "pkg.bin", runtime,
         true, checksum, validator, handler);
   }
 

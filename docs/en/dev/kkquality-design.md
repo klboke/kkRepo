@@ -4,13 +4,12 @@ kkQuality is kkRepo's code-quality and static-analysis service. It replaces Sona
 that want a self-hosted quality gate without a separate Elasticsearch/OrientDB stack, while
 exposing a SonarQube-compatible read API so existing dashboards and CI checks can migrate.
 
-Naming: the service is **kkQuality** everywhere (`kkq_*` tables, `server.kkquality` package in the
-next increment). "SonarQube" is referenced only as the API compatibility target.
+Naming: the service is **kkQuality** everywhere (`kkq_*` tables, `management/kkquality` module). "SonarQube" is referenced only as the API compatibility target.
 
 ## Architecture
 
 ```text
-CI / kkq-scanner ── SARIF + metadata ──> kkQuality (server/kkquality)
+CI / kkq-scanner ── SARIF + metadata ──> kkQuality (management/kkquality)
                                             │
                               ┌─────────────┼──────────────┐
                               │             │              │
