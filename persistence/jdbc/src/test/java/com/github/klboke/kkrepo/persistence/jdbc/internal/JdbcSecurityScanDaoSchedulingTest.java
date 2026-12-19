@@ -38,13 +38,21 @@ class JdbcSecurityScanDaoSchedulingTest {
         ScanTaskPriorities.POLICY, ScanTaskPriorities.CONTENT)) {
       int offset = jdbc.claimQueries.size();
       assertTrue(dao.claimTasks("worker", NOW, NOW.plusSeconds(30), 4).isEmpty());
-      assertEquals(offset + 3, jdbc.claimQueries.size());
-      assertClaimQuery(
-          jdbc.claimQueries.get(offset), "PENDING", "next_attempt_at <= ?", preferredPriority);
-      assertClaimQuery(
-          jdbc.claimQueries.get(offset + 1), "RETRY_WAIT", "next_attempt_at <= ?", preferredPriority);
-      assertClaimQuery(
-          jdbc.claimQueries.get(offset + 2), "RUNNING", "lease_until < ?", preferredPriority);
+      assertEquals(offset + 1, jdbc.claimQueries.size());
+      var query = jdbc.claimQueries.get(offset);
+      assertEquals(12, occurrences(query.sql(), "attempts_remaining = TRUE"));
+      assertEquals(8, occurrences(query.sql(), "next_attempt_at <= ?"));
+      assertEquals(4, occurrences(query.sql(), "lease_until < ?"));
+      assertEquals(15, occurrences(query.sql(), "LIMIT ?"));
+      assertEquals(3, occurrences(query.sql(), "CASE WHEN priority = ? THEN ? ELSE priority END DESC"));
+      List<Object> expected = new ArrayList<>();
+      for (String status : List.of("PENDING", "RETRY_WAIT", "RUNNING")) {
+        for (int priority : ScanTaskPriorities.descending()) {
+          expected.addAll(List.of(status, priority, Timestamp.from(NOW), 4));
+        }
+        expected.addAll(List.of(preferredPriority, ScanTaskPriorities.VULNERABILITY_DATABASE + 1, 4));
+      }
+      assertEquals(expected, query.arguments());
     }
   }
 
@@ -55,8 +63,12 @@ class JdbcSecurityScanDaoSchedulingTest {
       @Override
       public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
         if (sql.contains("next_attempt_at BETWEEN")) {
-          assertEquals(List.of(ScanTaskPriorities.CONTENT,
-              Timestamp.from(NOW.minus(1, ChronoUnit.DAYS)), Timestamp.from(NOW), 2),
+          Timestamp since = Timestamp.from(NOW.minus(1, ChronoUnit.DAYS));
+          assertEquals(2, occurrences(sql, "from_content_event = ? AND next_attempt_at BETWEEN"));
+          assertEquals(3, occurrences(sql, "LIMIT ?"));
+          assertEquals(List.of(
+              ScanTaskPriorities.CONTENT, true, since, Timestamp.from(NOW), 2,
+              ScanTaskPriorities.CONTENT, false, since, Timestamp.from(NOW), 2, 2),
               Arrays.asList(args));
           return List.of(contentRow(mapper, 2L, NOW.minusSeconds(30)));
         }
@@ -84,6 +96,7 @@ class JdbcSecurityScanDaoSchedulingTest {
     ResultSet row = (ResultSet) Proxy.newProxyInstance(ResultSet.class.getClassLoader(),
         new Class<?>[] {ResultSet.class}, (proxy, method, args) -> switch (method.getName()) {
           case "getLong" -> id;
+          case "getString" -> "PENDING";
           case "getInt" -> ScanTaskPriorities.CONTENT;
           case "getTimestamp" -> Timestamp.from(eligibleAt);
           default -> throw new AssertionError(method.getName());
@@ -156,33 +169,6 @@ class JdbcSecurityScanDaoSchedulingTest {
         jdbc.lockEvents);
   }
 
-  private static void assertClaimQuery(
-      RecordedQuery query, String status, String eligibilityPredicate, int preferredPriority) {
-    assertEquals(4, occurrences(query.sql(), "attempts_remaining = TRUE"));
-    assertEquals(3, occurrences(query.sql(), "UNION ALL"));
-    assertEquals(4, occurrences(query.sql(), eligibilityPredicate));
-    assertEquals(19, query.arguments().size());
-    assertTrue(query.sql().contains("CASE WHEN priority = ? THEN ? ELSE priority END DESC"));
-    assertEquals(preferredPriority, query.arguments().get(16));
-    assertEquals(ScanTaskPriorities.VULNERABILITY_DATABASE + 1, query.arguments().get(17));
-    assertEquals(
-        List.of(
-            ScanTaskPriorities.MANUAL,
-            ScanTaskPriorities.VULNERABILITY_DATABASE,
-            ScanTaskPriorities.POLICY,
-            ScanTaskPriorities.CONTENT),
-        List.of(
-            query.arguments().get(1),
-            query.arguments().get(5),
-            query.arguments().get(9),
-            query.arguments().get(13)));
-    assertEquals(status, query.arguments().get(0));
-    assertEquals(status, query.arguments().get(4));
-    assertEquals(status, query.arguments().get(8));
-    assertEquals(status, query.arguments().get(12));
-    assertEquals(4, query.arguments().getLast());
-  }
-
   private static int occurrences(String value, String needle) {
     return (value.length() - value.replace(needle, "").length()) / needle.length();
   }
@@ -212,7 +198,7 @@ class JdbcSecurityScanDaoSchedulingTest {
     public <T> List<T> query(String sql, RowMapper<T> rowMapper, Object... args) {
       String normalized = sql.stripLeading();
       if (normalized.startsWith(
-          "SELECT id, priority, requested_at, eligible_at FROM")) {
+          "(SELECT id, status, priority, requested_at, eligible_at FROM")) {
         claimQueries.add(new RecordedQuery(sql, Arrays.asList(args.clone())));
       } else if (normalized.startsWith("SELECT * FROM security_scan_task")) {
         lockEvents.add("lock-task");

@@ -5628,6 +5628,74 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningPrioritizesContentEventsDuringRecentBackfill() {
+    var scans = stores().securityScanning();
+    var assets = stores().assets();
+    long repo = createRepository("scan-event-priority", RepositoryFormat.MAVEN2);
+    long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+    Instant now = Instant.parse("2026-07-24T12:00:00Z");
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "event-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "ab".repeat(32), 1, now, now));
+    var config = scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+        repo, true, profile.id(), true, true, EnforcementMode.AUDIT, PolicyAction.ALLOW,
+        PolicyAction.ALLOW, PolicyAction.ALLOW, null, null, 1, now, now));
+
+    long blobId = assets.insertBlob(blob(store, "history.jar", "history"));
+    List<Long> history = new ArrayList<>();
+    for (int i = 0; i < 8; i++) {
+      String path = "history/" + i + ".jar";
+      history.add(assets.insertAsset(new AssetRecord(
+          null, repo, null, blobId, RepositoryFormat.MAVEN2, path, PersistenceHashes.pathHash(path),
+          "history.jar", "ARTIFACT", "application/java-archive", 42L, null, now.minusSeconds(100000), Map.of())));
+    }
+    assertEquals(8, scans.markRepositoryAssetsForBackfill(repo, 0, 10).markedAssets());
+    long upload = insertPendingScanAsset(
+        repo, assets.insertBlob(blob(store, "new.jar", "upload")), "new.jar", now);
+    // A second backfill must leave a pending event intact.
+    assertEquals(0, scans.markRepositoryAssetsForBackfill(repo, 0, 10).markedAssets());
+
+    List<Long> candidates = new ArrayList<>();
+    for (int round = 0; round < 9; round++) {
+      candidates.add(inTransaction(() -> {
+        var candidate = scans.claimCandidates(1).getFirst();
+        long id = candidate.assetId();
+        // All tasks are in the same 24-hour window. Keep claim order independent of
+        // candidate order, as with tasks enqueued at different times by multiple replicas.
+        Instant requested = id == upload ? now : now.minusSeconds(3600 - history.indexOf(id));
+        scans.enqueueCandidateTask(new SecurityScanDao.TaskDraft(
+            repo, id, SubjectKind.ASSET_BLOB, "sha256:" + "2".repeat(64), candidate.contentGeneration(),
+            profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH, RequestReason.CONTENT_CHANGED,
+            ScanTaskPriorities.CONTENT, 3, "system", "event-" + id, null, requested), config);
+        assertTrue(scans.markCandidateEnqueued(id, candidate.contentGeneration()));
+        return id;
+      }));
+    }
+    assertEquals(Set.of(upload, history.getFirst()), Set.copyOf(candidates.subList(0, 2)));
+
+    List<Long> claimed = new ArrayList<>();
+    for (int round = 0; round < 9; round++) {
+      if (round == 3) {
+        // The outbox can arrive after discovery created a task for the same binding.
+        long delayed = history.getLast();
+        var before = scans.findCandidate(delayed);
+        assertEquals(0, scans.recordArtifactContentChange(delayed));
+        assertEquals(0, scans.recordArtifactContentChange(delayed));
+        assertEquals(before, scans.findCandidate(delayed));
+      }
+      var task = inTransaction(() ->
+          scans.claimTasks("worker", now, now.plusSeconds(30), 1)).getFirst();
+      assertEquals(1, task.attempts());
+      claimed.add(task.assetId());
+    }
+    assertEquals(Set.of(upload, history.get(0), history.get(1)), Set.copyOf(claimed.subList(0, 3)));
+    assertEquals(Set.of(history.getLast(), history.get(2), history.get(3)), Set.copyOf(claimed.subList(3, 6)));
+    assertEquals(9, new HashSet<>(claimed).size());
+    assertTrue(inTransaction(() -> scans.claimCandidates(1)).isEmpty());
+  }
+
+  @Test
   void securityScanningDefersCapacityWithoutSpendingAttempts() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("scan-capacity", RepositoryFormat.MAVEN2);

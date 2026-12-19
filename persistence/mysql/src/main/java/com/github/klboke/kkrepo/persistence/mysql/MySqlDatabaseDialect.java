@@ -756,17 +756,17 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public String claimScanCandidatesSql() {
+    public String claimScanCandidatesSql(boolean preferEvents) {
       return """
           SELECT c.*
           FROM asset a
           JOIN security_scan_candidate c ON c.asset_id = a.id
           WHERE c.pending = TRUE
-          ORDER BY c.changed_at, c.asset_id
+          ORDER BY %sc.changed_at, c.asset_id
           LIMIT ?
           FOR SHARE OF a SKIP LOCKED
           FOR UPDATE OF c SKIP LOCKED
-          """;
+          """.formatted(preferEvents ? "c.from_content_event DESC, " : "");
     }
 
     @Override

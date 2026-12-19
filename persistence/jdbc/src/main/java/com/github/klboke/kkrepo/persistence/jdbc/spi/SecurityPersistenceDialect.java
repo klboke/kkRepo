@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.PreparedStatementSetter;
 /** Database-specific security persistence operations. */
 public interface SecurityPersistenceDialect {
   /** Ordered queue claim that skips locked candidates and locks their parent asset keys. */
-  String claimScanCandidatesSql();
+  String claimScanCandidatesSql(boolean preferEvents);
 
   /** Returns false when another observation already created the candidate for this asset. */
   default boolean insertScanCandidate(
