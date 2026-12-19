@@ -1,6 +1,5 @@
-package com.github.klboke.kkrepo.server.staging;
+package com.github.klboke.kkrepo.staging;
 
-import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
