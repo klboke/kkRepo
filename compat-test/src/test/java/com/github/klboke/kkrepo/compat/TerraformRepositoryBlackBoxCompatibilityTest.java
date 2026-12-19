@@ -129,6 +129,10 @@ class TerraformRepositoryBlackBoxCompatibilityTest {
     assertEquals(nexusProviderPut.status, kkrepoProviderPut.status, "provider upload status");
     assert2xx("Nexus provider upload", nexusProviderPut);
 
+    NexusAssetManagementBlackBoxCompatibilityTest.assertPublishedSearchDownload(
+        config.kkrepoBase, config.kkrepoAuth, config.hosted, "terraform", "fixture", version,
+        providerPath + "/" + providerFilename, provider);
+
     String providerVersionsPath = "v1/providers/kkrepo/fixture/versions";
     Exchange nexusProviderVersions = get(
         config.nexusRepository(config.group), providerVersionsPath, config.nexusAuth);

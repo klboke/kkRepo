@@ -154,7 +154,11 @@ function renderDockerMetadataPanel(detail) {
   const platforms = Array.isArray(docker.platforms) ? docker.platforms : [];
   const configs = Array.isArray(docker.config_descriptors) ? docker.config_descriptors : [];
   const layers = Array.isArray(docker.layer_descriptors) ? docker.layer_descriptors : [];
-  const manifests = Array.isArray(docker.manifest_descriptors) ? docker.manifest_descriptors : [];
+  const attestations = Array.isArray(docker.attestations) ? docker.attestations : [];
+  const attestationDigests = new Set(attestations.map((attestation) => attestation.digest));
+  const manifests = Array.isArray(docker.manifest_descriptors)
+    ? docker.manifest_descriptors.filter((descriptor) => !attestationDigests.has(descriptor.digest))
+    : [];
   const referrers = Array.isArray(docker.referrers) ? docker.referrers : [];
   const cachedPlatforms = docker.cached_platform_count != null
     ? `${docker.cached_platform_count}${docker.platform_count ? ` / ${docker.platform_count}` : ""}`
@@ -176,6 +180,8 @@ function renderDockerMetadataPanel(detail) {
         ${maybeKv("Tags", Array.isArray(docker.tags) ? docker.tags.join(", ") : "")}
         ${maybeKv("Referrers", docker.referrer_count)}
         ${renderDockerPlatforms(platforms)}
+        ${renderDockerDescriptorList("Attestations", attestations,
+          (descriptor) => descriptor.subject_platform || shortDigest(descriptor.subject_digest || ""))}
         ${renderDockerDescriptorList("Config", configs)}
         ${renderDockerDescriptorList("Layers", layers)}
         ${renderDockerDescriptorList("Child manifests", manifests)}
@@ -197,15 +203,18 @@ function renderDockerPlatforms(platforms) {
   return `<div class="platform-list">${rows}</div>`;
 }
 
-function renderDockerDescriptorList(title, descriptors) {
+function renderDockerDescriptorList(title, descriptors, platformLabel = (descriptor) => descriptor.platform) {
   if (!descriptors.length) return "";
-  const rows = descriptors.map((descriptor) => `
-    <div class="docker-descriptor-row">
-      <code class="descriptor-digest" title="${escapeHtml(descriptor.digest || "")}">${escapeHtml(shortDigest(descriptor.digest || ""))}</code>
-      <span class="descriptor-media" title="${escapeHtml(descriptor.media_type || "")}">${escapeHtml(descriptor.media_type || "-")}</span>
-      <span class="descriptor-size">${escapeHtml(descriptor.size_bytes != null ? formatBytes(descriptor.size_bytes) : "-")}</span>
-      ${descriptor.platform ? `<span class="descriptor-platform">${escapeHtml(descriptor.platform)}</span>` : ""}
-    </div>`).join("");
+  const rows = descriptors.map((descriptor) => {
+    const platform = platformLabel(descriptor);
+    return `
+      <div class="docker-descriptor-row">
+        <code class="descriptor-digest" title="${escapeHtml(descriptor.digest || "")}">${escapeHtml(shortDigest(descriptor.digest || ""))}</code>
+        <span class="descriptor-media" title="${escapeHtml(descriptor.media_type || "")}">${escapeHtml(descriptor.media_type || "-")}</span>
+        <span class="descriptor-size">${escapeHtml(descriptor.size_bytes != null ? formatBytes(descriptor.size_bytes) : "-")}</span>
+        ${platform ? `<span class="descriptor-platform" title="${escapeHtml(platform)}">${escapeHtml(platform)}</span>` : ""}
+      </div>`;
+  }).join("");
   return `
     <div class="docker-descriptor-list">
       <div class="docker-descriptor-title">${escapeHtml(title)}</div>

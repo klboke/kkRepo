@@ -19,7 +19,7 @@ function setup(permissions = ['nexus:security-scanning:read']) {
     return elements.get(id);
   }
   const context = declarations.context({
-    securityScanState: { summary: { deploymentEnabled: true },
+    securityScanState: { deploymentEnabled: true,
       tasks: [{ id: 1, assetId: 1, status: 'FAILED', canManage: false, canRescan: false }],
       repositories: [{ id: 1, canConfigure: false, config: {} }],
       findings: [{ id: 1, canCreateWaiver: false }],
@@ -74,8 +74,39 @@ test('update and waiver grants remain independent and deployment must also be en
   assert.equal(policyButton.hidden, true);
   assert.equal(context.securityScanCanMutate(), false);
   assert.equal(context.securityScanCanMutate('nexus:security-scanning-waivers:create'), true);
-  context.securityScanState.summary.deploymentEnabled = false;
+  context.securityScanState.deploymentEnabled = false;
   assert.equal(context.securityScanCanMutate('nexus:security-scanning-waivers:create'), false);
+});
+
+test('scanning controls and lists become available while the summary is still pending', async () => {
+  const { context, element, refresh } = setup(['nexus:security-scanning:read,update']);
+  const requests = [];
+  let resolveSummary;
+  context.securityScanListEndpoints = { tasks: 'tasks' };
+  context.fetchJson = async path => {
+    requests.push(path);
+    if (path.endsWith('/capability')) return { deploymentEnabled: true };
+    return new Promise(resolve => { resolveSummary = resolve; });
+  };
+  context.loadSecurityScanList = async key => { requests.push(key); };
+  vm.runInContext(declarations(
+    "securityScanLoadVersion", "loadSecurityScanning", "renderSecurityScanSummary"), context);
+
+  const load = context.loadSecurityScanning();
+  assert.equal(refresh.disabled, true);
+  await new Promise(setImmediate);
+  assert.equal(refresh.disabled, false);
+  assert.equal(context.securityScanCanMutate(), true);
+  assert.deepEqual(requests, [
+    '/internal/security/scanning/capability', '/internal/security/scanning/summary', 'tasks',
+  ]);
+  assert.equal(element('security-scan-status').textContent, 'Loading summary…');
+
+  resolveSummary(null);
+  await load;
+  assert.equal(element('security-scan-status').textContent, 'Scan summary unavailable');
+  assert.equal(refresh.disabled, false);
+  assert.equal(context.securityScanCanMutate(), true);
 });
 
 test('direct mutation handlers send no requests for a reader', async () => {

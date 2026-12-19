@@ -86,7 +86,7 @@ test('artifact details keep the selected filter throughout their pagination', as
 });
 test('waiver details and target selection carry the selected current or historical view', async () => {
   const {c, run} = setup();
-  run('securityScanState.summary = {deploymentEnabled: true}; securityScanState.findings = [{id: 41, canCreateWaiver: true}]');
+  run('securityScanState.deploymentEnabled = true; securityScanState.findings = [{id: 41, canCreateWaiver: true}]');
   c.document.getElementById = () => ({reset: () => {}});
   c.openFormModal = c.clearRequiredFieldErrors = c.showToast = () => {};
   c.responseErrorMessage = async () => 'fixture stops before rendering';

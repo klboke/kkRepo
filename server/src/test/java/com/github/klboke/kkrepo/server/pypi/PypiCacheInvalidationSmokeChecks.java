@@ -7,10 +7,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.CreateCommand;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.GroupSettings;
-import com.github.klboke.kkrepo.server.repositories.RepositoryCommands.ProxySettings;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -65,7 +66,7 @@ public final class PypiCacheInvalidationSmokeChecks {
       var proxy = first.getBean(RepositoryRuntimeRegistry.class)
           .resolve("smoke-pypi-cache-proxy").orElseThrow();
       first.getBean(NexusLikeCacheController.class).invalidate(proxy.id(), NexusCacheType.METADATA);
-      PypiResponse refreshed = first.getBean(PypiProxyService.class).getIndex(proxy, "demo", false);
+      RepositoryResponse refreshed = first.getBean(PypiProxyService.class).getIndex(proxy, "demo", false);
       try (var body = refreshed.body()) {
         assertTrue(new String(body.readAllBytes(), StandardCharsets.UTF_8).contains("demo-2.0.0.whl"));
       }

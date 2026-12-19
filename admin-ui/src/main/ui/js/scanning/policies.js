@@ -54,7 +54,7 @@ function renderSecurityScanResultValidity(repository) {
 
 function renderSecurityScanExceptionHandling(repository) {
   const config = repository.config || {};
-  const inactive = config.enabled !== true || securityScanState.summary?.deploymentEnabled === false;
+  const inactive = config.enabled !== true || securityScanState.deploymentEnabled === false;
   const audit = config.enforcementMode !== "ENFORCE";
   const context = inactive
     ? "Scanning is disabled for this repository or deployment; these actions are not applied here."
@@ -246,7 +246,7 @@ async function editSecurityScanRepository(repositoryId) {
     return;
   }
   if (request !== securityScanState.repositoryEditRequest
-      || securityScanState.summary?.deploymentEnabled !== true
+      || securityScanState.deploymentEnabled !== true
       || !document.getElementById("security-scanning-view").classList.contains("is-active")) return;
   securityScanState.repositoryPolicyOptions = policies;
   const config = repository.config || {};

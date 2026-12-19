@@ -2,11 +2,21 @@ package com.github.klboke.kkrepo.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.nativeimage.RepositoryRuntimeHints;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.ImportRuntimeHints;
 
 class KkRepoApplicationTest {
+  @Test
+  void importsRepositoryRuntimeHintsForNativeBuilds() {
+    var hints = KkRepoApplication.class.getAnnotation(ImportRuntimeHints.class);
+    assertTrue(List.of(hints.value()).contains(RepositoryRuntimeHints.class));
+  }
+
   @Test
   void leavesApolloDisabledWhenMetaIsNotConfigured() {
     withApolloSystemPropertiesCleared(() -> {

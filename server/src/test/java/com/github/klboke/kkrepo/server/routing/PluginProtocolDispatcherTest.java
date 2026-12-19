@@ -23,8 +23,8 @@ import com.github.klboke.kkrepo.plugin.api.PluginHostService;
 import com.github.klboke.kkrepo.plugin.api.RepositoryContext;
 import com.github.klboke.kkrepo.plugin.api.RepositoryDescriptor;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsHostOperations;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -324,7 +324,7 @@ class PluginProtocolDispatcherTest {
         new FormatId("raw"), RepositoryKind.HOSTED, "GET", 0));
     PluginProtocolDispatcher dispatcher = new PluginProtocolDispatcher(List.of(handler));
 
-    assertThrows(com.github.klboke.kkrepo.server.maven.MavenExceptions.MethodNotAllowed.class,
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
         () -> dispatcher.handle(new RepositoryProtocolRequest(
             runtime(), "repo", "a", HttpMethod.POST,
             new MockHttpServletRequest("POST", "/repository/repo/a"), null, null)));

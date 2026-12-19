@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.plugin;
 import com.github.klboke.kkrepo.plugin.api.PluginException;
 import com.github.klboke.kkrepo.plugin.api.PluginHostService;
 import com.github.klboke.kkrepo.plugin.loader.PluginLoader;
+import com.github.klboke.kkrepo.plugin.loader.PluginRuntime;
 import com.github.klboke.kkrepo.server.routing.PluginProtocolDispatcher;
 import java.nio.file.Path;
 import java.util.List;

@@ -71,7 +71,7 @@ Git LFS 的 HTTP 协议（路由、Batch/verify JSON、错误信封、条件与 
 Java 回归可运行：
 
 ```sh
-mvn -pl server,plugin-gitlfs,persistence-mysql,persistence-postgresql -am \
+mvn -pl server,plugin-gitlfs,persistence/mysql,persistence/postgresql -am \
   -Dtest=GitLfsDaoMySqlIntegrationTest,GitLfsDaoPostgreSqlIntegrationTest,GitLfsRuntimeIntegrationTest,GitLfsUploadCleanupWorkerTest,GitLfsAccessTest,GitLfsHostedServiceTest,GitLfsPluginRoutingTest,GitLfsProtocolPluginTest,GitLfsHttpTest,NexusAssetManagementServiceTest,NexusSourceProfileTest,GitLfsProtocolTest,VerifiedBlobReaderTest,S3BlobStorageTest,OssNativeBlobStorageTest,FileBlobStorageTest,SecurityAuthenticationServiceTest,CleanupPolicyCapabilitiesTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```

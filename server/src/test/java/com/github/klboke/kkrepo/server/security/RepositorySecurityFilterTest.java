@@ -18,21 +18,20 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.RepositoryProtocolController;
 import com.github.klboke.kkrepo.server.RepositoryProtocolControllerTestSupport;
 import com.github.klboke.kkrepo.server.goartifact.GoPath;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.pypi.PypiHostedService;
-import com.github.klboke.kkrepo.server.pypi.PypiResponse;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
 import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
@@ -49,6 +48,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
@@ -682,6 +682,28 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void mavenAuthorizationUsesThePercentDecodedPath() throws Exception {
+    String canonical = "com/acme/app/1.0+build.7/app-1.0+build.7.pom";
+    for (String raw : List.of(canonical, canonical.replace("+", "%2B"))) {
+      RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+      RepositorySecurityFilter filter = filter(
+          new StubAuthenticationService(Optional.of(subject("alice"))),
+          decisions,
+          new FakeRepositoryDao(repository("maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED)),
+          false);
+      HttpServletRequest request = request("GET", "/repository/maven-releases/" + raw);
+      ChainState chain = new ChainState();
+
+      filter.doFilter(request, new ResponseState().proxy(), chain);
+
+      assertEquals(1, chain.calls);
+      assertEquals(canonical,
+          request.getAttribute(RepositorySecurityFilter.NORMALIZED_REPOSITORY_PATH_ATTRIBUTE));
+      assertEquals(canonical, decisions.permission.pathPattern());
+    }
+  }
+
+  @Test
   void goAuthorizationAndDispatcherUseTheSameDecodedPathForEveryRecipe() throws Exception {
     for (RepositoryType type : RepositoryType.values()) {
       for (String method : List.of("GET", "HEAD")) {
@@ -1169,25 +1191,192 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
-  void writeRequestsDoNotUseAnonymousAccess() throws Exception {
+  void anonymousWriteIsAuthorizedByTheAnonymousRolePermissions() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
     RepositorySecurityFilter filter = filter(
         authentication,
-        new RecordingDecisionService(AccessDecision.allow()),
-        new FakeRepositoryDao(repository("maven-public")),
+        decisions,
+        new FakeRepositoryDao(repository("maven-snapshots")),
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("PUT", "/repository/maven-public/com/acme/app/1.0/app-1.0.jar"),
+        request("PUT", "/repository/maven-snapshots/com/acme/app/1.0/app-1.0.jar"),
+        response.proxy(),
+        chain);
+
+    assertEquals(1, authentication.anonymousCalls);
+    assertEquals(1, chain.calls);
+    assertEquals("anonymous", decisions.subject.userId());
+    assertEquals(PermissionAction.EDIT, decisions.permission.action());
+  }
+
+  @Test
+  void anonymousWritePrivilegeOnOneRepositoryLeavesOthersChallenged() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    com.github.klboke.kkrepo.auth.AccessDecisionService decisions = (subject, permission) ->
+        permission.repository().equals("maven-snapshots")
+            ? AccessDecision.allow()
+            : AccessDecision.deny("missing permission");
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("maven-snapshots"), repository("maven-releases")),
+        true);
+    ResponseState allowed = new ResponseState();
+    ChainState allowedChain = new ChainState();
+    ResponseState denied = new ResponseState();
+    ChainState deniedChain = new ChainState();
+
+    filter.doFilter(
+        request("PUT", "/repository/maven-snapshots/com/acme/app/1.0/app-1.0.jar"),
+        allowed.proxy(),
+        allowedChain);
+    filter.doFilter(
+        request("PUT", "/repository/maven-releases/com/acme/app/1.0/app-1.0.jar"),
+        denied.proxy(),
+        deniedChain);
+
+    assertEquals(1, allowedChain.calls);
+    assertEquals(0, deniedChain.calls);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, denied.status);
+    assertEquals("Basic realm=\"kkrepo\"", denied.headers.get("WWW-Authenticate"));
+  }
+
+  @Test
+  void anonymousDeleteRequiresTheDeletePrivilege() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.deny("missing delete"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("maven-snapshots")),
+        true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("DELETE", "/repository/maven-snapshots/com/acme/app/1.0/app-1.0.jar"),
+        response.proxy(),
+        chain);
+
+    assertEquals(PermissionAction.DELETE, decisions.permission.action());
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
+  }
+
+  @Test
+  void anonymousComponentUploadIsAuthorizedByTheAnonymousRolePermissions() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
+        true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("POST", "/service/rest/v1/components", Map.of("repository", "npm-hosted")),
+        response.proxy(),
+        chain);
+
+    assertEquals(1, chain.calls);
+    assertEquals("anonymous", decisions.subject.userId());
+    assertEquals("npm-hosted", decisions.permission.repository());
+    assertEquals(PermissionAction.EDIT, decisions.permission.action());
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = RepositoryFormat.class, names = {"RAW", "MAVEN2"})
+  void componentUploadDefersAuthorizationToEachDestinationPath(RepositoryFormat format) throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.deny("empty path"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("hosted", format)),
+        true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+    HttpServletRequest request =
+        request("POST", "/service/rest/v1/components", Map.of("repository", "hosted"));
+
+    filter.doFilter(request, response.proxy(), chain);
+
+    assertEquals(1, chain.calls);
+    assertEquals(0, decisions.decisions);
+    assertEquals("anonymous",
+        ((AuthenticatedSubject) request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE)).userId());
+  }
+
+  @Test
+  void rawComponentUploadStillChallengesWhenAnonymousAccessIsDisabled() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        new RecordingDecisionService(AccessDecision.allow()),
+        new FakeRepositoryDao(repository("raw-hosted", RepositoryFormat.RAW)),
+        false);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("POST", "/service/rest/v1/components", Map.of("repository", "raw-hosted")),
+        response.proxy(),
+        chain);
+
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
+  }
+
+  @Test
+  void writeRequestsChallengeWhenAnonymousAccessIsDisabled() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("maven-snapshots")),
+        false);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("PUT", "/repository/maven-snapshots/com/acme/app/1.0/app-1.0.jar"),
+        response.proxy(),
+        chain);
+
+    assertEquals(0, chain.calls);
+    assertEquals(0, decisions.decisions);
+    assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
+    assertEquals("Basic realm=\"kkrepo\"", response.headers.get("WWW-Authenticate"));
+  }
+
+  @Test
+  void invalidExplicitCredentialsOnWriteNeverFallBackToAnonymous() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
+    RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());
+    RepositorySecurityFilter filter = filter(
+        authentication,
+        decisions,
+        new FakeRepositoryDao(repository("maven-snapshots")),
+        true);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("PUT", "/repository/maven-snapshots/com/acme/app/1.0/app-1.0.jar", Map.of(),
+            Map.of("Authorization", "Basic aW52YWxpZDppbnZhbGlk"), null, null, null, 0),
         response.proxy(),
         chain);
 
     assertEquals(0, authentication.anonymousCalls);
     assertEquals(0, chain.calls);
     assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.status);
-    assertEquals("Basic realm=\"kkrepo\"", response.headers.get("WWW-Authenticate"));
   }
 
   @Test
@@ -1481,20 +1670,20 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("maven-releases")),
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
         false,
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("POST", path, Map.of("repository", "maven-releases")),
+        request("POST", path, Map.of("repository", "npm-hosted")),
         response.proxy(),
         chain);
 
     assertEquals(1, chain.calls);
     assertEquals(PermissionAction.EDIT, decisions.permission.action());
-    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals("npm-hosted", decisions.permission.repository());
   }
 
   @Test
@@ -1564,20 +1753,20 @@ class RepositorySecurityFilterTest {
     RepositorySecurityFilter filter = filter(
         authentication,
         decisions,
-        new FakeRepositoryDao(repository("maven-releases")),
+        new FakeRepositoryDao(repository("npm-hosted", RepositoryFormat.NPM)),
         false,
         true);
     ResponseState response = new ResponseState();
     ChainState chain = new ChainState();
 
     filter.doFilter(
-        request("POST", "/service/rest/internal/ui/upload/maven-releases"),
+        request("POST", "/service/rest/internal/ui/upload/npm-hosted"),
         response.proxy(),
         chain);
 
     assertEquals(1, chain.calls);
     assertEquals(PermissionAction.EDIT, decisions.permission.action());
-    assertEquals("maven-releases", decisions.permission.repository());
+    assertEquals("npm-hosted", decisions.permission.repository());
   }
 
   @Test
@@ -1682,20 +1871,8 @@ class RepositorySecurityFilterTest {
       RepositoryDao repositoryDao,
       PypiHostedService hosted) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(repositoryDao, 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null, null, null,
-        hosted, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(repositoryDao, 0), new ForwardedHeaderPolicy(""),
+        services -> services.pypiHosted = hosted);
   }
 
   private static void assertRepositoryContentAction(String method, PermissionAction action) throws Exception {
@@ -2169,16 +2346,16 @@ class RepositorySecurityFilterTest {
   }
 
   private static class FakeRepositoryDao extends RepositoryDaoAdapter {
-    private final RepositoryRecord repository;
+    private final List<RepositoryRecord> repositories;
 
-    private FakeRepositoryDao(RepositoryRecord repository) {
+    private FakeRepositoryDao(RepositoryRecord... repositories) {
       super(null, null);
-      this.repository = repository;
+      this.repositories = List.of(repositories);
     }
 
     @Override
     public Optional<RepositoryRecord> findByName(String name) {
-      return repository.name().equals(name) ? Optional.of(repository) : Optional.empty();
+      return repositories.stream().filter(repository -> repository.name().equals(name)).findFirst();
     }
   }
 
@@ -2218,9 +2395,9 @@ class RepositorySecurityFilterTest {
     }
 
     @Override
-    public PypiResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
+    public RepositoryResponse getPackage(RepositoryRuntime runtime, String path, boolean headOnly) {
       requestedPath = path;
-      return PypiResponse.noBody(200);
+      return RepositoryResponse.noBody(200);
     }
   }
 
