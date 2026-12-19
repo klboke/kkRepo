@@ -6,12 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayOutputStream;
@@ -107,22 +110,30 @@ class RepositoryContentControllerNugetTest {
     assertEquals("fake nupkg", nuget.body);
   }
 
+  @Test
+  void multipartUsesTheFirstFileUnlessANamedPackageIsPresent() throws Exception {
+    FakeRepositoryDao repositories = new FakeRepositoryDao();
+    repositories.repository(repository("nuget-hosted", RepositoryFormat.NUGET, RepositoryType.HOSTED));
+    CapturingNugetService service = new CapturingNugetService();
+    RepositoryProtocolController controller = controller(repositories, service);
+    for (boolean named : List.of(false, true)) {
+      var request = new MockHttpServletRequest("PUT", "/repository/nuget-hosted/api/v2/package");
+      request.setContentType("multipart/form-data; boundary=test");
+      request.addPart(new MockPart("description", "text".getBytes(StandardCharsets.UTF_8)));
+      request.addPart(new MockPart("file", "first.nupkg", "first".getBytes(StandardCharsets.UTF_8)));
+      request.addPart(new MockPart("other", "second.nupkg", "other".getBytes(StandardCharsets.UTF_8)));
+      if (named) request.addPart(new MockPart("package", "preferred".getBytes(StandardCharsets.UTF_8)));
+
+      assertEquals(201, controller.put("nuget-hosted", request).getStatusCode().value());
+      assertEquals(named ? "preferred" : "first", service.body);
+    }
+  }
+
   private static RepositoryProtocolController controller(FakeRepositoryDao repositories, NugetService nuget) {
-    return RepositoryProtocolControllerTestSupport.controller(
-        new com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry(repositories, 0),
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        nuget, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+    var http = new RepositoryRouteSupport(new ForwardedHeaderPolicy(""), null);
+    var handler = new NugetProtocolHandler(nuget, http);
+    return new RepositoryProtocolController(new RepositoryProtocolDispatcher(
+        new RepositoryRuntimeRegistry(repositories, 0), List.of(handler)));
   }
 
   private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type) {
@@ -174,7 +185,7 @@ class RepositoryContentControllerNugetTest {
     }
 
     @Override
-    public MavenResponse putPackage(RepositoryRuntime runtime, String rawPath, InputStream body,
+    public RepositoryResponse putPackage(RepositoryRuntime runtime, String rawPath, InputStream body,
         String contentType, String createdBy, String createdByIp) {
       this.rawPath = rawPath;
       try {
@@ -182,7 +193,7 @@ class RepositoryContentControllerNugetTest {
       } catch (Exception e) {
         throw new IllegalStateException(e);
       }
-      return MavenResponse.created();
+      return RepositoryResponse.created();
     }
   }
 }

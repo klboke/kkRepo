@@ -76,7 +76,7 @@ A metadata file requires `packageName` for identity validation. Use item keys re
 Verification entry points:
 
 ```bash
-mvn -pl persistence-mysql,persistence-postgresql -am \
+mvn -pl persistence/mysql,persistence/postgresql -am \
   -Dtest='OhpmImport*Test' -Dsurefire.failIfNoSpecifiedTests=false test
 mvn -pl server -am -Dtest='Ohpm*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false \

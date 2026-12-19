@@ -236,7 +236,7 @@
 已落地的协议测试采用：
 
 ```bash
-mvn -pl protocol-ohpm -am test
+mvn -pl protocols/ohpm/spec -am test
 mvn -pl compat-test -am -Dtest=OhpmClientContractTest \
   -Dsurefire.failIfNoSpecifiedTests=false \
   -Dkkrepo.ohpm.client=true -Dkkrepo.ohpm.expectedVersion=6.0.1 test

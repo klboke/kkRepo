@@ -7,16 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.cargo.CargoPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.cargo.CargoSearchQuery;
 import com.github.klboke.kkrepo.server.maven.MavenHostedService;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.io.ByteArrayInputStream;
@@ -131,20 +130,11 @@ class RepositoryContentControllerConditionalTest {
       MavenHostedService hosted,
       CargoHostedService cargoHosted) {
     return RepositoryProtocolControllerTestSupport.controller(
-        new RepositoryRuntimeRegistry(repositories, 0),
-        hosted, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        cargoHosted, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""));
+        new RepositoryRuntimeRegistry(repositories, 0), new ForwardedHeaderPolicy(""),
+        services -> {
+          services.hosted = hosted;
+          services.cargoHosted = cargoHosted;
+        });
   }
 
   private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type) {
@@ -173,13 +163,13 @@ class RepositoryContentControllerConditionalTest {
     }
 
     @Override
-    public MavenResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
       byte[] bytes = "abcdef".getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
-        return MavenResponse.noBody(200, bytes.length, "application/octet-stream",
+        return RepositoryResponse.noBody(200, bytes.length, "application/octet-stream",
             "sha1", Instant.parse("2026-06-08T00:00:00Z"));
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           () -> {
             openBodyCalls++;
             return new ByteArrayInputStream(bytes);
@@ -199,7 +189,7 @@ class RepositoryContentControllerConditionalTest {
     }
 
     @Override
-    public MavenResponse get(
+    public RepositoryResponse get(
         RepositoryRuntime runtime,
         CargoPath path,
         String baseUrl,
@@ -208,10 +198,10 @@ class RepositoryContentControllerConditionalTest {
       byte[] bytes = "{\"dl\":\"http://localhost/repository/cargo/api/v1/crates\"}"
           .getBytes(StandardCharsets.UTF_8);
       if (headOnly) {
-        return MavenResponse.noBody(200, bytes.length, "application/json",
+        return RepositoryResponse.noBody(200, bytes.length, "application/json",
             "cargo-config", Instant.parse("2026-06-08T00:00:00Z"));
       }
-      return MavenResponse.ok(
+      return RepositoryResponse.ok(
           () -> {
             openBodyCalls++;
             return new ByteArrayInputStream(bytes);
@@ -223,10 +213,10 @@ class RepositoryContentControllerConditionalTest {
     }
 
     @Override
-    public MavenResponse publish(RepositoryRuntime runtime, java.io.InputStream body, String createdBy, String createdByIp) {
+    public RepositoryResponse publish(RepositoryRuntime runtime, java.io.InputStream body, String createdBy, String createdByIp) {
       byte[] bytes = "{\"warnings\":{\"invalid_categories\":[],\"invalid_badges\":[],\"other\":[]}}"
           .getBytes(StandardCharsets.UTF_8);
-      return MavenResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
+      return RepositoryResponse.ok(new ByteArrayInputStream(bytes), bytes.length, "application/json", null, null);
     }
   }
 

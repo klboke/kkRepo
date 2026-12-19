@@ -63,7 +63,7 @@ JDK 25、Maven 3.9+；真实客户端测试还要求已按华为工具要求安�
 协议单元测试：
 
 ```bash
-mvn -pl protocol-ohpm -am test
+mvn -pl protocols/ohpm/spec -am test
 ```
 
 真实客户端请求测试：

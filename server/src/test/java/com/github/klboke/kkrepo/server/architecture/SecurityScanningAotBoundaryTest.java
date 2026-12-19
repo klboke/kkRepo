@@ -16,15 +16,14 @@ class SecurityScanningAotBoundaryTest {
 
   @Test
   void runtimeSecurityScanningToggleDoesNotControlBeanPresence() throws IOException {
-    Path sourceRoot = repositoryRoot().resolve(
-        "server/src/main/java/com/github/klboke/kkrepo/server/securityscan");
+    Path root = ProjectModules.ROOT;
+    String sources = "src/main/java/com/github/klboke/kkrepo/server/securityscan";
     Set<String> conditionalBeans = new LinkedHashSet<>();
-    try (Stream<Path> files = Files.walk(sourceRoot)) {
-      for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-        if (Files.readString(file).contains(BUILD_TIME_CONDITION)) {
-          conditionalBeans.add(repositoryRoot().relativize(file).toString());
-        }
-      }
+    Path runtime = ProjectModules.directory("kkrepo-security-scan-runtime");
+    checkSources(root, runtime.resolve(sources), conditionalBeans);
+    Path host = root.resolve("server").resolve(sources);
+    if (Files.exists(host)) {
+      checkSources(root, host, conditionalBeans);
     }
 
     assertEquals(Set.of(), conditionalBeans,
@@ -32,16 +31,13 @@ class SecurityScanningAotBoundaryTest {
             + "security-scanning beans must remain registered and gate work at runtime.");
   }
 
-  private static Path repositoryRoot() {
-    Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
-    while (current != null) {
-      if (Files.isDirectory(current.resolve("server"))
-          && Files.isDirectory(current.resolve("security-scan"))) {
-        return current;
+  private static void checkSources(Path root, Path sourceRoot, Set<String> conditionalBeans) throws IOException {
+    try (Stream<Path> files = Files.walk(sourceRoot)) {
+      for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+        if (Files.readString(file).contains(BUILD_TIME_CONDITION)) {
+          conditionalBeans.add(root.relativize(file).toString());
+        }
       }
-      current = current.getParent();
     }
-    throw new IllegalStateException("Cannot locate the repository root from "
-        + System.getProperty("user.dir"));
   }
 }

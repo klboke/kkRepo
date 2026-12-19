@@ -20,9 +20,18 @@ export function bindShellEvents() {
     });
   });
 
-  window.addEventListener("hashchange", applyHashRoute);
-
-  window.addEventListener("popstate", applyHashRoute);
+  // Back/forward can deliver both events for the same navigation. Capture the URL before
+  // applying the route, which may rewrite a legacy search link with replaceState.
+  let popstateUrl = null;
+  window.addEventListener("popstate", () => {
+    popstateUrl = window.location.href;
+    applyHashRoute();
+  });
+  window.addEventListener("hashchange", (event) => {
+    const handled = event.newURL === popstateUrl;
+    popstateUrl = null;
+    if (!handled) applyHashRoute();
+  });
 
   window.addEventListener("kkrepo:login-success", handleLoginSuccess);
 }

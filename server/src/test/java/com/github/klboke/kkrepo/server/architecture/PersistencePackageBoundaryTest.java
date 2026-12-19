@@ -24,18 +24,17 @@ class PersistencePackageBoundaryTest {
 
   @Test
   void upperLayersDependOnlyOnPersistenceApi() throws IOException {
-    Path root = repositoryRoot();
-    List<Path> sourceRoots = new ArrayList<>(List.of(
-        root.resolve("server/src/main/java"),
-        root.resolve("server/src/test/java"),
-        root.resolve("migration-nexus/src/main/java"),
-        root.resolve("migration-nexus/src/test/java")));
-    try (Stream<Path> modules = Files.list(root)) {
-      modules.filter(path -> path.getFileName().toString().startsWith("protocol-"))
-          .map(path -> path.resolve("src/main/java"))
-          .filter(Files::isDirectory)
-          .forEach(sourceRoots::add);
-    }
+    Path root = ProjectModules.ROOT;
+    List<Path> sourceRoots = new ArrayList<>();
+    ProjectModules.DIRECTORIES.forEach((artifactId, directory) -> {
+      if (artifactId.endsWith("-runtime") || artifactId.equals("kkrepo-repository-catalog")
+          || artifactId.equals("kkrepo-server") || artifactId.equals("kkrepo-migration-nexus")) {
+        sourceRoots.add(directory.resolve("src/main/java"));
+        sourceRoots.add(directory.resolve("src/test/java"));
+      } else if (artifactId.startsWith("kkrepo-protocol-")) {
+        sourceRoots.add(directory.resolve("src/main/java"));
+      }
+    });
 
     Set<Path> bootstrapConfiguration = Set.of(
         root.resolve(
@@ -52,8 +51,8 @@ class PersistencePackageBoundaryTest {
 
   @Test
   void publicApiDoesNotExposeJdbcOrBackendTypes() throws IOException {
-    Path api = repositoryRoot().resolve(
-        "persistence-jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/api");
+    Path api = ProjectModules.directory("kkrepo-persistence-jdbc").resolve(
+        "src/main/java/com/github/klboke/kkrepo/persistence/jdbc/api");
     assertNoForbiddenImports(List.of(api), importName ->
         importName.startsWith("com.github.klboke.kkrepo.persistence.jdbc.internal")
             || importName.startsWith("com.github.klboke.kkrepo.persistence.jdbc.spi")
@@ -66,29 +65,25 @@ class PersistencePackageBoundaryTest {
 
   @Test
   void jdbcAndBackendDependencyDirectionsStayAcyclic() throws IOException {
-    Path root = repositoryRoot();
-    Path internal = root.resolve(
-        "persistence-jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/internal");
+    Path internal = ProjectModules.directory("kkrepo-persistence-jdbc").resolve(
+        "src/main/java/com/github/klboke/kkrepo/persistence/jdbc/internal");
     assertNoForbiddenImports(List.of(internal), importName ->
         importName.startsWith("com.github.klboke.kkrepo.persistence.mysql")
             || importName.startsWith("com.github.klboke.kkrepo.persistence.postgresql"));
 
-    List<Path> backendRoots = new ArrayList<>();
-    try (Stream<Path> modules = Files.list(root)) {
-      modules.filter(path -> path.getFileName().toString().startsWith("persistence-"))
-          .filter(path -> !path.getFileName().toString().equals("persistence-jdbc"))
-          .map(path -> path.resolve("src/main/java"))
-          .filter(Files::isDirectory)
-          .forEach(backendRoots::add);
-    }
+    List<Path> backendRoots = ProjectModules.DIRECTORIES.entrySet().stream()
+        .filter(entry -> entry.getKey().startsWith("kkrepo-persistence-"))
+        .filter(entry -> !entry.getKey().equals("kkrepo-persistence-jdbc"))
+        .map(entry -> entry.getValue().resolve("src/main/java"))
+        .toList();
     assertNoForbiddenImports(backendRoots, importName ->
         importName.startsWith("com.github.klboke.kkrepo.persistence.jdbc.internal"));
   }
 
   @Test
   void sharedJdbcImplementationContainsNoDatabaseBranchesOrExtractedMySqlSql() throws IOException {
-    Path internal = repositoryRoot().resolve(
-        "persistence-jdbc/src/main/java/com/github/klboke/kkrepo/persistence/jdbc/internal");
+    Path internal = ProjectModules.directory("kkrepo-persistence-jdbc").resolve(
+        "src/main/java/com/github/klboke/kkrepo/persistence/jdbc/internal");
     List<String> forbiddenFragments = List.of(
         "DatabaseType.",
         "LAST_INSERT_ID(",
@@ -107,7 +102,7 @@ class PersistencePackageBoundaryTest {
           lineNumber++;
           for (String fragment : forbiddenFragments) {
             if (line.contains(fragment)) {
-              violations.add(repositoryRoot().relativize(file) + ":" + lineNumber
+              violations.add(ProjectModules.ROOT.relativize(file) + ":" + lineNumber
                   + " contains " + fragment);
             }
           }
@@ -150,7 +145,7 @@ class PersistencePackageBoundaryTest {
                 .replace(";", "")
                 .trim();
             if (forbidden.test(importName)) {
-              violations.add(repositoryRoot().relativize(file) + ":" + lineNumber
+              violations.add(ProjectModules.ROOT.relativize(file) + ":" + lineNumber
                   + " imports " + importName);
             }
           }
@@ -159,18 +154,5 @@ class PersistencePackageBoundaryTest {
     }
     assertTrue(violations.isEmpty(), () -> "Forbidden persistence imports:\n"
         + String.join("\n", violations));
-  }
-
-  private static Path repositoryRoot() {
-    Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
-    while (current != null) {
-      if (Files.isDirectory(current.resolve("persistence-jdbc"))
-          && Files.isDirectory(current.resolve("server"))) {
-        return current;
-      }
-      current = current.getParent();
-    }
-    throw new IllegalStateException("Cannot locate the repository root from "
-        + System.getProperty("user.dir"));
   }
 }

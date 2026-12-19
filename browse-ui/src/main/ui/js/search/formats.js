@@ -225,11 +225,19 @@ function selectSearchFormat(format, customFormat = formatsState.activeCustomSear
   });
 }
 
+/** The format searched by the active view; "all" when it spans every format. */
+function selectedSearchFormat() {
+  return activeSearchFormat === CUSTOM_SEARCH_FORMAT
+    ? formatsState.activeCustomSearchFormat
+    : activeSearchFormat;
+}
+
 export {
   activeSearchFormat,
   bindCustomSearchFormatCombobox,
   clearSearchFormatSelection,
   formatsState,
   selectSearchFormat,
+  selectedSearchFormat,
   setSearchSubnavOpen,
 };

@@ -85,6 +85,11 @@ class AnsibleGalaxyRepositoryBlackBoxCompatibilityTest {
         config.nexusRepository(config.group()), config.nexusAuth(),
         config.candidateRepository(config.group()), config.candidateAuth(), fixture);
 
+    NexusAssetManagementBlackBoxCompatibilityTest.assertPublishedSearchDownload(
+        config.candidateBase(), config.candidateAuth(), config.hosted(), "ansiblegalaxy",
+        fixture.name(), fixture.version(),
+        "api/v3/plugin/ansible/content/published/collections/artifacts/" + fixture.filename(), fixture.archive());
+
     Exchange nexusDuplicate = publish(
         config.nexusRepository(config.hosted()), config.nexusAuth(), fixture);
     Exchange candidateDuplicate = publish(

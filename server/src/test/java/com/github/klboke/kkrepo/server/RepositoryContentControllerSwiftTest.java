@@ -10,14 +10,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.swift.SwiftMediaTypes;
-import com.github.klboke.kkrepo.server.maven.MavenResponse;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntime;
-import com.github.klboke.kkrepo.server.maven.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.swift.SwiftExceptions;
@@ -56,7 +55,7 @@ class RepositoryContentControllerSwiftTest {
             eq(SwiftMediaTypes.VENDOR_ZIP),
             eq(false),
             eq(permissionSubject)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(archive),
             archive.length,
             SwiftMediaTypes.ARCHIVE,
@@ -98,7 +97,7 @@ class RepositoryContentControllerSwiftTest {
             eq(SwiftMediaTypes.VENDOR_JSON),
             eq(false),
             eq(null)))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
             new ByteArrayInputStream(metadata),
             metadata.length,
             SwiftMediaTypes.JSON,
@@ -138,7 +137,7 @@ class RepositoryContentControllerSwiftTest {
             eq(SwiftMediaTypes.VENDOR_SWIFT),
             eq(true),
             eq(permissionSubject)))
-        .thenReturn(MavenResponse.noBody(
+        .thenReturn(RepositoryResponse.noBody(
             200, 42, SwiftMediaTypes.MANIFEST, "manifest-etag", Instant.EPOCH));
     RepositoryProtocolController controller = controller(runtimes, swift);
     MockHttpServletRequest request = request(
@@ -173,7 +172,7 @@ class RepositoryContentControllerSwiftTest {
             eq(SwiftMediaTypes.VENDOR_JSON),
             eq("anonymous"),
             eq("192.0.2.10")))
-        .thenReturn(MavenResponse.ok(
+        .thenReturn(RepositoryResponse.ok(
                 new ByteArrayInputStream(publishBody),
                 publishBody.length,
                 SwiftMediaTypes.JSON,
@@ -286,7 +285,7 @@ class RepositoryContentControllerSwiftTest {
     RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
     SwiftService swift = mock(SwiftService.class);
     when(runtimes.resolve("swift")).thenReturn(Optional.of(runtime));
-    when(swift.login(runtime)).thenReturn(MavenResponse.noBody(200));
+    when(swift.login(runtime)).thenReturn(RepositoryResponse.noBody(200));
     RepositoryProtocolController controller = controller(runtimes, swift);
 
     ResponseEntity<?> response = controller.post(
@@ -330,27 +329,7 @@ class RepositoryContentControllerSwiftTest {
 
   private static RepositoryProtocolController controller(
       RepositoryRuntimeRegistry runtimes, SwiftService swift) {
-    RepositoryProtocolControllerTestSupport controller =
-        RepositoryProtocolControllerTestSupport.controller(
-        runtimes,
-        null, null, null,
-        null, null,
-        null, null,
-        null,
-        null, null, null,
-        null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null, null, null,
-        null,
-        null,
-        null,
-        null, null, null,
-        new ObjectMapper(),
-        new ForwardedHeaderPolicy(""),
-        null);
-    controller.setSwiftService(swift);
-    return controller;
+    return RepositoryProtocolControllerTestSupport.controller(
+        runtimes, new ForwardedHeaderPolicy(""), services -> services.swift = swift);
   }
 }
