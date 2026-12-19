@@ -41,6 +41,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** Keeps Quartz's derived trigger state in sync with the cleanup policy aggregate. */
 @Component
 public class CleanupQuartzScheduleManager implements ApplicationRunner {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   static final String GROUP = "kkrepo-cleanup";
   private static final String RECONCILIATION_CURSOR = "cleanup_quartz_reconcile";
 
@@ -95,6 +98,9 @@ public class CleanupQuartzScheduleManager implements ApplicationRunner {
 
   @Override
   public void run(ApplicationArguments args) {
+    if (readOnly) {
+      return;
+    }
     reconcileAllSafely();
   }
 

@@ -40,6 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,6 +48,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Hosted, proxy, and group implementation of a Nexus-style Conda channel repository. */
 @Service
 public class CondaService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final long MAX_UPSTREAM_METADATA_BYTES = 256L * 1024 * 1024;
   private static final int ZSTD_FRAME_HEADER_BYTES = 18;
   private static final List<String> PROXY_REPODATA_PREFERENCE = List.of(
@@ -473,6 +477,7 @@ public class CondaService {
     if (proxyRawMetadataCurrent(runtime, localPath)) {
       return assets.serveInternal(runtime, localPath, headOnly);
     }
+    if (readOnly) return assets.serveInternal(runtime, localPath, headOnly);
     Optional<CondaLeaseManager.Lease> acquired = leases.acquireUnlessCompleted(
         leaseKey(runtime, "raw-metadata", path.canonicalPath()),
         () -> proxyRawMetadataCurrent(runtime, localPath));
@@ -600,6 +605,7 @@ public class CondaService {
       String identity,
       String generatedPath,
       boolean headOnly) {
+    if (readOnly) return assets.serveInternal(group, generatedPath, headOnly);
     Optional<CondaLeaseManager.Lease> acquired = leases.acquireUnlessCompleted(
         leaseKey(group, "metadata", generatedPath),
         () -> assets.findInternal(group, generatedPath).isPresent());
@@ -766,6 +772,7 @@ public class CondaService {
       String identity,
       String generatedPath,
       boolean headOnly) {
+    if (readOnly) return assets.serveInternal(runtime, generatedPath, headOnly);
     Optional<CondaLeaseManager.Lease> acquired = leases.acquireUnlessCompleted(
         leaseKey(runtime, "metadata", generatedPath),
         () -> assets.findInternal(runtime, generatedPath).isPresent());
@@ -903,6 +910,7 @@ public class CondaService {
       long revision,
       String generatedPath,
       boolean headOnly) {
+    if (readOnly) return assets.serveInternal(runtime, generatedPath, headOnly);
     Optional<CondaLeaseManager.Lease> acquired = leases.acquireUnlessCompleted(
         leaseKey(runtime, "metadata", generatedPath),
         () -> assets.findInternal(runtime, generatedPath).isPresent());
@@ -990,6 +998,7 @@ public class CondaService {
       String filename,
       String identity,
       boolean headOnly) {
+    if (readOnly) return assets.serveInternal(runtime, generatedPath, headOnly);
     Optional<CondaLeaseManager.Lease> acquired = leases.acquireUnlessCompleted(
         leaseKey(runtime, "metadata", generatedPath),
         () -> assets.findInternal(runtime, generatedPath).isPresent());
@@ -1202,7 +1211,7 @@ public class CondaService {
     CondaRegistryDao.GroupSourceBinding binding = new CondaRegistryDao.GroupSourceBinding(
         group.id(), record.channel(), record.subdir(), record.filename(), record.repositoryId(),
         memberRevision, contentIdentity(record), groupConfigurationRevision(group), now, now);
-    registry.upsertGroupSourceBinding(binding);
+    if (!readOnly) registry.upsertGroupSourceBinding(binding);
     return binding;
   }
 
@@ -1237,6 +1246,7 @@ public class CondaService {
 
   private void ensureProxyInventory(
       RepositoryRuntime runtime, String channel, String subdir) {
+    if (readOnly) return;
     if (proxyInventoryCurrent(runtime, channel, subdir)) {
       return;
     }
@@ -1248,6 +1258,7 @@ public class CondaService {
 
   private void scheduleProxyInventory(
       RepositoryRuntime runtime, String channel, String subdir) {
+    if (readOnly) return;
     if (proxyInventories == null) {
       ensureProxyInventory(runtime, channel, subdir);
       return;
@@ -1398,6 +1409,7 @@ public class CondaService {
    */
   private RepositoryResponse proxyCanonicalPackage(
       RepositoryRuntime runtime, CondaPath path, boolean headOnly) {
+    if (readOnly) return assets.serveInternal(runtime, path.canonicalPath(), headOnly);
     Optional<CondaComponentFactory.ProjectedPackage> projected =
         components.projectPackagePath(runtime, path, Instant.now());
     if (projected.isEmpty()) {

@@ -64,6 +64,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class SecurityAuthenticationService implements OhpmAuthentication, RepositorySessionAuthentication {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger log = LoggerFactory.getLogger(SecurityAuthenticationService.class);
   private static final String DEFAULT_SOURCE = "Local";
   private static final String DEFAULT_ANONYMOUS_USER_ID = "anonymous";
@@ -635,10 +638,10 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     Optional<SecurityUserRecord> owner = securityDao.findUser(apiKey.ownerSource(), apiKey.ownerUserId())
         .filter(this::activeUser);
     if (owner.isEmpty()) {
-      securityDao.deleteApiKeysForOwner(apiKey.ownerSource(), apiKey.ownerUserId());
+      if (!readOnly) securityDao.deleteApiKeysForOwner(apiKey.ownerSource(), apiKey.ownerUserId());
       return Optional.empty();
     }
-    securityDao.markApiKeyUsed(apiKey.id(), LocalDateTime.now());
+    if (!readOnly) securityDao.markApiKeyUsed(apiKey.id(), LocalDateTime.now());
     return Optional.of(toSubject(owner.get(), realmId, storedExternalRoles(owner.get()), apiKey.id())
         .withApiKeyGeneration(apiKeyGeneration(apiKey)));
   }
@@ -849,7 +852,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     String source = sourceForRealm(realm);
     Optional<SecurityUserRecord> user = securityDao.findUser(source, login.userId()).filter(this::activeUser);
     if (user.isPresent() && SecurityHashing.verifyPassword(user.get().passwordHash(), password)) {
-      if (SecurityHashing.needsRehash(user.get().passwordHash())) {
+      if (!readOnly && SecurityHashing.needsRehash(user.get().passwordHash())) {
         securityDao.updatePasswordHash(source, login.userId(), SecurityHashing.hashPassword(password));
       }
       return Optional.of(toSubject(user.get(), realm.realmId(), null, null));
@@ -1317,6 +1320,12 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
       String externalId,
       Map<String, Object> attributes) {
     SecurityUserRecord existing = securityDao.findUser(source, userId).orElse(null);
+    if (readOnly) {
+      if (existing == null || !activeUser(existing)) {
+        throw new SecurityValidationException("Sign in on the primary first");
+      }
+      return existing;
+    }
     Map<String, Object> mergedAttributes = new LinkedHashMap<>();
     if (existing != null && existing.attributes() != null) {
       mergedAttributes.putAll(existing.attributes());

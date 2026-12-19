@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.stereotype.Service;
@@ -47,6 +48,9 @@ import org.springframework.stereotype.Service;
     TerraformMetadataCache.GroupSnapshot.class
 })
 public class TerraformService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   public static final String PROVIDER_PROTOCOLS_HEADER = "X-Terraform-Provider-Protocols";
   private static final String JSON = MediaType.APPLICATION_JSON_VALUE;
   private static final String OCTET = MediaType.APPLICATION_OCTET_STREAM_VALUE;
@@ -662,6 +666,9 @@ public class TerraformService {
             runtime, localSignature, signature, component, false));
     verifyChecksumEntry(shasumsBytes, expected, filename);
     signatureVerifier.verify(shasumsBytes, signatureBytes, upstreamPublicKeys(body));
+    if (readOnly) {
+      return json(rewrittenProviderMetadata(body, localDownload, localSums, localSignature, urls), headOnly);
+    }
     storeRoute(runtime, localDownload, download, expected);
     // The download metadata, checksum manifest, and signature form one verified snapshot. Pin the
     // metadata assets to that snapshot so a shorter content TTL cannot refresh either route
@@ -785,7 +792,7 @@ public class TerraformService {
     for (RepositoryRuntime member : group.members()) {
       try {
         RepositoryResponse response = get(member, path, urls, headOnly);
-        return bindGroupResponse(group, member, path, response);
+        return readOnly ? response : bindGroupResponse(group, member, path, response);
       } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException ignored) {
         // Nexus groups probe the next member on a missing or unavailable member.
       }
@@ -844,7 +851,7 @@ public class TerraformService {
             "source", path.namespace() + "/" + path.name() + "/" + path.system(), "versions", sorted)))
         : providerVersionsDocument(path, sorted);
     if (lastUpstreamFailure == null) {
-      metadataCache.putGroup(group, members, path.rawPath(), metadataMaxAge, Instant.now(), body);
+      if (!readOnly) metadataCache.putGroup(group, members, path.rawPath(), metadataMaxAge, Instant.now(), body);
     }
     return json(body, headOnly);
   }

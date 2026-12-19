@@ -18,6 +18,9 @@ import org.springframework.core.env.Environment;
 /** Selects and validates the configured relational database backend before migration. */
 @Configuration(proxyBeanMethods = false)
 public class DatabaseBackendConfiguration {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   // Register unconditionally: IAM must remain selectable at runtime in the Native image.
   @Bean
   static DatabaseAuthenticationPostProcessor databaseAuthenticationPostProcessor(Environment environment) {
@@ -53,6 +56,10 @@ public class DatabaseBackendConfiguration {
       SecretCipher credentialCipher) {
     return flyway -> {
       validateDatabaseProduct(dataSource, dialect.type());
+      if (readOnly) {
+        flyway.validate();
+        return;
+      }
       flyway.migrate();
       new JdbcRepositoryCredentialUpgrade(flyway.getConfiguration().getDataSource(), dialect, credentialCipher).run();
     };

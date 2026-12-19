@@ -45,6 +45,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -62,6 +63,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class PypiProxyService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   @org.springframework.beans.factory.annotation.Autowired
   private ProgressiveProxyService streaming;
 
@@ -148,6 +152,10 @@ public class PypiProxyService {
       enforcePackageAge(runtime, path);
     }
     Optional<CachedAssetMetadata> cached = lookupCached(runtime, path);
+    if (readOnly) {
+      return reader.serveSnapshot(cached.orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path)),
+          headOnly, path);
+    }
     Instant now = Instant.now();
     NexusCacheType cacheType = cacheType(path);
     if (cached.isPresent()
@@ -208,6 +216,10 @@ public class PypiProxyService {
       // Cached before the policy was enabled: it has no upload times, so refetch instead of
       // serving (or revalidating) it.
       cached = Optional.empty();
+    }
+    if (readOnly) {
+      return reader.serveSnapshot(cached.orElseThrow(() -> new PypiExceptions.PypiNotFoundException(path)),
+          headOnly, path);
     }
     final Optional<CachedAssetMetadata> cachedIndex = cached;
     Instant now = Instant.now();

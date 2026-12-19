@@ -35,11 +35,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** APK v2 hosted, proxy, and group behavior with fenced signed snapshots. */
 @Service
 public class AlpineService implements PackageRepository {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final int MAX_GROUP_DEPTH = 8;
   private static final int GROUP_BINDING_BATCH_SIZE = 512;
   private static final Comparator<AlpineRegistryDao.PackageRecord> GROUP_ORDER =
@@ -399,7 +403,7 @@ public class AlpineService implements PackageRepository {
       AlpinePath path,
       boolean headOnly) {
     if (runtime.isProxy()) {
-      refreshResignedProxy(runtime, settings, path.namespace());
+      if (!readOnly) refreshResignedProxy(runtime, settings, path.namespace());
     }
     if (path.kind() == AlpinePath.Kind.PACKAGE) {
       if (runtime.isProxy()) {
@@ -426,7 +430,7 @@ public class AlpineService implements PackageRepository {
     RepositoryResponse response = path.kind() == AlpinePath.Kind.INDEX
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, headOnly)
         : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, headOnly);
-    proxyProjection.observePassthrough(
+    if (!readOnly) proxyProjection.observePassthrough(
         runtime, repositorySettings.get(runtime), path);
     return response.withHeader(
         "Cache-Control",
@@ -514,6 +518,7 @@ public class AlpineService implements PackageRepository {
       String namespace) {
     Optional<AlpineRegistryDao.Snapshot> published = publishedSnapshots.find(runtime.id(), namespace);
     if (published.isPresent()) return published.orElseThrow();
+    if (readOnly) throw new RepositoryExceptions.NotFoundException(namespace);
     AlpineRegistryDao.SuiteState state = registry.findSuite(runtime.id(), namespace)
         .orElseGet(() -> registry.ensureSuite(runtime.id(), namespace, Instant.now()));
     if (state.desiredRevision() == state.publishedRevision()) {
@@ -532,6 +537,7 @@ public class AlpineService implements PackageRepository {
       String fingerprint = memberFingerprint(runtime, namespace);
       AlpineRegistryDao.Snapshot current = publishedSnapshots.find(runtime.id(), namespace).orElse(null);
       if (current != null && fingerprint.equals(current.manifest().get("@members"))) return current;
+      if (readOnly) throw new RepositoryExceptions.NotFoundException(namespace);
       registry.ensureSuite(runtime.id(), namespace, Instant.now());
       registry.markSuiteDirty(runtime.id(), namespace, Instant.now());
       publishPending(runtime, namespace, true);

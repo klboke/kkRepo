@@ -14,6 +14,7 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar;
 public final class RepositoryRuntimeHints implements RuntimeHintsRegistrar {
   @Override
   public void registerHints(RuntimeHints hints, ClassLoader classLoader) {
+    hints.resources().registerPattern("replication/index.html");
     new BindingReflectionHintsRegistrar().registerReflectionHints(hints.reflection(),
         AuthenticatedSubject.class, PermissionSubject.class, CachedAssetMetadata.class,
         CachedAssetMetadata.CachedBlob.class, GroupMemberAssetCache.Entry.class,

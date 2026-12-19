@@ -47,6 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 public class RepositoryRuntimeRegistry {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final String CACHE_NAMESPACE = "repository-runtime";
   private static final String MISSING = "__missing__";
   // Must match RepositoryCatalogCache.CATALOG_NAME — a single repository mutation broadcast both
@@ -442,8 +445,8 @@ public class RepositoryRuntimeRegistry {
         record.layoutPolicy(),
         record.strictContentTypeValidation(),
         record.proxyRemoteUrl(),
-        contentMaxAge,
-        metadataMaxAge,
+        readOnly ? Integer.valueOf(-1) : contentMaxAge,
+        readOnly ? Integer.valueOf(-1) : metadataMaxAge,
         autoBlock,
         proxyRemoteUsername,
         proxyRemotePassword,
@@ -463,7 +466,7 @@ public class RepositoryRuntimeRegistry {
             ? RepositoryAttributes.yumRepodataDepth(record.attributes()) : 0,
         conan == null ? null : conan.manifestMaxEntries(),
         conan == null ? null : conan.manifestMaxBytes(),
-        proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))));
+        !readOnly && proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))));
   }
 
   private static Integer asInt(Object value) {

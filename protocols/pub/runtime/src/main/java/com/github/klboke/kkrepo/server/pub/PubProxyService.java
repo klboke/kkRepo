@@ -30,10 +30,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PubProxyService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   @org.springframework.beans.factory.annotation.Autowired
   private com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService streaming;
 
@@ -391,6 +395,7 @@ public class PubProxyService {
   }
 
   private boolean isFresh(CachedAssetMetadata snapshot, int maxAgeMinutes, Instant now) {
+    if (readOnly) return true;
     if (snapshot.lastUpdatedAt() == null) {
       return false;
     }

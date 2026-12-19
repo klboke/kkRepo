@@ -29,6 +29,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class GitLfsHostedService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private final AssetDao assets;
   private final ComponentDao components;
   private final BrowseNodeDao browse;
@@ -62,6 +65,7 @@ public class GitLfsHostedService {
 
   public Map<String, Object> batch(RepositoryRuntime repository, GitLfsProtocol.Batch batch,
       HttpServletRequest request) {
+    if (readOnly && batch.upload()) throw new GitLfsException(405, "Replica is read-only");
     var subject = GitLfsAccess.subject(request);
     String base = forwarded.serverBaseUrl(request) + request.getContextPath()
         + RepositoryUrlPrefix.path(request) + repository.name() + "/";

@@ -9,9 +9,14 @@ import com.github.klboke.kkrepo.server.nativeimage.RepositoryRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecurityJsonRuntimeHints;
 import com.github.klboke.kkrepo.server.nativeimage.SecuritySessionRuntimeHints;
 import java.util.Map;
+import org.springframework.aot.AotDetector;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportRuntimeHints;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication(
@@ -20,7 +25,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
         "org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration"
     })
-@EnableScheduling
 @ImportRuntimeHints({
     ApolloRuntimeHints.class,
     CaffeineRuntimeHints.class,
@@ -36,7 +40,34 @@ public class KkRepoApplication {
 
   public static void main(String[] args) {
     configureApolloSystemProperties(System.getenv());
-    SpringApplication.run(KkRepoApplication.class, args);
+    SpringApplication app = new SpringApplication(KkRepoApplication.class);
+    app.addInitializers(context -> configureReadOnly(context.getEnvironment()));
+    app.run(args);
+  }
+
+  static void configureReadOnly(ConfigurableEnvironment env) {
+    if (!env.getProperty("kkrepo.read-only", Boolean.class, false)) return;
+    if (AotDetector.useGeneratedArtifacts()) {
+      throw new IllegalStateException("Read-only replicas require the JVM distribution");
+    }
+    env.getPropertySources().addFirst(new MapPropertySource("readOnly", Map.ofEntries(
+        Map.entry("spring.datasource.hikari.read-only", true),
+        Map.entry("spring.quartz.auto-startup", false),
+        Map.entry("spring.session.jdbc.cleanup-cron", "-"),
+        Map.entry("kkrepo.cleanup.enabled", false),
+        Map.entry("kkrepo.cleanup.scheduler.enabled", false),
+        Map.entry("kkrepo.storage.file.temp-cleanup-enabled", false),
+        Map.entry("kkrepo.catalog-cache.enabled", false),
+        Map.entry("kkrepo.proxy.negative-cache.enabled", false),
+        Map.entry("kkrepo.cache.asset-metadata.enabled", false),
+        Map.entry("kkrepo.cache.basic-auth.enabled", false),
+        Map.entry("kkrepo.security.authorization-cache.enabled", false))));
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnProperty(name = "kkrepo.read-only", havingValue = "false", matchIfMissing = true)
+  @EnableScheduling
+  static class WorkerScheduling {
   }
 
   static void configureApolloSystemProperties(Map<String, String> env) {

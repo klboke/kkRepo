@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.conan;
 
+import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
@@ -27,6 +28,13 @@ public class ConanAuthService implements ConanBearerAuthentication {
   private final StoredSubjectAuthenticator authentication;
   private final SecureRandom random = new SecureRandom();
   private final Duration ttl;
+  private static final String PULL_TOKENS = "replica-conan-tokens";
+  private SharedCache pullTokens;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void configureReplicaTokens(@Value("${kkrepo.read-only:false}") boolean readOnly, SharedCache cache) {
+    pullTokens = readOnly ? cache : null;
+  }
 
   public ConanAuthService(
       ConanRegistryDao registry,
@@ -45,16 +53,22 @@ public class ConanAuthService implements ConanBearerAuthentication {
     random.nextBytes(entropy);
     String token = PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
     Instant now = Instant.now();
-    registry.insertAuthToken(new ConanRegistryDao.AuthToken(
+    Duration lifetime = pullTokens == null ? ttl : Duration.ofSeconds(60);
+    var row = new ConanRegistryDao.AuthToken(
         hash(token), repositoryId, subject.source(), subject.userId(), subject.realmId(),
-        subject.apiKeyId(), subject.apiKeyGeneration(), now.plus(ttl), null, now));
+        subject.apiKeyId(), subject.apiKeyGeneration(), now.plus(lifetime), null, now);
+    if (pullTokens == null) {
+      registry.insertAuthToken(row);
+    } else {
+      pullTokens.putJson(PULL_TOKENS, row.tokenHash(), row, lifetime);
+    }
     return token;
   }
 
   /** Auth tokens issued from a key that was reset must not outlive the old secret. */
   @EventListener
   public void revokeTokensOf(ApiKeyRotatedEvent event) {
-    registry.deleteAuthTokensByApiKeyId(event.apiKeyId());
+    if (pullTokens == null) registry.deleteAuthTokensByApiKeyId(event.apiKeyId());
   }
 
   @Override
@@ -67,12 +81,16 @@ public class ConanAuthService implements ConanBearerAuthentication {
     Optional<String> token = token(request);
     if (token.isEmpty()) return Optional.empty();
     Instant now = Instant.now();
-    return registry.findValidAuthToken(hash(token.orElseThrow()), repositoryId, now)
+    String key = hash(token.orElseThrow());
+    var stored = pullTokens == null ? registry.findValidAuthToken(key, repositoryId, now)
+        : pullTokens.getJson(PULL_TOKENS, key, ConanRegistryDao.AuthToken.class)
+            .filter(row -> row.repositoryId() == repositoryId && row.expiresAt().isAfter(now));
+    return stored
         .flatMap(row -> authentication.authenticateStoredSubject(
                 row.subjectSource(), row.subjectUserId(), row.realmId(), row.apiKeyId(),
                 row.apiKeyGeneration())
             .map(subject -> {
-              registry.touchAuthToken(row.tokenHash(), now);
+              if (pullTokens == null) registry.touchAuthToken(row.tokenHash(), now);
               return subject;
             }));
   }

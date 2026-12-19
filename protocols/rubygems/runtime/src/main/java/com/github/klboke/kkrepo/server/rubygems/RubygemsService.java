@@ -40,10 +40,14 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RubygemsService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final String GEM_CONTENT_TYPE = "application/octet-stream";
   private static final String TEXT_CONTENT_TYPE = "text/plain";
   private static final String SPECS_PATH = "specs.4.8.gz";
@@ -381,6 +385,7 @@ public class RubygemsService {
   }
 
   private void writeGeneratedIfHosted(RepositoryRuntime runtime, String path, byte[] bytes, String contentType) {
+    if (readOnly) return;
     if (hosted == null || runtime == null || !runtime.isHosted()) {
       return;
     }

@@ -27,6 +27,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Rebuildable product-policy projection used to keep unconfigured downloads off the write path. */
 @Component
 public class CleanupUsageTrackingService implements ApplicationRunner {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final String RECONCILIATION_CURSOR = "cleanup_usage_projection_reconcile";
   private static final Logger log = LoggerFactory.getLogger(CleanupUsageTrackingService.class);
 
@@ -83,6 +86,9 @@ public class CleanupUsageTrackingService implements ApplicationRunner {
 
   @Override
   public void run(ApplicationArguments args) {
+    if (readOnly) {
+      return;
+    }
     reconcilePolicyProjection();
     refreshLocalSnapshot();
   }

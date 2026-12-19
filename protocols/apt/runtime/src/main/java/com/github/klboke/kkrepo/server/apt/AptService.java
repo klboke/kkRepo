@@ -28,11 +28,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** Hosted and proxy APT repository behavior with atomically published signed snapshots. */
 @Service
 public class AptService implements PackageRepository {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private final AptRegistryDao registry;
   private final AptPublishedSnapshotCache publishedSnapshots;
   private final AptRepositorySettings repositorySettings;
@@ -392,7 +396,7 @@ public class AptService implements PackageRepository {
     String distribution = path.distribution() == null ? settings.distribution() : path.distribution();
     Optional<AptRegistryDao.Snapshot> published =
         publishedSnapshots.find(runtime.id(), distribution);
-    if (published.isEmpty()) {
+    if (published.isEmpty() && !readOnly) {
       // Repository creation already establishes the suite. Only the no-snapshot slow path may
       // create or dirty it; steady metadata reads serve an immutable, fully signed snapshot and
       // never acquire a MySQL row lock or open a read-only transaction. Concurrent publication
@@ -442,6 +446,7 @@ public class AptService implements PackageRepository {
     if (path.kind() == AptPath.Kind.BY_HASH || path.kind() == AptPath.Kind.PACKAGE) {
       response.withHeader("Cache-Control", "public, max-age=31536000, immutable");
     }
+    if (readOnly) return response;
     if (!com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.onCached(response,
         file -> proxyProjection.validateDownloadedPackage(runtime, path.normalized(), file),
         () -> proxyProjection.observePassthrough(runtime, settings, path))) {
@@ -460,6 +465,8 @@ public class AptService implements PackageRepository {
       AptRegistryDao.PackageRecord projected = registry.findPackageByPath(
               runtime.id(), path.normalized())
           .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.normalized()));
+      if (readOnly && projected.assetId() == null) throw new RepositoryExceptions.NotFoundException(path.normalized());
+      if (readOnly) return assets.serve(runtime, path.normalized(), headOnly);
       Object upstreamField = projected.controlFields().get("Filename");
       String upstreamPath = upstreamField == null
           ? path.normalized() : upstreamField.toString();
@@ -480,14 +487,15 @@ public class AptService implements PackageRepository {
     int metadataTtlMinutes = runtime.metadataMaxAgeMinutesOrDefault();
     Instant refreshBefore = metadataTtlMinutes > 0
         ? Instant.now().minusSeconds(metadataTtlMinutes * 60L) : Instant.EPOCH;
-    if (upstream == null || metadataTtlMinutes == 0
+    if (!readOnly && (upstream == null || metadataTtlMinutes == 0
         || (metadataTtlMinutes > 0
-            && (upstream.updatedAt() == null || upstream.updatedAt().isBefore(refreshBefore)))) {
+            && (upstream.updatedAt() == null || upstream.updatedAt().isBefore(refreshBefore))))) {
       proxyProjection.refreshForResign(runtime, settings, distribution);
       publishPending(runtime, settings, distribution);
     }
     AptRegistryDao.Snapshot snapshot = publishedSnapshots.find(runtime.id(), distribution)
         .orElseGet(() -> {
+          if (readOnly) throw new RepositoryExceptions.NotFoundException(distribution);
           proxyProjection.refreshForResign(runtime, settings, distribution);
           publishPending(runtime, settings, distribution);
           return publishedSnapshots.find(runtime.id(), distribution)

@@ -50,6 +50,9 @@ import org.springframework.stereotype.Service;
 /** Models-only Hugging Face Hub proxy with commit-pinned, Xet-safe local cache semantics. */
 @Service
 public class HuggingFaceService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final int MAX_ERROR_BYTES = 1024 * 1024;
   private static final int MAX_PATHS_INFO_BYTES = 1024 * 1024;
   private static final int MAX_PATHS_INFO_PATHS = 1_000;
@@ -158,13 +161,14 @@ public class HuggingFaceService {
     if (!forceRefresh && existing.isPresent()) {
       ApiCacheEntry entry = existing.orElseThrow();
       if (entry.transformVersion() == HuggingFaceJsonTransformer.SCHEMA_VERSION
-          && entry.expiresAt() != null && entry.expiresAt().isAfter(now)
+          && (readOnly || entry.expiresAt() != null && entry.expiresAt().isAfter(now))
           && cache.find(runtime, derivedPath).isPresent()) {
         return metadataResponse(
             cache.serve(runtime, derivedPath, headOnly, "inline"), entry, path, null);
       }
     }
 
+    if (readOnly) throw new RepositoryExceptions.NotFoundException(path.rawPath());
     String remoteUrl = remoteUrl(runtime, path.rawPath(), query);
     String etag = existing.map(ApiCacheEntry::upstreamEtag).orElse(null);
     HttpRemoteFetcher.Request request = new HttpRemoteFetcher.Request(
@@ -235,6 +239,12 @@ public class HuggingFaceService {
     ModelFile localReady = readyFiles.getIfPresent(fileKey);
     String canonicalPath = canonicalFilePath(
         requestPath.repoId(), binding.commit(), requestPath.filePath());
+    if (readOnly) {
+      ModelFile file = registry.findFile(runtime.id(), requestPath.repoId(), binding.commit(), requestPath.filePath())
+          .filter(candidate -> ready(runtime, canonicalPath, candidate))
+          .orElseThrow(() -> new RepositoryExceptions.NotFoundException(requestPath.rawPath()));
+      return fileResponse(runtime, canonicalPath, file, binding.commit(), headOnly);
+    }
     if (localReady != null && ready(runtime, canonicalPath, localReady)) {
       rememberProjection(runtime, requestPath, localReady, binding);
       return fileResponse(runtime, canonicalPath, localReady, binding.commit(), headOnly);
@@ -432,7 +442,7 @@ public class HuggingFaceService {
     }
     Instant now = Instant.now();
     Optional<RevisionRef> cached = registry.findRef(runtime.id(), path.repoId(), path.revision())
-        .filter(ref -> ref.expiresAt() != null && ref.expiresAt().isAfter(now));
+        .filter(ref -> readOnly || ref.expiresAt() != null && ref.expiresAt().isAfter(now));
     if (cached.isPresent()) {
       RevisionRef ref = cached.orElseThrow();
       return new RevisionBinding(ref.commitHash(), ref.generation());

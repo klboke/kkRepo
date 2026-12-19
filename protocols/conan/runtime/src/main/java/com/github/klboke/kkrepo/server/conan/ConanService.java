@@ -45,6 +45,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -52,6 +53,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Conan 2 hosted, proxy, and group repository implementation. */
 @Service
 public class ConanService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final long MAX_UPLOAD_BYTES = 20L * 1024 * 1024 * 1024;
   private static final int MAX_DISCOVERY_BYTES = 32 * 1024 * 1024;
   private static final int PAGE = 10_000;
@@ -362,6 +366,7 @@ public class ConanService {
       String rawPath,
       String rawQuery,
       boolean headOnly) {
+    if (readOnly) return getHosted(runtime, target, headOnly);
     if (target.path().fileResource()) {
       return proxyFile(runtime, target.path(), rawPath, headOnly);
     }
@@ -865,6 +870,7 @@ public class ConanService {
         ResolvedOwner owner = resolveOwner(member.id(), reference)
             .orElseThrow(() -> new ConanExceptions.NotFound(coordinate));
         long memberRevision = registry.currentRepositoryRevision(member.id());
+        if (readOnly) return response;
         boolean bound = registry.upsertGroupBindingIfCurrent(new ConanRegistryDao.GroupBinding(
             group.id(), kind, coordinate, member.id(), owner.ownerId(), memberRevision,
             groupRevision, null, Instant.now(), Instant.now()));

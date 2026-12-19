@@ -57,6 +57,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.stereotype.Service;
@@ -72,6 +73,9 @@ import org.springframework.stereotype.Service;
     SwiftRegistryDao.ProxyTag.class
 })
 public class SwiftService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger LOGGER = LoggerFactory.getLogger(SwiftService.class);
   private static final String SIGNATURE_FORMAT = "cms-1.0.0";
   private static final String SOURCE_HOSTED = "HOSTED";
@@ -937,6 +941,7 @@ public class SwiftService {
         registry.findProxyInventory(runtime.id(), scopeLc, nameLc);
     Set<String> tombstoned = tombstoneVersions(tombstones);
     Set<String> stale = persistedProxyVersions(cachedSources, tombstoned);
+    if (readOnly) return stale;
     Optional<SwiftRegistryDao.NegativeCache> negative =
         registry.findNegativeCache(runtime.id(), cacheKey);
     if (negative.isPresent() && negative.get().expiresAt().isAfter(Instant.now())) {
@@ -1100,6 +1105,7 @@ public class SwiftService {
       }
       try {
         ResolvedRelease winner = resolveRelease(member, path, visiting);
+        if (readOnly) return winner;
         SwiftRegistryDao.Release release = winner.release();
         boolean current = registry.upsertGroupSourceBindingIfCurrent(
             new SwiftRegistryDao.GroupSourceBinding(
@@ -1177,6 +1183,7 @@ public class SwiftService {
     if (ready.isPresent()) {
       return ready.get();
     }
+    if (readOnly) throw new SwiftExceptions.NotFound("Swift release not mirrored");
     SwiftGitHubClient.Coordinates coordinates = SwiftGitHubClient.coordinates(scopeLc, nameLc);
     SwiftRegistryDao.ProxySource source = registry.findProxySource(
             runtime.id(), scopeLc, nameLc, version)
@@ -1830,7 +1837,7 @@ public class SwiftService {
 
   private long currentGroupConfigurationRevision(long repositoryId) {
     long revision = registry.currentRepositoryRevision(repositoryId);
-    if (revision > 0) {
+    if (readOnly || revision > 0) {
       return revision;
     }
     // Older Swift groups can predate the shared revision row. Lazily creating it is safe because

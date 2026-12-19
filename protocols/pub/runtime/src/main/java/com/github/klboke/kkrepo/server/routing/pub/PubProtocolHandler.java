@@ -20,6 +20,7 @@ import jakarta.servlet.http.Part;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Component;
 
 @Component
 public final class PubProtocolHandler implements RepositoryProtocolHandler {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final List<RepositoryProtocolRoute> ROUTES =
       RepositoryProtocolRoute.forFormat(RepositoryFormat.PUB, 0);
 
@@ -58,6 +62,10 @@ public final class PubProtocolHandler implements RepositoryProtocolHandler {
       case "GET", "HEAD" -> {
         boolean headOnly = HttpMethod.HEAD.equals(context.method());
         PubPath path = parser.parse(http.extractRepositoryPath(context.repositoryName(), request, true));
+        if (readOnly && (path.kind() == PubPath.Kind.PUBLISH_INIT
+            || path.kind() == PubPath.Kind.PUBLISH_FINALIZE)) {
+          throw new PubExceptions.MethodNotAllowed("Publishing is disabled on replicas");
+        }
         RepositoryResponse resp = read(runtime, path, request, headOnly);
         yield headOnly ? http.toHeadResponse(resp, request) : http.toStreamingResponse(resp, request);
       }

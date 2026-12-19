@@ -54,12 +54,16 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 /** Galaxy v3 hosted, proxy, and group behavior behind the unified repository controller. */
 @Service
 public class AnsibleGalaxyService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger log = LoggerFactory.getLogger(AnsibleGalaxyService.class);
   private static final String DISCOVERY_NAMESPACE = "@upstream";
   private static final String DISCOVERY_NAME = "@discovery";
@@ -621,6 +625,7 @@ public class AnsibleGalaxyService {
         try {
           ResolvedVersionMetadata candidate =
               resolveExact(member, namespace, name, version, visiting);
+          if (readOnly) return candidate;
           long memberRevision = candidate.revision();
           boolean bound = registry.bindGroupSourceIfCurrent(
               new AnsibleGalaxyRegistryDao.GroupBinding(
@@ -681,6 +686,7 @@ public class AnsibleGalaxyService {
         try {
           AnsibleGalaxyRegistryDao.ArtifactRef candidate =
               resolveArtifact(member, filename, visiting);
+          if (readOnly) return candidate;
           boolean bound = registry.bindGroupSourceIfCurrent(
               new AnsibleGalaxyRegistryDao.GroupBinding(
                   runtime.id(), candidate.namespaceLc(), candidate.nameLc(),
@@ -712,6 +718,7 @@ public class AnsibleGalaxyService {
     Optional<AnsibleGalaxyRegistryDao.CollectionVersion> existing = registry.findVersion(
         runtime.id(), state.namespaceLc(), state.nameLc(), state.versionNormalized());
     if (existing.isPresent()) return existing.get();
+    if (readOnly) throw new AnsibleGalaxyExceptions.NotFound("Artifact is not mirrored");
     if (state.upstreamDownloadUrl() == null || state.artifactSha256() == null) {
       throw new AnsibleGalaxyExceptions.BadUpstream(
           "Upstream version metadata does not provide an artifact download and SHA-256");
@@ -790,12 +797,13 @@ public class AnsibleGalaxyService {
           && cached.negativeExpiresAt().isAfter(now)) {
         throw new AnsibleGalaxyExceptions.NotFound("Upstream collection resource was not found");
       }
-      if (cached.cacheUntil() != null && cached.cacheUntil().isAfter(now)
+      if ((readOnly || cached.cacheUntil() != null && cached.cacheUntil().isAfter(now))
           && !cached.upstreamIdentity().isEmpty()) {
         return cached.upstreamIdentity();
       }
     }
 
+    if (readOnly) throw new AnsibleGalaxyExceptions.NotFound("Metadata is not mirrored");
     String leaseKey = leaseKey(runtime.id(), "metadata", namespace, name, stateKey);
     return singleFlight.execute(leaseKey, () -> revalidateProxyDocument(
         runtime, namespace, name, stateKey, relativePath, leaseKey));
@@ -912,6 +920,7 @@ public class AnsibleGalaxyService {
     Instant now = Instant.now();
     Optional<AnsibleGalaxyRegistryDao.ProxyInventory> existing =
         registry.findProxyInventory(runtime.id(), namespace, name);
+    if (readOnly) return registry.listProxyInventoryVersionNames(runtime.id(), namespace, name);
     if (existing.isPresent() && existing.get().cacheUntil().isAfter(now)) {
       List<String> cached = registry.listProxyInventoryVersionNames(runtime.id(), namespace, name);
       if (cached.size() == existing.get().versionCount()) return cached;
@@ -1696,6 +1705,7 @@ public class AnsibleGalaxyService {
       throw new AnsibleGalaxyExceptions.BadUpstream(
           "Bound Ansible group artifact no longer matches its metadata");
     }
+    if (readOnly) return Optional.of(candidate);
     long memberRevision = candidate.revision();
     boolean bound = registry.bindGroupSourceIfCurrent(new AnsibleGalaxyRegistryDao.GroupBinding(
         group.id(), binding.namespaceLc(), binding.nameLc(), binding.versionNormalized(),
@@ -1756,7 +1766,7 @@ public class AnsibleGalaxyService {
 
   private long currentGroupRevision(long repositoryId) {
     long revision = registry.currentGroupConfigRevision(repositoryId);
-    return revision == 0 ? registry.nextGroupConfigRevision(repositoryId) : revision;
+    return !readOnly && revision == 0 ? registry.nextGroupConfigRevision(repositoryId) : revision;
   }
 
   static void requireRuntime(RepositoryRuntime runtime) {

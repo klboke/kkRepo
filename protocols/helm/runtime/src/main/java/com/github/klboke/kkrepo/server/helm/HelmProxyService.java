@@ -26,10 +26,14 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class HelmProxyService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   @org.springframework.beans.factory.annotation.Autowired
   private com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService streaming;
 
@@ -154,7 +158,7 @@ public class HelmProxyService {
     String expected = configurationFingerprint(runtime);
     String recorded = stringAttr(snapshot.attributes(), PROXY_CONFIGURATION_ATTRIBUTE);
     if (expected.equals(recorded)) return Optional.of(snapshot);
-    if (recorded != null || !hasLegacyProxyCacheShape(snapshot, path)) {
+    if (readOnly || recorded != null || !hasLegacyProxyCacheShape(snapshot, path)) {
       return Optional.empty();
     }
 

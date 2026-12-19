@@ -23,11 +23,15 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** Nexus-compatible ordered aggregation for classic Helm chart repositories. */
 @Service
 public class HelmGroupService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   static final int MAX_AGGREGATED_INDEX_BYTES = 64 * 1024 * 1024;
   private static final Logger log = LoggerFactory.getLogger(HelmGroupService.class);
 
@@ -115,7 +119,7 @@ public class HelmGroupService {
       }
 
       AggregatedIndex aggregated = aggregateIndex(group, resolvingGroups);
-      boolean durableCacheEnabled = indexCache != null && indexCache.enabled();
+      boolean durableCacheEnabled = !readOnly && indexCache != null && indexCache.enabled();
       if (aggregated.memberIndexes().complete()
           && durableCacheEnabled
           && !aggregated.watermarkStable()) {
@@ -639,6 +643,7 @@ public class HelmGroupService {
   }
 
   private void invalidateGroupIndexCache(long groupId) {
+    if (readOnly) return;
     try {
       indexCache.invalidateGroupAfterCommit(groupId);
     } catch (RuntimeException e) {

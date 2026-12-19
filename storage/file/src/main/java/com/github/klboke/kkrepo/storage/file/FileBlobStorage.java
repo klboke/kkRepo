@@ -34,9 +34,15 @@ public final class FileBlobStorage implements BlobStorage {
   private static final int TRANSFER_FALLBACK_BUFFER_SIZE = 1024 * 1024;
 
   private final FileBlobStoreConfig config;
+  private final ReplicaBlobFetcher fetcher;
+
   private final Path root;
   private final BiFunction<String, String, String> objectKeyFactory;
   private final FileBlobDirectoryCache directoryCache;
+
+  FileBlobStorage(FileBlobStoreConfig config, ReplicaBlobFetcher fetcher) {
+    this(config, FileBlobObjectKeys::immutableObjectKey, new FileBlobDirectoryCache(), fetcher);
+  }
 
   public FileBlobStorage(FileBlobStoreConfig config) {
     this(config, FileBlobObjectKeys::immutableObjectKey);
@@ -50,6 +56,15 @@ public final class FileBlobStorage implements BlobStorage {
       FileBlobStoreConfig config,
       BiFunction<String, String, String> objectKeyFactory,
       FileBlobDirectoryCache directoryCache) {
+    this(config, objectKeyFactory, directoryCache, null);
+  }
+
+  private FileBlobStorage(
+      FileBlobStoreConfig config,
+      BiFunction<String, String, String> objectKeyFactory,
+      FileBlobDirectoryCache directoryCache,
+      ReplicaBlobFetcher fetcher) {
+    this.fetcher = fetcher;
     this.config = config;
     this.root = config.root();
     this.objectKeyFactory = objectKeyFactory;
@@ -126,7 +141,7 @@ public final class FileBlobStorage implements BlobStorage {
 
   @Override
   public Optional<InputStream> get(BlobReference reference) {
-    Path path = resolveObjectKey(reference.objectKey());
+    Path path = readPath(reference);
     if (!Files.isRegularFile(path)) {
       return Optional.empty();
     }
@@ -136,7 +151,7 @@ public final class FileBlobStorage implements BlobStorage {
 
   @Override
   public Optional<InputStream> getRange(BlobReference reference, long start, long length) {
-    Path path = resolveObjectKey(reference.objectKey());
+    Path path = readPath(reference);
     if (!Files.isRegularFile(path)) {
       return Optional.empty();
     }
@@ -145,12 +160,12 @@ public final class FileBlobStorage implements BlobStorage {
 
   @Override
   public boolean exists(BlobReference reference) {
-    return Files.isRegularFile(resolveObjectKey(reference.objectKey()));
+    return Files.isRegularFile(readPath(reference));
   }
 
   @Override
   public Optional<BlobObjectMetadata> stat(BlobReference reference) {
-    Path path = resolveObjectKey(reference.objectKey());
+    Path path = readPath(reference);
     if (!Files.isRegularFile(path)) {
       return Optional.empty();
     }
@@ -175,6 +190,17 @@ public final class FileBlobStorage implements BlobStorage {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  private Path readPath(BlobReference ref) {
+    Path file = resolveObjectKey(ref.objectKey());
+    if (fetcher != null && !Files.isRegularFile(file)) {
+      fetcher.fetch(config.id(), ref.objectKey());
+      if (!Files.isRegularFile(file)) {
+        throw new ReplicaBlobFetcher.Unavailable();
+      }
+    }
+    return file;
   }
 
   private Path resolveObjectKey(String objectKey) {

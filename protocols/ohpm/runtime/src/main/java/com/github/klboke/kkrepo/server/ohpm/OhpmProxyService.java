@@ -50,6 +50,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class OhpmProxyService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final String METADATA = "ohpmProxyMetadata";
   private static final String SOURCE = "ohpmProxySource";
   private static final String MISSING = "ohpmProxyMissing";
@@ -139,6 +142,7 @@ public class OhpmProxyService {
     Optional<ContentEntry> cached = content(before, identity, download);
     if (cached.isPresent() && fresh(runtime, cached.get().asset(), NexusCacheType.CONTENT,
         runtime.contentMaxAgeMinutesOrDefault())) return serve(runtime, cached.get(), head);
+    if (readOnly) throw error(404, "OHPM entry not mirrored");
     negative(key);
     if (proxyState.isBlocked(runtime.id(), Instant.now())) {
       return serve(runtime, cached.orElseThrow(() -> error(502, "OHPM upstream temporarily blocked")), head);
@@ -235,6 +239,7 @@ public class OhpmProxyService {
     Optional<MetadataEntry> cached = compatible(before, source);
     if (cached.isPresent() && fresh(runtime, before, NexusCacheType.METADATA,
         runtime.metadataMaxAgeMinutesOrDefault())) return cached.get();
+    if (readOnly) throw error(404, "OHPM entry not mirrored");
     negative(key);
     if (proxyState.isBlocked(runtime.id(), Instant.now())) {
       return cached.orElseThrow(() -> error(502, "OHPM upstream temporarily blocked"));

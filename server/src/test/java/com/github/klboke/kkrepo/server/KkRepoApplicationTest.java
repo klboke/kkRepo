@@ -9,8 +9,25 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.ImportRuntimeHints;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 
 class KkRepoApplicationTest {
+  @Test
+  void replicaDisablesWritersButPreservesDownloadPolicyEvaluation() {
+    var env = new StandardEnvironment();
+    env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+        "kkrepo.read-only", true,
+        "spring.datasource.hikari.read-only", false,
+        "spring.quartz.auto-startup", true,
+        "kkrepo.security-scanning.enabled", true)));
+    KkRepoApplication.configureReadOnly(env);
+    assertEquals("true", env.getProperty("spring.datasource.hikari.read-only"));
+    assertEquals("false", env.getProperty("spring.quartz.auto-startup"));
+    assertEquals("-", env.getProperty("spring.session.jdbc.cleanup-cron"));
+    assertEquals("true", env.getProperty("kkrepo.security-scanning.enabled"));
+  }
+
   @Test
   void importsRepositoryRuntimeHintsForNativeBuilds() {
     var hints = KkRepoApplication.class.getAnnotation(ImportRuntimeHints.class);

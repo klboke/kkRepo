@@ -35,6 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -48,6 +49,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class MavenGroupService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger log = LoggerFactory.getLogger(MavenGroupService.class);
   /** Upper bound on merged group metadata age when a member proxy hides young versions. */
   private static final int RELEASE_AGE_GROUP_METADATA_TTL_MINUTES = 10;
@@ -180,7 +184,7 @@ public class MavenGroupService {
   }
 
   private void cacheGroupContentFromMember(RepositoryRuntime group, RepositoryRuntime member, MavenPath path) {
-    if (assetMetadataCache == null || writer == null || path.isSubordinate() || parser.isRepositoryMetadata(path)) {
+    if (readOnly || assetMetadataCache == null || writer == null || path.isSubordinate() || parser.isRepositoryMetadata(path)) {
       return;
     }
     try {
@@ -234,7 +238,7 @@ public class MavenGroupService {
     }
     List<byte[]> members = collectMemberMetadata(group, path, dispatched);
     if (members.isEmpty()) {
-      if (cached.isPresent()) {
+      if (!readOnly && cached.isPresent()) {
         // members lost their copies; drop the group's cached merge so we don't keep serving it
         long blobStoreId = requireBlobStore(group);
         BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
@@ -243,6 +247,9 @@ public class MavenGroupService {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
     byte[] merged = metadataMerger.merge(members, now);
+    if (readOnly) {
+      return RepositoryResponse.bytes(200, merged, MavenContentType.XML, null, now, headOnly);
+    }
     long blobStoreId = requireBlobStore(group);
     BlobStorage storage = blobStorageRegistry.forBlobStoreId(blobStoreId);
     MavenAssetWriter.Stored stored = writer.writeBytes(

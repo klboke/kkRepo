@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
+import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerResourceKind;
@@ -23,6 +24,7 @@ import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
 import jakarta.servlet.http.HttpServletRequest;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -37,6 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -56,6 +59,15 @@ public class DockerAuthService {
   private static final String SCANNER_REPOSITORY_ID = "repositoryId";
 
   private static final SecureRandom RANDOM = new SecureRandom();
+
+  private static final String PULL_TOKENS = "replica-pull-tokens";
+  private static final long PULL_TTL = 60;
+  private SharedCache pullTokens;
+
+  @Autowired
+  void configureReplicaTokens(@Value("${kkrepo.read-only:false}") boolean readOnly, SharedCache cache) {
+    pullTokens = readOnly ? cache : null;
+  }
 
   private final DockerAuthTokenDao tokenDao;
   private final DockerRegistryDao dockerRegistryDao;
@@ -94,6 +106,9 @@ public class DockerAuthService {
       }
       Set<String> actions = new LinkedHashSet<>();
       for (String action : scope.actions()) {
+        if (pullTokens != null && !"pull".equals(action)) {
+          continue;
+        }
         if (actionAllowed(subject.permissionSubject(), scope.repository(), scope.imageName(), action)) {
           actions.add(action);
         }
@@ -103,6 +118,17 @@ public class DockerAuthService {
       }
     }
     String token = randomToken();
+    if (pullTokens != null) {
+      Instant issued = Instant.now();
+      String hash = sha256(token);
+      var record = new DockerAuthTokenDao.TokenRecord(
+          hash, authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
+          subject.userId(), subject.realmId(), subject.apiKeyId(), subject.apiKeyGeneration(),
+          TokenKind.USER, Map.of("scopes", granted.stream().map(Scope::toMap).toList()),
+          issued.plusSeconds(PULL_TTL));
+      pullTokens.putJson(PULL_TOKENS, hash, record, Duration.ofSeconds(PULL_TTL));
+      return new TokenView(token, token, PULL_TTL, issued.toString());
+    }
     Instant expiresAt = Instant.now().plusSeconds(tokenTtlSeconds);
     tokenDao.insert(
         sha256(token),
@@ -117,6 +143,14 @@ public class DockerAuthService {
     return new TokenView(token, token, tokenTtlSeconds, issuedAt(expiresAt));
   }
 
+  private Optional<DockerAuthTokenDao.TokenRecord> findToken(String token) {
+    String hash = sha256(token);
+    Instant now = Instant.now();
+    return pullTokens == null ? tokenDao.findValid(hash, now)
+        : pullTokens.getJson(PULL_TOKENS, hash, DockerAuthTokenDao.TokenRecord.class)
+            .filter(row -> row.expiresAt().isAfter(now));
+  }
+
   /** Bearer tokens issued from a key that was reset must not outlive the old secret. */
   @EventListener
   public void revokeTokensOf(ApiKeyRotatedEvent event) {
@@ -128,7 +162,7 @@ public class DockerAuthService {
     if (token == null || token.isBlank()) {
       return Optional.empty();
     }
-    return tokenDao.findValid(sha256(token), Instant.now())
+    return findToken(token)
         .flatMap(this::restoreSubject);
   }
 
@@ -192,7 +226,7 @@ public class DockerAuthService {
     if (token == null || token.isBlank()) {
       return Optional.empty();
     }
-    Optional<DockerAuthTokenDao.TokenRecord> record = tokenDao.findValid(sha256(token), Instant.now());
+    Optional<DockerAuthTokenDao.TokenRecord> record = findToken(token);
     if (record.isEmpty()) {
       return Optional.empty();
     }

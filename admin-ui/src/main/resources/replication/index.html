@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Replication · kkRepo</title>
+    <link rel="icon" href="/admin/assets/favicon.svg">
+    <link rel="stylesheet" href="/browse/assets/themes/default.css">
+    <link rel="stylesheet" href="/admin/assets/admin.css">
+    <link rel="stylesheet" href="/admin/assets/replication.css">
+    <script defer src="/admin/assets/replication.js"></script>
+  </head>
+  <body>
+    <header class="nx-topbar">
+      <div class="product"><span class="logo-mark">KL</span>
+        <div class="product-copy"><strong>kkRepo</strong><div>Repository Manager</div></div>
+      </div>
+      <nav class="workspace-tabs" aria-label="Workspace">
+        <a class="workspace-tab" id="admin" href="/admin/" hidden>Admin</a>
+        <span class="workspace-tab" aria-current="page">Replication</span>
+      </nav>
+    </header>
+    <main class="nx-content">
+      <section class="view system-settings-view is-active">
+        <div class="page-heading"><h1>Replication</h1>
+          <span class="heading-copy">Manage file transfers for this node.</span>
+        </div>
+        <div class="proxy-settings-layout">
+          <form id="settings" class="blobstore-form">
+            <div class="form-title">Blob transfer</div>
+            <fieldset id="fields" class="form-grid offload-settings-fields" disabled hidden>
+              <label class="form-field full-width">
+                <span>Transport</span>
+                <select id="transport">
+                  <option value="https">HTTPS (mutual TLS)</option>
+                  <option value="sftp">SFTP (SSH)</option>
+                </select>
+                <small class="form-note" id="transport-source"></small>
+              </label>
+              <label class="form-field full-width">
+                <span>Sync interval in seconds</span>
+                <input type="number" id="interval" min="0" max="86400" step="1" required>
+                <small class="form-note">Set to 0 to disable scheduled transfers.</small>
+                <small class="form-note" id="interval-source"></small>
+              </label>
+              <div class="form-field full-width">
+                <label class="demand"><input type="checkbox" id="onDemand"> Fetch missing blobs on demand</label>
+                <small class="form-note" id="onDemand-source"></small>
+              </div>
+            </fieldset>
+            <p class="form-note" id="status" role="status">Loading settings…</p>
+            <div class="form-actions">
+              <button class="create-button" type="submit" id="save" disabled>Save settings</button>
+              <button class="create-button secondary" type="button" id="discard" disabled>Discard changes</button>
+            </div>
+          </form>
+          <aside class="blobstore-form">
+            <div class="form-title">Node status</div>
+            <dl class="proxy-settings-counts">
+              <div><dt>Mode</dt><dd id="role">—</dd></div>
+              <div><dt>Database</dt><dd id="database">—</dd></div>
+              <div><dt>Worker</dt><dd id="worker">—</dd></div>
+              <div><dt>Last sync</dt><dd id="last">—</dd></div>
+              <div><dt>File stores</dt><dd id="stores">—</dd></div>
+              <div><dt>Unchanged</dt><dd id="skipped">—</dd></div>
+              <div><dt>Blobs copied</dt><dd id="copied">—</dd></div>
+              <div><dt>Reverified</dt><dd id="present">—</dd></div>
+            </dl>
+            <p class="form-note">Node mode and database are set at startup. Transfer statistics reset when the worker restarts.</p>
+            <div class="form-actions"><button type="button" class="create-button secondary" id="refresh">Refresh</button></div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

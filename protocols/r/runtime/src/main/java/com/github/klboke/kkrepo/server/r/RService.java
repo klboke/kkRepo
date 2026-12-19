@@ -28,11 +28,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** CRAN-style hosted, proxy and group behavior backed by fenced PACKAGES.gz snapshots. */
 @Service
 public class RService implements PackageRepository {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   public static final String SOURCE_NAMESPACE = "src/contrib";
   private static final int MAX_GROUP_DEPTH = 8;
   private static final int GROUP_BINDING_BATCH_SIZE = 512;
@@ -379,6 +383,7 @@ public class RService implements PackageRepository {
     if (published.isPresent() && published.orElseThrow().revision() >= minimumRevision) {
       return published.orElseThrow();
     }
+    if (readOnly) throw new RepositoryExceptions.NotFoundException(namespace);
     RRegistryDao.SuiteState state = registry.findSuite(runtime.id(), namespace)
         .orElseGet(() -> registry.ensureSuite(runtime.id(), namespace, Instant.now()));
     if (state.desiredRevision() == state.publishedRevision()) {
@@ -398,6 +403,7 @@ public class RService implements PackageRepository {
       String fingerprint = resolveGroup(runtime, namespace).memberFingerprint();
       RRegistryDao.Snapshot current = publishedSnapshots.find(runtime.id(), namespace).orElse(null);
       if (current != null && fingerprint.equals(current.manifest().get("@members"))) return current;
+      if (readOnly) throw new RepositoryExceptions.NotFoundException(namespace);
       registry.ensureSuite(runtime.id(), namespace, Instant.now());
       registry.markSuiteDirty(runtime.id(), namespace, Instant.now());
       publishPending(runtime, namespace, true);

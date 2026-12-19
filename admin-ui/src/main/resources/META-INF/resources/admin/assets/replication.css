@@ -1,0 +1,15 @@
+[hidden] { display: none !important; }
+.nx-content { max-width: 1180px; margin-inline: auto; }
+.nx-content > .view { padding: 24px; }
+.form-field label.demand { display: flex; align-items: center; gap: 8px; }
+.demand input[type=checkbox] { width: auto; height: auto; }
+.form-field select { min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding-inline: 8px; }
+.form-note { margin: 0; }
+#status, aside .form-note { margin-block: 16px; }
+dd { text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  .proxy-settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .heading-copy, .workspace-tabs { display: none; }
+  .nx-content > .view { padding: 12px; }
+}
+.create-button:disabled { opacity: .55; cursor: default; }

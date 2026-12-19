@@ -16,6 +16,9 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.session.web.http.SessionRepositoryFilter;
 import org.springframework.stereotype.Component;
@@ -29,6 +32,11 @@ public class ManagementAuditFilter extends OncePerRequestFilter {
       RepositoryRequestAttributes.OPERATION_DETAILS;
   static final int FILTER_ORDER = SessionRepositoryFilter.DEFAULT_ORDER + 9;
   private static final Set<String> READ_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
+
+  private static final Logger LOG = LoggerFactory.getLogger(ManagementAuditFilter.class);
+
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
 
   private final SecurityAuditDao auditDao;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
@@ -77,6 +85,13 @@ public class ManagementAuditFilter extends OncePerRequestFilter {
     AuthenticatedSubject subject = subject(request);
     String outcome = failure == null && status < 400 ? "SUCCESS" : "FAILURE";
     try {
+      if (readOnly) {
+        LOG.info("Replica audit actor={} remote={} method={} path={} status={} outcome={}",
+            subject == null ? null : subject.userId(),
+            remoteAddress(request, forwardedHeaderPolicy), request.getMethod(),
+            stripContextPath(request), status, outcome);
+        return;
+      }
       auditDao.insert(new AuditLogRecord(
           LocalDateTime.now(),
           subject == null ? null : subject.source(),

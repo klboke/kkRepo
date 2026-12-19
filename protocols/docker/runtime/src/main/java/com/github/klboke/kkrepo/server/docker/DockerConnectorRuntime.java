@@ -13,6 +13,7 @@ import org.apache.catalina.connector.Connector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.tomcat.TomcatWebServer;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
@@ -28,6 +29,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class DockerConnectorRuntime implements ApplicationListener<ApplicationReadyEvent> {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger log = LoggerFactory.getLogger(DockerConnectorRuntime.class);
   private final DockerConnectorManager connectorManager;
   private final DockerTlsBundles tlsBundles;
@@ -49,6 +53,9 @@ public class DockerConnectorRuntime implements ApplicationListener<ApplicationRe
 
   @Override
   public void onApplicationEvent(ApplicationReadyEvent event) {
+    if (readOnly) {
+      return;
+    }
     if (event.getApplicationContext() instanceof WebServerApplicationContext context
         && context.getWebServer() instanceof TomcatWebServer tomcat) {
       webServer = tomcat;

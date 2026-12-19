@@ -32,11 +32,15 @@ import java.util.Set;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** Builds bounded, rebuildable package projections from an upstream PACKAGES.gz. */
 @Service
 final class RProxyProjectionService {
+  @Value("${kkrepo.read-only:false}")
+  private boolean readOnly;
+
   private static final Logger log = LoggerFactory.getLogger(RProxyProjectionService.class);
   private static final int MAX_COMPRESSED_INDEX_BYTES = 64 * 1024 * 1024;
   private static final int MAX_EXPANDED_INDEX_BYTES = 256 * 1024 * 1024;
@@ -68,6 +72,7 @@ final class RProxyProjectionService {
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, false)
         : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, false);
     fetched.closeBodyIfOpen();
+    if (readOnly) return assets.serve(runtime, path.normalized(), headOnly);
     if (path.kind() == RPath.Kind.PACKAGES_GZIP) {
       try {
         projectIndex(runtime, path);
@@ -90,6 +95,8 @@ final class RProxyProjectionService {
   }
 
   long prepareGroupMember(RepositoryRuntime runtime, String namespace, Instant now) {
+    if (readOnly) return registry.findSuite(runtime.id(), namespace)
+        .map(RRegistryDao.SuiteState::desiredRevision).orElse(0L);
     RPath index = new RPathParser().parse(namespace + "/PACKAGES.gz");
     String remote = RemoteUrlBuilder.repositoryPathString(
         runtime.proxyRemoteUrl(), index.normalized());
@@ -117,6 +124,9 @@ final class RProxyProjectionService {
       throw new RepositoryExceptions.BadUpstreamException(
           "R proxy package index no longer matches its group snapshot binding: "
               + binding.memberPath());
+    }
+    if (readOnly && expected.assetId() == null) {
+      throw new RepositoryExceptions.NotFoundException(binding.memberPath());
     }
     if (expected.assetId() == null) {
       RepositoryResponse response = get(

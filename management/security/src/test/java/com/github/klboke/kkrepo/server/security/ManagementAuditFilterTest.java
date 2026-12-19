@@ -25,6 +25,16 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class ManagementAuditFilterTest {
 
+  @Test
+  void replicaSettingsNeverWriteToAuditTable() throws Exception {
+    SecurityAuditDao auditDao = mock(SecurityAuditDao.class);
+    ManagementAuditFilter filter = filter(auditDao, "127.0.0.1", false);
+    org.springframework.test.util.ReflectionTestUtils.setField(filter, "readOnly", true);
+    MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/internal/replication");
+    filter.doFilter(request, new MockHttpServletResponse(), (req, resp) -> {});
+    verify(auditDao, never()).insert(any());
+  }
+
   @ParameterizedTest
   @CsvSource({
       "10.0.0.0/16, 10.0.12.34, 203.0.113.7",

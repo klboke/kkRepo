@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
+import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerResourceKind;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerTokenResource;
@@ -46,6 +47,29 @@ class DockerAuthServiceTest {
         mock(RepositorySessionAuthentication.class), mock(AccessDecisionService.class), 900)
         .revokeTokensOf(new com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent(30L));
     verify(tokenDao).deleteByApiKeyId(30L);
+  }
+
+  @Test
+  void replicaGrantsOnlyPullAndNeverPersistsTokens() {
+    var dao = mock(DockerAuthTokenDao.class);
+    var authentication = mock(RepositorySessionAuthentication.class);
+    var access = mock(AccessDecisionService.class);
+    var cache = mock(SharedCache.class);
+    var permissions = new PermissionSubject("Local", "alice", Set.of("admin"), null);
+    var subject = new AuthenticatedSubject("Local", "alice", "local", null, permissions);
+    var request = new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
+    when(authentication.authenticate(request)).thenReturn(Optional.of(subject));
+    when(access.decide(eq(permissions), any(RepositoryPermission.class))).thenReturn(AccessDecision.allow());
+    var service = new DockerAuthService(dao, mock(DockerRegistryDao.class), authentication, access, 900);
+    service.configureReplicaTokens(true, cache);
+    var token = service.grant(request, "localhost", List.of("repository:docker/app:pull,push"));
+    var record = ArgumentCaptor.forClass(DockerAuthTokenDao.TokenRecord.class);
+    verify(cache).putJson(eq("replica-pull-tokens"), anyString(), record.capture(), eq(java.time.Duration.ofSeconds(60)));
+    assertEquals(60, token.expires_in());
+    assertEquals(List.of(Map.of("repository", "docker", "imageName", "app", "actions", List.of("pull"))),
+        record.getValue().scopes().get("scopes"));
+    assertTrue(service.authenticateBearer("unknown").isEmpty());
+    org.mockito.Mockito.verifyNoInteractions(dao);
   }
 
   @Test

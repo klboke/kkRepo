@@ -18,7 +18,7 @@ export async function bootstrap() {
     return;
   }
   document.querySelectorAll(".side-item").forEach((item) => {
-    item.hidden = !canAccessAdminView(item.dataset.view);
+    item.hidden = !canAccessAdminView(item.dataset.permissionView || item.dataset.view);
   });
   document.querySelectorAll(".side-group").forEach((group) => {
     group.hidden = !Array.from(sideGroupItems(group.dataset.sideGroup)?.querySelectorAll(".side-item") || [])
