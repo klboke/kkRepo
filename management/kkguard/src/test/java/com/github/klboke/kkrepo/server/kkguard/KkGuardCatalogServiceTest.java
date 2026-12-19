@@ -162,6 +162,107 @@ class KkGuardCatalogServiceTest {
     verify(dao).deleteOrganization(7L);
   }
 
+  @Test
+  void listsAndReadsOrganizationsAndApplications() {
+    when(dao.findOrganizationByExternalId(ORG_UUID)).thenReturn(Optional.of(organization()));
+    when(dao.listOrganizations()).thenReturn(List.of(organization()));
+    when(dao.listApplications()).thenReturn(List.of(application()));
+    when(dao.listApplicationsByOrganization(7L)).thenReturn(List.of(application()));
+    when(dao.findOrganization(7L)).thenReturn(Optional.of(organization()));
+    when(dao.listApplicationTags(11L)).thenReturn(List.of());
+
+    assertEquals(ORG_UUID, service.organization(ORG_UUID).id());
+    assertEquals(1, service.listOrganizations().size());
+    assertEquals(APP_UUID, service.listApplications().getFirst().id());
+    assertEquals(APP_UUID, service.listApplicationsByOrganization(ORG_UUID).getFirst().id());
+  }
+
+  @Test
+  void createOrganizationStoresTheTrimmedNameOrReportsAConflict() {
+    when(dao.insertOrganization(anyString(), eq("Payments"), eq("payment org"), any()))
+        .thenReturn(7L);
+    when(dao.findOrganization(7L)).thenReturn(Optional.of(organization()));
+
+    assertEquals(ORG_UUID,
+        service.createOrganization(new OrganizationInput(" Payments ", " payment org ")).id());
+
+    when(dao.insertOrganization(anyString(), eq("Duplicate"), any(), any()))
+        .thenThrow(new DuplicateKeyException("uk_kkg_organization_name"));
+    ResponseStatusException conflict = assertThrows(ResponseStatusException.class,
+        () -> service.createOrganization(new OrganizationInput("Duplicate", null)));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+  }
+
+  @Test
+  void deletingAnApplicationRemovesItByNumericKey() {
+    when(dao.findApplicationByExternalId(APP_UUID)).thenReturn(Optional.of(application()));
+
+    service.deleteApplication(APP_UUID);
+
+    verify(dao).deleteApplication(11L);
+  }
+
+  @Test
+  void updateConflictsAreReportedAsConflicts() {
+    when(dao.findApplicationByExternalId(APP_UUID)).thenReturn(Optional.of(application()));
+    when(dao.findOrganizationByExternalId(ORG_UUID)).thenReturn(Optional.of(organization()));
+    org.mockito.Mockito.doThrow(new DuplicateKeyException("uk_kkg_application_public_id"))
+        .when(dao).updateApplication(anyLong(), anyLong(), anyString(), anyString(), anyString(),
+            any(), any(), any());
+
+    ResponseStatusException conflict = assertThrows(ResponseStatusException.class,
+        () -> service.updateApplication(APP_UUID,
+            new ApplicationInput("orders-v2", "Orders v2", ORG_UUID, null, List.of())));
+
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+  }
+
+  @Test
+  void dependencyTrackAvailabilityFollowsTheConfiguredUrlAndKey() {
+    KkGuardProperties properties = new KkGuardProperties();
+    KkGuardCatalogService catalog = new KkGuardCatalogService(dao, properties);
+    assertEquals(false, catalog.dependencyTrackConfigured());
+
+    properties.getDependencyTrack().setUrl("https://dtrack.example");
+    properties.getDependencyTrack().setApiKey("key");
+    assertEquals(true, catalog.dependencyTrackConfigured());
+  }
+
+  @Test
+  void applicationPayloadsAreValidated() {
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.createApplication(null)).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.createApplication(new ApplicationInput(
+            "orders api", "Orders", ORG_UUID, null, List.of()))).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.createApplication(new ApplicationInput(
+            "orders", "Orders", ORG_UUID, null,
+            List.of(new TagView(null, "tag", "x".repeat(KkGuardCatalogService.MAX_DESCRIPTION + 1)))))
+        ).getStatusCode());
+  }
+
+  @Test
+  void nullTagsAreIgnoredAndTagsWithoutNamesAreRejected() {
+    when(dao.findOrganizationByExternalId(ORG_UUID)).thenReturn(Optional.of(organization()));
+    when(dao.insertApplication(anyLong(), anyString(), anyString(), anyString(), any(), any(),
+        any())).thenReturn(11L);
+    when(dao.findApplication(11L)).thenReturn(Optional.of(application()));
+    when(dao.findOrganization(7L)).thenReturn(Optional.of(organization()));
+    when(dao.listApplicationTags(11L)).thenReturn(List.of());
+
+    service.createApplication(new ApplicationInput(
+        "orders", "Orders", ORG_UUID, null,
+        java.util.Arrays.asList(null, new TagView(null, "payments", null))));
+
+    verify(dao).replaceApplicationTags(eq(11L), eq(List.of(
+        new ApplicationTag(11L, "payments", null))));
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.createApplication(new ApplicationInput(
+            "orders", "Orders", ORG_UUID, null,
+            List.of(new TagView(null, " ", null))))).getStatusCode());
+  }
+
   private static Organization organization() {
     return new Organization(7L, ORG_UUID, "Payments", "payment org", NOW, NOW);
   }

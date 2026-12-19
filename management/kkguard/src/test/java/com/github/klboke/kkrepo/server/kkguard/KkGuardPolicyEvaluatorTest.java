@@ -65,6 +65,21 @@ class KkGuardPolicyEvaluatorTest {
     assertTrue(KkGuardPolicyEvaluator.evaluate(policies, findings("CRITICAL", "10.0")).isEmpty());
   }
 
+  @Test
+  void missingAndUnparseableConstraintValuesDoNotMatch() {
+    List<Finding> findings = List.of(new Finding(7L, "pkg:npm/demo@1.0", "CVE-1", null,
+        null, null, null, null));
+
+    assertTrue(KkGuardPolicyEvaluator.evaluate(
+        List.of(policy(1, Map.of("vulnerabilityId", "CVE-2"))), findings).isEmpty());
+    assertTrue(KkGuardPolicyEvaluator.evaluate(
+        List.of(policy(1, Map.of("cvssScore", "not-a-number"))), findings).isEmpty());
+    assertTrue(KkGuardPolicyEvaluator.evaluate(
+        List.of(policy(1, Map.of("cvssScore", 5.0))), findings).isEmpty());
+    assertTrue(KkGuardPolicyEvaluator.evaluate(
+        List.of(policy(1, Map.of("componentRef", "pkg:maven/"))), findings).isEmpty());
+  }
+
   private static List<Finding> findings(String severity, String cvss) {
     return List.of(
         new Finding(7L, "pkg:npm/lodash@4.17.20", "CVE-2099-0002", severity,

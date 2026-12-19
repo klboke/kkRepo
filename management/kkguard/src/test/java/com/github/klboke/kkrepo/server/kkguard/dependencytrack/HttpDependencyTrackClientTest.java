@@ -230,6 +230,103 @@ class HttpDependencyTrackClientTest {
     return HttpDependencyTrackClient.create(settings, JSON);
   }
 
+  @Test
+  void uploadWithoutAProcessingTokenIsRejected() {
+    stub.respond("PUT", "/api/v1/bom", 200, "{}");
+
+    DependencyTrackException error = assertThrows(DependencyTrackException.class,
+        () -> client.uploadBom("project", new byte[] {1, 2, 3}));
+
+    assertTrue(error.getMessage().contains("processing token"));
+    assertEquals(200, error.statusCode());
+  }
+
+  @Test
+  void malformedJsonPayloadsAreRejected() {
+    stub.respond("GET", "/api/v1/project/lookup", 200, "not-json");
+
+    DependencyTrackException error = assertThrows(DependencyTrackException.class,
+        () -> client.findProject("broken", "1"));
+
+    assertTrue(error.getMessage().contains("invalid JSON"));
+  }
+
+  @Test
+  void findingsAndViolationsMustBeJsonArrays() {
+    stub.respond("GET", "/api/v1/finding/project/bad", 200, "{}");
+    stub.respond("GET", "/api/v1/violation/project/bad", 200, "{}");
+
+    assertThrows(DependencyTrackException.class, () -> client.listFindings("bad"));
+    assertThrows(DependencyTrackException.class, () -> client.listViolations("bad"));
+  }
+
+  @Test
+  void findingsAndViolationsAreTruncatedToTheConfiguredMaximum() {
+    KkGuardProperties.DependencyTrack settings = new KkGuardProperties.DependencyTrack();
+    settings.setUrl(stub.baseUrl());
+    settings.setApiKey(API_KEY);
+    settings.setMaxFindings(1);
+    DependencyTrackClient limited = HttpDependencyTrackClient.create(settings, JSON);
+    stub.respond("GET", "/api/v1/finding/project/limited", 200, """
+        [{"component":{"purl":"pkg:npm/a@1"},"vulnerability":{"vulnId":"A"}},
+         {"component":{"purl":"pkg:npm/b@1"},"vulnerability":{"vulnId":"B"}}]
+        """);
+    stub.respond("GET", "/api/v1/violation/project/limited", 200, """
+        [{"component":{"purl":"pkg:npm/a@1"}},{"component":{"purl":"pkg:npm/b@1"}}]
+        """);
+
+    assertEquals(1, limited.listFindings("limited").size());
+    assertEquals(1, limited.listViolations("limited").size());
+  }
+
+  @Test
+  void findingsFallBackToCvssV2AndCoordinateReferences() {
+    stub.respond("GET", "/api/v1/finding/project/fallback", 200, """
+        [{"component":{"purl":{},"group":"org.example","name":"demo","version":"1.0"},
+          "vulnerability":{"vulnId":"CVE-1","cvssV3BaseScore":"unknown",
+             "cvssV2BaseScore":5.0,"references":"https://nvd.example/CVE-1"}}]
+        """);
+    stub.respond("GET", "/api/v1/violation/project/fallback", 200, """
+        [{"component":{"name":"demo"}},{"component":{"group":"org.example","version":"2.0"}}]
+        """);
+
+    var finding = client.listFindings("fallback").getFirst();
+    assertEquals("org.example:demo@1.0", finding.componentRef());
+    assertEquals(0, finding.cvssScore().compareTo(new java.math.BigDecimal("5.0")));
+    assertEquals("https://nvd.example/CVE-1", finding.url());
+
+    var violations = client.listViolations("fallback");
+    assertEquals("demo", violations.get(0).componentRef());
+    assertEquals("org.example:@2.0", violations.get(1).componentRef());
+  }
+
+  @Test
+  void errorBodiesAreSummarizedAndBounded() {
+    stub.respond("GET", "/api/v1/finding/project/empty", 500, "");
+    stub.respond("GET", "/api/v1/finding/project/long", 500, "x".repeat(300));
+
+    assertFalse(assertThrows(DependencyTrackException.class,
+        () -> client.listFindings("empty")).getMessage().contains(": "));
+    String message = assertThrows(DependencyTrackException.class,
+        () -> client.listFindings("long")).getMessage();
+    assertTrue(message.length() < 330);
+  }
+
+  @Test
+  void invalidDependencyTrackUrlsAreRejectedWhenTheClientIsBuilt() {
+    KkGuardProperties.DependencyTrack relative = new KkGuardProperties.DependencyTrack();
+    relative.setUrl("dependency-track.example");
+    relative.setApiKey(API_KEY);
+    assertThrows(DependencyTrackException.class,
+        () -> HttpDependencyTrackClient.create(relative, JSON));
+
+    KkGuardProperties.DependencyTrack unsupported = new KkGuardProperties.DependencyTrack();
+    unsupported.setUrl("ftp://dependency-track.example");
+    unsupported.setApiKey(API_KEY);
+    assertThrows(DependencyTrackException.class,
+        () -> HttpDependencyTrackClient.create(unsupported, JSON));
+  }
+
   /** Minimal Dependency-Track stand-in that records requests and serves canned responses. */
   private static final class DependencyTrackStub implements AutoCloseable {
     private final HttpServer server;

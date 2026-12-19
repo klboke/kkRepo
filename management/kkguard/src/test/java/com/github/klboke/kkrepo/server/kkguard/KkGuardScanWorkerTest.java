@@ -23,6 +23,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.KkGuardDao.ScanSbom;
 import com.github.klboke.kkrepo.persistence.jdbc.api.KkGuardDao.Violation;
 import com.github.klboke.kkrepo.server.kkguard.dependencytrack.DependencyTrackClient;
 import com.github.klboke.kkrepo.server.kkguard.dependencytrack.DependencyTrackClient.Project;
+import com.github.klboke.kkrepo.server.kkguard.dependencytrack.DependencyTrackException;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
@@ -215,6 +216,180 @@ class KkGuardScanWorkerTest {
     verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), anyString(), eq(0), eq(0),
         any());
     verify(dependencyTrack, never()).listFindings(anyString());
+  }
+
+  @Test
+  void theScheduledEntryPointSwallowsPassFailures() {
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dao.listClaimableScanIds(any(), anyInt())).thenThrow(new IllegalStateException("db down"));
+
+    worker.run();
+
+    verify(dao).listClaimableScanIds(any(), anyInt());
+  }
+
+  @Test
+  void pendingScansThatExceededTheSubmissionDeadlineFailWithoutRemoteCalls() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(new Scan(
+        10L, 5L, "scan-1", "PENDING", "build", "build", SHA, null, 0, 0, null, null, null, 0,
+        null, null, null, null,
+        NOW.minus(properties.getDependencyTrack().getPollTimeout()).minusSeconds(1), null, null)));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+
+    worker.runOnce(NOW);
+
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("Dependency-Track submission timed out"), eq(0), eq(0), any());
+    verify(dependencyTrack, never()).uploadBom(anyString(), any());
+  }
+
+  @Test
+  void submissionFailuresAreRetriedUntilTheAttemptLimit() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(new Scan(
+        10L, 5L, "scan-1", "PENDING", "build", "build", SHA, null, 0, 0, null, null, null, 2,
+        null, null, null, null, NOW.minusSeconds(30), null, null)));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject(anyString(), anyString())).thenReturn(Optional.empty());
+    when(dependencyTrack.createProject(anyString(), anyString()))
+        .thenReturn(new Project("dt-uuid", "orders-api", "build"));
+    when(dependencyTrack.uploadBom(anyString(), any()))
+        .thenThrow(new DependencyTrackException("upload rejected"));
+
+    worker.runOnce(NOW);
+
+    verify(dao, never()).markScanPolled(anyLong(), anyString(), anyInt(), any());
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), eq("upload rejected"),
+        eq(0), eq(0), any());
+  }
+
+  @Test
+  void retryableSubmissionFailuresIncrementTheAttemptCount() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject(anyString(), anyString())).thenReturn(Optional.empty());
+    when(dependencyTrack.createProject(anyString(), anyString()))
+        .thenReturn(new Project("dt-uuid", "orders-api", "build"));
+    when(dependencyTrack.uploadBom(anyString(), any()))
+        .thenThrow(new DependencyTrackException("temporary outage"));
+
+    worker.runOnce(NOW);
+
+    verify(dao).markScanPolled(eq(10L), eq(worker.owner()), eq(1), any());
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("temporary outage"), eq(0), eq(0), any());
+  }
+
+  @Test
+  void failuresWithoutAMessageAreReportedByType() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+    when(dao.findApplication(5L)).thenThrow(new NullPointerException());
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+
+    worker.runOnce(NOW);
+
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("NullPointerException"), eq(0), eq(0), any());
+  }
+
+  @Test
+  void incompleteOrStillProcessingAnalysesDoNotCompleteTheScan() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("SCANNING", "dt-uuid", null, NOW)));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+
+    worker.runOnce(NOW);
+
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("Dependency-Track submission state is incomplete"), eq(0), eq(0), any());
+
+    when(dao.findScan(10L)).thenReturn(Optional.of(
+        scan("SCANNING", "dt-uuid", "dt-token", NOW.minusSeconds(5))));
+    when(dependencyTrack.isProcessing("dt-token")).thenReturn(true);
+
+    worker.runOnce(NOW);
+
+    verify(dao).markScanPolled(eq(10L), eq(worker.owner()), eq(1), any());
+    verify(dependencyTrack, never()).listFindings(anyString());
+  }
+
+  @Test
+  void autoCreationCanBeDisabledAndRequiresAnExistingProject() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject(anyString(), anyString())).thenReturn(Optional.empty());
+    properties.getDependencyTrack().setAutoCreateProjects(false);
+
+    worker.runOnce(NOW);
+
+    verify(dependencyTrack, never()).createProject(anyString(), anyString());
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), anyString(), eq(0), eq(0),
+        any());
+  }
+
+  @Test
+  void missingOversizedOrUnreadableStoredSbomsFailTheScan() {
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+
+    when(dao.findScanSbom(10L)).thenReturn(Optional.empty());
+    worker.runOnce(NOW);
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("Scan 10 has no stored SBOM"), eq(0), eq(0), any());
+
+    properties.setMaxSbomBytes(1024);
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, 2048)));
+    worker.runOnce(NOW);
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("Stored SBOM exceeds the configured size limit"), eq(0), eq(0), any());
+
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.empty());
+    worker.runOnce(NOW);
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
+        eq("Stored SBOM blob is missing"), eq(0), eq(0), any());
+  }
+
+  @Test
+  void losingTheCompletionLeaseRollsBackTheSnapshot() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(
+        scan("SCANNING", "dt-uuid", "dt-token", NOW.minusSeconds(5))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.isProcessing("dt-token")).thenReturn(false);
+    when(dependencyTrack.listFindings("dt-uuid")).thenReturn(List.of());
+    when(scans.evaluatePolicies(eq(5L), eq(10L), any())).thenReturn(List.of());
+    when(dao.replaceScanComponents(eq(10L), anyString(), any())).thenReturn(true);
+    when(dao.replaceScanFindings(eq(10L), anyString(), any())).thenReturn(true);
+    when(dao.replaceViolations(eq(10L), anyString(), any())).thenReturn(true);
+    when(dao.finishScan(eq(10L), anyString(), eq("COMPLETE"), any(), anyInt(), anyInt(), any()))
+        .thenReturn(false);
+
+    worker.runOnce(NOW);
+
+    // The failure is recorded through the regular failure path, not silently ignored.
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), anyString(), eq(0), eq(0),
+        any());
+  }
+
+  @Test
+  void leaseDurationComesFromTheWorkerSettings() {
+    assertEquals(properties.getWorker().getLeaseDuration(), worker.leaseDuration());
   }
 
   private static Application application(String dtProjectUuid) {

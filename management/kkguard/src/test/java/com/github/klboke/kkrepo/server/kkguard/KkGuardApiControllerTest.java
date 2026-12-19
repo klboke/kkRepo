@@ -53,6 +53,8 @@ class KkGuardApiControllerTest {
         new OrganizationView(ORG, "Payments", "payment org")));
     when(catalog.createOrganization(any())).thenReturn(
         new OrganizationView(ORG, "Payments", "payment org"));
+    when(catalog.organization(ORG)).thenReturn(
+        new OrganizationView(ORG, "Payments", "payment org"));
 
     var listed = mvc.perform(get("/api/v2/organizations")).andReturn().getResponse();
     assertEquals(200, listed.getStatus());
@@ -61,6 +63,10 @@ class KkGuardApiControllerTest {
     assertTrue(body.isObject(), "list payload must be an envelope, not a bare array");
     assertEquals(ORG, body.path("organizations").get(0).path("id").asText());
     assertEquals("Payments", body.path("organizations").get(0).path("name").asText());
+
+    var single = mvc.perform(get("/api/v2/organizations/" + ORG)).andReturn().getResponse();
+    assertEquals(200, single.getStatus());
+    assertEquals(ORG, JSON.readTree(single.getContentAsString()).path("id").asText());
 
     var created = mvc.perform(post("/api/v2/organizations")
             .contentType(MediaType.APPLICATION_JSON)

@@ -35,6 +35,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -190,6 +191,111 @@ class KkGuardScanServiceTest {
     assertEquals(1, violations.size());
     assertEquals(3L, violations.get(0).policyId());
     assertEquals(8, violations.get(0).threatLevel());
+  }
+
+  @Test
+  void evaluatePoliciesRejectsUnknownApplications() {
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+        () -> service.evaluatePolicies(99L, 10L, List.of())).getStatusCode());
+  }
+
+  @Test
+  void submitDefaultsBlankSourcesAndUsesTheApplicationRepositoryStore() {
+    when(dao.findApplicationByExternalId(APP)).thenReturn(Optional.of(
+        new Application(5L, 7L, APP, "orders-api", "Orders API", 9L, null, null, null, NOW, NOW)));
+    when(repositories.findById(9L)).thenReturn(Optional.of(
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord(
+            9L, "managed", com.github.klboke.kkrepo.core.RepositoryFormat.RAW,
+            com.github.klboke.kkrepo.core.RepositoryType.HOSTED, "raw-hosted", true, 1L,
+            null, null, null, null, "ALLOW", false, Map.of())));
+    when(blobStores.findById(1L)).thenReturn(Optional.of(
+        new BlobStoreRecord(1L, "default", "s3", null, null, "bucket", null, Map.of())));
+    when(storage.put(eq("managed"), anyString(), any(), anyLong(), anyString()))
+        .thenReturn(new BlobReference("bucket", ".kkrepo/kkguard/sbom/x.json", "sha", 10));
+    when(dao.insertScan(any())).thenReturn(10L);
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null, 0)));
+
+    service.submit(APP, "  ", "application/json", sbom());
+
+    verify(dao).findCompletedScanBySbom(eq(5L), eq("cli"), anyString());
+    ArgumentCaptor<Scan> inserted = ArgumentCaptor.forClass(Scan.class);
+    verify(dao).insertScan(inserted.capture());
+    assertEquals("cli", inserted.getValue().sourceId());
+    verify(storage).put(eq("managed"), anyString(), any(), anyLong(), anyString());
+  }
+
+  @Test
+  void submitReportsMissingBlobStoresExplicitly() {
+    when(dao.findApplicationByExternalId(APP)).thenReturn(Optional.of(
+        new Application(5L, 7L, APP, "orders-api", "Orders API", 9L, null, null, null, NOW, NOW)));
+    when(repositories.findById(9L)).thenReturn(Optional.of(
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord(
+            9L, "managed", com.github.klboke.kkrepo.core.RepositoryFormat.RAW,
+            com.github.klboke.kkrepo.core.RepositoryType.HOSTED, "raw-hosted", true, 2L,
+            null, null, null, null, "ALLOW", false, Map.of())));
+    when(blobStores.findById(2L)).thenReturn(Optional.empty());
+
+    assertEquals(IllegalStateException.class, assertThrows(IllegalStateException.class,
+        () -> service.submit(APP, "build", "application/json", sbom())).getClass());
+
+    when(blobStores.list()).thenReturn(List.of());
+    when(repositories.findById(9L)).thenReturn(Optional.empty());
+    assertEquals(IllegalStateException.class, assertThrows(IllegalStateException.class,
+        () -> service.submit(APP, "build", "application/json", sbom())).getClass());
+  }
+
+  @Test
+  void submitValidatesContentTypeJsonAndCycloneDxShape() {
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.submit(APP, "build", "text/plain", sbom())).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.submit(APP, "build", "application/json",
+            "not json".getBytes(StandardCharsets.UTF_8))).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.submit(APP, "build", "application/json",
+            "{\"bomFormat\":\"CycloneDX\"}".getBytes(StandardCharsets.UTF_8))).getStatusCode());
+  }
+
+  @Test
+  void statusDefaultsBlankSourcesAndRejectsOversizedOnes() {
+    when(dao.findLatestScanByApplicationAndSource(5L, "cli"))
+        .thenReturn(Optional.of(scan("SCANNING", "dt-project", "dt-token", NOW, 0)));
+
+    assertEquals("SCANNING", service.status(APP, null).status());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.status(APP, "x".repeat(256))).getStatusCode());
+  }
+
+  @Test
+  void reportResolvesPublicApplicationIdsAndValidatesTheScan() {
+    when(dao.findApplicationByExternalId("orders-api")).thenReturn(Optional.empty());
+    when(dao.findApplicationByPublicId("orders-api")).thenReturn(Optional.of(application()));
+    when(dao.findScanByScanId("scan-1"))
+        .thenReturn(Optional.of(scan("COMPLETE", null, null, NOW, 0)));
+
+    assertEquals("COMPLETE", service.report("orders-api", "scan-1").scan().status());
+
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+        () -> service.report(APP, " ")).getStatusCode());
+    when(dao.findScanByScanId("foreign")).thenReturn(Optional.of(
+        new Scan(11L, 6L, "foreign", "COMPLETE", "build", "build", "a".repeat(64), null, 0, 0,
+            null, null, null, 0, null, null, NOW, null, NOW, null, null)));
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+        () -> service.report(APP, "foreign")).getStatusCode());
+  }
+
+  @Test
+  void reportToleratesViolationsWhosePolicyWasDeleted() {
+    when(dao.findScanByScanId("scan-1"))
+        .thenReturn(Optional.of(scan("COMPLETE", null, null, NOW, 1)));
+    when(dao.listViolations(10L)).thenReturn(List.of(
+        new Violation(10L, 99L, "pkg:npm/demo@1.0", 8, Map.of())));
+    when(dao.findPolicy(99L)).thenReturn(Optional.empty());
+
+    var violation = service.report(APP, "scan-1").violations().getFirst();
+
+    assertEquals("99", violation.policyId());
+    assertEquals(null, violation.policyName());
   }
 
   private static byte[] sbom() {
