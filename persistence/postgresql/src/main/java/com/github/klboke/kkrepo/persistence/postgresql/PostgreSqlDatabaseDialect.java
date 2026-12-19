@@ -592,7 +592,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public String claimScanCandidatesSql() {
+    public String claimScanCandidatesSql(boolean preferEvents) {
       // Keep the parent lookup parameterized even when only a few candidates are pending.
       return """
           SELECT c.*
@@ -602,10 +602,10 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
             LIMIT 1 FOR KEY SHARE SKIP LOCKED
           ) locked_asset ON TRUE
           WHERE c.pending = TRUE
-          ORDER BY c.changed_at, c.asset_id
+          ORDER BY %sc.changed_at, c.asset_id
           LIMIT ?
           FOR UPDATE OF c SKIP LOCKED
-          """;
+          """.formatted(preferEvents ? "c.from_content_event DESC, " : "");
     }
 
     @Override
