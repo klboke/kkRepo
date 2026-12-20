@@ -234,6 +234,46 @@ class CondaStagingContentAdapterTest {
     assertEquals("demo", sanitized.get("name"));
   }
 
+  @Test
+  void stageReplaysNonPackagePathsThroughRawStaging() {
+    when(hosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord.class));
+
+    var upload = adapter.stage(runtime, "main/noarch/repodata.json",
+        new ByteArrayInputStream(new byte[] {1}), "application/json", "alice", "127.0.0.1");
+
+    assertEquals("main/noarch/repodata.json", upload.logicalPath());
+    verify(hosted).storeStagedBlob(eq(runtime), eq("main/noarch/repodata.json"),
+        any(), eq("application/json"), any(), eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void stagedItemsWithoutATimestampAreIndexedNow() {
+    Map<String, Object> descriptor = new LinkedHashMap<>();
+    descriptor.put("filename", "demo-1.0-py_0.conda");
+    descriptor.put("name", "demo");
+    descriptor.put("version", "1.0");
+    descriptor.put("build", "py_0");
+    descriptor.put("sha256", "b".repeat(64));
+    descriptor.put("md5", "a".repeat(32));
+    StagingItemRecord staged = new StagingItemRecord(
+        1L, 6L, 1L, RepositoryFormat.CONDA, "main/noarch/demo-1.0-py_0.conda",
+        new byte[32], "ADD", "STAGED", 1L, 1L, "application/octet-stream", 1L,
+        "2".repeat(64), "3".repeat(32), "1".repeat(40), null, null, null,
+        Map.of("condaPackage", descriptor), null, Instant.now());
+    when(staging.listItems(6L)).thenReturn(List.of(staged));
+    when(condaHosted.stagedRepodata(any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    adapter.generatedMetadata(runtime, 6L, "main/noarch/repodata.json", false);
+
+    org.mockito.ArgumentCaptor<List<CondaRegistryDao.PackageRecord>> records =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(condaHosted).stagedRepodata(any(), any(), records.capture(), any(), anyBoolean());
+    org.junit.jupiter.api.Assertions.assertNotNull(records.getValue().getFirst().indexedAt());
+  }
+
   private StagingItemRecord staged(
       String logicalPath, long repositoryId, RepositoryFormat format, String action,
       Map<String, Object> attributes) {
