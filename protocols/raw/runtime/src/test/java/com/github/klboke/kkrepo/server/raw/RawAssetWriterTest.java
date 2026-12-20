@@ -99,6 +99,9 @@ class RawAssetWriterTest {
     verify(fixture.storage).delete(any());
     assertThrows(java.io.UncheckedIOException.class, () ->
         fixture.writer.prepareFile(runtime(), fixture.storage, 1L, PATH, directory.resolve("missing")));
+    assertThrows(java.io.UncheckedIOException.class, () -> fixture.writer.writeFile(
+        runtime(), fixture.storage, 1L, PATH, directory.resolve("missing"), "application/octet-stream",
+        Map.of(), "alice", null, persistedComponent(22L)));
     verify(fixture.storage).putFile(anyString(), anyString(), any(), anyString());
   }
 

@@ -27,11 +27,15 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class RawHostedServiceTest {
   @Test
@@ -112,6 +116,29 @@ class RawHostedServiceTest {
   }
 
   @Test
+  void discardsStagedFileIfReadingComponentMetadataFails(@TempDir Path dir) throws IOException {
+    Fixture fixture = fixture();
+    var storage = mock(BlobStorage.class);
+    when(fixture.registry.forBlobStoreId(1L)).thenReturn(storage);
+    when(storage.stagingDirectory()).thenReturn(Optional.of(dir));
+    var failure = new IOException("header read failed");
+
+    var error = assertThrows(IllegalStateException.class, () -> fixture.service.putWithComponent(
+        runtime(RepositoryType.HOSTED, 1L, "ALLOW"), "demo.rpm", new ByteArrayInputStream(new byte[] {1}),
+        "application/x-rpm", "alice", null, file -> {
+          assertEquals(dir, file.getParent());
+          assertTrue(Files.exists(file));
+          throw failure;
+        }));
+
+    assertSame(failure, error.getCause());
+    try (var files = Files.list(dir)) {
+      assertTrue(files.findAny().isEmpty());
+    }
+    verifyNoInteractions(fixture.writer);
+  }
+
+  @Test
   void recordsYumProvenanceOnTheAssetEvenWhenTheContentIsIdentical() {
     Fixture fixture = fixture();
     var yum = new RepositoryRuntime(1L, "rpm", RepositoryFormat.YUM, RepositoryType.HOSTED,
@@ -122,7 +149,14 @@ class RawHostedServiceTest {
     byte[] content = {1, 2};
     fixture.service.putGenerated(yum, path, new ByteArrayInputStream(content), "text/xml", "system", null);
     fixture.service.put(yum, path, new ByteArrayInputStream(content), "text/xml", "user", null);
+    var component = mock(ComponentRecord.class);
+    var metadata = new RawHostedService.ComponentMetadata(component, Map.of("yum.rpm.name", "demo"));
+    assertEquals(201, fixture.service.putWithComponent(yum, "demo.rpm", new ByteArrayInputStream(content),
+        "application/x-rpm", "user", null, file -> metadata).status());
 
+    verify(fixture.writer).writeBuffered(eq(yum), eq(storage), eq(1L), eq("demo.rpm"), any(),
+        eq("application/x-rpm"), eq(metadata.blobAttributes()), eq("user"), eq(null), eq(component),
+        eq("demo.rpm"), eq(RawAssetWriter.OnConflict.REPLACE), eq(Map.of("yumGeneratedMetadata", false)));
     verify(fixture.writer).write(eq(yum), eq(storage), eq(1L), eq(path), any(), eq("text/xml"),
         eq(Map.of()), eq("system"), eq(null), eq(Map.of("yumGeneratedMetadata", true)));
     verify(fixture.writer).write(eq(yum), eq(storage), eq(1L), eq(path), any(), eq("text/xml"),
