@@ -287,6 +287,234 @@ class SwiftStagingContentAdapterTest {
         () -> adapter.delete(runtime, "acme/demo/1.0.0"));
   }
 
+  @Test
+  void supportsOnlySwiftAndTreatsBlankPathsAsUnsupported() {
+    assertTrue(adapter.supports(RepositoryFormat.SWIFT));
+    assertTrue(!adapter.supports(RepositoryFormat.R));
+    assertTrue(adapter.normalizePath(null).isEmpty());
+    assertTrue(adapter.normalizePath("").isEmpty());
+  }
+
+  @Test
+  void multipartFailuresAreReportedAsBadRequests() throws Exception {
+    when(swiftHosted.validatePublishRequest(any(), any(), any(), any()))
+        .thenReturn(new SwiftPath(SwiftPath.Kind.RELEASE_METADATA, "acme/demo/1.0.0",
+            "acme", "demo", "1.0.0"));
+    jakarta.servlet.http.HttpServletRequest unreadable =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(unreadable.getParts()).thenThrow(new java.io.IOException("boom"));
+    assertThrows(SwiftExceptions.BadRequest.class,
+        () -> adapter.stageRequest(runtime, "acme/demo/1.0.0", unreadable, "alice", "ip"));
+
+    jakarta.servlet.http.HttpServletRequest unparsable =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(unparsable.getParts()).thenThrow(new jakarta.servlet.ServletException("boom"));
+    assertThrows(SwiftExceptions.BadRequest.class,
+        () -> adapter.stageRequest(runtime, "acme/demo/1.0.0", unparsable, "alice", "ip"));
+  }
+
+  @Test
+  void manifestTotalBudgetStopsLaterEntries() throws Exception {
+    SwiftService publishes = mock(SwiftService.class);
+    RawHostedService stored = mock(RawHostedService.class);
+    SwiftArchiveInspector inspector = mock(SwiftArchiveInspector.class);
+    SwiftStagingContentAdapter uploading = new SwiftStagingContentAdapter(
+        stored, publishes, mock(ForwardedHeaderPolicy.class), inspector, objectMapper,
+        mock(StagingDao.class));
+    when(publishes.validatePublishRequest(any(), any(), any(), any()))
+        .thenReturn(new SwiftPath(SwiftPath.Kind.RELEASE_METADATA, "acme/demo/1.0.0",
+            "acme", "demo", "1.0.0"));
+    when(stored.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+    byte[] chunk = new byte[128 * 1024];
+    List<SwiftArchiveInspector.ManifestEntry> entries = new java.util.ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      entries.add(new SwiftArchiveInspector.ManifestEntry(
+          "Package" + i + ".swift", null, null, chunk, "b".repeat(64)));
+    }
+    java.nio.file.Path inspectedFile =
+        java.nio.file.Files.createTempFile("swift-staging-test", ".zip");
+    try {
+      when(inspector.inspect(any())).thenReturn(new SwiftArchiveInspector.InspectedArchive(
+          inspectedFile, 3L, "a".repeat(64), "base64sha", entries));
+
+      var request = new org.springframework.mock.web.MockHttpServletRequest("PUT", "/acme/demo/1.0.0");
+      var archive = new org.springframework.mock.web.MockPart(
+          "source-archive", "demo.zip", new byte[] {1, 2, 3});
+      archive.getHeaders().setContentType(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM);
+      request.addPart(archive);
+
+      var upload = uploading.stageRequest(
+          runtime, "acme/demo/1.0.0", request, "alice", "127.0.0.1").orElseThrow();
+
+      List<?> manifests = (List<?>) upload.attributes().get("swiftManifests");
+      assertEquals(4, manifests.size());
+      assertEquals("Package0.swift", ((Map<?, ?>) manifests.getFirst()).get("filename"));
+      assertEquals(false, ((Map<?, ?>) manifests.getFirst()).containsKey("declaredToolsVersion"));
+    } finally {
+      java.nio.file.Files.deleteIfExists(inspectedFile);
+    }
+  }
+
+  @Test
+  void stagedManifestsFallBackToTheFirstEntryOrNothing() {
+    String base = "https://repo.example/repository/swift-hosted";
+    when(staging.listItems(3L)).thenReturn(
+        List.of(stagedItem(Map.of("swiftManifests", List.of("not-a-map",
+            Map.of("filename", "Matched.swift", "content", "YQ=="))))),
+        List.of(stagedItem(Map.of("swiftManifests", List.of(
+            Map.of("filename", "Fallback.swift", "toolsVersion", "5.9", "content", "YQ=="))))),
+        List.of(stagedItem(Map.of("swiftManifests", List.of()))),
+        List.of(stagedItem(Map.of("swiftManifests", List.of(
+            Map.of("filename", "Package.swift", "toolsVersion", "5.9", "content", "YQ=="))))));
+
+    var matched = adapter.generatedMetadata(
+        runtime, 3L, "acme/demo/1.0.0/Package.swift", false, base).orElseThrow();
+    assertEquals("attachment; filename=\"Matched.swift\"",
+        matched.headers().get("Content-Disposition"));
+    var fallback = adapter.generatedMetadata(
+        runtime, 3L, "acme/demo/1.0.0/Package.swift", false, base).orElseThrow();
+    assertEquals("attachment; filename=\"Fallback.swift\"",
+        fallback.headers().get("Content-Disposition"));
+    assertTrue(adapter.generatedMetadata(
+        runtime, 3L, "acme/demo/1.0.0/Package.swift", false, base).isEmpty());
+    var defaultManifest = adapter.generatedMetadata(
+        runtime, 3L, "acme/demo/1.0.0/Package.swift", false, base).orElseThrow();
+    assertEquals("attachment; filename=\"Package.swift\"",
+        defaultManifest.headers().get("Content-Disposition"));
+  }
+
+  @Test
+  void manifestsForOtherVersionsOrIdentitiesProduceNothing() {
+    String base = "https://repo.example/repository/swift-hosted";
+    when(staging.listItems(3L)).thenReturn(List.of(stagedItem(Map.of())));
+
+    assertTrue(adapter.generatedMetadata(
+        runtime, 3L, "acme/demo/9.9.9/Package.swift", false, base).isEmpty());
+    assertTrue(adapter.generatedMetadata(
+        runtime, 3L, "other/demo/1.0.0/Package.swift", false, base).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 3L, "Package.swift", false, base).isEmpty());
+  }
+
+  @Test
+  void releaseMetadataCarriesTheStagedSignatureAndToleratesMissingJson() {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    attributes.put("swiftSourceSignature", Base64.getEncoder().encodeToString(new byte[] {9, 8, 7}));
+    attributes.put("swiftSignatureFormat", "cms-1.0.0");
+    when(staging.listItems(3L)).thenReturn(List.of(stagedItem(attributes)));
+    when(swiftHosted.stagedReleaseMetadata(any(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    adapter.generatedMetadata(runtime, 3L, "acme/demo/1.0.0", false,
+        "https://repo.example/repository/swift-hosted");
+
+    var metadata = org.mockito.ArgumentCaptor.forClass(
+        com.github.klboke.kkrepo.protocol.swift.SwiftReleaseMetadata.class);
+    verify(swiftHosted).stagedReleaseMetadata(metadata.capture(), eq(false));
+    assertEquals(Map.of(), metadata.getValue().metadata());
+    assertEquals("cms-1.0.0",
+        metadata.getValue().resources().getFirst().signing().signatureFormat());
+  }
+
+  @Test
+  void releaseListIgnoresItemsFromOtherRepositoriesFormatsAndIdentities() {
+    when(staging.listItems(3L)).thenReturn(List.of(
+        stagedItem(2L, RepositoryFormat.SWIFT, releaseAttributes("acme", "demo", "2.0.0")),
+        stagedItem(1L, RepositoryFormat.PYPI, releaseAttributes("acme", "demo", "2.0.0")),
+        stagedItem(1L, RepositoryFormat.SWIFT, releaseAttributes(null, "demo", "2.0.0")),
+        stagedItem(1L, RepositoryFormat.SWIFT, releaseAttributes("acme", null, "2.0.0")),
+        stagedItem(1L, RepositoryFormat.SWIFT, releaseAttributes("other", "demo", "2.0.0")),
+        stagedItem(1L, RepositoryFormat.SWIFT, releaseAttributes("acme", "other", "2.0.0")),
+        stagedItem(1L, RepositoryFormat.SWIFT, releaseAttributes("acme", "demo", "1.0.0"))));
+    when(swiftHosted.stagedReleaseList(any(), any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(RepositoryResponse.noBody(200));
+
+    assertTrue(adapter.generatedMetadata(runtime, 3L, "acme/demo", false,
+        "https://repo.example/repository/swift-hosted").isPresent());
+
+    verify(swiftHosted).stagedReleaseList(eq(runtime), eq("acme"), eq("demo"),
+        eq("https://repo.example/repository/swift-hosted"), eq(List.of("1.0.0")), eq(false));
+  }
+
+  @Test
+  void preflightAcceptsAdds() {
+    RepositoryRecord repository = new RepositoryRecord(
+        1L, "swift-hosted", RepositoryFormat.SWIFT, RepositoryType.HOSTED, "swift-hosted",
+        true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+
+    assertEquals(null, adapter.validateItem(repository, stagedItem(Map.of()), null));
+  }
+
+  @Test
+  void promotionPublishesTheStagedArchiveWithItsSignatures() {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    attributes.put("swiftMetadata", "{\"description\":\"Demo\"}");
+    attributes.put("swiftBaseUrl", "https://repo.example");
+    attributes.put("swiftSignatureFormat", "cms-1.0.0");
+    attributes.put("swiftSourceSignature", Base64.getEncoder().encodeToString(new byte[] {9, 8, 7}));
+    attributes.put("swiftMetadataSignature", Base64.getEncoder().encodeToString(new byte[] {6, 5, 4}));
+
+    assertEquals("published", adapter.promote(runtime, stagedItem(attributes),
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "ip").orElseThrow());
+
+    verify(swiftHosted).publishUpload(eq(runtime), eq("acme"), eq("demo"), eq("1.0.0"),
+        any(), eq("{\"description\":\"Demo\"}"),
+        org.mockito.AdditionalMatchers.aryEq(new byte[] {9, 8, 7}),
+        org.mockito.AdditionalMatchers.aryEq(new byte[] {6, 5, 4}),
+        eq("cms-1.0.0"), eq("https://repo.example"), eq("alice"), eq("ip"));
+  }
+
+  @Test
+  void promotionWithoutSignatureAttributesPublishesUnsigned() {
+    assertEquals("published", adapter.promote(runtime, stagedItem(Map.of()),
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "ip").orElseThrow());
+
+    verify(swiftHosted).publishUpload(eq(runtime), eq("acme"), eq("demo"), eq("1.0.0"),
+        any(), eq("{}"), org.mockito.ArgumentMatchers.isNull(),
+        org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+        eq(""), eq("alice"), eq("ip"));
+  }
+
+  @Test
+  void promotionWithoutSignatureFormatOmitsSigning() {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    attributes.put("swiftSourceSignature", Base64.getEncoder().encodeToString(new byte[] {9, 8, 7}));
+
+    assertEquals("published", adapter.promote(runtime, stagedItem(attributes),
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "ip").orElseThrow());
+
+    verify(swiftHosted).publishUpload(eq(runtime), eq("acme"), eq("demo"), eq("1.0.0"),
+        any(), eq("{}"), org.mockito.AdditionalMatchers.aryEq(new byte[] {9, 8, 7}),
+        org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+        eq(""), eq("alice"), eq("ip"));
+  }
+
+  @Test
+  void promotionReportsUnreadableStagedBlobs() throws Exception {
+    java.io.InputStream unreadable = mock(java.io.InputStream.class);
+    org.mockito.Mockito.doThrow(new java.io.IOException("boom")).when(unreadable).close();
+
+    assertThrows(java.io.UncheckedIOException.class,
+        () -> adapter.promote(runtime, stagedItem(Map.of()), () -> unreadable, "alice", "ip"));
+  }
+
+  private StagingItemRecord stagedItem(
+      long repositoryId, RepositoryFormat format, Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 1L, repositoryId, format, "swift/acme/demo/1.0.0.zip", new byte[32],
+        "ADD", "STAGED", 1L, 1L, "application/zip", 1L, "2".repeat(64),
+        "3".repeat(32), "1".repeat(40), null, null, null, attributes,
+        Instant.now(), Instant.now());
+  }
+
+  private static Map<String, Object> releaseAttributes(String scope, String name, String version) {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    if (scope != null) attributes.put("swiftScope", scope);
+    if (name != null) attributes.put("swiftName", name);
+    if (version != null) attributes.put("swiftVersion", version);
+    return attributes;
+  }
+
   private AssetBlobRecord blob() {
     Instant now = Instant.now();
     return new AssetBlobRecord(
