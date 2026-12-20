@@ -210,10 +210,240 @@ class PypiStagingContentAdapterTest {
     assertFalse(Files.exists(materialized));
   }
 
+  @Test
+  void supportsOnlyPypiAndNormalizesPaths() {
+    assertTrue(adapter.supports(RepositoryFormat.PYPI));
+    assertFalse(adapter.supports(RepositoryFormat.R));
+    assertTrue(adapter.normalizePath(null).isEmpty());
+    assertTrue(adapter.normalizePath("/").isEmpty());
+    assertEquals(packagePath, adapter.normalizePath("/" + packagePath).orElseThrow());
+    assertTrue(adapter.supportsPublication(null));
+  }
+
+  @Test
+  void plainStreamStagingIsRejected() {
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "", new java.io.ByteArrayInputStream(new byte[] {1}),
+            "application/zip", "alice", "ip"));
+  }
+
+  @Test
+  void stageRequestRejectsMalformedMultipartPayloads() throws Exception {
+    when(pypiHosted.planUpload(any(), any(), any())).thenReturn(
+        new PypiHostedService.UploadPlan(
+            packagePath, "demo", "1.0.0", "application/zip", filename));
+    when(hosted.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+
+    MockHttpServletRequest notMultipart = new MockHttpServletRequest();
+    assertTrue(adapter.stageRequest(runtime, "", notMultipart, "alice", "ip").isEmpty());
+
+    MockHttpServletRequest json = new MockHttpServletRequest();
+    json.setContentType("application/json");
+    assertTrue(adapter.stageRequest(runtime, "", json, "alice", "ip").isEmpty());
+
+    MockHttpServletRequest missingContent = new MockHttpServletRequest();
+    missingContent.setContentType("multipart/form-data");
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", missingContent, "alice", "ip"));
+
+    MockHttpServletRequest blankFilename = new MockHttpServletRequest();
+    blankFilename.setContentType("multipart/form-data");
+    blankFilename.addPart(new MockPart("content", "", new byte[] {1}));
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", blankFilename, "alice", "ip"));
+
+    MockHttpServletRequest emptyContent = new MockHttpServletRequest();
+    emptyContent.setContentType("multipart/form-data");
+    emptyContent.addPart(new MockPart("content", filename, new byte[0]));
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", emptyContent, "alice", "ip"));
+
+    MockHttpServletRequest emptySignature = multipartRequest();
+    emptySignature.addPart(new MockPart("gpg_signature", "demo.asc", new byte[0]));
+    assertTrue(adapter.stageRequest(runtime, "", emptySignature, "alice", "ip").isPresent());
+
+    jakarta.servlet.http.HttpServletRequest unreadable =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(unreadable.getContentType()).thenReturn("multipart/form-data");
+    when(unreadable.getPart(any())).thenThrow(new jakarta.servlet.ServletException("boom"));
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", unreadable, "alice", "ip"));
+
+    MockHttpServletRequest unsupportedPath = multipartRequest();
+    assertTrue(adapter.stageRequest(
+        runtime, "packages/demo/1.0.0/" + filename, unsupportedPath, "alice", "ip").isEmpty());
+
+    jakarta.servlet.http.HttpServletRequest nullFilename =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(nullFilename.getContentType()).thenReturn("multipart/form-data");
+    jakarta.servlet.http.Part unnamed = mock(jakarta.servlet.http.Part.class);
+    when(nullFilename.getPart("content")).thenReturn(unnamed);
+    when(unnamed.getSize()).thenReturn(1L);
+    when(unnamed.getSubmittedFileName()).thenReturn(null);
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", nullFilename, "alice", "ip"));
+  }
+
+  @Test
+  void stageRequestReportsUnreadableContent() throws Exception {
+    jakarta.servlet.http.HttpServletRequest request =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    when(request.getContentType()).thenReturn("multipart/form-data");
+    jakarta.servlet.http.Part content = mock(jakarta.servlet.http.Part.class);
+    when(request.getPart("content")).thenReturn(content);
+    when(content.getSize()).thenReturn(1L);
+    when(content.getSubmittedFileName()).thenReturn(filename);
+    when(content.getInputStream()).thenThrow(new java.io.IOException("boom"));
+
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.stageRequest(runtime, "", request, "alice", "ip"));
+  }
+
+  @Test
+  void rootIndexAcceptsPlainSimplePathAndSkipsIncompleteItems() throws Exception {
+    StagingDao dao = mock(StagingDao.class);
+    when(dao.listItems(3L)).thenReturn(List.of(
+        staged(RepositoryFormat.R, "ADD", "1", "packages/foreign/1.0.0/foreign-1.0.0.tar.gz", null),
+        staged("ADD", "1", "packages/short", null),
+        staged("ADD", "1", "packages/demo/1.0.0/" + filename, "2".repeat(64))));
+    when(pypiHosted.getRootIndex(any(), eq(false))).thenReturn(
+        RepositoryResponse.noBody(200), RepositoryResponse.noBody(404));
+    PypiStagingContentAdapter stagedAdapter =
+        new PypiStagingContentAdapter(hosted, pypiHosted, dao);
+
+    String body = new String(stagedAdapter.generatedMetadata(runtime, 3L, "/simple/", false)
+        .orElseThrow().body().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(body.contains("<!DOCTYPE html>"));
+    assertTrue(body.contains(">demo<"));
+    assertFalse(body.contains("foreign"));
+
+    assertTrue(stagedAdapter.generatedMetadata(runtime, 3L, "simple", false).isPresent());
+    assertTrue(stagedAdapter.generatedMetadata(runtime, 3L, null, false).isEmpty());
+    assertTrue(stagedAdapter.generatedMetadata(runtime, 3L, "simple//", false).isEmpty());
+  }
+
+  @Test
+  void projectIndexSkipsOtherProjectsDuplicatesAndNullChecksums() throws Exception {
+    StagingDao dao = mock(StagingDao.class);
+    when(dao.listItems(3L)).thenReturn(List.of(
+        staged("ADD", "1", "packages/demo/1.0.0/" + filename, null),
+        staged("ADD", "1", "packages/demo/1.0.0/duplicate.whl", "4".repeat(64)),
+        staged("ADD", "1", "packages/other/1.0.0/other-1.0.0.tar.gz", null)));
+    byte[] live = ("<html><body><a href=\"demo/\">demo</a>"
+        + "<a>duplicate.whl</a></body></html>")
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    when(pypiHosted.getIndex(any(), eq("demo"), eq(false))).thenReturn(
+        RepositoryResponse.ok(new java.io.ByteArrayInputStream(live), live.length, "text/html", null, null));
+    PypiStagingContentAdapter stagedAdapter =
+        new PypiStagingContentAdapter(hosted, pypiHosted, dao);
+
+    String body = new String(stagedAdapter.generatedMetadata(runtime, 3L, "simple/demo/", false)
+        .orElseThrow().body().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+
+    assertTrue(body.contains("../../packages/demo/1.0.0/" + filename + "#sha256="));
+    assertEquals(1, body.split("duplicate\\.whl", -1).length - 1);
+    assertFalse(body.contains("other-1.0.0.tar.gz"));
+  }
+
+  @Test
+  void preflightAcceptsNewAdds() {
+    RepositoryRecord repository = new RepositoryRecord(
+        1L, "pypi-hosted", RepositoryFormat.PYPI, RepositoryType.HOSTED, "pypi-hosted", true,
+        1L, null, null, null, null, "ALLOW", true, Map.of());
+    assertEquals(null, adapter.validateItem(repository, item("ADD"), null));
+    assertEquals(null, adapter.validateItem(repository, null, null));
+  }
+
+  @Test
+  void stagingDeletionsAreRejected() {
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.MethodNotAllowed.class,
+        () -> adapter.delete(runtime, packagePath));
+  }
+
+  @Test
+  void promotionExposesTheMaterializedFileAsAMultipartFile() throws Exception {
+    StagingBlobSource source = mock(StagingBlobSource.class);
+    Path materialized = Files.createTempFile("pypi-staging-promote-", ".upload");
+    Files.writeString(materialized, "wheel");
+    Path empty = Files.createTempFile("pypi-staging-empty-", ".upload");
+    when(source.materialize(any())).thenReturn(materialized, empty);
+    Path copied = Files.createTempFile("pypi-staging-copy-", ".upload");
+    when(pypiHosted.uploadAsset(any(), any(), any(), any())).thenAnswer(invocation -> {
+      org.springframework.web.multipart.MultipartFile file = invocation.getArgument(1);
+      if (file.getSize() == 0) {
+        assertTrue(file.isEmpty());
+        return null;
+      }
+      assertEquals("asset", file.getName());
+      assertEquals(filename, file.getOriginalFilename());
+      assertEquals("application/zip", file.getContentType());
+      assertFalse(file.isEmpty());
+      assertEquals(5L, file.getSize());
+      assertEquals("wheel", new String(
+          file.getBytes(), java.nio.charset.StandardCharsets.UTF_8));
+      try (var input = file.getInputStream()) {
+        assertEquals('w', input.read());
+      }
+      file.transferTo(copied.toFile());
+      return null;
+    });
+
+    try {
+      assertEquals(Optional.of("published"), adapter.promote(
+          runtime, item("ADD"), source, "alice", "127.0.0.1"));
+      assertEquals(Optional.of("published"), adapter.promote(
+          runtime, item("ADD"), source, "alice", "127.0.0.1"));
+      assertEquals("wheel", Files.readString(copied));
+    } finally {
+      Files.deleteIfExists(copied);
+    }
+  }
+
+  @Test
+  void stagedMultipartFileReportsMissingFiles() throws Exception {
+    StagingBlobSource source = mock(StagingBlobSource.class);
+    Path materialized = Files.createTempFile("pypi-staging-promote-", ".upload");
+    when(source.materialize(any())).thenReturn(materialized);
+    when(pypiHosted.uploadAsset(any(), any(), any(), any()))
+        .thenThrow(new java.io.IOException("disk full"));
+
+    org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+        () -> adapter.promote(runtime, item("ADD"), source, "alice", "127.0.0.1"));
+
+    var file = org.mockito.ArgumentCaptor.forClass(
+        org.springframework.web.multipart.MultipartFile.class);
+    org.mockito.Mockito.verify(pypiHosted).uploadAsset(
+        eq(runtime), file.capture(), eq("alice"), eq("127.0.0.1"));
+    assertTrue(file.getValue().isEmpty());
+    assertEquals(0L, file.getValue().getSize());
+    org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+        () -> file.getValue().getBytes());
+    org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+        () -> file.getValue().getInputStream());
+    Path destination = Files.createTempFile("pypi-staging-destination-", ".upload");
+    try {
+      org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+          () -> file.getValue().transferTo(destination.toFile()));
+    } finally {
+      Files.deleteIfExists(destination);
+    }
+  }
+
   private StagingItemRecord staged(String action, String repositoryId, String path, String sha256) {
     Instant now = Instant.now();
     return new StagingItemRecord(
         1L, 3L, Long.parseLong(repositoryId), RepositoryFormat.PYPI, path, new byte[32],
+        action, "STAGED", 1L, 1L, "application/zip", 3L, sha256, "3".repeat(32),
+        "1".repeat(40), null, null, null, Map.of(), now, now);
+  }
+
+  private StagingItemRecord staged(
+      RepositoryFormat format, String action, String repositoryId, String path, String sha256) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        1L, 3L, Long.parseLong(repositoryId), format, path, new byte[32],
         action, "STAGED", 1L, 1L, "application/zip", 3L, sha256, "3".repeat(32),
         "1".repeat(40), null, null, null, Map.of(), now, now);
   }
