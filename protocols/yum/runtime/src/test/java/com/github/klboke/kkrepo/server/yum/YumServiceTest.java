@@ -45,11 +45,13 @@ import com.github.klboke.kkrepo.server.support.dao.RepositoryIndexRebuildDaoAdap
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -208,6 +210,40 @@ class YumServiceTest {
     assertEquals(1376L, restored.headerStart());
     assertEquals(9216L, restored.headerEnd());
     assertTrue(restored.requires().getFirst().pre());
+  }
+
+  @Test
+  void stopsAtTheMainHeaderAfterSignaturePadding(@TempDir Path dir) throws Exception {
+    byte[] fixture = rpmFixture();
+    // Replace the empty signature with one data byte and seven bytes of alignment padding.
+    int prefix = 96 + 16;
+    byte[] rpm = ByteBuffer.allocate(fixture.length + 8 + 3)
+        .put(fixture, 0, prefix - 4).putInt(1).putLong(0)
+        .put(fixture, prefix, fixture.length - prefix).put(new byte[] {7, 8, 9}).array();
+    var input = new ByteArrayInputStream(rpm);
+    RpmMetadata parsed = RpmMetadataParser.parse(input);
+
+    assertArrayEquals(new byte[] {7, 8, 9}, input.readAllBytes());
+    assertThrows(IllegalArgumentException.class,
+        () -> RpmMetadataParser.parse(Arrays.copyOf(rpm, prefix + 1)));
+    assertEquals(prefix + 8, parsed.headerStart());
+    assertEquals(rpm.length - 3, parsed.headerEnd());
+    assertEquals(new RpmMetadataParser.HeaderRange(parsed.headerStart(), parsed.headerEnd()),
+        RpmMetadataParser.headerRange(rpm));
+    assertEquals(parsed, RpmMetadataParser.parse(Files.write(dir.resolve("padded.rpm"), rpm)));
+    assertEquals(RpmMetadataParser.parse(fixture).files(), parsed.files());
+  }
+
+  @Test
+  void rejectsTruncatedAndOversizedRpmHeaders() {
+    byte[] rpm = rpmFixture();
+    for (int length : List.of(95, 110, 112, 127, rpm.length - 1)) {
+      assertThrows(IllegalArgumentException.class,
+          () -> RpmMetadataParser.parse(Arrays.copyOf(rpm, length)));
+    }
+    int main = (int) RpmMetadataParser.headerRange(rpm).start();
+    ByteBuffer.wrap(rpm).putInt(main + 8, Integer.MAX_VALUE);
+    assertThrows(IllegalArgumentException.class, () -> RpmMetadataParser.parse(rpm));
   }
 
   @Test

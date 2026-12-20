@@ -1,7 +1,10 @@
 package com.github.klboke.kkrepo.protocol.yum;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -90,23 +93,16 @@ public final class RpmMetadataParser {
   }
 
   public static RpmMetadata parse(Path rpm) throws IOException {
-    long size = Files.size(rpm);
-    int readBytes = (int) Math.min(size, DEFAULT_RANGE_READ_BYTES);
-    while (readBytes <= Math.min(size, MAX_HEADER_BYTES)) {
-      try (InputStream input = Files.newInputStream(rpm)) {
-        return parse(input.readNBytes(readBytes));
-      } catch (IllegalArgumentException e) {
-        if (readBytes >= size || readBytes >= MAX_HEADER_BYTES) {
-          throw e;
-        }
-        readBytes = (int) Math.min(Math.min(size, MAX_HEADER_BYTES), (long) readBytes * 2);
-      }
+    // Coalesce the short lead, signature and index reads on the staged file.
+    try (InputStream input = new BufferedInputStream(Files.newInputStream(rpm), 4096)) {
+      return parse(input);
     }
-    throw new IllegalArgumentException("RPM header exceeds supported size");
   }
 
+  /** Consume only the lead, padded signature and main header. The caller owns the stream. */
   public static RpmMetadata parse(InputStream input) throws IOException {
-    return parse(input.readAllBytes());
+    Headers headers = readHeaders(input);
+    return toMetadata(headers.signature(), headers.main(), headers.range());
   }
 
   public static RpmMetadata parse(byte[] bytes) {
@@ -119,23 +115,30 @@ public final class RpmMetadataParser {
   }
 
   public static HeaderRange headerRange(byte[] bytes) {
-    if (bytes.length < LEAD_SIZE + HEADER_PREFIX_SIZE) {
-      throw new IllegalArgumentException("RPM is too small to contain headers");
-    }
-    if (int32(bytes, 0) != LEAD_MAGIC) {
-      throw new IllegalArgumentException("Invalid RPM lead magic");
-    }
-    Header signature = readHeader(bytes, LEAD_SIZE);
-    long mainStart = align8(signature.end());
-    Header main = readHeader(bytes, checkedInt(mainStart));
-    return new HeaderRange(main.start(), main.end());
+    return readHeaders(bytes).range();
   }
 
   private static Headers readHeaders(byte[] bytes) {
-    HeaderRange range = headerRange(bytes);
-    Header signature = readHeader(bytes, LEAD_SIZE);
-    Header main = readHeader(bytes, checkedInt(range.start()));
-    return new Headers(signature, main, range);
+    try {
+      return readHeaders(new ByteArrayInputStream(bytes));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static Headers readHeaders(InputStream input) throws IOException {
+    byte[] lead = input.readNBytes(LEAD_SIZE);
+    if (lead.length < LEAD_SIZE || int32(lead, 0) != LEAD_MAGIC) {
+      throw new IllegalArgumentException("Invalid RPM lead");
+    }
+    Header signature = readHeader(input, LEAD_SIZE);
+    long mainStart = align8(signature.end());
+    int padding = (int) (mainStart - signature.end());
+    if (padding > 0 && input.readNBytes(padding).length != padding) {
+      throw new IllegalArgumentException("Truncated RPM signature padding");
+    }
+    Header main = readHeader(input, mainStart);
+    return new Headers(signature, main, new HeaderRange(mainStart, main.end()));
   }
 
   private static RpmMetadata toMetadata(Header signature, Header header, HeaderRange range) {
@@ -335,38 +338,36 @@ public final class RpmMetadataParser {
     return current.name().compareTo(candidate.name()) < 0 ? candidate : current;
   }
 
-  private static Header readHeader(byte[] bytes, int start) {
-    if (start < 0 || start + HEADER_PREFIX_SIZE > bytes.length) {
-      throw new IllegalArgumentException("RPM header starts outside available bytes");
+  private static Header readHeader(InputStream input, long start) throws IOException {
+    byte[] prefix = input.readNBytes(HEADER_PREFIX_SIZE);
+    if (prefix.length != HEADER_PREFIX_SIZE || int32(prefix, 0) != HEADER_MAGIC) {
+      throw new IllegalArgumentException("Invalid RPM header at " + start);
     }
-    int magic = int32(bytes, start);
-    if (magic != HEADER_MAGIC) {
-      throw new IllegalArgumentException("Invalid RPM header magic at " + start);
-    }
-    int indexCount = int32(bytes, start + 8);
-    int dataLength = int32(bytes, start + 12);
-    if (indexCount < 0 || dataLength < 0) {
+    int indexCount = int32(prefix, 8);
+    int dataLength = int32(prefix, 12);
+    long length = (long) indexCount * INDEX_ENTRY_SIZE + dataLength;
+    long end = start + HEADER_PREFIX_SIZE + length;
+    if (indexCount < 0 || dataLength < 0 || end > MAX_HEADER_BYTES) {
       throw new IllegalArgumentException("Invalid RPM header lengths");
     }
-    long indexStart = (long) start + HEADER_PREFIX_SIZE;
-    long dataStart = indexStart + (long) indexCount * INDEX_ENTRY_SIZE;
-    long end = dataStart + dataLength;
-    if (end < start || end > bytes.length || end - start > MAX_HEADER_BYTES) {
+    // Tag offsets are relative to this header's data section. Keep the absolute end for repodata.
+    byte[] bytes = input.readNBytes((int) length);
+    if (bytes.length != length) {
       throw new IllegalArgumentException("RPM header exceeds available bytes");
     }
+    int dataStart = indexCount * INDEX_ENTRY_SIZE;
     Map<Integer, Entry> entries = new HashMap<>();
-    for (int i = 0; i < indexCount; i++) {
-      int offset = checkedInt(indexStart + (long) i * INDEX_ENTRY_SIZE);
+    for (int offset = 0; offset < dataStart; offset += INDEX_ENTRY_SIZE) {
       int tag = int32(bytes, offset);
       int type = int32(bytes, offset + 4);
       int dataOffset = int32(bytes, offset + 8);
       int count = int32(bytes, offset + 12);
-      if (dataOffset < 0 || count < 0 || (long) dataOffset > dataLength) {
+      if (dataOffset < 0 || count < 0 || dataOffset > dataLength) {
         continue;
       }
-      entries.put(tag, new Entry(tag, type, checkedInt(dataStart + dataOffset), count));
+      entries.put(tag, new Entry(tag, type, dataStart + dataOffset, count));
     }
-    return new Header(start, end, bytes, entries);
+    return new Header(end, bytes, entries);
   }
 
   private static long align8(long value) {
@@ -384,13 +385,6 @@ public final class RpmMetadataParser {
 
   private static int int16(byte[] bytes, int offset) {
     return Short.toUnsignedInt(ByteBuffer.wrap(bytes, offset, Short.BYTES).order(ByteOrder.BIG_ENDIAN).getShort());
-  }
-
-  private static int checkedInt(long value) {
-    if (value > Integer.MAX_VALUE) {
-      throw new IllegalArgumentException("RPM header offset is too large");
-    }
-    return (int) value;
   }
 
   private static String defaultString(String value, String fallback) {
@@ -420,7 +414,7 @@ public final class RpmMetadataParser {
   private record Entry(int tag, int type, int offset, int count) {
   }
 
-  private record Header(long start, long end, byte[] bytes, Map<Integer, Entry> entries) {
+  private record Header(long end, byte[] bytes, Map<Integer, Entry> entries) {
     String string(int tag) {
       List<String> strings = strings(tag);
       return strings.isEmpty() ? "" : strings.get(0);
@@ -436,7 +430,7 @@ public final class RpmMetadataParser {
       }
       List<String> values = new ArrayList<>();
       int offset = entry.offset();
-      int limit = checkedInt(end);
+      int limit = bytes.length;
       int count = entry.type() == TYPE_STRING ? 1 : entry.count();
       for (int i = 0; i < count && offset < limit; i++) {
         int zero = offset;
@@ -471,7 +465,7 @@ public final class RpmMetadataParser {
     private List<Long> readInts(Entry entry, int width) {
       List<Long> values = new ArrayList<>();
       long endOffset = (long) entry.offset() + (long) entry.count() * width;
-      if (endOffset > end) {
+      if (endOffset > bytes.length) {
         return List.of();
       }
       for (int i = 0; i < entry.count(); i++) {
