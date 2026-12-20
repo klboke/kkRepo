@@ -27,6 +27,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -166,6 +168,36 @@ class RawAssetWriterTest {
     assertFalse(stored.created());
     assertEquals(12L, stored.asset().id());
     verify(fixture.assetDao).markBlobDeletedIfUnreferenced(44L, "asset replaced");
+  }
+
+  @Test
+  void allowOnceInsertConflictFailsInsidePersistenceWithoutLeavingARecoverableBlob(@TempDir Path dir) {
+    Fixture fixture = fixture();
+    stubUploadedBlob(fixture);
+    var registry = mock(BlobStorageRegistry.class);
+    when(registry.forBlobStoreId(1L)).thenReturn(fixture.storage);
+    when(fixture.storage.stagingDirectory()).thenReturn(Optional.of(dir));
+    var service = new RawHostedService(fixture.assetDao, registry, fixture.writer, null, null);
+    var repo = new RepositoryRuntime(1L, "raw", RepositoryFormat.RAW, RepositoryType.HOSTED, "raw",
+        true, 1L, "ALLOW_ONCE", null, null, true, null, 60, 60, true, "ATTACHMENT", List.of());
+    when(fixture.assetDao.tryInsertAsset(any())).thenReturn(OptionalLong.empty());
+    var component = persistedComponent(22L);
+    var staged = new java.util.concurrent.atomic.AtomicReference<Path>();
+
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () -> service.putWithComponent(
+        repo, PATH, new ByteArrayInputStream("body".getBytes(StandardCharsets.UTF_8)), "text/plain",
+        "alice", null, file -> {
+          staged.set(file);
+          assertEquals("body", Files.readString(file));
+          return new RawHostedService.ComponentMetadata(component, Map.of());
+        }));
+
+    verify(fixture.assetDao).tryInsertAsset(any());
+    verify(fixture.assetDao, never()).markBlobDeletedIfUnreferenced(anyLong(), anyString());
+    verify(fixture.storage).putFile(eq("raw"), eq(PATH), eq(staged.get()), anyString());
+    verify(fixture.storage).delete(any());
+    assertFalse(Files.exists(staged.get()));
+    verifyNoInteractions(fixture.browseNodeDao);
   }
 
   @Test

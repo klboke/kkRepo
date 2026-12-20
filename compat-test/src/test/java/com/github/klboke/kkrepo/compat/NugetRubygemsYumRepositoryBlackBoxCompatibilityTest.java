@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -379,6 +380,34 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         get(config.nexus.repository(config.yumHostedRepository(), path)),
         get(config.nexusPlus.repository(config.yumHostedRepository(), path)),
         rpm);
+
+    String search = "/service/rest/v1/search?format=yum&repository="
+        + URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
+    // Resolve the configured fixture by checksum on Nexus, independently of its filename.
+    JsonNode reference = yumComponent(config.nexus, search + "&sha256=" + sha256(rpm), path);
+    String filters = "&name=" + URLEncoder.encode(reference.get("name").asText(), StandardCharsets.UTF_8)
+        + "&version=" + URLEncoder.encode(reference.get("version").asText(), StandardCharsets.UTF_8);
+    JsonNode candidate = yumComponent(config.nexusPlus, search + filters, path);
+    for (String field : List.of("group", "name", "version")) {
+      assertEquals(reference.path(field).asText(null), candidate.path(field).asText(null),
+          "Yum component " + field);
+    }
+  }
+
+  private static JsonNode yumComponent(Endpoint endpoint, String query, String path) throws Exception {
+    // Nexus updates its search index asynchronously. kkRepo commits the component with the asset.
+    int attempts = endpoint.name().equals("nexus") ? 60 : 1;
+    for (int i = 0; i < attempts; i++) {
+      Exchange response = get(endpoint.raw(query));
+      assertEquals(200, response.status(), endpoint.name() + " Yum component search");
+      for (JsonNode item : MAPPER.readTree(response.body()).path("items")) {
+        for (JsonNode asset : item.path("assets")) {
+          if (path.equals(asset.path("path").asText())) return item;
+        }
+      }
+      if (i + 1 < attempts) Thread.sleep(500);
+    }
+    throw new AssertionError(endpoint.name() + " missing Yum asset " + path + " for " + query);
   }
 
   @Test

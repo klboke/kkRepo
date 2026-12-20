@@ -97,6 +97,14 @@ class RawHostedServiceTest {
             allowOnce, "file", new ByteArrayInputStream(new byte[] {1}),
             null, "user", "127.0.0.1"));
 
+    for (var repo : List.of(allowOnce, runtime(RepositoryType.HOSTED, 1L, "DENY"))) {
+      assertThrows(RepositoryExceptions.WritePolicyDenied.class,
+          () -> fixture.service.putWithComponent(repo, "file", body, null, "user", null,
+              file -> { throw new AssertionError("rejected uploads must not be parsed"); }));
+    }
+    assertEquals(1, body.available());
+    verifyNoInteractions(fixture.writer);
+
     assertThrows(IllegalStateException.class,
         () -> fixture.service.putInternal(
             runtime(RepositoryType.HOSTED, null, "ALLOW"), "file",

@@ -2,7 +2,9 @@ package com.github.klboke.kkrepo.server.yum;
 
 import static com.github.klboke.kkrepo.server.yum.YumTestFixtures.rpmFixture;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -10,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -24,6 +25,7 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -44,6 +46,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,6 +56,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class YumServiceTest {
   @Test
@@ -67,8 +72,19 @@ class YumServiceTest {
     assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> service.get(repo, "repodata/missing-primary.xml.gz", false));
     assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.delete(repo, "demo.rpm"));
-    assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> service.put(hosted(11L),
-        "demo-1.0-1.noarch.rpm", new ByteArrayInputStream(new byte[] {1}), null, "alice", null));
+  }
+
+  @Test
+  void rejectsInvalidOrOversizedRpmCoordinatesBeforeWriting() {
+    var raw = new RawHostedService(mock(AssetDao.class), mock(BlobStorageRegistry.class), null, null, null);
+    var queue = new RecordingIndexRebuildDao();
+    var service = new YumService(raw, null, null, null, null, queue);
+    for (byte[] bytes : List.of(new byte[] {1}, YumTestFixtures.rpmFixture("x".repeat(513), "1", "noarch"),
+        YumTestFixtures.rpmFixture("demo", "1".repeat(254), "noarch"))) {
+      assertThrows(RepositoryExceptions.LayoutPolicyViolation.class, () -> service.put(hosted(11L),
+          "demo.rpm", new ByteArrayInputStream(bytes), null, "alice", null));
+    }
+    assertTrue(queue.enqueues.isEmpty());
   }
 
   @Test
@@ -114,23 +130,34 @@ class YumServiceTest {
   }
 
   @Test
-  void rpmPutReturnsOkForSuccessfulHostedWriteLikeNexus() {
+  void rpmPutUsesHeaderCoordinatesAndReturnsOkLikeNexus(@TempDir Path dir) throws Exception {
     RawHostedService hosted = mock(RawHostedService.class);
-    AssetDao assetDao = mock(AssetDao.class);
     RecordingIndexRebuildDao indexRebuildDao = new RecordingIndexRebuildDao();
-    YumService service = new YumService(hosted, null, null, assetDao, null, indexRebuildDao);
+    YumService service = new YumService(hosted, null, null, null, null, indexRebuildDao);
     RepositoryRuntime runtime = hosted(1L);
-    String path = "Packages/demo-1.2.3-4.x86_64.rpm";
-    when(hosted.putWithAttributes(eq(runtime), eq(path), any(InputStream.class),
-        eq("application/x-rpm"), anyMap(), eq("tester"), eq("127.0.0.1")))
-        .thenReturn(RepositoryResponse.created());
+    String path = "Packages/renamed-9.9-1.noarch.rpm";
+    when(hosted.putWithComponent(eq(runtime), eq(path), any(InputStream.class),
+        eq("application/x-rpm"), eq("tester"), eq("127.0.0.1"), any())).thenAnswer(call -> {
+          InputStream body = call.getArgument(2);
+          RawHostedService.ComponentMetadataReader reader = call.getArgument(6);
+          var metadata = reader.read(Files.write(dir.resolve("upload"), body.readAllBytes()));
+          var component = metadata.component();
+          assertEquals(runtime.id(), component.repositoryId());
+          assertEquals(RepositoryFormat.YUM, component.format());
+          assertNull(component.namespace());
+          assertEquals("demo", component.name());
+          assertEquals("1.2.3-4", component.version());
+          assertArrayEquals(PersistenceHashes.componentCoordinateHash(null, "demo", "1.2.3-4"),
+              component.coordinateHash());
+          assertEquals("7", metadata.blobAttributes().get("yum.rpm.epoch"));
+          assertEquals("x86_64", metadata.blobAttributes().get("yum.rpm.arch"));
+          return RepositoryResponse.created();
+        });
 
     RepositoryResponse response = service.put(runtime, path,
         new ByteArrayInputStream(rpmFixture()), null, "tester", "127.0.0.1");
 
     assertEquals(200, response.status());
-    verify(hosted).putWithAttributes(eq(runtime), eq(path), any(InputStream.class),
-        eq("application/x-rpm"), anyMap(), eq("tester"), eq("127.0.0.1"));
     assertEquals(List.of("1:" + RepositoryIndexRebuildDao.YUM_METADATA + ":d0:"),
         indexRebuildDao.enqueues);
   }
