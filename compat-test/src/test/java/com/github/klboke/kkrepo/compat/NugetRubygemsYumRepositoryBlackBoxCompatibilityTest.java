@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -381,10 +382,11 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         get(config.nexusPlus.repository(config.yumHostedRepository(), path)),
         rpm);
 
-    String search = "/service/rest/v1/search?format=yum&repository="
-        + URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
-    // Resolve the configured fixture by checksum on Nexus, independently of its filename.
-    JsonNode reference = yumComponent(config.nexus, search + "&sha256=" + sha256(rpm), path);
+    String repository = URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
+    // Read the uploaded path directly from Nexus, independent of its checksum search index.
+    JsonNode reference = yumComponent(config.nexus,
+        "/service/rest/v1/components?repository=" + repository, path);
+    String search = "/service/rest/v1/search?format=yum&repository=" + repository;
     String filters = "&name=" + URLEncoder.encode(reference.get("name").asText(), StandardCharsets.UTF_8)
         + "&version=" + URLEncoder.encode(reference.get("version").asText(), StandardCharsets.UTF_8);
     JsonNode candidate = yumComponent(config.nexusPlus, search + filters, path);
@@ -395,18 +397,22 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
   }
 
   private static JsonNode yumComponent(Endpoint endpoint, String query, String path) throws Exception {
-    // Nexus updates its search index asynchronously. kkRepo commits the component with the asset.
-    int attempts = endpoint.name().equals("nexus") ? 60 : 1;
-    for (int i = 0; i < attempts; i++) {
-      Exchange response = get(endpoint.raw(query));
-      assertEquals(200, response.status(), endpoint.name() + " Yum component search");
-      for (JsonNode item : MAPPER.readTree(response.body()).path("items")) {
+    Set<String> seen = new HashSet<>();
+    String token = "";
+    do {
+      assertTrue(seen.add(token), endpoint.name() + " repeated Yum continuation token");
+      String page = token.isEmpty() ? query
+          : query + "&continuationToken=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+      Exchange response = get(endpoint.raw(page));
+      assertEquals(200, response.status(), endpoint.name() + " Yum component lookup");
+      JsonNode result = MAPPER.readTree(response.body());
+      for (JsonNode item : result.path("items")) {
         for (JsonNode asset : item.path("assets")) {
           if (path.equals(asset.path("path").asText())) return item;
         }
       }
-      if (i + 1 < attempts) Thread.sleep(500);
-    }
+      token = result.path("continuationToken").asText("");
+    } while (!token.isEmpty());
     throw new AssertionError(endpoint.name() + " missing Yum asset " + path + " for " + query);
   }
 
