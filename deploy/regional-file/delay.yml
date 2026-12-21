@@ -1,0 +1,11 @@
+services:
+  delay:
+    image: python:3.13-alpine
+    command: ["python3", "-u", "/delay.py"]
+    volumes: ["./delay.py:/delay.py:ro"]
+    networks: [default]
+  regional:
+    depends_on:
+      delay: {condition: service_started}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://delay:5432/kkrepo

@@ -1,0 +1,138 @@
+name: kkregion-pg
+x-pg: &pg
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_DB: kkrepo
+    POSTGRES_USER: kkrepo
+    POSTGRES_PASSWORD: ${DBPASS:?}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kkrepo -d kkrepo"]
+    interval: 2s
+    timeout: 3s
+    retries: 45
+x-app: &app
+  image: eclipse-temurin:25-jre
+  entrypoint: [java, -XX:ActiveProcessorCount=3, -Xmx768m, -jar, /app.jar]
+  mem_limit: 1500m
+x-env: &env
+  KKREPO_CREDENTIAL_SECRET: ${CREDENTIAL:?}
+  KKREPO_API_KEY_PAYLOAD_SECRET: ${PAYLOAD:?}
+  KKREPO_DATABASE_TYPE: postgresql
+  KKREPO_FILE_BASE_DIR: /blobs
+  KKREPO_SECURITY_SCANNING_ENABLED: "false"
+  KKREPO_CACHE_ASSET_METADATA_ENABLED: "false"
+  KKREPO_HIKARI_MINIMUM_IDLE: 2
+  KKREPO_HIKARI_MAXIMUM_POOL_SIZE: 8
+  SPRING_DATASOURCE_URL: jdbc:postgresql://pg:5432/kkrepo
+  SPRING_DATASOURCE_USERNAME: kkrepo
+  SPRING_DATASOURCE_PASSWORD: ${DBPASS}
+services:
+  pg:
+    <<: *pg
+    volumes: [primarypg:/var/lib/postgresql/data, "./replication.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro"]
+    command: ["postgres", "-c", "wal_keep_size=128MB"]
+  replica:
+    <<: *pg
+    user: postgres
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        export PGPASSWORD="$$POSTGRES_PASSWORD"
+        if [ ! -f "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h pg -U kkrepo -D "$$PGDATA" -R -X stream
+        fi
+        chmod 700 "$$PGDATA"
+        exec postgres
+    volumes: [replicapg:/var/lib/postgresql/data]
+    depends_on:
+      pg: {condition: service_healthy}
+  init-storage:
+    image: python:3.13-alpine
+    command: ["chown","1000:1000","/blobs"]
+    volumes: ["source:/blobs"]
+  primary:
+    <<: *app
+    user: "1000:1000"
+    environment: *env
+    volumes: ["../../.local/regional.jar:/app.jar:ro", "source:/blobs"]
+    ports: ["127.0.0.1:39270:8080"]
+    depends_on:
+      pg: {condition: service_healthy}
+      init-storage: {condition: service_completed_successfully}
+  regional:
+    <<: *app
+    environment:
+      <<: *env
+      KKREPO_STORAGE_FILE_REGIONALPORT: 8999
+      KKREPO_STORAGE_FILE_REGIONALTOKEN: ${FETCH_TOKEN:?}
+    volumes: ["../../.local/regional.jar:/app.jar:ro", "../../.local/${REGIONAL_CACHE:-dst}:/blobs"]
+    ports: ["127.0.0.1:39271:8080"]
+    networks: [default, transfer]
+    depends_on:
+      pg: {condition: service_healthy}
+  origin:
+    init: true
+    image: python:3.13-alpine
+    command: ["python3","-u","/origin.py"]
+    environment: {FILE_STORES: "default,packages"}
+    volumes:
+      - "source:/blobs"
+      - "./origin.py:/origin.py:ro"
+      - "./objects.py:/objects.py:ro"
+      - "../../.local/keys/origin.key:/keys/origin.key:ro"
+      - "../../.local/keys/origin.pem:/keys/origin.pem:ro"
+      - "../../.local/keys/ca.pem:/keys/ca.pem:ro"
+    networks: [transfer]
+  origin-ssh:
+    image: kkregion-local-ssh
+    build:
+      context: .
+      dockerfile: sshd.Dockerfile
+    volumes:
+      - "source:/exports/blobs:ro"
+      - "./sshd.conf:/etc/ro_sshd_config:ro"
+      - "../../.local/keys/server_key:/etc/ssh/ro_host_key:ro"
+      - "../../.local/keys/id_mirror.pub:/etc/ssh/mirror.pub:ro"
+    networks: [transfer]
+  worker:
+    image: kkregion-local-worker
+    init: true
+    network_mode: service:regional
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1',8999),1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 25
+    build:
+      context: .
+      dockerfile: worker.Dockerfile
+    environment:
+      PGHOST: pg
+      PGUSER: kkreader
+      PGDATABASE: kkrepo
+      PGPASSWORD: ${ROPASS}
+      FETCH_TOKEN: ${FETCH_TOKEN}
+      TRANSPORT: ${TRANSPORT:-}
+      FILE_STORES: default,packages
+      INTERVAL: ${INTERVAL:-}
+      SYNC_CONCURRENCY: ${SYNC_CONCURRENCY:-}
+      SYNC_BATCH_SIZE: ${SYNC_BATCH_SIZE:-}
+      SYNC_BANDWIDTH_MIB: ${SYNC_BANDWIDTH_MIB:-}
+      SYNC_VERIFY_ALL: ${SYNC_VERIFY_ALL:-}
+    command: ["python3","-u","/worker.py","serve"]
+    volumes:
+      - "../../.local/${REGIONAL_CACHE:-dst}:/blobs"
+      - "./worker.py:/worker.py:ro"
+      - "./objects.py:/objects.py:ro"
+      - "../../.local/keys/worker.key:/keys/worker.key:ro"
+      - "../../.local/keys/worker.pem:/keys/worker.pem:ro"
+      - "../../.local/keys/ca.pem:/keys/ca.pem:ro"
+      - "../../.local/keys/id_mirror:/keys/id_mirror:ro"
+      - "../../.local/keys/known_hosts:/keys/known_hosts:ro"
+volumes:
+  source:
+  primarypg:
+  replicapg:
+networks:
+  transfer:
+    internal: true
