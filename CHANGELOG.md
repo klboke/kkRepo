@@ -4,6 +4,35 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.7.0 - 2026-12-21
+
+### Added
+
+- Search components and assets through the Nexus-compatible REST API. Filter by repository, format, group, name, version, and keyword, with paged results scoped to visible paths. Component searches include published Ansible collections and hosted Terraform providers. (#655, #679)
+- Combine criteria in Browse and share Nexus-style search links. Opening a link at the site root preserves its search fragment. Browse flags unsupported criteria before running the search. (#680, #681)
+- Set per-repository scan and deletion limits in the cleanup policy editor, including metadata lookup limits for Maven SNAPSHOT builds. Run details explain when a limit truncated the work. (#676)
+
+### Fixed
+
+- Decode Maven paths once across authorization, routing, proxy requests, and Browse links. Release stale Maven and npm group references after member content changes so unused blobs can become eligible for garbage collection. (#654, #678)
+- Allow authenticated asset lookups and searches to complete when sign-in needs to update a directory profile or a migrated password hash. (#675)
+- Use the Nexus repository path index for paged exports. Migration plans now include artifact data only for explicitly selected proxy backups and track that selection in the plan hash. (#688, #690)
+- Index new and replacement hosted Yum RPMs by header name and version-release. Packages for different architectures share a component and retain separate download paths. (#694)
+- Coordinate scan rematches with publication to avoid deadlocks. Handle expected PostgreSQL conflicts and replayed scan tasks without duplicate-key errors. (#674, #682)
+
+### Changed
+
+- Refill available scan slots as work finishes, batch snapshot scheduling, skip active rematches, and give recent uploads a turn during large backfills. (#685, #686, #691, #693)
+- Speed up combined MySQL searches and Browse pagination, reduce asset cache churn and idle polling, and stream eligible single-request Docker uploads directly to the verified blob writer. (#636, #687)
+- Reorganize Maven modules under `protocols/`, `storage/`, `persistence/`, and `management/`. Update the AWS SDK, LDAP SDK, Maven Artifact, Surefire, and GraalVM build tools. (#637–#644, #646, #649, #651, #656–#669, #671)
+
+### Upgrade Notes
+
+- Upgrading from 1.6.0 applies Flyway V75–V78. Back up the database and allow time and disk space for index builds. PostgreSQL builds search indexes concurrently in V75–V77. MySQL uses existing indexes for those queries. V78 adds scan event flags and indexes on both databases. Existing queued work stays in the ordinary queue.
+- Complete the rollout across all replicas before using the new search criteria. Maven proxy and group entries previously cached under paths containing literal percent escapes may need to be fetched again. Background reconciliation checks existing Maven and npm group references in batches.
+- Review Maven content selectors against decoded paths. For example, a request containing `%2B` now matches `+`. To access an older hosted file whose stored name contains the literal characters `%2B`, use `%252B` in the URL.
+- Existing hosted RPMs keep their previous component bindings until the corresponding RPM is uploaded again. Like Nexus 3.70.1, kkRepo groups architectures under one component (`group=null`). Nexus 3.94 uses the RPM architecture as `group`. When moving from 3.94, search by name and version-release and select the desired asset by path.
+
 ## 1.6.0 - 2026-12-11
 
 ### Added
