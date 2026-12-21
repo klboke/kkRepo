@@ -8,12 +8,21 @@ import org.springframework.stereotype.Component;
 public class FileBlobStorageFactory {
   private final FileStorageProperties properties;
 
+  private final RegionalWorker worker;
+
   public FileBlobStorageFactory(FileStorageProperties properties) {
     this.properties = properties;
+    this.worker = properties.getRegionalPort() == 0 && properties.getRegionalToken().isEmpty()
+        ? null : new RegionalWorker(properties.getRegionalPort(), properties.getRegionalToken());
   }
 
   public BlobStorage forStore(FileBlobStoreConfig config) {
-    return new FileBlobStorage(config);
+    var files = new FileBlobStorage(config);
+    if (worker == null) return files;
+    if (!config.root().equals(properties.baseDirPath().resolve(config.name()))) {
+      throw new IllegalArgumentException("Regional stores must use <base-dir>/<store-name>");
+    }
+    return new RegionalFileStorage(files, worker);
   }
 
   public FileStorageProperties properties() {

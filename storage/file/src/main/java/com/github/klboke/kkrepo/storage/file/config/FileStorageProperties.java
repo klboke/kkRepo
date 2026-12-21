@@ -12,6 +12,25 @@ public class FileStorageProperties {
   private boolean productionEnabled = false;
   private boolean sharedFilesystem = false;
 
+  private int regionalPort;
+  private String regionalToken = "";
+
+  public int getRegionalPort() {
+    return regionalPort;
+  }
+
+  public void setRegionalPort(int regionalPort) {
+    this.regionalPort = regionalPort;
+  }
+
+  public String getRegionalToken() {
+    return regionalToken;
+  }
+
+  public void setRegionalToken(String regionalToken) {
+    this.regionalToken = regionalToken;
+  }
+
   public String getBaseDir() {
     return baseDir;
   }
