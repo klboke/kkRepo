@@ -1,0 +1,35 @@
+#blob-sync-view [hidden] { display: none !important; }
+#blob-sync-view .blob-sync-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#blob-sync-view .blob-sync-heading .form-title { margin: 0; }
+#blob-sync-view dd { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+#blob-sync-view :is(.form-note, .form-title) { overflow-wrap: anywhere; }
+#blob-sync-view .form-grid p { margin: 0; }
+#blob-sync-view .form-switch + p { margin-top: 6px; }
+#blob-sync-view .form-actions { flex-wrap: wrap; }
+#blob-sync-view :is(input, select) { min-width: 0; }
+#blob-sync-view select {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding-inline: 8px;
+  color: inherit;
+  background-color: transparent;
+  font: inherit;
+}
+#blob-sync-view :is(input, select, button):disabled { opacity: .6; cursor: default; }
+#blob-sync-controls, #blob-sync-activity {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 18px;
+}
+#blob-sync-status:empty { display: none; }
+#blob-sync-view .blob-sync-lock { font-weight: normal; font-size: 12px; }
+#blob-sync-view .blob-sync-lock::before { content: " · "; }
+#blob-sync-view .form-grid > label { min-width: 0; }

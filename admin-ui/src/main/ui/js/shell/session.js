@@ -92,7 +92,7 @@ function canAdmin(permission) {
 
 function canAccessAdminView(view) {
   if (canAdmin("nexus:*")) return view !== "loading";
-  if (view === "proxy-settings" || view === "download-offload") return canAdmin("nexus:settings:read");
+  if (view === "proxy-settings" || view === "download-offload" || view === "blob-sync") return canAdmin("nexus:settings:read");
   if (view === "security-scanning") return canAdmin("nexus:security-scanning:read");
   return view === "content-selectors" && ["read", "create", "update", "delete"]
     .some((action) => canAdmin(`nexus:selectors:${action}`));

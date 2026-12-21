@@ -28,6 +28,33 @@ class SecurityManagementFilterTest {
 
   @ParameterizedTest
   @CsvSource({
+      "GET, /admin/replication, nexus:settings:read",
+      "GET, /internal/replication, nexus:settings:read",
+      "PUT, /internal/replication, nexus:settings:update",
+      "POST, /internal/replication, nexus:settings:update"
+  })
+  void blobSyncRequiresSettingsPermissions(String method, String path, String permission) throws Exception {
+    var security = new RecordingSecurityService(AccessDecision.deny("not permitted"));
+    var response = new ResponseState();
+    var chain = new ChainState();
+    filter(new StubAuthenticationService(Optional.of(subject("alice"))), security, false)
+        .doFilter(request(method, path), response.proxy(), chain);
+    assertEquals(permission, security.requestedPermission);
+    assertEquals(403, response.status);
+    assertEquals(0, chain.calls);
+  }
+
+  @Test
+  void blobSyncChallengesAnonymousApiRequests() throws Exception {
+    var response = new ResponseState();
+    filter(new StubAuthenticationService(Optional.empty()), new RecordingSecurityService(AccessDecision.allow()), false)
+        .doFilter(request("GET", "/internal/replication"), response.proxy(), new ChainState());
+    assertEquals(401, response.status);
+    assertEquals("Basic realm=\"kkrepo\"", response.headers.get("WWW-Authenticate"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
       "GET, /internal/security/scanning/summary, nexus:security-scanning:read",
       "GET, /internal/security/scanning/findings, nexus:security-scanning:read",
       "GET, /internal/security/scanning/sboms/1, nexus:security-scanning:read",

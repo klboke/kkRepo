@@ -1,0 +1,90 @@
+        <section class="view system-settings-view" id="blob-sync-view">
+          <div class="page-heading">
+            <span class="heading-icon"><span class="lucide-icon icon-refresh-cw" aria-hidden="true"></span></span>
+            <h1>Blob Sync</h1>
+            <span class="heading-copy">Sync files from the primary blob stores to this node.</span>
+          </div>
+          <div class="proxy-settings-layout">
+            <form class="blobstore-form" id="blob-sync-form">
+              <div class="form-title" id="blob-sync-transfer-title">Blob transfers</div>
+              <fieldset class="form-grid offload-settings-fields" id="blob-sync-fields" aria-labelledby="blob-sync-transfer-title" disabled hidden>
+                <label><span>Download protocol</span>
+                  <select id="blob-sync-transport">
+                    <option value="https">HTTPS (mutual TLS)</option>
+                    <option value="sftp">SFTP (SSH)</option>
+                  </select>
+                </label>
+                <label><span>Sync schedule</span>
+                  <select id="blob-sync-schedule">
+                    <option value="0">Manual only</option>
+                    <option value="300">Every 5 minutes</option>
+                    <option value="900">Every 15 minutes</option>
+                    <option value="3600">Every hour</option>
+                    <option value="86400">Every day</option>
+                    <option value="custom">Custom interval</option>
+                  </select>
+                </label>
+                <label class="full-width" id="blob-sync-custom" hidden><span>Seconds between runs</span>
+                  <input id="blob-sync-interval" type="number" min="1" max="86400" step="1" required disabled>
+                </label>
+                <p class="form-note full-width">Missing files download on demand, even with manual sync. Writes always use mutual TLS.</p>
+              </fieldset>
+              <div id="blob-sync-controls" hidden>
+                <div class="form-title" id="blob-sync-tuning-title">Background sync</div>
+                <fieldset class="form-grid offload-settings-fields" id="blob-sync-tuning" aria-labelledby="blob-sync-tuning-title" disabled>
+                  <label><span>Parallel transfers</span>
+                    <input type="number" id="blob-sync-concurrency" min="1" max="16" step="1" required>
+                    <small class="form-note">1–16 concurrent files</small>
+                  </label>
+                  <label><span>Batch size</span>
+                    <input type="number" id="blob-sync-batchSize" min="1" max="4096" step="1" required>
+                    <small class="form-note">1–4,096 catalog rows per query</small>
+                  </label>
+                  <label class="full-width"><span>Bandwidth limit (MiB/s)</span>
+                    <input type="number" id="blob-sync-bandwidth" min="0" max="10240" step="1" required>
+                    <small class="form-note">Shared across sync transfers. Set to 0 for unlimited bandwidth.</small>
+                  </label>
+                  <div class="full-width">
+                    <label class="form-switch"><input type="checkbox" role="switch" id="blob-sync-verifyAll"><span>Recheck every file on disk</span></label>
+                    <p class="form-note">Recompute SHA-256 even for unchanged files. Downloads are always verified.</p>
+                  </div>
+                </fieldset>
+              </div>
+              <p class="form-note" id="blob-sync-status" role="status">Loading settings…</p>
+              <div class="form-actions" id="blob-sync-actions" hidden>
+                <button class="create-button" type="submit" id="blob-sync-save" disabled>Save settings</button>
+                <button class="create-button secondary" type="button" id="blob-sync-discard" disabled>Discard changes</button>
+              </div>
+            </form>
+            <aside class="blobstore-form">
+              <div class="blob-sync-heading">
+                <div class="form-title">This node</div>
+                <span id="blob-sync-worker" class="state-badge compact" role="status">Loading</span>
+              </div>
+              <dl class="proxy-settings-counts" id="blob-sync-node" hidden>
+                <div><dt>Mode</dt><dd>Read/write</dd></div>
+                <div><dt>Database</dt><dd id="blob-sync-database"></dd></div>
+                <div id="blob-sync-store-row"><dt>File stores</dt><dd id="blob-sync-stores"></dd></div>
+                <div id="blob-sync-next-row"><dt>Next sync</dt><dd id="blob-sync-next"></dd></div>
+              </dl>
+              <div class="form-actions">
+                <button class="create-button secondary" id="blob-sync-run" type="button" disabled hidden>Sync now</button>
+                <button class="create-button secondary" id="blob-sync-refresh" type="button">Refresh</button>
+              </div>
+              <div id="blob-sync-activity" hidden>
+                <div class="form-title" id="blob-sync-summary">Last successful sync</div>
+                <p class="form-note" id="blob-sync-empty">No completed sync since startup.</p>
+                <dl class="proxy-settings-counts" id="blob-sync-stats" hidden>
+                  <div><dt id="blob-sync-time-label">Finished</dt><dd id="blob-sync-time"></dd></div>
+                  <div><dt>Protocol</dt><dd id="blob-sync-mode"></dd></div>
+                  <div><dt>Copied</dt><dd id="blob-sync-copied"></dd></div>
+                  <div><dt>Reverified</dt><dd id="blob-sync-present"></dd></div>
+                  <div><dt>Unchanged</dt><dd id="blob-sync-skipped"></dd></div>
+                  <div><dt>Transferred</dt><dd id="blob-sync-bytes"></dd></div>
+                  <div><dt>Duration</dt><dd id="blob-sync-elapsed"></dd></div>
+                </dl>
+              </div>
+              <p class="form-note" id="blob-sync-failure" role="alert" hidden></p>
+            </aside>
+          </div>
+        </section>

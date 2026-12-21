@@ -1,3 +1,4 @@
+import { bind as bindBlobSync } from "../blob-sync.js";
 import { bind as bindDownloadOffload } from "../download-offload.js";
 import {
   closeCleanupPolicyActionMenu,
@@ -30,6 +31,7 @@ import {
 
 export function bindShellEvents() {
   bindDownloadOffload();
+  bindBlobSync();
   applyOriginAwarePlaceholders();
   initializeSideGroups();
   [

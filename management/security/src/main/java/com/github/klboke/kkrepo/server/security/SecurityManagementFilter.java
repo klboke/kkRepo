@@ -125,7 +125,8 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
     if (uri.startsWith("/internal/blob-stores")) {
       return internalBlobStorePermission(method, uri);
     }
-    if (uri.equals("/internal/proxy-settings") || uri.equals("/internal/download-offload")) {
+    if (uri.equals("/internal/proxy-settings") || uri.equals("/internal/download-offload")
+        || uri.equals("/internal/replication") || uri.equals("/admin/replication")) {
       return Optional.of(("GET".equals(method) || "HEAD".equals(method)) ? "nexus:settings:read" : "nexus:settings:update");
     }
     if (uri.startsWith("/internal/repositories/") && uri.endsWith("/outbound-proxy/test")) {
@@ -303,6 +304,7 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   }
 
   private boolean shouldSendBasicChallenge(HttpServletRequest request, String uri) {
+    if (uri.equals("/internal/replication")) return true;
     if (isUiInternalEndpoint(uri) && !uri.equals("/internal/security/basic/login")) {
       return false;
     }

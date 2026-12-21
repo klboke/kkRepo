@@ -1,3 +1,4 @@
+import * as blobSync from "../blob-sync.js";
 import * as ohpmLogin from "../ohpm-login.js";
 import * as ohpmImport from "../ohpm-import.js";
 import * as downloadOffload from "../download-offload.js";
@@ -158,6 +159,12 @@ const adminViews = {
   "proxy-settings": {
     hash: "#admin/system/proxy-settings",
     enter: () => proxySettings.load(),
+  },
+  "blob-sync": {
+    hash: "#admin/system/blob-sync",
+    aliases: ["#admin/system/regional-storage"],
+    enter: () => blobSync.load(),
+    leave: () => blobSync.leave(),
   },
   "download-offload": {
     hash: "#admin/system/download-offload",
