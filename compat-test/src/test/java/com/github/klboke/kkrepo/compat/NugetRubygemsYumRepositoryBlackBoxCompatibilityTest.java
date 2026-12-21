@@ -3,12 +3,14 @@ package com.github.klboke.kkrepo.compat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -388,10 +390,24 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
     String filters = "&name=" + URLEncoder.encode(reference.get("name").asText(), StandardCharsets.UTF_8)
         + "&version=" + URLEncoder.encode(reference.get("version").asText(), StandardCharsets.UTF_8);
     JsonNode candidate = yumComponent(config.nexusPlus, search + filters, path);
-    for (String field : List.of("group", "name", "version")) {
+    for (String field : List.of("name", "version")) {
       assertEquals(reference.path(field).asText(null), candidate.path(field).asText(null),
           "Yum component " + field);
     }
+    // kkRepo deliberately follows Nexus 3.70.1: architectures share one component (#694).
+    assertNull(candidate.path("group").asText(null), "kkRepo Yum component group");
+    String server = HTTP.send(config.nexus.raw("/service/rest/v1/status").GET().build(),
+        HttpResponse.BodyHandlers.discarding()).headers().firstValue("Server").orElse("");
+    String group = reference.path("group").asText(null);
+    String arch = RpmMetadataParser.parse(rpm).arch();
+    if (server.contains("Nexus/3.70.")) {
+      assertNull(group, "Nexus 3.70 Yum component group");
+    } else if (server.contains("Nexus/3.94.")) {
+      assertEquals(arch, group, "Nexus 3.94 groups Yum components by RPM architecture");
+    } else {
+      assertTrue(group == null || arch.equals(group), "Unexpected Yum group " + group + " on " + server);
+    }
+    System.out.println("Yum search: " + server + " group=" + group + ", RPM arch=" + arch + ", kkRepo group=null");
   }
 
   private static JsonNode yumComponent(Endpoint endpoint, String query, String path) throws Exception {

@@ -31,7 +31,7 @@ This project follows a pragmatic release process. Stable releases call out migra
 - Upgrading from 1.6.0 applies Flyway V75–V78. Back up the database and allow time and disk space for index builds. PostgreSQL builds search indexes concurrently in V75–V77. MySQL uses existing indexes for those queries. V78 adds scan event flags and indexes on both databases. Existing queued work stays in the ordinary queue.
 - Complete the rollout across all replicas before using the new search criteria. Maven proxy and group entries previously cached under paths containing literal percent escapes may need to be fetched again. Background reconciliation checks existing Maven and npm group references in batches.
 - Review Maven content selectors against decoded paths. For example, a request containing `%2B` now matches `+`. To access an older hosted file whose stored name contains the literal characters `%2B`, use `%252B` in the URL.
-- Existing hosted RPMs keep their previous component bindings until the corresponding RPM is uploaded again.
+- Existing hosted RPMs keep their previous component bindings until the corresponding RPM is uploaded again. Like Nexus 3.70.1, kkRepo groups architectures under one component (`group=null`). Nexus 3.94 uses the RPM architecture as `group`. When moving from 3.94, search by name and version-release and select the desired asset by path.
 
 ## 1.6.0 - 2026-12-11
 
