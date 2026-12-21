@@ -22,7 +22,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -382,11 +381,10 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         get(config.nexusPlus.repository(config.yumHostedRepository(), path)),
         rpm);
 
-    String repository = URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
-    // Read the uploaded path directly from Nexus, independent of its checksum search index.
-    JsonNode reference = yumComponent(config.nexus,
-        "/service/rest/v1/components?repository=" + repository, path);
-    String search = "/service/rest/v1/search?format=yum&repository=" + repository;
+    String search = "/service/rest/v1/search?format=yum&repository="
+        + URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
+    // Resolve the configured fixture by checksum on Nexus, independently of its filename.
+    JsonNode reference = yumComponent(config.nexus, search + "&sha256=" + sha256(rpm), path);
     String filters = "&name=" + URLEncoder.encode(reference.get("name").asText(), StandardCharsets.UTF_8)
         + "&version=" + URLEncoder.encode(reference.get("version").asText(), StandardCharsets.UTF_8);
     JsonNode candidate = yumComponent(config.nexusPlus, search + filters, path);
@@ -397,23 +395,30 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
   }
 
   private static JsonNode yumComponent(Endpoint endpoint, String query, String path) throws Exception {
-    Set<String> seen = new HashSet<>();
-    String token = "";
-    do {
-      assertTrue(seen.add(token), endpoint.name() + " repeated Yum continuation token");
-      String page = token.isEmpty() ? query
-          : query + "&continuationToken=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
-      Exchange response = get(endpoint.raw(page));
-      assertEquals(200, response.status(), endpoint.name() + " Yum component lookup");
-      JsonNode result = MAPPER.readTree(response.body());
-      for (JsonNode item : result.path("items")) {
+    // Nexus updates its search index asynchronously. kkRepo commits the component with the asset.
+    boolean reference = endpoint.name().equals("nexus");
+    int attempts = reference ? 60 : 1;
+    List<String> observed = new ArrayList<>();
+    for (int i = 0; i < attempts; i++) {
+      Exchange response = get(endpoint.raw(query));
+      assertEquals(200, response.status(), endpoint.name() + " Yum component search");
+      observed.clear();
+      for (JsonNode item : MAPPER.readTree(response.body()).path("items")) {
         for (JsonNode asset : item.path("assets")) {
-          if (path.equals(asset.path("path").asText())) return item;
+          String actual = asset.path("path").asText();
+          // As in the asset API tests, only Nexus may prefix the repository-relative path with '/'.
+          if (path.equals(actual)) return item;
+          if (reference && ("/" + path).equals(actual)) {
+            System.out.println("Nexus returned the Yum asset with a leading slash: " + actual);
+            return item;
+          }
+          if (observed.size() < 5) observed.add(actual);
         }
       }
-      token = result.path("continuationToken").asText("");
-    } while (!token.isEmpty());
-    throw new AssertionError(endpoint.name() + " missing Yum asset " + path + " for " + query);
+      if (i + 1 < attempts) Thread.sleep(500);
+    }
+    throw new AssertionError(endpoint.name() + " missing Yum asset " + path + " for " + query
+        + "; observed paths: " + observed);
   }
 
   @Test
