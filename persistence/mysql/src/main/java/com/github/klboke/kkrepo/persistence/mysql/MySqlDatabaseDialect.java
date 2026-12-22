@@ -857,6 +857,11 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public boolean requiresBrowseRootGuard() {
+      return true;
+    }
+
+    @Override
     public String leaseNow() {
       return "UTC_TIMESTAMP(3)";
     }

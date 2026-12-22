@@ -6,6 +6,11 @@ import org.springframework.jdbc.core.JdbcOperations;
 
 /** Batch persistence operations for resumable repository-data migration. */
 public interface MigrationPersistenceDialect {
+  /** Whether concurrent first writes under a missing Browse root can contend on insert gaps. */
+  default boolean requiresBrowseRootGuard() {
+    return false;
+  }
+
   /** Shared clock for unzoned MySQL lease columns and PostgreSQL timestamptz. */
   default String leaseNow() {
     return "CURRENT_TIMESTAMP(3)";
