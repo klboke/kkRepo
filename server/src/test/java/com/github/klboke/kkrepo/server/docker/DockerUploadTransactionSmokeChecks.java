@@ -50,6 +50,8 @@ public final class DockerUploadTransactionSmokeChecks {
       fixture.verifyLostAppend(true);
       fixture.verifyCancelledCompletion();
       fixture.verifyWholePutFencesConcurrentChanges();
+      fixture.verifyFinalChunkFencesConcurrentChanges();
+      fixture.verifyFinalChunkRetry();
       fixture.verifyChangedCompletion();
       fixture.verifyConcurrentCompletion(true);
       fixture.verifyConcurrentCompletion(false);
@@ -196,6 +198,54 @@ public final class DockerUploadTransactionSmokeChecks {
       assertEquals(1, stores.dockerUploads().listChunks(changed).size());
       assertEquals(before + 1, objects.size(), "only the winning zero-byte chunk may survive");
       assertTrue(blobs.findBlob(runtime, digest("whole")).isEmpty());
+    }
+
+    void verifyFinalChunkFencesConcurrentChanges() throws Exception {
+      String cancelled = start();
+      append(first, cancelled, "old-");
+      int before = objects.size();
+      blocked("read-body", () -> first.complete(runtime, cancelled, input("end"), 3L, "4-6",
+          digest("old-end"), "test", "127.0.0.1"), () -> second.cancel(runtime, cancelled),
+          DockerErrorCode.BLOB_UPLOAD_UNKNOWN);
+      assertEquals(before, objects.size(), "cancelled PUT must discard the unpublished blob");
+      assertTrue(blobs.findBlob(runtime, digest("old-end")).isEmpty());
+
+      String changed = start();
+      append(first, changed, "new-");
+      blocked("read-body", () -> first.complete(runtime, changed, input("end"), 3L, "4-6",
+          digest("new-end"), "test", "127.0.0.1"), () -> append(second, changed, ""),
+          DockerErrorCode.BLOB_UPLOAD_INVALID);
+      assertEquals(before + 2, objects.size(), "only the two PATCH objects may survive");
+      assertTrue(blobs.findBlob(runtime, digest("new-end")).isEmpty());
+      assertEquals(4L, stores.dockerUploads().findSession(changed).orElseThrow().nextOffset());
+    }
+
+    void verifyFinalChunkRetry() {
+      String id = start();
+      append(first, id, "a");
+      append(second, id, "bc");
+      var chunks = stores.dockerUploads().listChunks(id);
+      int before = objects.size();
+      var digest = digest("abcdef");
+      var truncated = assertThrows(DockerProtocolException.class, () -> first.complete(runtime, id,
+          input("de"), 3L, "3-5", digest, "test", "127.0.0.1"));
+      assertEquals(DockerErrorCode.SIZE_INVALID, truncated.code());
+      var error = assertThrows(DockerProtocolException.class, () -> first.complete(runtime, id,
+          input("bad"), 3L, "3-5", digest, "test", "127.0.0.1"));
+      assertEquals(DockerErrorCode.DIGEST_INVALID, error.code());
+      assertEquals(3L, stores.dockerUploads().findSession(id).orElseThrow().nextOffset());
+      assertEquals(chunks, stores.dockerUploads().listChunks(id));
+      assertEquals(before, objects.size());
+      assertTrue(blobs.findBlob(runtime, digest).isEmpty());
+
+      second.complete(runtime, id, input("def"), 3L, "3-5", digest, "test", "127.0.0.1");
+      var completed = stores.dockerUploads().findSession(id).orElseThrow();
+      assertEquals("COMPLETED", completed.status());
+      assertEquals(6L, completed.nextOffset());
+      assertEquals(chunks, stores.dockerUploads().listChunks(id), "only PATCH chunks need cleanup");
+      assertEquals(before + 1, objects.size(), "the final PUT should write just the assembled blob");
+      var blob = blobs.findBlob(runtime, digest).orElseThrow().blob();
+      assertArrayEquals("abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8), objects.get(blob.objectKey()));
     }
 
     void verifyChangedCompletion() throws Exception {

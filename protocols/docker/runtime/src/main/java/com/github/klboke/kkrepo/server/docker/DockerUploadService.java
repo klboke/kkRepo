@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -161,35 +162,33 @@ public class DockerUploadService {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "digest query parameter is required", 400);
     }
     UploadSnapshot snapshot = snapshot(runtime, uuid, true);
-    // A complete, sized body can be verified directly. Even a zero-byte PATCH must
-    // keep its chunk sequence so publication still fences concurrent appends.
-    boolean whole = finalChunkLength != null && finalChunkLength > 0
-        && snapshot.offset() == 0 && snapshot.chunkIndex() == 0 && snapshot.chunks().isEmpty();
-    ChunkUpload extra = null;
     if (finalChunkLength == null || finalChunkLength != 0) {
       validateRange(snapshot, finalChunkLength, contentRange);
-      if (!whole) {
-        extra = uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk,
-            finalChunkLength == null ? -1 : finalChunkLength);
-      }
     }
-    ChunkUpload finalUpload = extra;
-    List<DockerUploadChunkRecord> chunks = new ArrayList<>(snapshot.chunks());
+    boolean sizedBody = finalChunkLength != null && finalChunkLength > 0;
+    if (sizedBody && finalChunkLength > Long.MAX_VALUE - snapshot.offset()) {
+      throw new DockerProtocolException(DockerErrorCode.SIZE_INVALID, "upload size overflow", 400);
+    }
+    // Only an unknown-length PUT must be staged to determine the size before writing the blob.
+    ChunkUpload extra = finalChunkLength == null || finalChunkLength < 0
+        ? uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk, -1) : null;
+    List<DockerUploadChunkRecord> chunks = snapshot.chunks();
     if (extra != null) {
+      chunks = new ArrayList<>(chunks);
       chunks.add(new DockerUploadChunkRecord(0L, uuid, snapshot.chunkIndex(), snapshot.offset(),
           snapshot.offset() + Math.max(0, extra.size() - 1), extra.blobRef(), extra.objectKey(),
           extra.sha256(), extra.size(), Instant.now()));
     }
-    long size = whole ? finalChunkLength : totalChunkSize(chunks);
+    long size = sizedBody ? snapshot.offset() + finalChunkLength : totalChunkSize(chunks);
     var candidate = snapshot.promotableChunk(finalChunkLength, expectedDigest);
     BlobReference staged = candidate == null ? null : BlobReferenceCodec.reference(
         candidate.blobRef(), candidate.objectKey(), candidate.sha256(), candidate.size());
-    try (InputStream in = whole ? finalChunk : chunkStream(runtime, chunks)) {
+    try (InputStream in = completionStream(runtime, chunks, sizedBody ? finalChunk : null)) {
       var stored = blobStore.putVerifiedBlob(runtime, expectedDigest, in, size,
           "application/octet-stream", createdBy, createdByIp, staged,
           persist -> transactions.execute("Complete Docker upload", () -> {
             ensureUnchanged(runtime, uuid, snapshot);
-            if (finalUpload != null) appendChunk(uuid, snapshot, finalUpload);
+            if (extra != null) appendChunk(uuid, snapshot, extra);
             var result = persist.get();
             // Deduplication can select a different object. Leave that unused chunk for upload cleanup.
             if (candidate != null && candidate.objectKey().equals(result.blob().objectKey())) {
@@ -335,9 +334,11 @@ public class DockerUploadService {
     }
   }
 
-  private InputStream chunkStream(RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks) {
-    BlobStorage storage = blobStore.storage(runtime);
-    return new ChunkSequenceInputStream(storage, chunks);
+  private InputStream completionStream(
+      RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks, InputStream tail) {
+    if (tail != null && chunks.isEmpty()) return tail;
+    var stored = new ChunkSequenceInputStream(blobStore.storage(runtime), chunks);
+    return tail == null ? stored : new SequenceInputStream(stored, tail);
   }
 
   private static long copyDigesting(InputStream in, java.io.OutputStream out, MessageDigest digest) throws IOException {
