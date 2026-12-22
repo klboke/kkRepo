@@ -181,13 +181,20 @@ public class DockerUploadService {
           extra.sha256(), extra.size(), Instant.now()));
     }
     long size = whole ? finalChunkLength : totalChunkSize(chunks);
+    var candidate = snapshot.promotableChunk(finalChunkLength, expectedDigest);
+    BlobReference staged = candidate == null ? null : BlobReferenceCodec.reference(
+        candidate.blobRef(), candidate.objectKey(), candidate.sha256(), candidate.size());
     try (InputStream in = whole ? finalChunk : chunkStream(runtime, chunks)) {
       var stored = blobStore.putVerifiedBlob(runtime, expectedDigest, in, size,
-          "application/octet-stream", createdBy, createdByIp,
+          "application/octet-stream", createdBy, createdByIp, staged,
           persist -> transactions.execute("Complete Docker upload", () -> {
             ensureUnchanged(runtime, uuid, snapshot);
             if (finalUpload != null) appendChunk(uuid, snapshot, finalUpload);
             var result = persist.get();
+            // Deduplication can select a different object. Leave that unused chunk for upload cleanup.
+            if (candidate != null && candidate.objectKey().equals(result.blob().objectKey())) {
+              uploadDao.releaseChunk(uuid, candidate.id(), candidate.objectKey());
+            }
             uploadDao.completeSession(uuid, expectedDigest.value(), expectedDigest.algorithm(), size);
             return result;
           }));
@@ -210,6 +217,7 @@ public class DockerUploadService {
       var session = lockedSession(uuid, runtime);
       ensureActive(session);
       return new UploadSnapshot(session.nextOffset(), uploadDao.nextChunkIndex(uuid),
+          Objects.toString(session.attributes().get(DockerUploadDao.PROMOTABLE_CHUNK), null),
           includeChunks ? List.copyOf(uploadDao.listChunks(uuid)) : List.of());
     });
   }
@@ -240,8 +248,11 @@ public class DockerUploadService {
   private void discardUnpublishedChunk(RepositoryRuntime runtime, String uuid, ChunkUpload chunk) {
     try {
       // A commit acknowledgement may have been lost; never delete a durably registered chunk.
-      if (uploadDao.listChunks(uuid).stream().anyMatch(row -> chunk.objectKey().equals(row.objectKey()))) return;
-      blobStore.storage(runtime).delete(BlobReferenceCodec.reference(
+      boolean registered = transactions.execute("Check Docker chunk ownership", () ->
+          uploadDao.lockSession(uuid).isPresent() && uploadDao.listChunks(uuid).stream()
+              .anyMatch(row -> chunk.objectKey().equals(row.objectKey())));
+      if (registered) return;
+      blobStore.discardUnregisteredChunk(runtime, BlobReferenceCodec.reference(
           chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size()));
     } catch (RuntimeException cleanup) {
       log.warn("Failed cleaning unpublished Docker chunk uuid={} objectKey={}", uuid, chunk.objectKey(), cleanup);
@@ -254,7 +265,22 @@ public class DockerUploadService {
     }
   }
 
-  private record UploadSnapshot(long offset, int chunkIndex, List<DockerUploadChunkRecord> chunks) {}
+  private record UploadSnapshot(
+      long offset, int chunkIndex, String promotableKey, List<DockerUploadChunkRecord> chunks) {
+    DockerUploadChunkRecord promotableChunk(Long finalLength, DockerDigest digest) {
+      if (finalLength == null || finalLength != 0 || chunkIndex != 1 || chunks.size() != 1
+          || promotableKey == null || !digest.isSha256()) {
+        return null;
+      }
+      var chunk = chunks.getFirst();
+      if (chunk.id() == null || chunk.blobRef() == null || !promotableKey.equals(chunk.objectKey())
+          || chunk.chunkIndex() != 0 || chunk.startOffset() != 0 || chunk.size() <= 0
+          || chunk.size() != offset || chunk.endOffset() != offset - 1 || !digest.hex().equals(chunk.sha256())) {
+        return null;
+      }
+      return chunk;
+    }
+  }
 
   @Transactional
   public void cancel(RepositoryRuntime runtime, String uuid) {

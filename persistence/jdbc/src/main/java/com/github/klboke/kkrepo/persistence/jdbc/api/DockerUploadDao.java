@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface DockerUploadDao {
+  String PROMOTABLE_CHUNK = "promotableChunk";
+
   void insertSession(DockerUploadSessionRecord record);
 
   Optional<DockerUploadSessionRecord> findSession(String uuid);
@@ -27,6 +29,9 @@ public interface DockerUploadDao {
   List<DockerUploadChunkRecord> listChunks(String uuid);
 
   int nextChunkIndex(String uuid);
+
+  /** Transfer ownership to the published blob in the same transaction that completes the session. */
+  void releaseChunk(String uuid, long chunkId, String objectKey);
 
   void completeSession(String uuid, String expectedDigest, String digestAlgorithm, long size);
 

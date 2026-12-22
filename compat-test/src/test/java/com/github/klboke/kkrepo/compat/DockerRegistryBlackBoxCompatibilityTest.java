@@ -25,6 +25,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DockerRegistryBlackBoxCompatibilityTest {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -94,8 +96,9 @@ class DockerRegistryBlackBoxCompatibilityTest {
     }
   }
 
-  @Test
-  void wholeBlobFinalPutReturnsTheDigestAndDownloadableContent() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void wholeBlobInPatchOrFinalPutReturnsTheDigestAndDownloadableContent(boolean singlePatch) throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),
         "Docker write compatibility is not configured");
@@ -106,8 +109,14 @@ class DockerRegistryBlackBoxCompatibilityTest {
       Exchange started = post(endpoint, endpoint.v2(image + "/blobs/uploads/"), true);
       assertEquals(202, started.status());
       String location = started.header("Location").orElseThrow();
+      if (singlePatch) {
+        Exchange staged = patch(endpoint, endpoint.resolve(location), "application/octet-stream", body, true);
+        assertEquals(202, staged.status());
+        assertEquals("0-" + (body.length - 1), staged.header("Range").orElseThrow());
+        location = staged.header("Location").orElseThrow();
+      }
       Exchange complete = put(endpoint, endpoint.resolve(location + (location.contains("?") ? "&" : "?")
-          + "digest=" + encode(digest)), "application/octet-stream", body, true);
+          + "digest=" + encode(digest)), "application/octet-stream", singlePatch ? new byte[0] : body, true);
       assertEquals(201, complete.status());
       assertEquals(digest, complete.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
       Exchange downloaded = get(endpoint, endpoint.v2(image + "/blobs/" + digest), "*/*", true);

@@ -7,16 +7,22 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.core.BlobObjectKeys;
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerUploadDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
@@ -26,11 +32,14 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerUploadSe
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
+import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,8 +47,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DockerUploadServiceTest {
   @Test
@@ -93,9 +106,9 @@ class DockerUploadServiceTest {
     var body = new ByteArrayInputStream("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
     when(uploads.lockSession("whole")).thenReturn(Optional.of(session("whole", runtime, 0)));
     when(blobs.putVerifiedBlob(eq(runtime), eq(digest), eq(body), eq(3L), eq("application/octet-stream"),
-        eq("user"), eq("127.0.0.1"), any())).thenAnswer(call -> {
+        eq("user"), eq("127.0.0.1"), isNull(), any())).thenAnswer(call -> {
           java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>,
-              DockerBlobStore.StoredBlob> publish = call.getArgument(7);
+              DockerBlobStore.StoredBlob> publish = call.getArgument(8);
           return publish.apply(() -> storedBlob(runtime, digest));
         });
 
@@ -106,6 +119,137 @@ class DockerUploadServiceTest {
     assertEquals(3L, result.size());
     verify(uploads).completeSession("whole", digest.value(), digest.algorithm(), 3L);
     verify(blobs, never()).storage(runtime);
+  }
+
+  @Test
+  void emptyPutVerifiesAndPublishesTheSinglePatchWithoutRewritingIt() {
+    var patch = new SinglePatch("abc");
+
+    assertEquals(3L, patch.complete().size());
+
+    var order = inOrder(patch.storage, patch.assets, patch.uploads);
+    order.verify(patch.storage).get(patch.ref);
+    order.verify(patch.assets).tryInsertAsset(any());
+    order.verify(patch.uploads).releaseChunk("one", 1L, patch.ref.objectKey());
+    order.verify(patch.uploads).completeSession("one", patch.digest.value(), "sha256", 3L);
+    verifyNoMoreInteractions(patch.storage);
+  }
+
+  @Test
+  void deduplicationLeavesTheUnusedPatchForUploadCleanup() {
+    var patch = new SinglePatch("abc");
+    var winner = storedBlob(patch.runtime, patch.digest).blob();
+    when(patch.assets.findReusableBlobBySha256(1L, patch.digest.hex(), 3L)).thenReturn(Optional.of(winner));
+
+    patch.complete();
+
+    verify(patch.storage).get(patch.ref);
+    verifyNoMoreInteractions(patch.storage);
+    verify(patch.uploads, never()).releaseChunk(any(), anyLong(), any());
+    verify(patch.uploads).completeSession("one", patch.digest.value(), "sha256", 3L);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void patchWithoutAMatchingWriterMarkerUsesTheOriginalVerifiedWriter(boolean differentKey) {
+    var patch = new SinglePatch("abc");
+    when(patch.uploads.lockSession("one")).thenReturn(Optional.of(session("one", patch.runtime, 3,
+        differentKey ? Map.of(DockerUploadDao.PROMOTABLE_CHUNK, "other-key") : Map.of())));
+    when(patch.storage.put(any(), any(), any(), eq(3L), eq(patch.digest.hex()))).thenAnswer(call -> {
+      assertArrayEquals("abc".getBytes(StandardCharsets.UTF_8), call.getArgument(2, InputStream.class).readAllBytes());
+      return new BlobReference("test", "fresh-key", patch.digest.hex(), 3L);
+    });
+
+    patch.complete();
+
+    verify(patch.storage).put(any(), any(), any(), eq(3L), eq(patch.digest.hex()));
+    verify(patch.uploads, never()).releaseChunk(any(), anyLong(), any());
+  }
+
+  @Test
+  void lostPatchAcknowledgementCannotDeleteAnAlreadyPromotedObjectAfterSessionCleanup() {
+    var patch = new SinglePatch("abc");
+    when(patch.uploads.lockSession("one"))
+        .thenReturn(Optional.of(session("one", patch.runtime, 0)))
+        .thenReturn(Optional.of(session("one", patch.runtime, 0)))
+        .thenReturn(Optional.empty());
+    when(patch.uploads.nextChunkIndex("one")).thenReturn(0);
+    doThrow(new IllegalStateException("lost acknowledgement")).when(patch.uploads)
+        .appendChunk(eq("one"), eq(0), eq(0L), eq(2L), any(), eq(patch.ref.objectKey()), any(), eq(3L), eq(3L));
+    when(patch.storage.putFile(any(), any(), any(), eq(patch.digest.hex()))).thenReturn(patch.ref);
+    when(patch.assets.hasLiveBlobForObjectKeyHash(1L, PersistenceHashes.objectKeyHash(patch.ref.objectKey())))
+        .thenReturn(true);
+
+    assertThrows(IllegalStateException.class, () -> patch.service.append(patch.runtime, "one",
+        new ByteArrayInputStream("abc".getBytes(StandardCharsets.UTF_8)), 3L, "0-2"));
+
+    verify(patch.assets).hasLiveBlobForObjectKeyHash(1L, PersistenceHashes.objectKeyHash(patch.ref.objectKey()));
+    verify(patch.storage, never()).delete(any());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"bad, DIGEST_INVALID", "ab, SIZE_INVALID", "abcd, SIZE_INVALID"})
+  void singlePatchVerifiesStoredBytesEvenWhenTheRecordedDigestMatches(String bytes, DockerErrorCode expected) {
+    var patch = new SinglePatch(bytes);
+
+    var error = assertThrows(DockerProtocolException.class, patch::complete);
+
+    assertEquals(expected, error.code());
+    patch.verifyNotPublished();
+  }
+
+  @Test
+  void concurrentZeroByteAppendPreventsSinglePatchPublication() {
+    var patch = new SinglePatch("abc");
+    when(patch.uploads.nextChunkIndex("one")).thenReturn(1, 2);
+
+    var error = assertThrows(DockerProtocolException.class, patch::complete);
+
+    assertEquals(416, error.status());
+    assertEquals(DockerErrorCode.BLOB_UPLOAD_INVALID, error.code());
+    patch.verifyNotPublished();
+  }
+
+  private static final class SinglePatch {
+    final RepositoryRuntime runtime = hostedRuntime();
+    final DockerDigest digest = DockerDigest.parse(
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    final BlobReference ref = new BlobReference("test",
+        BlobObjectKeys.immutableObjectKey("", runtime.name(), digest.hex()), digest.hex(), 3L);
+    final DockerUploadDao uploads = mock(DockerUploadDao.class);
+    final AssetDao assets = mock(AssetDao.class);
+    final BlobStorage storage = mock(BlobStorage.class);
+    final DockerUploadService service;
+
+    SinglePatch(String content) {
+      var registry = mock(BlobStorageRegistry.class);
+      when(registry.forBlobStoreId(runtime.blobStoreId())).thenReturn(storage);
+      when(storage.get(ref)).thenAnswer(call ->
+          Optional.of(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+      when(uploads.lockSession("one")).thenReturn(Optional.of(session("one", runtime, 3,
+          Map.of(DockerUploadDao.PROMOTABLE_CHUNK, ref.objectKey()))));
+      when(uploads.nextChunkIndex("one")).thenReturn(1);
+      when(uploads.listChunks("one")).thenReturn(List.of(new DockerUploadChunkRecord(
+          1L, "one", 0, 0L, 2L, "blob://test/" + ref.objectKey(), ref.objectKey(), digest.hex(), 3L, Instant.now())));
+      when(assets.insertBlobOrFindExisting(any())).thenAnswer(call ->
+          call.getArgument(0, AssetBlobRecord.class).withId(300L));
+      when(assets.tryInsertAsset(any())).thenReturn(OptionalLong.of(200L));
+      var blobs = new DockerBlobStore(assets, registry, mock(AssetMetadataCache.class), null);
+      service = service(uploads, blobs, null, 3600);
+    }
+
+    DockerUploadService.CompleteResult complete() {
+      return service.complete(runtime, "one", InputStream.nullInputStream(), 0L, null, digest, "user", "127.0.0.1");
+    }
+
+    void verifyNotPublished() {
+      verify(storage).get(ref);
+      verifyNoMoreInteractions(storage);
+      verify(assets, never()).insertBlobOrFindExisting(any());
+      verify(assets, never()).tryInsertAsset(any());
+      verify(uploads, never()).releaseChunk(any(), anyLong(), any());
+      verify(uploads, never()).completeSession(any(), any(), any(), anyLong());
+    }
   }
 
   @Test
@@ -146,12 +290,12 @@ class DockerUploadServiceTest {
         eq(3L),
         eq("application/octet-stream"),
         eq("user"),
-        eq("127.0.0.1"), any()))
+        eq("127.0.0.1"), isNull(), any()))
         .thenAnswer(invocation -> {
           try (InputStream in = invocation.getArgument(2)) {
             storedBody.set(in.readAllBytes());
           }
-          java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>, DockerBlobStore.StoredBlob> publish = invocation.getArgument(7);
+          java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>, DockerBlobStore.StoredBlob> publish = invocation.getArgument(8);
           return publish.apply(() -> storedBlob(runtime, digest));
         });
 
@@ -212,14 +356,14 @@ class DockerUploadServiceTest {
         eq(6L),
         eq("application/octet-stream"),
         eq("user"),
-        eq("127.0.0.1"), any()))
+        eq("127.0.0.1"), isNull(), any()))
         .thenAnswer(invocation -> {
           try (InputStream in = invocation.getArgument(2)) {
             storedBody.set(in.readAllBytes());
           } catch (IOException e) {
             throw new UncheckedIOException(e);
           }
-          java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>, DockerBlobStore.StoredBlob> publish = invocation.getArgument(7);
+          java.util.function.Function<java.util.function.Supplier<DockerBlobStore.StoredBlob>, DockerBlobStore.StoredBlob> publish = invocation.getArgument(8);
           return publish.apply(() -> storedBlob(runtime, digest, 6));
         });
 
@@ -366,6 +510,11 @@ class DockerUploadServiceTest {
   }
 
   private static DockerUploadSessionRecord session(String uuid, RepositoryRuntime runtime, long nextOffset) {
+    return session(uuid, runtime, nextOffset, Map.of());
+  }
+
+  private static DockerUploadSessionRecord session(
+      String uuid, RepositoryRuntime runtime, long nextOffset, Map<String, Object> attributes) {
     return new DockerUploadSessionRecord(
         uuid,
         runtime.id(),
@@ -380,7 +529,7 @@ class DockerUploadServiceTest {
         Instant.now().plusSeconds(3600),
         null,
         null,
-        Map.of(),
+        attributes,
         Instant.now(),
         Instant.now());
   }
