@@ -70,7 +70,43 @@ public class RepositoryDataExportScriptTest {
       assertEquals(1, last.get("assets").size());
       assertEquals("pkg/1000", last.get("nextAfterPath").asText());
       assertTrue(last.get("complete").asBoolean());
+
+      statement.execute("""
+          update maven2_asset set last_updated = timestamp '2026-05-01 00:00:00';
+          insert into maven2_asset_blob(asset_blob_id, added_to_repository, blob_created) values
+            (1, timestamp with time zone '2026-06-01 00:00:00+00', null), (2, null, timestamp '2026-06-02 00:00:00'),
+            (3, null, timestamp '2026-01-01 00:00:00');
+          update maven2_asset set asset_blob_id = 1 where path = '/pkg/0041';
+          update maven2_asset set asset_blob_id = 2 where path = '/pkg/0061';
+          update maven2_asset set last_updated = timestamp '2026-06-03 00:00:00' where path >= '/pkg/0079';
+          update maven2_asset set asset_blob_id = 3 where path = '/pkg/0079';
+          """);
+      var empty = incremental(script, "");
+      assertEquals(0, empty.get("assets").size());
+      assertEquals("pkg/0040", empty.get("nextAfterPath").asText());
+      assertFalse(empty.get("complete").asBoolean());
+      var sparse = incremental(script, "pkg/0040");
+      assertEquals(3, sparse.get("assets").size());
+      assertEquals("pkg/0041", sparse.at("/assets/0/path").asText());
+      assertEquals("pkg/0061", sparse.at("/assets/1/path").asText());
+      assertEquals("pkg/0080", sparse.at("/assets/2/path").asText());
+      assertEquals("pkg/0080", sparse.get("nextAfterPath").asText());
+      var dense = incremental(script, "pkg/0080");
+      assertEquals(PAGE_SIZE, dense.get("assets").size());
+      assertEquals("pkg/0090", dense.get("nextAfterPath").asText());
+      var tail = incremental(script, "pkg/0998");
+      assertEquals(2, tail.get("assets").size());
+      assertTrue(tail.get("complete").asBoolean());
+      assertTrue(incremental(script, "pkg/1000").get("complete").asBoolean());
     }
+  }
+
+  private static JsonNode incremental(Script script, String cursor) throws Exception {
+    script.setProperty("args", JSON.writeValueAsString(Map.of(
+        "repositoryName", "Snapshots", "repositoryFormat", "maven2",
+        "metadataEngine", "DATASTORE_H2", "afterPath", cursor, "pageSize", PAGE_SIZE,
+        "since", "2026-06-01T00:00:00Z")));
+    return JSON.readTree((String) script.run());
   }
 
   private static JsonNode page(Script script, Connection db, String cursor) throws Exception {

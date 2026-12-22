@@ -294,6 +294,26 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         .flatMap(this::lockLiveBlobById);
   }
 
+  @Override
+  public Map<String, AssetBlobRecord> findReusableBlobsBySha256(long storeId, Map<String, Long> sizes) {
+    if (sizes.isEmpty()) return Map.of();
+    // Limit each lookup separately even if many old imports share the same checksum.
+    // Lock live rows by primary key in one order inside the publication transaction.
+    String candidates = String.join(" UNION ALL ",
+        Collections.nCopies(sizes.size(), "(" + reusableBlobIdSql(false) + ")"));
+    List<Object> args = new ArrayList<>();
+    sizes.forEach((hash, size) -> Collections.addAll(args, storeId, hash, size));
+    List<AssetBlobRecord> rows = jdbcTemplate.query("""
+        SELECT b.* FROM asset_blob b
+        JOIN (%s) candidates ON candidates.id = b.id
+        WHERE b.deleted_at IS NULL
+        ORDER BY b.id FOR UPDATE OF b
+        """.formatted(candidates), blobRowMapper, args.toArray());
+    Map<String, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (var row : rows) found.put(row.sha256(), row);
+    return found;
+  }
+
   public Optional<AssetBlobRecord> recoverDeletedBlobBySha256(long blobStoreId, String sha256, long size) {
     if (sha256 == null || sha256.isBlank()) return Optional.empty();
     return findReusableBlobIdBySha256(blobStoreId, sha256, size, true)

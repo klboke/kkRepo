@@ -26,6 +26,14 @@ public interface AssetDao {
 
   Optional<AssetBlobRecord> findReusableBlobBySha256(long blobStoreId, String sha256, long size);
 
+  /** A small group of related files, keyed by SHA-256 with the expected length. */
+  default Map<String, AssetBlobRecord> findReusableBlobsBySha256(long storeId, Map<String, Long> sizes) {
+    Map<String, AssetBlobRecord> found = new java.util.LinkedHashMap<>();
+    sizes.forEach((hash, size) -> findReusableBlobBySha256(storeId, hash, size)
+        .ifPresent(blob -> found.put(hash, blob)));
+    return found;
+  }
+
   Optional<AssetBlobRecord> recoverDeletedBlobBySha256(long blobStoreId, String sha256, long size);
 
   /**
