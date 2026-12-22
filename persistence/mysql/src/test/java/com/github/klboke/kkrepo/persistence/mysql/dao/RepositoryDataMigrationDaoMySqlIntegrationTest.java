@@ -43,8 +43,7 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
         """, Integer.class, firstClaims.get(0).asset().id()));
     assertEquals("migrating", dao.findRepositoryJob(repositoryJobId).orElseThrow().status());
 
-    long assetId = firstClaims.get(0).asset().id();
-    dao.markAssetFailed(assetId, repositoryJobId, 1, "upstream failed");
+    dao.markAssetFailed(firstClaims.getFirst(), 1, "upstream failed");
     dao.refreshRepositoryProgress(repositoryJobId);
 
     assertEquals(
@@ -58,7 +57,7 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
     assertEquals(1, retried.size());
     assertEquals(0, retried.get(0).asset().attempts());
 
-    dao.markAssetMigrated(assetId, repositoryJobId, null, null, null);
+    dao.markAssetMigrated(retried.getFirst(), null, null, null);
     dao.refreshRepositoryProgress(repositoryJobId);
     RepositoryDataMigrationDao.MigrationJobProgress progress = dao.jobProgress(migrationJobId);
     assertEquals(1, progress.migratedAssets());

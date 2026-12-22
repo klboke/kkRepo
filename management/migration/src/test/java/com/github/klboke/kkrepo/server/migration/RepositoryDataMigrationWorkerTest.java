@@ -5,10 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -184,6 +184,22 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
+  void resumedPackageWorkerChecksForDrainedRepositoriesWithoutNewClaims() {
+    Fixture fixture = fixture();
+    try {
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.MAVEN2, "migrating", null, 100, 8, 8, 8, 0, null, null, Map.of(), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(
+          List.of(repositoryJob(RepositoryFormat.MAVEN2, Map.of()), active));
+      fixture.worker.triggerPackages(100L);
+      verify(fixture.migrationDao, timeout(5000)).refreshRepositoryProgress(8L);
+      verify(fixture.migrationDao, never()).refreshRepositoryProgress(7L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
   void packageConcurrencyUsesConfiguredBoundsAndFallback() {
     Fixture fixture = fixture();
     try {
@@ -230,8 +246,8 @@ class RepositoryDataMigrationWorkerTest {
           claim, client, true);
 
       verify(fixture.migrationDao).markAssetMigrated(
-          claim.asset().id(), claim.asset().repositoryJobId(), 20L, 30L, 40L);
-      verify(fixture.migrationDao, never()).markAssetFailed(anyLong(), anyLong(), anyInt(), any());
+          claim, 20L, 30L, 40L);
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
     } finally {
       fixture.worker.shutdown();
     }
@@ -265,9 +281,9 @@ class RepositoryDataMigrationWorkerTest {
         ordered.verify(client).getRepositoryAsset("source", "@scope/demo");
         ordered.verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(false), eq(snapshot));
       }
-      verify(fixture.migrationDao).markAssetMigrated(claim.asset().id(), claim.asset().repositoryJobId(),
+      verify(fixture.migrationDao).markAssetMigrated(claim,
           null, 20L, 32L);
-      verify(fixture.migrationDao, never()).markAssetFailed(anyLong(), anyLong(), anyInt(), any());
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
     } finally {
       fixture.worker.shutdown();
     }
@@ -293,7 +309,7 @@ class RepositoryDataMigrationWorkerTest {
 
       verify(body).close();
       verify(fixture.migrationDao).markAssetFailed(
-          eq(failed.asset().id()), eq(failed.asset().repositoryJobId()), eq(5),
+          eq(failed), eq(5),
           org.mockito.ArgumentMatchers.contains("HTTP 404"));
 
       AssetClaim skipped = claim(11L, 100L, RepositoryFormat.CARGO, "/config.json");
@@ -302,7 +318,7 @@ class RepositoryDataMigrationWorkerTest {
           new Class<?>[] {AssetClaim.class, NexusRestClient.class, boolean.class},
           skipped, client, true);
       verify(fixture.migrationDao).markAssetMigrated(
-          skipped.asset().id(), skipped.asset().repositoryJobId(), null, null, null);
+          skipped, null, null, null);
       verify(client, never()).getRepositoryAsset("source", "/config.json");
     } finally {
       fixture.worker.shutdown();
@@ -445,6 +461,6 @@ class RepositoryDataMigrationWorkerTest {
         1L,
         format,
         "http://nexus.example",
-        Map.of());
+        Map.of(), Instant.EPOCH);
   }
 }

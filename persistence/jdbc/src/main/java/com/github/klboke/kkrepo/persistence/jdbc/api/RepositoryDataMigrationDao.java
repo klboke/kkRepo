@@ -59,7 +59,7 @@ public interface RepositoryDataMigrationDao {
 
   List<AssetClaim> claimAssetsForMigration(Long migrationJobId, int limit, int maxAttempts, Instant retryBefore);
 
-  void markAssetMigrated(long assetId, long repositoryJobId,
+  void markAssetMigrated(AssetClaim claim,
       Long targetComponentId, Long targetAssetId, Long targetAssetBlobId);
 
   /** Repairs staged Conan migration rows to their final manifest-committed asset identities. */
@@ -70,7 +70,7 @@ public interface RepositoryDataMigrationDao {
       long targetAssetId,
       long targetAssetBlobId);
 
-  void markAssetFailed(long assetId, long repositoryJobId, int maxAttempts, String error);
+  void markAssetFailed(AssetClaim claim, int maxAttempts, String error);
 
   int retryFailedAssets(long migrationJobId);
 
@@ -98,7 +98,8 @@ public interface RepositoryDataMigrationDao {
       long targetRepositoryId,
       RepositoryFormat repositoryFormat,
       String sourceBaseUrl,
-      Map<String, Object> jobOptions) {
+      Map<String, Object> jobOptions,
+      Instant claimedAt) {
   }
 
   record MigrationJobProgress(

@@ -87,9 +87,19 @@ class RepositoryDataMigrationWorker {
 
   void triggerPackages(long migrationJobId) {
     trigger("packages:" + migrationJobId, () -> {
-      while (migrateAssetBatch(migrationJobId)) {
+      int concurrency = packageConcurrency(migrationJobId);
+      while (migrateAssetBatch(migrationJobId, concurrency)) {
         if (Thread.currentThread().isInterrupted()) {
           return;
+        }
+      }
+      if (Thread.currentThread().isInterrupted()) return;
+      // A restart can fall between the last asset commit and the final progress
+      // refresh. No new claim will arrive to finish such a repository.
+      for (var repository : migrationDao.listRepositories(migrationJobId)) {
+        if (RepositoryDataMigrationDao.REPOSITORY_MIGRATING.equals(repository.status())
+            || RepositoryDataMigrationDao.REPOSITORY_READY.equals(repository.status())) {
+          migrationDao.refreshRepositoryProgress(repository.id());
         }
       }
       migrationService.refreshJobSummary(migrationJobId);
@@ -178,9 +188,8 @@ class RepositoryDataMigrationWorker {
     return complete;
   }
 
-  private boolean migrateAssetBatch(Long migrationJobId) {
+  private boolean migrateAssetBatch(long migrationJobId, int concurrency) {
     Instant retryBefore = Instant.now().minusSeconds(CLAIM_RETRY_SECONDS);
-    int concurrency = packageConcurrency(migrationJobId);
     List<AssetClaim> claims = transactionTemplate.execute(status ->
         migrationDao.claimAssetsForMigration(migrationJobId, concurrency, MAX_ATTEMPTS, retryBefore));
     if (claims == null || claims.isEmpty()) {
@@ -230,29 +239,18 @@ class RepositoryDataMigrationWorker {
   private void migrateOne(AssetClaim claim, NexusRestClient client, boolean checksumValidation) {
     try {
       if (!shouldMigrateSourceAsset(claim.repositoryFormat(), claim.asset().sourcePath())) {
-        migrationDao.markAssetMigrated(
-            claim.asset().id(),
-            claim.asset().repositoryJobId(),
-            null,
-            null,
-            null);
+        migrationDao.markAssetMigrated(claim, null, null, null);
         return;
       }
       RepositoryDataMigrationWriter.WriteResult result = downloadAndWrite(claim, client, checksumValidation);
-      migrationDao.markAssetMigrated(
-          claim.asset().id(),
-          claim.asset().repositoryJobId(),
+      migrationDao.markAssetMigrated(claim,
           result.componentId(),
           result.assetId(),
           result.assetBlobId());
     } catch (Exception e) {
       log.warn("repository data asset migration failed for repo={} path={}",
           claim.sourceRepositoryName(), claim.asset().sourcePath(), e);
-      migrationDao.markAssetFailed(
-          claim.asset().id(),
-          claim.asset().repositoryJobId(),
-          MAX_ATTEMPTS,
-          errorSummary(e));
+      migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e));
     }
   }
 

@@ -175,22 +175,28 @@ class RepositoryDataMigrationService {
   }
 
   RepositoryDataMigrationStatus enablePackageMigration(long jobId) {
-    migrationJobDao.findById(jobId)
-        .orElseThrow(() -> new IllegalArgumentException("migration job not found: " + jobId));
-    validatePackageMigrationTargets(jobId);
-    migrationDao.setPackageMigrationEnabled(jobId, true);
-    refreshJobSummary(jobId);
+    if (enablePackagesIfNeeded(jobId)) {
+      refreshJobSummary(jobId);
+    }
     return status(jobId);
   }
 
   RepositoryDataMigrationStatus retryFailedPackages(long jobId) {
-    migrationJobDao.findById(jobId)
+    boolean enabled = enablePackagesIfNeeded(jobId);
+    int retried = migrationDao.retryFailedAssets(jobId);
+    if (enabled || retried > 0) {
+      refreshJobSummary(jobId);
+    }
+    return status(jobId);
+  }
+
+  private boolean enablePackagesIfNeeded(long jobId) {
+    MigrationJobRecord job = migrationJobDao.findById(jobId)
         .orElseThrow(() -> new IllegalArgumentException("migration job not found: " + jobId));
     validatePackageMigrationTargets(jobId);
+    if (packageMigrationEnabled(job)) return false;
     migrationDao.setPackageMigrationEnabled(jobId, true);
-    migrationDao.retryFailedAssets(jobId);
-    refreshJobSummary(jobId);
-    return status(jobId);
+    return true;
   }
 
   void refreshJobSummary(long jobId) {
