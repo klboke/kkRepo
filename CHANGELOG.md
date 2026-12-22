@@ -4,6 +4,23 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.7.1 - 2026-12-22
+
+### Fixed
+
+- Report the actual issue time of Docker bearer tokens and signal invalid tokens in the registry challenge. BuildKit can refresh expired credentials during long builds. (#705)
+- Keep **Sync packages** responsive during large Nexus migrations. Workers on different replicas can claim separate assets, renew active downloads, and update progress without recounting the repository after every batch. (#702)
+
+### Changed
+
+- Reduce Docker upload traffic to object storage. After a single PATCH and an empty PUT, kkRepo can publish the verified PATCH object without writing a second copy. When the closing PUT carries a final chunk of known length, kkRepo combines it with the stored chunks without staging it separately. Both paths verify the full length and SHA-256. (#707, #708)
+- Use the keyboard to add or revisit search criteria in Browse. The picker highlights existing fields and shows **Group ID** and **Artifact ID** for Maven. (#706)
+
+### Upgrade Notes
+
+- Upgrading from 1.7.0 requires no new database migration or configuration changes. Both MySQL and PostgreSQL remain at Flyway V78.
+- Docker uploads can continue across a rolling upgrade. Older PATCH objects without the new session marker use the existing verification and write path.
+
 ## 1.7.0 - 2026-12-21
 
 ### Added
