@@ -126,6 +126,42 @@ class DockerRegistryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void closingPutAppendsTheFinalChunkToPatchedBytes() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),
+        "Docker write compatibility is not configured");
+    String image = config.repositoryPath(config.uploadImage() + "/final-chunk-" + System.nanoTime());
+    byte[] prefix = image.getBytes(StandardCharsets.UTF_8);
+    byte[] tail = "-tail".getBytes(StandardCharsets.UTF_8);
+    byte[] body = (image + "-tail").getBytes(StandardCharsets.UTF_8);
+    String digest = "sha256:" + sha256(body);
+    for (Endpoint endpoint : List.of(config.nexus(), config.nexusPlus())) {
+      Exchange started = post(endpoint, endpoint.v2(image + "/blobs/uploads/"), true);
+      assertEquals(202, started.status());
+      URI upload = endpoint.resolve(started.header("Location").orElseThrow());
+      Exchange patched = send(auth(endpoint, true, HttpRequest.newBuilder(upload)
+          .timeout(Duration.ofSeconds(60))
+          .header("Content-Type", "application/octet-stream")
+          .header("Content-Range", "0-" + (prefix.length - 1))
+          .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(prefix))));
+      assertEquals(202, patched.status());
+      assertEquals("0-" + (prefix.length - 1), patched.header("Range").orElseThrow());
+      String location = patched.header("Location").orElseThrow();
+      URI close = endpoint.resolve(location + (location.contains("?") ? "&" : "?") + "digest=" + encode(digest));
+      Exchange completed = send(auth(endpoint, true, HttpRequest.newBuilder(close)
+          .timeout(Duration.ofSeconds(60))
+          .header("Content-Type", "application/octet-stream")
+          .header("Content-Range", prefix.length + "-" + (body.length - 1))
+          .PUT(HttpRequest.BodyPublishers.ofByteArray(tail))));
+      assertEquals(201, completed.status());
+      assertEquals(digest, completed.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+      Exchange downloaded = get(endpoint, endpoint.resolve(completed.header("Location").orElseThrow()), "*/*", true);
+      assertEquals(200, downloaded.status());
+      assertArrayEquals(body, downloaded.body());
+    }
+  }
+
+  @Test
   void chunkedUploadsPreserveOffsetsAndSupportCancellation() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),

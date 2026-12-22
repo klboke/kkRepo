@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DockerUploadServiceTest {
@@ -315,8 +316,10 @@ class DockerUploadServiceTest {
     verify(uploadDao).completeSession("upload-1", digest.value(), digest.algorithm(), 3L);
   }
 
-  @Test
-  void completeMergesMultipleStoredChunksInOrder() {
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(longs = {-1L, 3L})
+  void onlyUnknownLengthFinalChunksNeedStagingAfterAPatch(Long length) {
     DockerUploadDao uploadDao = mock(DockerUploadDao.class);
     DockerBlobStore blobStore = mock(DockerBlobStore.class);
     DockerUploadService service = service(uploadDao, blobStore, null, 3600);
@@ -373,8 +376,8 @@ class DockerUploadServiceTest {
         runtime,
         "upload-2",
         new ByteArrayInputStream("def".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-        3L,
-        null,
+        length,
+        "3-5",
         digest,
         "user",
         "127.0.0.1");
@@ -382,11 +385,26 @@ class DockerUploadServiceTest {
     assertEquals(digest, result.digest());
     assertEquals(6L, result.size());
     assertArrayEquals("abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8), storedBody.get());
-    assertEquals(List.of(
-        DockerUploadService.uploadChunkPath("upload-2", 0),
-        DockerUploadService.uploadChunkPath("upload-2", 1)),
-        storage.logicalPaths());
+    String first = DockerUploadService.uploadChunkPath("upload-2", 0);
+    List<String> expected = length == null || length < 0
+        ? List.of(first, DockerUploadService.uploadChunkPath("upload-2", 1)) : List.of(first);
+    assertEquals(expected, storage.logicalPaths());
+    assertEquals(expected.size(), chunks.size());
     verify(uploadDao).completeSession("upload-2", digest.value(), digest.algorithm(), 6L);
+  }
+
+  @Test
+  void invalidFinalRangeAndOverflowFailBeforeReadingStoredChunksOrTheRequest() {
+    var patch = new SinglePatch("abc");
+    var body = new ByteArrayInputStream("def".getBytes(StandardCharsets.UTF_8));
+    var range = assertThrows(DockerProtocolException.class, () -> patch.service.complete(
+        patch.runtime, "one", body, 3L, "2-4", patch.digest, "user", "127.0.0.1"));
+    assertEquals(416, range.status());
+    var size = assertThrows(DockerProtocolException.class, () -> patch.service.complete(
+        patch.runtime, "one", body, Long.MAX_VALUE, null, patch.digest, "user", "127.0.0.1"));
+    assertEquals(DockerErrorCode.SIZE_INVALID, size.code());
+    assertEquals(3, body.available());
+    verifyNoMoreInteractions(patch.storage);
   }
 
   @Test
