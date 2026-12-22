@@ -345,8 +345,8 @@ class NexusRestClientTest {
     assertTrue(script.contains("asset.field('blob_updated')"));
     assertTrue(script.contains("asset.field('blob_created')"));
     assertTrue(script.contains("blobUpdated == null && blobCreated == null"));
-    assertTrue(script.contains("def nextAfterPath = rows.isEmpty()"));
-    assertTrue(script.contains("complete: rows.size() < pageSize"));
+    assertTrue(script.contains("nextAfterPath = text(asset.field('name'))"));
+    assertTrue(script.contains("complete = batch.size() < pageSize"));
     assertFalse(script.contains("blob_updated >= ?"));
     assertFalse(script.contains("blob_created >= ?"));
     assertTrue(script.contains("def instantClass = jdkClass('java.time.Instant')"));
@@ -399,6 +399,36 @@ class NexusRestClientTest {
     assertTrue(accept.contains("application/vnd.docker.distribution.manifest.v2+json"));
     assertTrue(accept.contains("application/vnd.oci.image.manifest.v1+json"));
     assertEquals("*/*", NexusRestClient.repositoryAssetAccept("v2/team/app/blobs/sha256:abc"));
+  }
+
+  @Test
+  void readsSelectedDetailsConcurrentlyInSummaryOrderAndPropagatesErrors() throws Exception {
+    var fake = new FakeNexus(false);
+    var started = new java.util.concurrent.CountDownLatch(2);
+    var requests = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+    try (var client = new NexusRestClient("http://source.example/", "admin", "secret", OBJECT_MAPPER, false, request -> {
+      String path = request.uri().getPath();
+      if (path.equals("/service/rest/v1/repositories")) {
+        return FakeNexus.json(200, List.of("first", "second", "skip", "broken").stream()
+            .map(name -> Map.of("name", name, "format", "raw", "type", "hosted")).toList());
+      }
+      if (path.startsWith("/service/rest/v1/repositories/raw/hosted/")) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        requests.add(name);
+        if (name.equals("broken")) throw new IOException("source unavailable");
+        started.countDown();
+        if (!started.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("serial lookup");
+        return FakeNexus.json(200, Map.of("name", name));
+      }
+      return fake.send(request);
+    })) {
+      var inventory = client.readInventory(List.of("first", "second"));
+      assertEquals(java.util.Set.of("first", "second"), requests);
+      assertEquals("first", inventory.repositories().get(0).detail().get("name"));
+      assertEquals("second", inventory.repositories().get(1).detail().get("name"));
+      assertTrue(inventory.repositories().get(2).detail().isEmpty());
+      assertThrows(IOException.class, () -> client.readInventory());
+    }
   }
 
   private static NexusRestClient client(FakeNexus nexus) {

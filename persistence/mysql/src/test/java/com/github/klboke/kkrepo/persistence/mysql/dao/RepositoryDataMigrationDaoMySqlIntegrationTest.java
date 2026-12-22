@@ -33,7 +33,7 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
     dao.finishDiscoveryPage(repositoryJobId, null, true);
 
     List<RepositoryDataMigrationDao.AssetClaim> firstClaims = inTransaction(
-        () -> dao.claimAssetsForMigration(migrationJobId, 10, 3, Instant.now().minusSeconds(60)));
+        () -> dao.claimAssetsForMigration(migrationJobId, 10, 3, 60));
     assertEquals(1, firstClaims.size());
     assertEquals(0, firstClaims.get(0).asset().attempts());
     assertEquals(1, jdbc().queryForObject("""
@@ -53,7 +53,7 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
     assertEquals("migrating", dao.findRepositoryJob(repositoryJobId).orElseThrow().status());
 
     List<RepositoryDataMigrationDao.AssetClaim> retried = inTransaction(
-        () -> dao.claimAssetsForMigration(migrationJobId, 10, 3, Instant.now().plusSeconds(1)));
+        () -> dao.claimAssetsForMigration(migrationJobId, 10, 3, -1));
     assertEquals(1, retried.size());
     assertEquals(0, retried.get(0).asset().attempts());
 
@@ -64,6 +64,40 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
     assertEquals(0, progress.failedAssets());
     assertEquals(0, progress.pendingAssets());
     assertFalse(progress.active());
+  }
+
+  @Test
+  void packageLeaseIsIndependentOfTheClaimingAndRecoveringSessionTimeZones() {
+    long repository = insertRepository("migration-time", "maven2");
+    long job = insertMigrationJob(true);
+    var dao = new JdbcRepositoryDataMigrationDao(
+        jdbc(), jsonColumns(), new com.github.klboke.kkrepo.persistence.mysql.MySqlDatabaseDialect());
+    long repo = dao.createRepositoryJob(job, "source", "migration-time", repository,
+        RepositoryFormat.MAVEN2, 100, Map.of());
+    dao.upsertDiscoveredAssets(repo, List.of(asset()), Map.of());
+    dao.finishDiscoveryPage(repo, null, true);
+    inTransaction(() -> {
+      String original = jdbc().queryForObject("SELECT @@session.time_zone", String.class);
+      try {
+        jdbc().execute("SET time_zone = '-06:00'");
+        var claims = dao.claimAssetsForMigration(job, 1, 5, 300);
+        assertEquals(1, claims.size());
+        jdbc().execute("SET time_zone = '+08:00'");
+        assertTrue(dao.claimAssetsForMigration(job, 1, 5, 300).isEmpty());
+        dao.renewAssetClaims(claims);
+        jdbc().update("""
+            UPDATE repository_data_migration_asset SET claimed_at = UTC_TIMESTAMP(3) - INTERVAL 10 MINUTE,
+                updated_at = UTC_TIMESTAMP(3) - INTERVAL 10 MINUTE WHERE repository_job_id = ?
+            """, repo);
+        jdbc().execute("SET time_zone = '-06:00'");
+        var recovered = dao.claimAssetsForMigration(job, 1, 5, 300);
+        assertEquals(1, recovered.size());
+        assertEquals(1, recovered.getFirst().asset().attempts());
+      } finally {
+        jdbc().update("SET time_zone = ?", original);
+      }
+      return null;
+    });
   }
 
   @Test
@@ -82,11 +116,11 @@ class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTes
         RepositoryFormat.MAVEN2, 50, Map.of());
 
     assertEquals(secondRepositoryJobId, inTransaction(() -> dao.claimRepositoryForDiscovery(
-        secondJobId, Instant.now())).orElseThrow().id());
+        secondJobId, 60)).orElseThrow().id());
     assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(
-        secondJobId, Instant.EPOCH)).isEmpty());
+        secondJobId, 60)).isEmpty());
     assertEquals(firstRepositoryJobId, inTransaction(() -> dao.claimRepositoryForDiscovery(
-        firstJobId, Instant.now())).orElseThrow().id());
+        firstJobId, 60)).orElseThrow().id());
   }
 
   private long insertMigrationJob(boolean packageMigrationEnabled) {

@@ -857,6 +857,16 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String leaseNow() {
+      return "UTC_TIMESTAMP(3)";
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "TIMESTAMPADD(SECOND, -?, " + leaseNow() + ")";
+    }
+
+    @Override
     public void upsertDiscoveredAssets(JdbcOperations jdbc, List<DiscoveredAsset> assets) {
       jdbc.batchUpdate(UPSERT_DISCOVERED_ASSET_SQL, assets, Math.min(assets.size(), 500),
           (statement, asset) -> bind(statement, asset));

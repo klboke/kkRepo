@@ -51,6 +51,16 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 class RepositoryDataMigrationServiceTest {
 
+  private static RepositoryDataMigrationRepositoryRecord activeRepository() {
+    return new RepositoryDataMigrationRepositoryRecord(1L, 7L, "source", "target",
+        42L, RepositoryFormat.MAVEN2, "migrating", null, 100, 8, 8, 1, 0, null, null, Map.of(), Instant.EPOCH, null);
+  }
+
+  private static RepositoryRecord target() {
+    return new RepositoryRecord(42L, "target", RepositoryFormat.MAVEN2, RepositoryType.HOSTED,
+        "maven2-hosted", true, 1L, null, null, null, null, null, true, Map.of());
+  }
+
   @Test
   void restartingEnabledPackagesValidatesTargetsWithoutRewritingJob() {
     MigrationJobDao jobs = mock(MigrationJobDao.class);
@@ -61,7 +71,8 @@ class RepositoryDataMigrationServiceTest {
     var enabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
         Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
     when(jobs.findById(7L)).thenReturn(Optional.of(enabled));
-    when(migration.jobProgress(7L)).thenReturn(new MigrationJobProgress(1, 8, 8, 1, 0, 7, true, false));
+    when(migration.listRepositories(7L)).thenReturn(List.of(activeRepository()));
+    when(repositories.findByNames(List.of("target"))).thenReturn(Map.of("target", target()));
     assertEquals(7, service.enablePackageMigration(7L).pendingAssets());
     assertEquals(7, service.retryFailedPackages(7L).pendingAssets());
     verify(migration, never()).setPackageMigrationEnabled(anyLong(), anyBoolean());
@@ -75,18 +86,40 @@ class RepositoryDataMigrationServiceTest {
   }
 
   @Test
+  void listsJobsInRequestedOrderWithOneSharedRepositoryRead() {
+    var jobs = mock(MigrationJobDao.class);
+    var migration = mock(RepositoryDataMigrationDao.class);
+    var service = new RepositoryDataMigrationService(new ObjectMapper(), jobs, migration,
+        mock(RepositoryDao.class), mock(PlatformTransactionManager.class));
+    var first = new MigrationJobRecord(8L, "3.70.1", "http://nexus.test", "finished",
+        Map.of(), Map.of(), Instant.EPOCH, null);
+    var second = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    when(migration.listRepositoryDataJobs(20)).thenReturn(List.of(first, second));
+    when(migration.listRepositoriesForJobs(List.of(8L, 7L))).thenReturn(List.of(activeRepository()));
+    var statuses = service.listJobs(20);
+    assertEquals(8L, statuses.getFirst().jobId());
+    assertEquals(0, statuses.getFirst().pendingAssets());
+    assertEquals(7, statuses.getLast().pendingAssets());
+    verify(migration, never()).listRepositories(anyLong());
+    verify(jobs, never()).findById(anyLong());
+  }
+
+  @Test
   void initialEnableAndRealRetriesRefreshTheJob() {
     MigrationJobDao jobs = mock(MigrationJobDao.class);
     RepositoryDataMigrationDao migration = mock(RepositoryDataMigrationDao.class);
+    RepositoryDao repositories = mock(RepositoryDao.class);
     var service = new RepositoryDataMigrationService(new ObjectMapper(), jobs, migration,
-        mock(RepositoryDao.class), mock(PlatformTransactionManager.class));
+        repositories, mock(PlatformTransactionManager.class));
     assertThrows(IllegalArgumentException.class, () -> service.enablePackageMigration(7L));
     var disabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
         Map.of("packageMigrationEnabled", false), Map.of(), Instant.EPOCH, null);
     var enabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
         Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
     when(jobs.findById(7L)).thenReturn(Optional.of(disabled)).thenReturn(Optional.of(enabled));
-    when(migration.jobProgress(7L)).thenReturn(new MigrationJobProgress(1, 8, 8, 1, 0, 7, true, false));
+    when(migration.listRepositories(7L)).thenReturn(List.of(activeRepository()));
+    when(repositories.findByNames(List.of("target"))).thenReturn(Map.of("target", target()));
     assertEquals(true, service.enablePackageMigration(7L).packageMigrationEnabled());
     when(migration.retryFailedAssets(7L)).thenReturn(1);
     assertEquals(true, service.retryFailedPackages(7L).packageMigrationEnabled());
@@ -108,6 +141,7 @@ class RepositoryDataMigrationServiceTest {
     RepositoryDao repositories = mock(RepositoryDao.class);
     List<String> createdRepositories = new ArrayList<>();
     List<String> createdModes = new ArrayList<>();
+    when(repositories.findByNames(org.mockito.ArgumentMatchers.anyList())).thenCallRealMethod();
     when(repositories.findByName(anyString())).thenAnswer(invocation -> {
       String name = invocation.getArgument(0);
       RepositoryType type = name.equals("maven-central") ? RepositoryType.PROXY : RepositoryType.HOSTED;
@@ -119,8 +153,6 @@ class RepositoryDataMigrationServiceTest {
     when(jobs.findById(7L)).thenReturn(Optional.of(new MigrationJobRecord(
         7L, "3.29.2-02", "http://nexus.test", "running", Map.of(), Map.of(), Instant.EPOCH, null)));
     when(migration.listRepositories(7L)).thenReturn(List.of());
-    when(migration.jobProgress(7L)).thenReturn(new MigrationJobProgress(
-        expected.size(), 0, 0, 0, 0, 0, true, false));
     when(migration.createRepositoryJob(eq(7L), anyString(), anyString(), anyLong(), any(), anyInt(), any()))
         .thenAnswer(invocation -> {
           createdRepositories.add(invocation.getArgument(1));
@@ -131,7 +163,7 @@ class RepositoryDataMigrationServiceTest {
     RepositoryDataMigrationService service = new RepositoryDataMigrationService(
         new ObjectMapper(), jobs, migration, repositories, mock(PlatformTransactionManager.class));
     try (var clients = mockConstruction(NexusRestClient.class,
-        (client, context) -> when(client.readInventory()).thenReturn(inventory))) {
+        (client, context) -> when(client.readInventory(org.mockito.ArgumentMatchers.anyList())).thenReturn(inventory))) {
       service.start(new RepositoryDataMigrationService.RepositoryDataMigrationRequest(
           "http://nexus.test", "admin", "secret", "3.29.2-02", 100, 1, true, null, hosted, proxies));
     }

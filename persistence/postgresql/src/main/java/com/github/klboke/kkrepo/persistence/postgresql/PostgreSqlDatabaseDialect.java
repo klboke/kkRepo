@@ -786,6 +786,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String leaseCutoff() {
+      return "CURRENT_TIMESTAMP(3) - (? * INTERVAL '1 second')";
+    }
+
+    @Override
     public void upsertDiscoveredAssets(JdbcOperations jdbc, List<DiscoveredAsset> assets) {
       jdbc.batchUpdate(UPSERT_DISCOVERED_ASSET_SQL, assets, Math.min(assets.size(), 500),
           (statement, asset) -> bind(statement, asset));

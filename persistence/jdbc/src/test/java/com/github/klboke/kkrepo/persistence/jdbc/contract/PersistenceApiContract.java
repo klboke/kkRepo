@@ -29,6 +29,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectKey;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
@@ -7247,6 +7249,14 @@ public abstract class PersistenceApiContract {
         Map.of("actions", List.of("read")));
     security.insertPrivilegeIfAbsent(privilege);
     security.insertPrivilegeIfAbsent(privilege);
+    var keys = new ArrayList<>(java.util.Collections.nCopies(99,
+        new ObjectKey(ObjectType.USER, "alice", "Local", null)));
+    var absent = new ObjectKey(ObjectType.ROLE, "missing-role", null, null);
+    var token = new ObjectKey(ObjectType.API_KEY, "alice", "Local", "npm");
+    var differentSource = new ObjectKey(ObjectType.USER, "alice", "LDAP", null);
+    keys.addAll(List.of(absent, new ObjectKey(ObjectType.ROLE, "developers", null, null),
+        new ObjectKey(ObjectType.PRIVILEGE, "repository-read", null, null), token, differentSource, absent));
+    assertEquals(List.of(absent, token, differentSource, absent), security.missingObjects(keys));
     security.assignRole(userId, "developers");
     security.assignRole(userId, "developers");
     security.grantPrivilege("developers", privilege.privilegeId());
@@ -8217,7 +8227,7 @@ public abstract class PersistenceApiContract {
           }
           List<RepositoryDataMigrationDao.AssetClaim> claims = inTransaction(() ->
               stores().repositoryDataMigrations().claimAssetsForMigration(
-                  migrationJobId, 2, 3, Instant.now().minusSeconds(60)));
+                  migrationJobId, 2, 3, 60));
           for (RepositoryDataMigrationDao.AssetClaim claim : claims) {
             assertTrue(concurrentlyClaimedIds.add(claim.asset().id()),
                 () -> "Asset was claimed by more than one worker: " + claim.asset().id());
@@ -8257,7 +8267,7 @@ public abstract class PersistenceApiContract {
     assertEquals(1, dao.retryFailedAssets(migrationJobId));
 
     var retried = inTransaction(() -> dao
-        .claimAssetsForMigration(migrationJobId, 10, 3, Instant.now().plusSeconds(1)))
+        .claimAssetsForMigration(migrationJobId, 10, 3, -1))
         .getFirst();
     dao.markAssetMigrated(retried, null, null, null);
     dao.refreshRepositoryProgress(repositoryJobId);
@@ -8265,6 +8275,126 @@ public abstract class PersistenceApiContract {
     assertEquals(8, progress.migratedAssets());
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
+  }
+
+  @Test
+  void repositoryMigrationPageReplaysAndHandoffsKeepCountsAndCursorConsistent() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-sparse", RepositoryFormat.MAVEN2);
+    var targets = stores().repositories().findByNames(List.of("migration-sparse", "missing-repository"));
+    assertEquals(Set.of("migration-sparse"), targets.keySet());
+    assertEquals(repository, targets.get("migration-sparse").id());
+    long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
+        RepositoryFormat.MAVEN2, 100, Map.of());
+    var first = migrationAsset(repo, 1);
+    var second = migrationAsset(repo, 2);
+    assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isPresent());
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, null, "one", false, false, List.of(first), Map.of())));
+    assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isEmpty());
+    assertFalse(inTransaction(() -> dao.storeDiscoveryPage(repo, null, "old", false, true, List.of(second), Map.of())));
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "one", "two", false, true, List.of(first), Map.of())));
+    assertEquals(1, dao.jobProgress(job).discoveredAssets());
+    assertEquals("two", inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).orElseThrow().cursorPath());
+    inTransaction(() -> {
+      dao.markDiscoveryFailure(repo, "one", "stale");
+      assertNull(dao.findRepositoryJob(repo).orElseThrow().lastError());
+      dao.markDiscoveryFailure(repo, "two", "retry");
+      assertEquals("retry", dao.findRepositoryJob(repo).orElseThrow().lastError());
+      return null;
+    });
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "two", "three", false, false, List.of(), Map.of())));
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "three", "four", true, true, List.of(second), Map.of())));
+    assertFalse(inTransaction(() -> dao.storeDiscoveryPage(repo, "four", "older", true, true, List.of(first), Map.of())));
+    assertEquals(2, dao.jobProgress(job).totalAssets());
+    assertEquals("ready", dao.findRepositoryJob(repo).orElseThrow().status());
+    assertTrue(dao.listRepositoriesForJobs(List.of()).isEmpty());
+    assertEquals(1, dao.listRepositoriesForJobs(List.of(job, createMigrationJob(false))).size());
+    var firstAttempt = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, 300));
+    dao.renewAssetClaims(firstAttempt);
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, 300)).isEmpty());
+    var replacement = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, -1));
+    dao.renewAssetClaims(firstAttempt);
+    inTransaction(() -> {
+      dao.markAssetMigrated(firstAttempt.getFirst(), null, null, null);
+      assertEquals(0, dao.jobProgress(job).migratedAssets());
+      dao.markAssetMigrated(replacement.getFirst(), null, null, null);
+      assertEquals(1, dao.jobProgress(job).migratedAssets());
+      return null;
+    });
+  }
+
+  @Test
+  void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
+    long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
+    var nodes = stores().browseNodes();
+    var barrier = new CyclicBarrier(6);
+    List<Callable<Long>> publishers = new ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      String path = "common/parent/file-" + i;
+      publishers.add(() -> {
+        barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        return inReadCommittedTransaction(() -> {
+          nodes.guardRootCreation(repo, path);
+          long asset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+              path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+          nodes.upsertPathAncestors(repo, path, asset, null);
+          return asset;
+        });
+      });
+    }
+    var ids = invokeConcurrently(publishers, 6);
+    assertEquals(6, nodes.listChildren(repo, "common/parent").size());
+    var siblings = new java.util.LinkedHashMap<String, Long>();
+    for (int i = 0; i < ids.size(); i++) {
+      String path = "common/parent/file-" + i;
+      assertEquals(ids.get(i), nodes.findNode(repo, path).orElseThrow().assetId());
+      siblings.put(path, ids.get(i));
+    }
+    inReadCommittedTransaction(() -> {
+      nodes.upsertSiblingAssets(repo, siblings, null);
+      return null;
+    });
+    assertEquals(6, nodes.listChildPaths(repo, "common/parent").size());
+  }
+
+  @Test
+  void repositoryMigrationReusesOnlyLiveBlobsWithMatchingStoreDigestAndSize() {
+    long store = stores().blobStores().insert(blobStore("migration-digests"));
+    long other = stores().blobStores().insert(blobStore("migration-digests-other"));
+    var assets = stores().assets();
+    long id = assets.insertBlob(blob(store, "primary", "migrated"));
+    String hash = "2".repeat(64);
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of()).isEmpty());
+    assertTrue(assets.findReusableBlobsBySha256(other, Map.of(hash, 42L)).isEmpty());
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of(hash, 41L)).isEmpty());
+    var hits = inTransaction(() -> assets.findReusableBlobsBySha256(store, Map.of(hash, 42L, "a".repeat(64), 42L)));
+    assertEquals(Set.of(hash), hits.keySet());
+    assertEquals(id, hits.get(hash).id());
+    assets.markBlobDeletedIfUnreferenced(id, "test");
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of(hash, 42L)).isEmpty());
+  }
+
+  @Test
+  void repositoryMigrationExpiredFinalAttemptCanBeRetriedInsteadOfStayingInFlight() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-recovery", RepositoryFormat.MAVEN2);
+    long repo = migrationRepository(job, repository, "migration-recovery", 2);
+    var last = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, 300)).getFirst();
+    var next = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, -1)).getFirst();
+    assertNotEquals(last.asset().id(), next.asset().id());
+    inTransaction(() -> {
+      dao.markAssetMigrated(last, null, null, null);
+      dao.markAssetMigrated(next, null, null, null);
+      dao.refreshRepositoryProgress(repo);
+      return null;
+    });
+    assertEquals(1, dao.jobProgress(job).failedAssets());
+    assertEquals(1, dao.jobProgress(job).migratedAssets());
+    assertEquals(1, inTransaction(() -> dao.retryFailedAssets(job)));
+    assertEquals(last.asset().id(), inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, 300))
+        .getFirst().asset().id());
   }
 
   @Test
@@ -8277,10 +8407,10 @@ public abstract class PersistenceApiContract {
     for (int i = 0; i < 33; i++) {
       repos.add(migrationRepository(job, repository, "repo-" + (33 - i), 1));
     }
-    var cutoff = Instant.now().minusSeconds(300);
-    var first = inTransaction(() -> dao.claimAssetsForMigration(2, 3, cutoff));
+    int leaseSeconds = 300;
+    var first = inTransaction(() -> dao.claimAssetsForMigration(2, 3, leaseSeconds));
     assertEquals(repos.subList(0, 2), first.stream().map(c -> c.asset().repositoryJobId()).toList());
-    var rest = inTransaction(() -> dao.claimAssetsForMigration(job, 64, 3, cutoff));
+    var rest = inTransaction(() -> dao.claimAssetsForMigration(job, 64, 3, leaseSeconds));
     assertEquals(repos.subList(2, 33), rest.stream().map(c -> c.asset().repositoryJobId()).toList());
   }
 
@@ -8290,17 +8420,17 @@ public abstract class PersistenceApiContract {
     long job = createMigrationJob(true);
     long repository = createRepository("migration-parallel", RepositoryFormat.MAVEN2);
     long repo = migrationRepository(job, repository, "migration-parallel", 5);
-    var cutoff = Instant.now().minusSeconds(300);
+    int leaseSeconds = 300;
     try (var executor = Executors.newSingleThreadExecutor()) {
       var first = inReadCommittedTransaction(() -> {
-        var held = dao.claimAssetsForMigration(job, 2, 3, cutoff);
+        var held = dao.claimAssetsForMigration(job, 2, 3, leaseSeconds);
         assertEquals(2, held.size());
         // The first transaction is intentionally open. Both the admin update and a
         // disjoint batch must finish before it releases its two asset locks.
         var other = executor.submit(() -> {
           dao.setPackageMigrationEnabled(job, true);
           dao.updateMigrationJobSummary(job, "running", Map.of("probe", true));
-          return inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, cutoff));
+          return inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds));
         });
         try {
           var next = other.get(10, java.util.concurrent.TimeUnit.SECONDS);
@@ -8311,7 +8441,7 @@ public abstract class PersistenceApiContract {
         }
         return held;
       });
-      assertEquals(1, inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, cutoff)).size());
+      assertEquals(1, inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).size());
       assertEquals("migrating", dao.findRepositoryJob(repo).orElseThrow().status());
       assertEquals(true, stores().migrationJobs().findById(job).orElseThrow().summary().get("probe"));
       assertEquals(0, first.getFirst().asset().attempts());
@@ -8324,12 +8454,12 @@ public abstract class PersistenceApiContract {
     long job = createMigrationJob(false);
     long repository = createRepository("migration-progress", RepositoryFormat.MAVEN2);
     long repo = migrationRepository(job, repository, "migration-progress", 2);
-    var cutoff = Instant.now().minusSeconds(300);
-    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, cutoff)).isEmpty());
+    int leaseSeconds = 300;
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).isEmpty());
     dao.setPackageMigrationEnabled(job, true);
-    var first = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 3, cutoff)).getFirst();
+    var first = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 3, leaseSeconds)).getFirst();
     // An expired lease and a pending asset must share one ID-ordered batch.
-    var next = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, Instant.now().plusSeconds(60)));
+    var next = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, -60));
     assertEquals(2, next.size());
     assertEquals(first.asset().id(), next.getFirst().asset().id());
     assertEquals(1, next.getFirst().asset().attempts());
@@ -8353,10 +8483,10 @@ public abstract class PersistenceApiContract {
     });
     assertEquals(1, dao.jobProgress(job).migratedAssets());
     assertEquals(0, dao.jobProgress(job).failedAssets());
-    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, cutoff)).isEmpty());
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).isEmpty());
     dao.refreshRepositoryProgress(repo);
     assertTrue(dao.jobProgress(job).active());
-    var retry = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, Instant.now().plusSeconds(60))).getFirst();
+    var retry = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, -60)).getFirst();
     inTransaction(() -> {
       dao.markAssetFailed(retry, 2, "terminal");
       dao.markAssetFailed(retry, 2, "duplicate");
@@ -8368,7 +8498,7 @@ public abstract class PersistenceApiContract {
     assertEquals(1, inTransaction(() -> dao.retryFailedAssets(job)));
     assertEquals(0, dao.jobProgress(job).failedAssets());
     assertEquals(1, dao.jobProgress(job).pendingAssets());
-    var reset = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, cutoff)).getFirst();
+    var reset = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, leaseSeconds)).getFirst();
     // A manual retry reuses the same attempt number. A delayed result from the
     // original claim must not be accepted on behalf of the new lease.
     assertEquals(next.getLast().asset().attempts(), reset.asset().attempts());
@@ -8390,21 +8520,25 @@ public abstract class PersistenceApiContract {
         Map.of("scope", "repository-data", "packageMigrationEnabled", enabled));
   }
 
-  private long migrationRepository(long job, long repository, String name, int count) {
-    var dao = stores().repositoryDataMigrations();
-    long repo = dao.createRepositoryJob(job, name, name, repository, RepositoryFormat.MAVEN2, 100,
-        Map.of("sourceType", "hosted"));
-    List<RepositoryDataMigrationAssetRecord> discovered = new ArrayList<>();
-    for (int index = 0; index < count; index++) {
-      String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
-      discovered.add(new RepositoryDataMigrationAssetRecord(
+  private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
+    String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
+    return new RepositoryDataMigrationAssetRecord(
           null, repo, "source-asset-" + index, "source-component", path, sha256(path),
           RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,
           Instant.parse("2026-07-13T08:00:00Z"), Instant.parse("2026-07-13T08:00:00Z"),
           "admin", "127.0.0.1", "pending", 0, null, null, null, null, null, null,
-          Map.of("sourceRepositoryType", "hosted"), null));
+          Map.of("sourceRepositoryType", "hosted"), null);
+  }
+
+  private long migrationRepository(long job, long repository, String name, int count) {
+    var dao = stores().repositoryDataMigrations();
+    long repo = dao.createRepositoryJob(job, name, name, repository, RepositoryFormat.MAVEN2, 100,
+        Map.of("sourceType", "hosted"));
+    List<RepositoryDataMigrationAssetRecord> discovered = new ArrayList<>();
+    for (int index = 0; index < count; index++) {
+      discovered.add(migrationAsset(repo, index));
     }
     dao.upsertDiscoveredAssets(repo, discovered, Map.of());
     dao.finishDiscoveryPage(repo, null, true);

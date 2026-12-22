@@ -18,7 +18,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect;
 import java.nio.ByteBuffer;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -158,6 +157,16 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
         """, repositoryRowMapper, migrationJobId);
   }
 
+  @Override
+  public List<RepositoryDataMigrationRepositoryRecord> listRepositoriesForJobs(List<Long> jobIds) {
+    if (jobIds.isEmpty()) return List.of();
+    return jdbcTemplate.query("""
+        SELECT * FROM repository_data_migration_repository
+        WHERE migration_job_id IN (%s)
+        ORDER BY migration_job_id, source_repository_name
+        """.formatted(parameters(jobIds.size())), repositoryRowMapper, jobIds.toArray());
+  }
+
   public Optional<RepositoryDataMigrationRepositoryRecord> findRepositoryJob(long repositoryJobId) {
     return jdbcTemplate.query("""
         SELECT *
@@ -167,17 +176,17 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(Instant retryBefore) {
-    return claimRepositoryForDiscovery(null, retryBefore);
+  public Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(int leaseSeconds) {
+    return claimRepositoryForDiscovery(null, leaseSeconds);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(
       Long migrationJobId,
-      Instant retryBefore) {
+      int leaseSeconds) {
     List<Object> args = new ArrayList<>();
     args.add(REPOSITORY_DISCOVERING);
-    args.add(nullableTimestamp(retryBefore));
+    args.add(leaseSeconds);
     String jobPredicate = "";
     if (migrationJobId != null) {
       jobPredicate = "  AND migration_job_id = ?\n";
@@ -187,8 +196,8 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
         SELECT *
         FROM repository_data_migration_repository
         WHERE status = ?
-          AND (claimed_at IS NULL OR claimed_at < ?)
-        """ + jobPredicate + """
+          AND (claimed_at IS NULL OR claimed_at < %s)
+        """.formatted(migrationDialect.leaseCutoff()) + jobPredicate + """
         ORDER BY id
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -199,9 +208,9 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     RepositoryDataMigrationRepositoryRecord row = rows.get(0);
     jdbcTemplate.update("""
         UPDATE repository_data_migration_repository
-        SET claimed_at = CURRENT_TIMESTAMP
+        SET claimed_at = %s
         WHERE id = ?
-        """, row.id());
+        """.formatted(migrationDialect.leaseNow()), row.id());
     return Optional.of(row);
   }
 
@@ -289,6 +298,61 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     return HashColumns.pathHash(record.sourcePath());
   }
 
+  @Override
+  @Transactional
+  public boolean storeDiscoveryPage(long repositoryJobId, String expectedCursor, String nextCursor,
+      boolean complete, boolean release, List<RepositoryDataMigrationAssetRecord> assets,
+      Map<ByteBuffer, TargetAssetRef> existingTargets) {
+    // The source HTTP request ran outside this transaction. Never apply a stale response.
+    if (!lockDiscoveryCursor(repositoryJobId, expectedCursor)) return false;
+    if (complete) {
+      upsertDiscoveredAssets(repositoryJobId, assets, existingTargets);
+      finishDiscoveryPage(repositoryJobId, nextCursor, true);
+      return true;
+    }
+
+    // Count actual changes to this page's keys. A replay, or an existing target,
+    // must not inflate progress. Reconcile the whole repository only on the last page.
+    List<byte[]> hashes = assets.stream().map(JdbcRepositoryDataMigrationDao::sourcePathHash).toList();
+    var before = pageCounts(repositoryJobId, hashes);
+    upsertDiscoveredAssets(repositoryJobId, assets, existingTargets);
+    var after = pageCounts(repositoryJobId, hashes);
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository
+        SET cursor_path = ?, last_error = NULL,
+            claimed_at = CASE WHEN ? THEN NULL ELSE %s END,
+            discovered_assets = discovered_assets + ?, migrated_assets = migrated_assets + ?,
+            failed_assets = failed_assets + ?
+        WHERE id = ?
+        """.formatted(migrationDialect.leaseNow()), nextCursor, release, after.total - before.total, after.migrated - before.migrated,
+        after.failed - before.failed, repositoryJobId);
+    return true;
+  }
+
+  private boolean lockDiscoveryCursor(long id, String expectedCursor) {
+    var cursors = jdbcTemplate.queryForList("""
+        SELECT cursor_path FROM repository_data_migration_repository
+        WHERE id = ? AND status = 'discovering' FOR UPDATE
+        """, String.class, id);
+    return !cursors.isEmpty() && java.util.Objects.equals(expectedCursor, cursors.getFirst());
+  }
+
+  private record PageCounts(long total, long migrated, long failed) {}
+
+  private PageCounts pageCounts(long id, List<byte[]> hashes) {
+    if (hashes.isEmpty()) return new PageCounts(0, 0, 0);
+    List<Object> args = new ArrayList<>(hashes.size() + 1);
+    args.add(id);
+    args.addAll(hashes);
+    return jdbcTemplate.queryForObject("""
+        SELECT COUNT(*), COUNT(CASE WHEN status = 'migrated' THEN 1 END),
+               COUNT(CASE WHEN status = 'failed' THEN 1 END)
+        FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND source_path_hash IN (%s)
+        """.formatted(parameters(hashes.size())), (rs, n) ->
+        new PageCounts(rs.getLong(1), rs.getLong(2), rs.getLong(3)), args.toArray());
+  }
+
   public void finishDiscoveryPage(long repositoryJobId, String nextCursor, boolean complete) {
     Map<String, Long> counts = assetStatusCounts(repositoryJobId);
     long total = counts.values().stream().mapToLong(Long::longValue).sum();
@@ -333,23 +397,24 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     return REPOSITORY_READY;
   }
 
-  public void markDiscoveryFailure(long repositoryJobId, String error) {
+  @Transactional
+  public void markDiscoveryFailure(long repositoryJobId, String expectedCursor, String error) {
+    if (!lockDiscoveryCursor(repositoryJobId, expectedCursor)) return;
     jdbcTemplate.update("""
         UPDATE repository_data_migration_repository
-        SET claimed_at = CURRENT_TIMESTAMP, last_error = ?
+        SET claimed_at = %s, last_error = ?
         WHERE id = ?
-        """, truncate(error), repositoryJobId);
+        """.formatted(migrationDialect.leaseNow()), truncate(error), repositoryJobId);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public List<AssetClaim> claimAssetsForMigration(int limit, int maxAttempts, Instant retryBefore) {
-    return claimAssetsForMigration(null, limit, maxAttempts, retryBefore);
+  public List<AssetClaim> claimAssetsForMigration(int limit, int maxAttempts, int leaseSeconds) {
+    return claimAssetsForMigration(null, limit, maxAttempts, leaseSeconds);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public List<AssetClaim> claimAssetsForMigration(Long migrationJobId, int limit, int maxAttempts, Instant retryBefore) {
+  public List<AssetClaim> claimAssetsForMigration(Long migrationJobId, int limit, int maxAttempts, int leaseSeconds) {
     int batchSize = Math.max(1, limit);
-    var cutoff = nullableTimestamp(retryBefore);
     String enabled = jsonColumns.extractText("mj.options_json", "packageMigrationEnabled");
     List<Long> repositories = jdbcTemplate.queryForList("""
         SELECT r.id
@@ -365,9 +430,9 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     long after = 0;
     while (claims.size() < batchSize) {
       int remaining = batchSize - claims.size();
-      List<Long> ids = candidateIds(repositories, after, remaining, maxAttempts, cutoff);
+      List<Long> ids = candidateIds(repositories, after, remaining, maxAttempts, leaseSeconds);
       if (ids.isEmpty()) break;
-      claims.addAll(lockAssets(ids, maxAttempts, cutoff, enabled));
+      claims.addAll(lockAssets(ids, maxAttempts, leaseSeconds, enabled));
       if (ids.size() < remaining) break;
       after = ids.getLast();
     }
@@ -388,50 +453,68 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     return claims;
   }
 
-  private List<AssetClaim> lockAssets(List<Long> ids, int maxAttempts, Timestamp cutoff, String enabled) {
+  private List<AssetClaim> lockAssets(List<Long> ids, int maxAttempts, int leaseSeconds, String enabled) {
     List<Object> args = new ArrayList<>(ids);
     args.add(maxAttempts);
-    args.add(cutoff);
+    args.add(leaseSeconds);
     List<AssetClaim> locked = jdbcTemplate.query("""
         SELECT a.*, r.migration_job_id, r.source_repository_name, r.target_repository_name,
                r.target_repository_id, r.format AS repository_format,
-               mj.source_data_path, mj.options_json AS job_options_json, CURRENT_TIMESTAMP(3) AS claim_time
+               mj.source_data_path, mj.options_json AS job_options_json, %s AS claim_time
         FROM repository_data_migration_asset a
         JOIN repository_data_migration_repository r ON r.id = a.repository_job_id
         JOIN migration_job mj ON mj.id = r.migration_job_id
         WHERE a.id IN (%s)
           AND r.status IN ('ready', 'migrating') AND %s = 'true'
-          AND a.status IN ('pending', 'migrating') AND a.attempts < ?
-          AND (a.claimed_at IS NULL OR a.claimed_at < ?)
+          AND ((a.status = 'pending' AND a.attempts < ?) OR a.status = 'migrating')
+          AND (a.claimed_at IS NULL OR GREATEST(a.claimed_at, a.updated_at) < %s)
         ORDER BY a.id
         FOR UPDATE OF a SKIP LOCKED
-        """.formatted(parameters(ids.size()), enabled), assetClaimRowMapper, args.toArray());
-    if (!locked.isEmpty()) {
+        """.formatted(migrationDialect.leaseNow(), parameters(ids.size()), enabled, migrationDialect.leaseCutoff()),
+        assetClaimRowMapper, args.toArray());
+    // A replica can stop after taking its last attempt. Once that lease expires
+    // it must become retryable through Retry failed, never remain in flight forever.
+    var claimable = new ArrayList<AssetClaim>(locked.size());
+    for (AssetClaim claim : locked) {
+      var asset = claim.asset();
+      if (asset.attempts() < maxAttempts) {
+        claimable.add(claim);
+      } else {
+        jdbcTemplate.update("""
+            UPDATE repository_data_migration_asset
+            SET status = 'failed', claimed_at = NULL, last_error = ?
+            WHERE id = ?
+            """, "Final migration attempt expired before completion", asset.id());
+        recordCompletion(asset.repositoryJobId(), true);
+      }
+    }
+    if (!claimable.isEmpty()) {
       // The statement timestamp is shared by all rows in this window, even when the
       // application nodes have different clocks. Retries can reset the attempt count.
       List<Object> updates = new ArrayList<>();
-      updates.add(nullableTimestamp(locked.getFirst().claimedAt()));
-      for (AssetClaim claim : locked) updates.add(claim.asset().id());
+      updates.add(nullableTimestamp(claimable.getFirst().claimedAt()));
+      for (AssetClaim claim : claimable) updates.add(claim.asset().id());
       jdbcTemplate.update("""
           UPDATE repository_data_migration_asset
-          SET status = 'migrating', attempts = attempts + 1, claimed_at = ?
+          SET status = 'migrating', attempts = attempts + 1, claimed_at = ?, updated_at = %s
           WHERE id IN (%s)
-          """.formatted(parameters(locked.size())), updates.toArray());
+          """.formatted(migrationDialect.leaseNow(), parameters(claimable.size())), updates.toArray());
     }
-    return locked;
+    return claimable;
   }
 
   private List<Long> candidateIds(
-      List<Long> repositories, long after, int limit, int maxAttempts, Timestamp cutoff) {
+      List<Long> repositories, long after, int limit, int maxAttempts, int leaseSeconds) {
     // Seek each (repository_job_id, status, id) range separately. Equal range bounds
     // keep status in the requested ordering on PostgreSQL: status = ? ORDER BY id
     // can instead scan the primary key from the first already migrated asset.
     String range = """
         (SELECT id FROM repository_data_migration_asset
          WHERE repository_job_id = ? AND status BETWEEN ? AND ? AND id > ?
-           AND attempts < ? AND (claimed_at IS NULL OR claimed_at < ?)
+           AND (attempts < ? OR status = 'migrating')
+           AND (claimed_at IS NULL OR GREATEST(claimed_at, updated_at) < %s)
          ORDER BY status, id LIMIT ?)
-        """;
+        """.formatted(migrationDialect.leaseCutoff());
     // Cap statement size for large jobs. Only the global first 'limit' IDs can win.
     List<Long> ids = new ArrayList<>();
     for (int i = 0; i < repositories.size(); i += REPOSITORIES_PER_QUERY) {
@@ -439,7 +522,7 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
       List<Object> args = new ArrayList<>();
       for (long repository : group) {
         for (String status : List.of(ASSET_PENDING, ASSET_MIGRATING)) {
-          Collections.addAll(args, repository, status, status, after, maxAttempts, cutoff, limit);
+          Collections.addAll(args, repository, status, status, after, maxAttempts, leaseSeconds, limit);
         }
       }
       args.add(limit);
@@ -455,6 +538,18 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
 
   private static String parameters(int size) {
     return String.join(",", Collections.nCopies(size, "?"));
+  }
+
+  // Keep claimed_at stable as the ownership token. A late heartbeat cannot extend a new attempt.
+  @Override
+  @Transactional
+  public void renewAssetClaims(Collection<AssetClaim> claims) {
+    jdbcTemplate.batchUpdate("""
+        UPDATE repository_data_migration_asset SET updated_at = %s
+        WHERE id = ? AND status = 'migrating' AND attempts = ? AND claimed_at = ?
+        """.formatted(migrationDialect.leaseNow()), claims.stream().map(claim -> new Object[] {
+            claim.asset().id(), claim.asset().attempts() + 1, nullableTimestamp(claim.claimedAt())
+        }).toList());
   }
 
   // A claim carries the pre-increment attempt count. Only the owner of that attempt
@@ -498,9 +593,10 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     boolean failed = attempt >= maxAttempts;
     int changed = jdbcTemplate.update("""
         UPDATE repository_data_migration_asset
-        SET status = ?, claimed_at = CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END, last_error = ?
+        SET status = ?, claimed_at = CASE WHEN ? THEN NULL ELSE %s END, updated_at = %s, last_error = ?
         WHERE id = ? AND repository_job_id = ? AND status = 'migrating' AND attempts = ? AND claimed_at = ?
-        """, failed ? ASSET_FAILED : ASSET_PENDING, failed, truncate(error),
+        """.formatted(migrationDialect.leaseNow(), migrationDialect.leaseNow()),
+        failed ? ASSET_FAILED : ASSET_PENDING, failed, truncate(error),
         asset.id(), asset.repositoryJobId(), attempt, nullableTimestamp(claim.claimedAt()));
     if (changed == 1 && failed) recordCompletion(asset.repositoryJobId(), true);
   }
@@ -594,29 +690,6 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
         REPOSITORY_MIGRATING,
         REPOSITORY_FINISHED_WITH_FAILURES,
         REPOSITORY_FINISHED);
-  }
-
-  public MigrationJobProgress jobProgress(long migrationJobId) {
-    List<RepositoryDataMigrationRepositoryRecord> repositories = listRepositories(migrationJobId);
-    long discovered = 0;
-    long total = 0;
-    long migrated = 0;
-    long failed = 0;
-    boolean active = false;
-    boolean failedRepos = false;
-    for (RepositoryDataMigrationRepositoryRecord repository : repositories) {
-      discovered += repository.discoveredAssets();
-      total += repository.totalAssets();
-      migrated += repository.migratedAssets();
-      failed += repository.failedAssets();
-      active = active
-          || REPOSITORY_DISCOVERING.equals(repository.status())
-          || REPOSITORY_READY.equals(repository.status())
-          || REPOSITORY_MIGRATING.equals(repository.status());
-      failedRepos = failedRepos || REPOSITORY_FINISHED_WITH_FAILURES.equals(repository.status());
-    }
-    long pending = Math.max(0, total - migrated - failed);
-    return new MigrationJobProgress(repositories.size(), discovered, total, migrated, failed, pending, active, failedRepos);
   }
 
   public void updateMigrationJobSummary(long migrationJobId, String status, Map<String, Object> summary) {

@@ -220,6 +220,7 @@ class NexusApiMigrationServiceTest {
         com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class.getClassLoader(),
         new Class<?>[] {com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class},
         (proxy, method, args) -> {
+          if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
           if (!method.getName().startsWith("find")) {
             return null;
           }
@@ -395,7 +396,9 @@ class NexusApiMigrationServiceTest {
     return (com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao) Proxy.newProxyInstance(
         com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class.getClassLoader(),
         new Class<?>[] {com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class},
-        (proxy, method, args) -> method.getName().startsWith("find") ? Optional.of(new Object()) : null);
+        (proxy, method, args) -> method.isDefault()
+            ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args)
+            : method.getName().startsWith("find") ? Optional.of(new Object()) : null);
   }
 
   private static NexusSecurityMigrationWriter recordingSecurityWriter(List<String> apiKeys) {
@@ -1801,6 +1804,9 @@ class NexusApiMigrationServiceTest {
               yield null;
             }
             case "listMembers" -> listMembers((Long) args[0]);
+            case "findByNames" -> java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+            case "listAllGroupMembers" -> members.keySet().stream().collect(java.util.stream.Collectors.toMap(
+                id -> id, id -> listMembers(id).stream().map(RepositoryRecord::name).toList()));
             default -> throw new UnsupportedOperationException(method.getName());
           });
     }

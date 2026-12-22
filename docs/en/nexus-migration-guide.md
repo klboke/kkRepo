@@ -158,6 +158,10 @@ Migration tasks, repository scan cursors, asset states, and failure information 
 - If real blob data migration is interrupted, click `Sync packages` again to continue unfinished items.
 - After fixing failed assets, click `Retry failed` to enqueue them again, then run `Sync packages`.
 
+Metadata sync saves the cursor and counters together after each page and reconciles the repository on the final page. Incremental sync can advance through pages with no changes. A late page from another replica cannot overwrite a newer cursor.
+
+Workers renew active downloads every 100 seconds using the database clock. Leases expire five minutes after the last renewal. After a worker stops, click `Sync packages` again after that interval if assets still appear in progress. The next queue scan marks an expired final attempt as failed so you can requeue it with `Retry failed`.
+
 Clicking `Sync packages` again validates the target repositories and resumes work without rewriting an already enabled job. Replicas claim separate assets in the shared database. Each success or final failure updates the repository counters in the same transaction as the asset. The worker reconciles the counters when the queue drains or failed assets are requeued.
 
 Migration is designed to be interruptible and resumable. Completed items remain completed when resuming a job; new jobs refresh discovered npm packuments as described above.

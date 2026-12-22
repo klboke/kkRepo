@@ -6,6 +6,14 @@ import org.springframework.jdbc.core.JdbcOperations;
 
 /** Batch persistence operations for resumable repository-data migration. */
 public interface MigrationPersistenceDialect {
+  /** Shared clock for unzoned MySQL lease columns and PostgreSQL timestamptz. */
+  default String leaseNow() {
+    return "CURRENT_TIMESTAMP(3)";
+  }
+
+  /** Timestamp of a lease timeout, given the age in seconds as one bind parameter. */
+  String leaseCutoff();
+
   void upsertDiscoveredAssets(JdbcOperations jdbc, List<DiscoveredAsset> assets);
 
   record DiscoveredAsset(
