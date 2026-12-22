@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.InputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -157,23 +158,30 @@ public class DockerBlobStore {
       String contentType,
       String createdBy,
       String createdByIp) {
-    return putVerifiedBlob(runtime, digest, body, size, contentType, createdBy, createdByIp, this::executePersist);
+    return putVerifiedBlob(runtime, digest, body, size, contentType, createdBy, createdByIp, null, this::executePersist);
   }
 
   /** Verifies/stores bytes first, then lets the upload owner atomically publish metadata and session state. */
   StoredBlob putVerifiedBlob(
       RepositoryRuntime runtime, DockerDigest digest, InputStream body, long size, String contentType,
-      String createdBy, String createdByIp,
+      String createdBy, String createdByIp, BlobReference stagedChunk,
       Function<Supplier<StoredBlob>, StoredBlob> publication) {
     if (!digest.isSha256()) {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "only sha256 blobs are supported", 400);
     }
     try (VerifyingInputStream verified = new VerifyingInputStream(body, digest, size)) {
-      boolean reuseCandidate = assetDao.findReusableBlobBySha256(
-          runtime.blobStoreId(), digest.hex(), size).isPresent();
-      StoredBlob stored = reuseCandidate
-          ? verifyAndReuseBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication)
-          : storeVerifiedBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      StoredBlob stored;
+      if (stagedChunk != null) {
+        // The immutable PATCH object is already durable. Verify its contents before taking the session lock.
+        verified.transferTo(OutputStream.nullOutputStream());
+        verified.verifyDigest();
+        stored = publication.apply(() -> persistBlob(
+            runtime, digest, stagedChunk, size, contentType, createdBy, createdByIp));
+      } else if (assetDao.findReusableBlobBySha256(runtime.blobStoreId(), digest.hex(), size).isPresent()) {
+        stored = verifyAndReuseBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      } else {
+        stored = storeVerifiedBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      }
       recordDigest(runtime, "verified_blob", "success");
       return stored;
     } catch (RuntimeException e) {
@@ -183,6 +191,12 @@ public class DockerBlobStore {
       recordDigest(runtime, "verified_blob", "failure");
       throw new UncheckedIOException(e);
     }
+  }
+
+  void discardUnregisteredChunk(RepositoryRuntime runtime, BlobReference chunk) {
+    // A concurrent completion may already have transferred this key and removed its session.
+    BlobTransactionCleanup.deleteIfUnreferenced(
+        assetDao, storage(runtime), runtime.blobStoreId(), chunk, "Docker chunk append failure");
   }
 
   private StoredBlob verifyAndReuseBlob(

@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerR
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerTokenResource;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.TokenKind;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerUploadDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
@@ -8146,6 +8147,41 @@ public abstract class PersistenceApiContract {
         repositoryId,
         RepositoryIndexRebuildDao.HELM_GROUP_CONTENT_INVALIDATION,
         RepositoryIndexRebuildDao.ROOT_SCOPE));
+  }
+
+  @Test
+  void dockerChunkOwnershipTransfersOnlyOnCommit() {
+    var uploads = stores().dockerUploads();
+    long repo = createRepository("upload-transfer", RepositoryFormat.DOCKER);
+    uploads.insertSession(new DockerUploadSessionRecord(
+        "transfer", repo, "acme/app", sha256("acme/app"), "STARTED", 0,
+        null, null, "alice", "127.0.0.1", Instant.now().plusSeconds(600), null, null,
+        Map.of("node", "one"), null, null));
+    var first = inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.appendChunk("transfer", 0, 0, 3, "blob://bucket/key", "key", "abcd", 4, 4);
+      return uploads.listChunks("transfer").getFirst();
+    });
+    var attributes = uploads.findSession("transfer").orElseThrow().attributes();
+    assertEquals("one", attributes.get("node"));
+    assertEquals("key", attributes.get(DockerUploadDao.PROMOTABLE_CHUNK));
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.releaseChunk("transfer", first.id(), "key");
+      uploads.releaseChunk("transfer", first.id(), "key");
+      return null;
+    }));
+    assertEquals(first, uploads.listChunks("transfer").getFirst());
+    inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.releaseChunk("transfer", first.id(), "key");
+      uploads.completeSession("transfer", "sha256:abcd", "sha256", 4);
+      return null;
+    });
+    var published = uploads.listChunks("transfer").getFirst();
+    assertNull(published.blobRef());
+    assertEquals("key", published.objectKey());
+    assertEquals(1, uploads.deleteSession("transfer"));
   }
 
   @Test
