@@ -25,7 +25,7 @@ function passwordControl(input) {
   });
 }
 
-function updateFileSelection(input) {
+function updateDirectorySelection(input) {
   let selection = input.nextElementSibling;
   if (!selection?.classList.contains("file-selection")) {
     selection = document.createElement("span");
@@ -58,7 +58,7 @@ export function bindFormControls() {
   bindPickers();
   document.querySelectorAll('.view input[type="password"][autocomplete="new-password"]').forEach(passwordControl);
   document.addEventListener("change", event => {
-    if (event.target.matches('.view input[type="file"]')) updateFileSelection(event.target);
+    if (event.target.matches('.view input[type="file"][webkitdirectory]')) updateDirectorySelection(event.target);
   });
   document.addEventListener("reset", event => {
     for (const selection of event.target.querySelectorAll(".file-selection")) selection.hidden = true;

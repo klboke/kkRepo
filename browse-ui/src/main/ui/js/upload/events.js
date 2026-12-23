@@ -1,4 +1,5 @@
 import { fieldsState, renderUploadFields } from "./fields.js";
+import { bindUploadFilePickers } from "./file-picker.js";
 import { updateUploadPath } from "./paths.js";
 import { uploadSelectedAsset } from "./submit.js";
 
@@ -13,5 +14,7 @@ export function bindUploadEvents() {
 
   document.getElementById("upload-fields").addEventListener("change", updateUploadPath);
 
-  document.getElementById("upload-form").addEventListener("submit", uploadSelectedAsset);
+  const form = document.getElementById("upload-form");
+  bindUploadFilePickers(form);
+  form.addEventListener("submit", uploadSelectedAsset);
 }

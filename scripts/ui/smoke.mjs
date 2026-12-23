@@ -54,6 +54,46 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyUploadFilePicker(page) {
+  // Use the real format definitions without requiring a writable hosted repository.
+  const endpoint = "**/internal/repositories/uploadable";
+  await page.route(endpoint, route => route.fulfill({ json: [
+    { name: "a-files", format: "raw", type: "hosted", online: true },
+    { name: "b-releases", format: "maven2", type: "hosted", online: true },
+  ] }));
+  try {
+    await page.goto(origin + "/browse/#browse/upload");
+    await expect(page.locator("#upload-view")).toBeVisible();
+    const picker = page.locator(".upload-file").first();
+    const input = picker.locator('input[type="file"]');
+    const file = { name: "example.zip", mimeType: "application/zip", buffer: Buffer.from("test") };
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await input.press("Space");
+    await (await chooser).setFiles(file);
+    await expect(picker.locator(".file-picker-name")).toHaveText(file.name);
+    await expect(picker.locator(".file-picker-size")).toHaveText("4 B");
+    await expect(page.locator("#upload-path")).toHaveValue("/example.zip");
+    await page.locator('[data-upload-asset-field="filename"]').fill("custom.zip");
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#upload-path")).toHaveValue("/custom.zip");
+    assert.ok(await input.evaluate(node => node.validity.valueMissing));
+
+    await page.locator("#upload-repository-trigger").click();
+    await page.getByRole("option", { name: /b-releases/ }).click();
+    await input.setInputFiles(file);
+    await page.locator("#upload-add-asset").click();
+    await page.locator(".upload-remove-asset").last().click();
+    assert.equal(await input.evaluate(node => node.files[0].name), file.name);
+    await page.locator("#upload-form").evaluate(form => form.reset());
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+  } finally {
+    await page.unroute(endpoint);
+  }
+}
+
 async function verifyAuditDates(page) {
   const from = page.locator("#audit-log-from");
   const to = page.locator("#audit-log-to");
@@ -608,7 +648,8 @@ try {
   await preset.press("Escape");
   await expect(options).toBeHidden();
 
-  for (const view of ["search", "upload", "browse"]) {
+  await verifyUploadFilePicker(page);
+  for (const view of ["search", "browse"]) {
     await page.goto(origin + "/browse/#browse/" + view);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "search") {
