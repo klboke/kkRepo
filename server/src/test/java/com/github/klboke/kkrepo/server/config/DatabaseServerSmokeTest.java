@@ -401,6 +401,7 @@ class DatabaseServerSmokeTest {
 
       exerciseSharedApplicationFlows(first, second);
       verifyUpgradedProxyDownload(second);
+      NexusManagementSmokeChecks.exercise(first, second);
       YumRepositoryDeletionSmokeChecks.exercise(first, second);
       GroupCacheReclamationSmokeChecks.exercise(first, second);
       MavenSnapshotCleanupSmokeChecks.exercise(first, second, repositoryId -> {

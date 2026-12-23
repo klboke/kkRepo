@@ -336,6 +336,12 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlCoordinationPersistenceDialect
       implements CoordinationPersistenceDialect {
+    @Override
+    public boolean writable(JdbcOperations jdbc) {
+      return Boolean.TRUE.equals(jdbc.queryForObject(
+          "SELECT current_setting('transaction_read_only') = 'off' AND NOT pg_is_in_recovery()", Boolean.class));
+    }
+
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z0-9_.]+");
 
     @Override

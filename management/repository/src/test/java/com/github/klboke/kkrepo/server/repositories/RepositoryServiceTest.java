@@ -2772,6 +2772,10 @@ class RepositoryServiceTest {
         attributes);
   }
 
+  static RepositoryService emptyService() {
+    return service(new StubRepositoryDao());
+  }
+
   private static RepositoryService service(StubRepositoryDao repositories) {
     return new RepositoryService(
         repositories,
@@ -3296,6 +3300,11 @@ class RepositoryServiceTest {
             .toList());
       }
       return result;
+    }
+
+    @Override
+    public void clearMembers(long groupRepositoryId) {
+      membersByGroupId.remove(groupRepositoryId);
     }
 
     @Override

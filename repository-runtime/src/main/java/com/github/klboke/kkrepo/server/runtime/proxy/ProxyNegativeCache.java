@@ -49,7 +49,7 @@ public class ProxyNegativeCache {
   }
 
   public boolean isNotFoundCached(RepositoryRuntime runtime, String path) {
-    if (!enabled || ttl.isZero() || !runtime.isProxy()) {
+    if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return false;
     }
     boolean cached = cache.getString(NAMESPACE, key(runtime, path)).map(NOT_FOUND::equals).orElse(false);
@@ -58,10 +58,10 @@ public class ProxyNegativeCache {
   }
 
   public void rememberNotFound(RepositoryRuntime runtime, String path) {
-    if (!enabled || ttl.isZero() || !runtime.isProxy()) {
+    if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return;
     }
-    cache.putString(NAMESPACE, key(runtime, path), NOT_FOUND, ttl);
+    cache.putString(NAMESPACE, key(runtime, path), NOT_FOUND, Duration.ofMinutes(ttlMinutes(runtime)));
     record(runtime, "negative_store");
   }
 
@@ -77,9 +77,14 @@ public class ProxyNegativeCache {
     cache.evictByPrefix(NAMESPACE, repositoryId + ":");
   }
 
+  private long ttlMinutes(RepositoryRuntime runtime) {
+    return runtime.negativeCacheMinutes() == null ? ttl.toMinutes() : runtime.negativeCacheMinutes();
+  }
+
   private static String key(RepositoryRuntime runtime, String path) {
     var proxy = runtime.outboundProxy();
-    return runtime.id() + ":" + (proxy == null || proxy.systemRevision() == null
+    String policy = runtime.negativeCacheMinutes() == null ? "" : "ttl:" + runtime.negativeCacheMinutes() + ":";
+    return runtime.id() + ":" + policy + (proxy == null || proxy.systemRevision() == null
         ? "" : "system:" + proxy.systemRevision() + ":") + path;
   }
 

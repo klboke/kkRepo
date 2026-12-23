@@ -637,13 +637,18 @@ public class HttpRemoteFetcher {
       return configureRepository(runtime, includeAuthorization, true);
     }
 
+    private Duration repositoryTimeout(RepositoryRuntime runtime) {
+      return timeout == null && runtime != null && runtime.proxyTimeoutSeconds() != null
+          ? Duration.ofSeconds(runtime.proxyTimeoutSeconds()) : timeout;
+    }
+
     private Request configureRepository(RepositoryRuntime runtime, boolean includeAuthorization, boolean content) {
       String trusted = trustedRemoteHost(url, runtime);
       return new Request(
           url,
           etag,
           lastModified,
-          timeout,
+          repositoryTimeout(runtime),
           timeoutProfile,
           headOnly,
           runtime == null ? null : runtime.name(),
@@ -674,7 +679,7 @@ public class HttpRemoteFetcher {
           url,
           etag,
           lastModified,
-          timeout,
+          repositoryTimeout(runtime),
           timeoutProfile,
           headOnly,
           runtime == null ? null : runtime.name(),

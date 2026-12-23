@@ -4,6 +4,23 @@ This document describes prerequisites, execution order, incremental migration, a
 
 kkrepo is compatible with Nexus's `/repository/<repo>/...` URL layout, client protocol behavior, and permission/authentication model. After migration, only point the original Nexus domain to kkrepo. Maven, npm, PyPI, Go, Helm, Cargo/Rust, Dart/Pub, Composer/PHP, Terraform, Swift Package Registry, Ansible Galaxy, Conda, APT/Debian, Alpine/APK, R/CRAN, NuGet, RubyGems, Yum, and other migrated non-Docker client configurations do not need to change. Docker / OCI uses Registry HTTP API V2 `/v2/...` routes; preserve repository names and connector/path-based routing when cutting Docker clients over.
 
+## Reusing Nexus Terraform configuration
+
+For configurations managed with `sonatype-nexus-community/sonatyperepo`, keep the provider
+and resource addresses. The [tested subset and examples](../../compat-test/nexus-management-mapping.md)
+cover provider 1.23.0 and 1.24.0. Terraform manages configuration only. Migrate the artifact data separately.
+
+1. Pause automated applies and back up state securely. Check the target names, store types,
+   role grants and reverse proxy headers. Pre-create matching cleanup policies for each
+   format. Changing policy assignments pauses scheduled cleanup until an administrator
+   reviews the targets and enables the schedule again.
+2. Use a separate local working directory and state. Copy the source state or import the
+   existing target objects. Configure the provider for kkRepo and supply write-only secrets
+   separately. Local users have the Nexus source `default`.
+3. Run a normal `terraform plan -detailed-exitcode`. Review any creation, replacement or
+   deletion before changing automation. Resume only after the migrated configuration
+   produces the expected plan. An unchanged configuration should return exit code 0.
+
 ## Repository Data Scope And Format Boundaries
 
 - **Default scope:** Repository-data migration scans hosted repositories by default. To migrate a source proxy repository kept as historical backup data or upstream cache data, explicitly add its name under `Optional proxy repositories` on the migration page.
