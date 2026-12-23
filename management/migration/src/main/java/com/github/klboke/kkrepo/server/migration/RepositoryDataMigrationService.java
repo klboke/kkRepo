@@ -66,18 +66,24 @@ class RepositoryDataMigrationService {
     boolean checksumValidation = request.checksumValidation() == null
         ? DEFAULT_CHECKSUM_VALIDATION
         : request.checksumValidation();
-    NexusInventory inventory = new NexusRestClient(
+    List<String> scope = requestedScope(request.repositories(), request.backupProxyRepositories());
+    NexusInventory inventory;
+    try (var client = new NexusRestClient(
         request.sourceBaseUrl(),
         request.sourceUsername(),
         request.sourcePassword(),
-        objectMapper).readInventory();
+        objectMapper)) {
+      inventory = client.readInventory(scope);
+    }
     NexusSourceProfile sourceProfile = NexusSourceProfile.fromInventory(inventory, request.sourceNexusVersion());
+    List<String> backupProxyNames = normalizeNames(request.backupProxyRepositories());
     NexusMigrationPlan migrationPlan = new MigrationPlanBuilder().build(
         sourceProfile,
         new MigrationScope(
-            requestedScope(request.repositories(), request.backupProxyRepositories()),
+            scope,
             true,
-            !normalizeNames(request.backupProxyRepositories()).isEmpty()));
+            !backupProxyNames.isEmpty(),
+            backupProxyNames));
     List<SourceRepository> sourceRepositories = sourceRepositories(
         inventory,
         request.repositories(),
@@ -139,8 +145,12 @@ class RepositoryDataMigrationService {
   RepositoryDataMigrationStatus status(long jobId) {
     MigrationJobRecord job = migrationJobDao.findById(jobId)
         .orElseThrow(() -> new IllegalArgumentException("migration job not found: " + jobId));
-    List<RepositoryDataMigrationRepositoryRecord> repositories = migrationDao.listRepositories(jobId);
-    MigrationJobProgress progress = migrationDao.jobProgress(jobId);
+    return status(job, migrationDao.listRepositories(jobId));
+  }
+
+  private RepositoryDataMigrationStatus status(
+      MigrationJobRecord job, List<RepositoryDataMigrationRepositoryRecord> repositories) {
+    MigrationJobProgress progress = RepositoryDataMigrationDao.progress(repositories);
     return new RepositoryDataMigrationStatus(
         job.id(),
         job.status(),
@@ -167,28 +177,35 @@ class RepositoryDataMigrationService {
   }
 
   List<RepositoryDataMigrationStatus> listJobs(int limit) {
-    return migrationDao.listRepositoryDataJobs(limit).stream()
-        .map(job -> status(job.id()))
-        .toList();
+    List<MigrationJobRecord> jobs = migrationDao.listRepositoryDataJobs(limit);
+    var repositories = migrationDao.listRepositoriesForJobs(jobs.stream().map(MigrationJobRecord::id).toList())
+        .stream().collect(java.util.stream.Collectors.groupingBy(RepositoryDataMigrationRepositoryRecord::migrationJobId));
+    return jobs.stream().map(job -> status(job, repositories.getOrDefault(job.id(), List.of()))).toList();
   }
 
   RepositoryDataMigrationStatus enablePackageMigration(long jobId) {
-    migrationJobDao.findById(jobId)
-        .orElseThrow(() -> new IllegalArgumentException("migration job not found: " + jobId));
-    validatePackageMigrationTargets(jobId);
-    migrationDao.setPackageMigrationEnabled(jobId, true);
-    refreshJobSummary(jobId);
+    if (enablePackagesIfNeeded(jobId)) {
+      refreshJobSummary(jobId);
+    }
     return status(jobId);
   }
 
   RepositoryDataMigrationStatus retryFailedPackages(long jobId) {
-    migrationJobDao.findById(jobId)
+    boolean enabled = enablePackagesIfNeeded(jobId);
+    int retried = migrationDao.retryFailedAssets(jobId);
+    if (enabled || retried > 0) {
+      refreshJobSummary(jobId);
+    }
+    return status(jobId);
+  }
+
+  private boolean enablePackagesIfNeeded(long jobId) {
+    MigrationJobRecord job = migrationJobDao.findById(jobId)
         .orElseThrow(() -> new IllegalArgumentException("migration job not found: " + jobId));
     validatePackageMigrationTargets(jobId);
+    if (packageMigrationEnabled(job)) return false;
     migrationDao.setPackageMigrationEnabled(jobId, true);
-    migrationDao.retryFailedAssets(jobId);
-    refreshJobSummary(jobId);
-    return status(jobId);
+    return true;
   }
 
   void refreshJobSummary(long jobId) {
@@ -285,8 +302,9 @@ class RepositoryDataMigrationService {
 
   private Map<String, RepositoryRecord> targetRepositories(List<SourceRepository> sourceRepositories) {
     LinkedHashMap<String, RepositoryRecord> records = new LinkedHashMap<>();
+    var targets = repositoryDao.findByNames(sourceRepositories.stream().map(SourceRepository::name).toList());
     for (SourceRepository source : sourceRepositories) {
-      repositoryDao.findByName(source.name())
+      java.util.Optional.ofNullable(targets.get(source.name()))
           .filter(record -> validTargetType(source.migrationMode(), record.type()))
           .ifPresent(record -> records.put(source.name(), record));
     }
@@ -294,8 +312,11 @@ class RepositoryDataMigrationService {
   }
 
   private void validatePackageMigrationTargets(long jobId) {
-    List<String> invalidTargets = migrationDao.listRepositories(jobId).stream()
-        .filter(repository -> !validPackageMigrationTarget(repository))
+    var repositories = migrationDao.listRepositories(jobId);
+    var targets = repositoryDao.findByNames(repositories.stream()
+        .map(RepositoryDataMigrationRepositoryRecord::targetRepositoryName).toList());
+    List<String> invalidTargets = repositories.stream()
+        .filter(repository -> !validPackageMigrationTarget(repository, targets.get(repository.targetRepositoryName())))
         .map(repository -> repository.targetRepositoryName() + " (" + repository.format().id() + ")")
         .toList();
     if (!invalidTargets.isEmpty()) {
@@ -304,13 +325,12 @@ class RepositoryDataMigrationService {
     }
   }
 
-  private boolean validPackageMigrationTarget(RepositoryDataMigrationRepositoryRecord repository) {
+  private static boolean validPackageMigrationTarget(
+      RepositoryDataMigrationRepositoryRecord repository, RepositoryRecord target) {
     String migrationMode = string(repository.options() == null ? null : repository.options().get("migrationMode"));
-    return repositoryDao.findByName(repository.targetRepositoryName())
-        .filter(target -> validTargetType(migrationMode, target.type()))
-        .filter(target -> target.id() != null && target.id().equals(repository.targetRepositoryId()))
-        .filter(target -> target.format() == repository.format())
-        .isPresent();
+    return target != null && validTargetType(migrationMode, target.type())
+        && target.id() != null && target.id().equals(repository.targetRepositoryId())
+        && target.format() == repository.format();
   }
 
   private static boolean validTargetType(String migrationMode, RepositoryType targetType) {

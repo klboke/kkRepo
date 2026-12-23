@@ -372,7 +372,7 @@ h2 {
 }
 
 .search-form {
-  gap: 10px;
+  gap: 10px 14px;
   padding-top: 16px;
   padding-bottom: 12px;
 }

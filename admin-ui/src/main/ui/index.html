@@ -186,12 +186,12 @@
       <div class="proxy-dialog-header"><h2 id="proxy-repository-list-title">Repository proxies</h2></div>
       <div class="proxy-dialog-body">
         <div class="proxy-settings-toolbar">
-          <select id="proxy-repository-mode-filter" aria-label="Filter by proxy mode">
+          <kk-picker><select id="proxy-repository-mode-filter" aria-label="Filter by proxy mode" hidden>
             <option value="">All proxy modes</option>
             <option value="INHERIT">Use system settings</option>
             <option value="OVERRIDE">Use repository settings</option>
             <option value="DIRECT">Direct connection</option>
-          </select>
+          </select></kk-picker>
         </div>
         <div class="nx-table-frame"><table class="nx-table">
           <thead><tr><th>Repository</th><th>Proxy mode</th><th>Upstream route</th><th>Actions</th></tr></thead>
@@ -209,13 +209,13 @@
         <div class="proxy-dialog-body">
           <div class="form-grid">
             <label class="full-width"><span>Proxy mode</span>
-              <select id="scoped-proxy-mode">
+              <kk-picker><select id="scoped-proxy-mode" hidden>
                 <option value="DIRECT">Direct connection</option>
                 <option value="INHERIT">Use system settings</option>
                 <option value="OVERRIDE">Use repository settings</option>
-              </select>
+              </select></kk-picker>
             </label>
-            <label><span>Proxy type</span><select id="scoped-proxy-type"><option value="" disabled>Not configured</option><option value="HTTP">HTTP</option><option value="SOCKS">SOCKS5</option></select></label>
+            <label><span>Proxy type</span><kk-picker><select id="scoped-proxy-type" hidden><option value="" disabled>Not configured</option><option value="HTTP">HTTP</option><option value="SOCKS">SOCKS5</option></select></kk-picker></label>
             <label><span>Proxy host</span><input id="scoped-proxy-host" autocomplete="off"></label>
             <label><span>Proxy port</span><input id="scoped-proxy-port" type="number" min="1" max="65535"></label>
             <label><span>Proxy username</span><input id="scoped-proxy-username" autocomplete="off"></label>
@@ -257,7 +257,7 @@
       <form id="proxy-test-form">
         <div class="proxy-dialog-header"><h2 id="proxy-test-title">Test connection</h2></div>
         <div class="proxy-dialog-body">
-          <label><span>Test upstream</span><select id="proxy-test-repository" required></select></label>
+          <label><span>Test upstream</span><kk-picker><select id="proxy-test-repository" required hidden></select></kk-picker></label>
           <p class="form-note">Tests the current form settings against the selected upstream.</p>
           <p class="form-note" id="proxy-test-result" role="status"></p>
         </div>
@@ -291,7 +291,7 @@
         <div class="proxy-dialog-body">
           <p class="form-note">Open this page through the trusted proxy. Use the path of a file you can download from the selected Blob Store.</p>
           <div class="form-grid">
-            <label class="full-width"><span>File Blob Store</span><select id="offload-probe-store" required></select></label>
+            <label class="full-width"><span>File Blob Store</span><kk-picker><select id="offload-probe-store" required hidden></select></kk-picker></label>
             <label class="full-width"><span>Artifact path</span><input id="offload-probe-path" placeholder="/repository/my-repository/path/to/file" required></label>
           </div>
         </div>

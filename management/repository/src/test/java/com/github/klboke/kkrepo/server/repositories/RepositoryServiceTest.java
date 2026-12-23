@@ -9,6 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doReturn;
@@ -970,6 +974,57 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void dockerWritesRequireExplicitFirstHostedMemberAndNeverFollowReordering() {
+    var repositories = new StubRepositoryDao(
+        dockerRepository(11L, "one", 15001), dockerRepository(12L, "two", 15002),
+        new RepositoryRecord(13L, "upstream", RepositoryFormat.DOCKER, RepositoryType.PROXY,
+            "docker-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of()));
+    var service = service(repositories);
+    var runtimes = new RepositoryRuntimeRegistry(repositories, 0);
+    var members = List.of("one", "two", "upstream");
+    var created = service.create(new CreateCommand("images", "docker-group", true, "default", true,
+        null, null, null, null, null, new GroupSettings(members)));
+    assertNull(created.group().writableMember());
+    assertNull(runtimes.resolve("images").orElseThrow().dockerWritableMember());
+
+    var configured = service.update("images", new UpdateCommand(null, null, null, null, null, null,
+        null, null, new GroupSettings(members, "one")));
+    assertEquals("one", configured.group().writableMember());
+    var fresh = runtimes.resolveFreshById(created.id()).orElseThrow();
+    assertEquals("one", fresh.dockerWritableMember());
+    assertEquals("one", fresh.withMembers(fresh.members()).dockerWritableMember());
+    assertThrows(RepositoryValidationException.class,
+        () -> service.replaceMembers("images", List.of("two", "one")));
+    assertThrows(RepositoryValidationException.class,
+        () -> service.replaceMembers("images", List.of("two")));
+    assertEquals("one", service.replaceMembers("images", List.of("one", "two")).group().writableMember());
+    assertEquals("one", service.update("images",
+        new UpdateCommand(true, null, null, null, null, null, null, null, null)).group().writableMember());
+    assertNull(service.update("images", new UpdateCommand(null, null, null, null, null, null,
+        null, null, new GroupSettings(List.of("two", "one"), ""))).group().writableMember());
+    assertNull(runtimes.resolveFreshById(created.id()).orElseThrow().dockerWritableMember());
+  }
+
+  @Test
+  void rejectsInvalidDockerDeploymentTargets() {
+    for (var settings : List.of(
+        new GroupSettings(List.of(), "one"),
+        new GroupSettings(List.of("proxy", "one"), "proxy"),
+        new GroupSettings(List.of("proxy", "one"), "one"),
+        new GroupSettings(List.of("one"), "missing"))) {
+      var service = service(new StubRepositoryDao(dockerRepository(11L, "one", 15001),
+          new RepositoryRecord(12L, "proxy", RepositoryFormat.DOCKER, RepositoryType.PROXY,
+              "docker-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of())));
+      assertThrows(RepositoryValidationException.class, () -> service.create(new CreateCommand(
+          "images", "docker-group", true, "default", true, null, null, null, null, null, settings)));
+    }
+    var service = service(new StubRepositoryDao(helmRepository(15L, "helm", RepositoryType.HOSTED)));
+    assertThrows(RepositoryValidationException.class, () -> service.create(new CreateCommand(
+        "charts", "helm-group", true, "default", true, null, null, null, null, null,
+        new GroupSettings(List.of("helm"), "helm"))));
+  }
+
+  @Test
   void createRejectsDuplicateDockerConnectorPort() {
     StubRepositoryDao repositories = new StubRepositoryDao(dockerRepository(20L, "docker-hosted-a", 5000));
     RepositoryService service = service(repositories);
@@ -1513,6 +1568,26 @@ class RepositoryServiceTest {
     var unblock = json.readValue("{\"blockOutboundConnections\":false}", ProxySettings.class);
     assertEquals(false, service.update("blocked-proxy", new UpdateCommand(null, null, null, null,
         unblock, null, null, null, null)).proxy().blockOutboundConnections());
+  }
+
+  @Test
+  void proxyBackoffIsReadOncePerListAndNeverCopiedOntoHostedRepositories() {
+    var first = new RepositoryRecord(11L, "first", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of());
+    var second = new RepositoryRecord(12L, "second", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.com", null, null, null, true, Map.of());
+    var service = service(new StubRepositoryDao(repository(1L), first, second));
+    var states = mock(ProxyStateDao.class);
+    service.setOutboundProxySettings(mock(OutboundProxySettings.class), states);
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of(10L, 11L));
+    assertEquals(List.of("first"), service.list().stream()
+        .filter(RepositoryView::remoteAutoBlocked).map(RepositoryView::name).toList());
+    verify(states).blockedRepositoryIds(any());
+    verify(states, never()).isBlocked(anyLong(), any());
+    when(states.isBlocked(eq(11L), any())).thenReturn(true);
+    assertTrue(service.get("first").remoteAutoBlocked());
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of());
+    assertFalse(service.list().stream().anyMatch(RepositoryView::remoteAutoBlocked));
   }
 
   @Test

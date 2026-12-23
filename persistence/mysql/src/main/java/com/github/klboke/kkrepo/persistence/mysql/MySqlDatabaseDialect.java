@@ -245,7 +245,7 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlComponentPersistenceDialect
       implements ComponentPersistenceDialect {
-    private static final Pattern COLUMN = Pattern.compile("[a-z_]+");
+    private static final Pattern COLUMN = Pattern.compile("(?:[a-z_]+\\.)?[a-z_]+");
     private static final String UPSERT_RETURNING_ID_SQL = """
         INSERT INTO component
           (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -744,6 +744,11 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlSecurityPersistenceDialect
       implements SecurityPersistenceDialect {
+    @Override
+    public String insertScanTasksIfAbsent(String insertSql) {
+      return insertSql + " ON DUPLICATE KEY UPDATE id = id";
+    }
+
     private final JsonPersistenceDialect json;
 
     private MySqlSecurityPersistenceDialect(JsonPersistenceDialect json) {
@@ -751,17 +756,17 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public String claimScanCandidatesSql() {
+    public String claimScanCandidatesSql(boolean preferEvents) {
       return """
           SELECT c.*
           FROM asset a
           JOIN security_scan_candidate c ON c.asset_id = a.id
           WHERE c.pending = TRUE
-          ORDER BY c.changed_at, c.asset_id
+          ORDER BY %sc.changed_at, c.asset_id
           LIMIT ?
           FOR SHARE OF a SKIP LOCKED
           FOR UPDATE OF c SKIP LOCKED
-          """;
+          """.formatted(preferEvents ? "c.from_content_event DESC, " : "");
     }
 
     @Override
@@ -849,6 +854,21 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
     private MySqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public boolean requiresBrowseRootGuard() {
+      return true;
+    }
+
+    @Override
+    public String leaseNow() {
+      return "UTC_TIMESTAMP(3)";
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "TIMESTAMPADD(SECOND, -?, " + leaseNow() + ")";
     }
 
     @Override

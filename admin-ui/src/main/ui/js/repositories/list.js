@@ -1,3 +1,4 @@
+import { repositoryStatus } from "#ui-shared/repository-status.js";
 import { renderCopyableLocation } from "../controls/clipboard.js";
 import { escapeHtml, lowerOrEmpty, lucideIcon } from "../controls/display.js";
 import { formatBadge } from "../controls/formats.js";
@@ -35,7 +36,7 @@ function filteredRepositories() {
   return listState.repositories.filter((repo) => {
     if (store && repo.blobStoreName !== store) return false;
     if (!filter) return true;
-    return `${repo.name} ${lowerOrEmpty(repo.type)} ${lowerOrEmpty(repo.format)} ${lowerOrEmpty(repo.recipe)} ${lowerOrEmpty(repo.blobStoreName)} ${lowerOrEmpty(repositoryDisplayUrl(repo))}`.includes(filter);
+    return `${repo.name} ${lowerOrEmpty(repo.type)} ${lowerOrEmpty(repo.format)} ${lowerOrEmpty(repo.recipe)} ${lowerOrEmpty(repositoryStatus(repo).label)} ${lowerOrEmpty(repo.blobStoreName)} ${lowerOrEmpty(repositoryDisplayUrl(repo))}`.includes(filter);
   });
 }
 
@@ -82,8 +83,7 @@ function renderRepositories() {
   const filtered = filteredRepositories();
   renderUsageSummary("repository", filtered, repositoryUsage);
   const rows = sortRepositories(filtered).map((repo) => {
-    const status = repo.online ? "Online" : "Offline";
-    const tone = repo.online ? "ok" : "warn";
+    const { label, tone } = repositoryStatus(repo);
     const displayUrl = repositoryDisplayUrl(repo);
     const blobStore = repo.blobStoreName
       ? escapeHtml(repo.blobStoreName)
@@ -95,7 +95,7 @@ function renderRepositories() {
         <td data-extra-column>${escapeHtml(repo.recipe)}</td>
         <td data-extra-column>${escapeHtml(lowerOrEmpty(repo.type))}</td>
         <td>${formatBadge(repo.format)}</td>
-        <td><span class="state-badge compact ${tone}">${status}</span></td>
+        <td><span class="state-badge compact repository-status ${tone}">${escapeHtml(label)}</span></td>
         <td data-extra-column class="repository-store-column">${blobStore}</td>
         <td class="inventory-count" data-extra-column>${renderRepositoryMetric(repositoryUsage, repo, "assetCount")}</td>
         <td class="inventory-count" data-extra-column>${renderRepositoryMetric(repositoryUsage, repo, "totalBytes", true)}</td>
@@ -131,7 +131,7 @@ function refreshRepositoryStoreFilter() {
   // Preserve a drill-down to a store with no visible repositories.
   if (selected && !names.includes(selected)) names.push(selected);
   select.innerHTML = '<option value="">All blob stores</option>'
-    + names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+    + names.map((name) => `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`).join("");
   select.value = selected;
 }
 

@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
+import com.github.klboke.kkrepo.security.scan.FindingProjection;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanCompleteness;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
@@ -50,6 +51,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -537,12 +539,10 @@ public class SecurityScanExecutor {
         "vulnerability-report",
         response.reportJson(),
         "application/json");
-    List<ScannerContract.Finding> normalizedFindings = response.findings().stream()
-        .limit(ScannerContract.MAX_FINDING_PROJECTION_COUNT)
-        .toList();
-    boolean truncated = response.findings().size() > normalizedFindings.size();
+    var projection = FindingProjection.collect(response.findings());
+    var normalizedFindings = projection.byKey().values();
     ScanCompleteness completeness =
-        combinedCompleteness(responseCompleteness, sbom.inventoryComplete(), truncated);
+        combinedCompleteness(responseCompleteness, sbom.inventoryComplete(), projection.truncated());
     ScanState status = completeness == ScanCompleteness.COMPLETE
         ? ScanState.COMPLETE : ScanState.PARTIAL;
     Map<Severity, Integer> counts = severityCounts(normalizedFindings);
@@ -574,8 +574,8 @@ public class SecurityScanExecutor {
         task.startedAt() == null ? now : task.startedAt(),
         now,
         now);
-    List<ScanFinding> findings = normalizedFindings.stream()
-        .map(finding -> toFinding(finding, now))
+    List<ScanFinding> findings = projection.byKey().entrySet().stream()
+        .map(entry -> toFinding(entry.getKey(), entry.getValue(), now))
         .toList();
     return finalizer.finalizeRun(
         task, profile, config, subject.identity(), proposed, findings);
@@ -767,14 +767,7 @@ public class SecurityScanExecutor {
     return new ScannerAdapterException(code, "Scanner document schema is invalid", false);
   }
 
-  private static ScanFinding toFinding(ScannerContract.Finding finding, Instant now) {
-    String packageIdentity = !blank(finding.packageUrl())
-        ? finding.packageUrl() : finding.packageName();
-    String locationIdentity = String.join("\n", finding.locations());
-    String key = blank(finding.findingKey())
-        ? ScanFingerprints.finding(
-            finding.advisoryId(), packageIdentity, finding.installedVersion(), locationIdentity)
-        : finding.findingKey();
+  private static ScanFinding toFinding(String key, ScannerContract.Finding finding, Instant now) {
     return new ScanFinding(
         null,
         0,
@@ -800,7 +793,7 @@ public class SecurityScanExecutor {
   }
 
   private static Map<Severity, Integer> severityCounts(
-      List<ScannerContract.Finding> findings) {
+      Collection<ScannerContract.Finding> findings) {
     Map<Severity, Integer> counts = new EnumMap<>(Severity.class);
     for (Severity severity : Severity.values()) counts.put(severity, 0);
     for (var finding : findings) {
@@ -810,7 +803,7 @@ public class SecurityScanExecutor {
     return counts;
   }
 
-  private static Severity maxSeverity(List<ScannerContract.Finding> findings) {
+  private static Severity maxSeverity(Collection<ScannerContract.Finding> findings) {
     Severity maximum = Severity.UNKNOWN;
     for (var finding : findings) {
       Severity severity = finding.severity() == null ? Severity.UNKNOWN : finding.severity();

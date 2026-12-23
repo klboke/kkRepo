@@ -29,6 +29,12 @@ public interface RepositoryDao {
 
   Optional<RepositoryRecord> findByName(String name);
 
+  default Map<String, RepositoryRecord> findByNames(List<String> names) {
+    Map<String, RepositoryRecord> result = new java.util.LinkedHashMap<>();
+    for (String name : names) findByName(name).ifPresent(record -> result.put(name, record));
+    return result;
+  }
+
   /** Lock an existing configuration row until the caller's transaction commits. */
   Optional<RepositoryRecord> lockByName(String name);
 

@@ -65,6 +65,62 @@
   width: 220px;
 }
 
+.search-criteria {
+  display: contents;
+}
+
+.search-criterion {
+  position: relative;
+  width: min(220px, 100%);
+}
+
+.search-criterion label > span {
+  min-height: 20px;
+  padding-inline-end: 30px;
+  overflow-wrap: anywhere;
+}
+
+.search-form .search-criterion input {
+  width: 100%;
+  min-width: 0;
+}
+
+.search-criterion .row-action {
+  position: absolute;
+  top: -2px;
+  inset-inline-end: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.search-criterion .row-action:hover,
+.search-criterion .row-action:focus-visible {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+#component-pager td {
+  text-align: center;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+#component-page-error {
+  color: var(--danger);
+}
+
+.search-criterion.is-unsupported input {
+  border-color: var(--danger);
+}
+
 .search-format-field[hidden] {
   display: none;
 }
@@ -133,6 +189,67 @@
 
 .search-format-trigger[aria-expanded="true"] .search-format-caret {
   transform: rotate(180deg);
+}
+
+.search-criterion-add {
+  width: auto;
+  max-width: 100%;
+  gap: 8px;
+  font-weight: var(--fw-semibold);
+}
+
+.search-criterion-add .icon-plus {
+  color: var(--active);
+  font-size: 16px;
+}
+
+.search-criterion-menu {
+  position: fixed;
+  inset: auto;
+  z-index: 80;
+  width: max-content;
+  min-width: min(190px, calc(100vw - 20px));
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.search-criterion-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: start;
+}
+
+.search-criterion-menu .lucide-icon {
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.search-criterion-menu .icon-check {
+  margin-inline-start: auto;
+  color: var(--active);
+}
+
+.search-criterion-menu button:is(:hover, :focus-visible) {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+.search-criterion-menu button:is(:hover, :focus-visible) .lucide-icon {
+  color: inherit;
 }
 
 .search-format-popover {
@@ -224,7 +341,7 @@
 }
 
 .criteria-button {
-  height: 32px;
+  height: 36px;
   border: 1px solid #c5c5c5;
   border-radius: 4px;
   background: #f5f5f5;

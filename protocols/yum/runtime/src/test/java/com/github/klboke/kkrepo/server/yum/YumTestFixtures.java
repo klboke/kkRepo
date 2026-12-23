@@ -14,6 +14,10 @@ public final class YumTestFixtures {
   private YumTestFixtures() {}
 
   public static byte[] rpmFixture() {
+    return rpmFixture("demo", "1.2.3", "x86_64");
+  }
+
+  public static byte[] rpmFixture(String name, String version, String arch) {
     try {
       ByteArrayOutputStream rpm = new ByteArrayOutputStream();
       putInt(rpm, 0xedabeedb);
@@ -23,8 +27,8 @@ public final class YumTestFixtures {
         rpm.write(0);
       }
       rpm.write(header(List.of(
-          Entry.string(1000, "demo"),
-          Entry.string(1001, "1.2.3"),
+          Entry.string(1000, name),
+          Entry.string(1001, version),
           Entry.string(1002, "4"),
           Entry.int32(1003, 7),
           Entry.i18n(1004, "Demo package"),
@@ -37,7 +41,7 @@ public final class YumTestFixtures {
           Entry.string(1015, "packager"),
           Entry.i18n(1016, "Development/Tools"),
           Entry.string(1020, "https://example.invalid/demo"),
-          Entry.string(1022, "x86_64"),
+          Entry.string(1022, arch),
           Entry.int16Array(1030, List.of(0100755, 0040755)),
           Entry.stringArray(1035, List.of("digest-bin", "digest-etc")),
           Entry.int32Array(1037, List.of(0, 0)),

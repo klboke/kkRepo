@@ -100,6 +100,11 @@ public class AssetDaoAdapter implements AssetDao {
   }
 
   @Override
+  public Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public Optional<AssetRecord> findDockerBlobAssetBySha256(long arg0, String arg1) {
     throw new UnsupportedOperationException();
   }

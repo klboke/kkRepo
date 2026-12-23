@@ -112,13 +112,14 @@ public class DockerAuthService {
       }
     }
     String token = randomToken();
-    Instant expiresAt = Instant.now().plusSeconds(tokenTtlSeconds);
+    Instant issuedAt = Instant.now();
     // Freeze the staging restriction in the bearer itself. The API key may be deleted by a
     // cancel/rotation before this bearer expires; the bearer must keep targeting the session (or
     // fail) instead of becoming a live credential of the owner.
     String stagingSession = authenticated.isEmpty() || stagingSessions == null
         ? null
         : stagingSessions.stagingSessionOf(subject).orElse(null);
+    Instant expiresAt = issuedAt.plusSeconds(tokenTtlSeconds);
     tokenDao.insert(
         sha256(token),
         authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
@@ -130,7 +131,7 @@ public class DockerAuthService {
         granted.stream().map(Scope::toMap).toList(),
         stagingSession,
         expiresAt);
-    return new TokenView(token, token, tokenTtlSeconds, issuedAt(expiresAt));
+    return new TokenView(token, token, tokenTtlSeconds, issuedAt.toString());
   }
 
   /** Bearer tokens issued from a key that was reset must not outlive the old secret. */
@@ -547,10 +548,6 @@ public class DockerAuthService {
     } catch (Exception e) {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }
-  }
-
-  private static String issuedAt(Instant expiresAt) {
-    return expiresAt.minusSeconds(1).toString();
   }
 
   public record TokenView(String token, String access_token, long expires_in, String issued_at) {

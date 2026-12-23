@@ -33,15 +33,21 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -61,7 +67,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   private static final String SCAN_REPORT_BLOB_OWNER = "security-scan-report";
   private static final long RESULT_ACCESS_TOUCH_INTERVAL_SECONDS = 3_600;
   private static final String READY_CLAIM_BRANCH = """
-      (SELECT id, priority, requested_at, next_attempt_at AS eligible_at
+      (SELECT id, status, priority, requested_at, next_attempt_at AS eligible_at
        FROM security_scan_task
        WHERE status = ?
          AND attempts_remaining = TRUE
@@ -71,7 +77,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
        LIMIT ?)
       """;
   private static final String EXPIRED_CLAIM_BRANCH = """
-      (SELECT id, priority, requested_at, lease_until AS eligible_at
+      (SELECT id, status, priority, requested_at, lease_until AS eligible_at
        FROM security_scan_task
        WHERE status = ?
          AND attempts_remaining = TRUE
@@ -80,6 +86,11 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
        ORDER BY lease_until, requested_at, id
        LIMIT ?)
       """;
+  private static final List<TaskStatus> CLAIM_STATUSES =
+      List.of(TaskStatus.PENDING, TaskStatus.RETRY_WAIT, TaskStatus.RUNNING);
+  private static final String CLAIM_SQL = CLAIM_STATUSES.stream()
+      .map(status -> claimStatusSql(status == TaskStatus.RUNNING ? EXPIRED_CLAIM_BRANCH : READY_CLAIM_BRANCH))
+      .collect(Collectors.joining(" UNION ALL "));
   private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
       List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
           ScanTaskPriorities.POLICY);
@@ -92,8 +103,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
 
   // Only admission preference is local. Every claim and lease is fenced in the database.
   private final AtomicInteger claimRound = new AtomicInteger();
+  private final AtomicInteger candidateRound = new AtomicInteger();
   private final JdbcTemplate jdbc;
   private final DatabaseDialect databaseDialect;
+  private final String recentContentSql;
   private final String completionTaskTable;
   private final String repositoryCompletionTaskTable;
   private final String statusCompletionTaskTable;
@@ -512,6 +525,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       JdbcTemplate jdbc, JsonColumns json, DatabaseDialect databaseDialect) {
     this.jdbc = jdbc;
     this.databaseDialect = databaseDialect;
+    String recentBranch = RECENT_CONTENT_BRANCH.formatted(
+        databaseDialect.tableReferenceWithPreferredIndex(
+            "security_scan_task", "idx_security_scan_task_event"));
+    this.recentContentSql = RECENT_CONTENT_SQL.formatted(recentBranch, recentBranch);
     this.completionTaskTable = databaseDialect.tableReferenceWithPreferredIndex(
         "security_scan_task t", "idx_security_scan_task_completion");
     this.repositoryCompletionTaskTable = databaseDialect.tableReferenceWithPreferredIndex(
@@ -925,6 +942,10 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public int recordArtifactContentChange(long assetId) {
+    return foldContentChange(assetId, true);
+  }
+
+  private int foldContentChange(long assetId, boolean fromEvent) {
     List<Long> blobIds = jdbc.query(
         "SELECT asset_blob_id FROM asset WHERE id = ? FOR UPDATE SKIP LOCKED",
         (rs, rowNum) -> nullableLong(rs, "asset_blob_id"),
@@ -943,7 +964,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     if (blobIds.getFirst() == null) {
       return 0;
     }
-    return ensureCandidate(assetId, blobIds.getFirst());
+    return ensureCandidate(assetId, blobIds.getFirst(), fromEvent);
   }
 
   @Override
@@ -957,7 +978,9 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public List<ScanCandidate> claimCandidates(int maxItems) {
-    return jdbc.query(databaseDialect.security().claimScanCandidatesSql(),
+    // Alternate with FIFO even at batch size one, so continuous writes cannot starve backfills.
+    boolean preferEvents = (candidateRound.getAndIncrement() & 1) != 0;
+    return jdbc.query(databaseDialect.security().claimScanCandidatesSql(preferEvents),
         candidateMapper, safeLimit(maxItems));
   }
 
@@ -992,7 +1015,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     for (Map<String, Object> row : rows) {
       long assetId = ((Number) row.get("id")).longValue();
       long blobId = ((Number) row.get("asset_blob_id")).longValue();
-      int changed = ensureCandidate(assetId, blobId);
+      int changed = ensureCandidate(assetId, blobId, false);
       marked += changed == 1 ? 1 : markUnchangedCandidatePending(assetId, blobId);
       nextAssetId = assetId;
     }
@@ -1047,7 +1070,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     int marked = 0;
     for (ArtifactBinding binding : bindings) {
       if (!Objects.equals(binding.assetBlobId(), binding.candidateBlobId())) {
-        marked += recordArtifactContentChange(binding.assetId());
+        marked += foldContentChange(binding.assetId(), false);
       }
     }
     return marked;
@@ -1061,37 +1084,51 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         nullableLong(rs, "candidate_blob_id"));
   }
 
-  private int ensureCandidate(long assetId, long assetBlobId) {
-    int updated = jdbc.update("""
+  private int ensureCandidate(long assetId, long assetBlobId, boolean fromEvent) {
+    String replaceBlob = """
         UPDATE security_scan_candidate
         SET asset_blob_id = ?, content_generation = content_generation + 1,
-            changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            from_content_event = ?, changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE asset_id = ?
           AND (asset_blob_id IS NULL OR asset_blob_id <> ?)
-        """, assetBlobId, assetId, assetBlobId);
-    if (updated == 1) return 1;
+        """;
+    if (jdbc.update(replaceBlob, assetBlobId, fromEvent, assetId, assetBlobId) == 1) return 1;
     boolean inserted = databaseDialect.security().insertScanCandidate(jdbc, """
         INSERT INTO security_scan_candidate
-          (asset_id, asset_blob_id, content_generation, enqueued_generation, changed_at, updated_at)
-        VALUES (?, ?, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          (asset_id, asset_blob_id, content_generation, enqueued_generation,
+           from_content_event, changed_at, updated_at)
+        VALUES (?, ?, 1, 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         """, ps -> {
       ps.setLong(1, assetId);
       ps.setLong(2, assetBlobId);
+      ps.setBoolean(3, fromEvent);
     });
     if (inserted) return 1;
-    return jdbc.update("""
-        UPDATE security_scan_candidate
-        SET asset_blob_id = ?, content_generation = content_generation + 1,
-            changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-        WHERE asset_id = ?
-          AND (asset_blob_id IS NULL OR asset_blob_id <> ?)
-        """, assetBlobId, assetId, assetBlobId);
+    if (jdbc.update(replaceBlob, assetBlobId, fromEvent, assetId, assetBlobId) == 1) return 1;
+    if (fromEvent) promotePendingContent(assetId, assetBlobId);
+    return 0;
+  }
+
+  // Discovery can see a committed write before its outbox event. Keep the generation and
+  // request UUID stable, whether the candidate is still pending or already has queued tasks.
+  private void promotePendingContent(long assetId, long assetBlobId) {
+    if (jdbc.update("""
+        UPDATE security_scan_candidate SET from_content_event = TRUE
+        WHERE asset_id = ? AND asset_blob_id = ? AND from_content_event = FALSE
+        """, assetId, assetBlobId) == 0) return;
+    jdbc.update("""
+        UPDATE security_scan_task SET from_content_event = TRUE
+        WHERE asset_id = ? AND status = 'PENDING' AND priority = ?
+          AND from_content_event = FALSE
+          AND content_generation = (
+            SELECT content_generation FROM security_scan_candidate WHERE asset_id = ?)
+        """, assetId, ScanTaskPriorities.CONTENT, assetId);
   }
 
   private int markUnchangedCandidatePending(long assetId, long assetBlobId) {
     return jdbc.update("""
         UPDATE security_scan_candidate
-        SET enqueued_generation = content_generation - 1,
+        SET enqueued_generation = content_generation - 1, from_content_event = FALSE,
             changed_at = CURRENT_TIMESTAMP,
             updated_at = CURRENT_TIMESTAMP
         WHERE asset_id = ?
@@ -1121,16 +1158,70 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   }
 
   private long persistTask(TaskDraft task, RepositoryScanConfig candidateConfig) {
-    int priority = ScanTaskPriorities.requireSupported(task.priority());
-    Instant requestedAt = requiredNow(task.requestedAt());
-    byte[] subjectHash = PersistenceHashes.sha256(task.subjectKey());
+    TaskInsert row = taskInsert(task);
     if (candidateConfig != null) {
       // The generation-fenced state write takes the asset and candidate locks. Keep them
       // through the task insert, including when an earlier request already created the task.
-      writePendingTaskState(task, subjectHash, requestedAt, candidateConfig, true);
+      writePendingTaskState(task, row.subjectHash(), row.requestedAt(), candidateConfig, true);
     } else if (task.assetId() != null) {
       lockScanCandidate(task.assetId());
     }
+    // Copy the marker from the already locked candidate in the same statement. No extra
+    // round trip or change to the public task model, request reason or dedupe key.
+    String sql = candidateConfig == null ? TASK_INSERT + TASK_VALUES : CANDIDATE_TASK_INSERT;
+    PreparedStatementSetter bind = ps -> {
+      int next = bindTask(ps, 1, row);
+      if (candidateConfig != null) {
+        ps.setLong(next++, task.assetId());
+        ps.setLong(next, task.contentGeneration());
+      }
+    };
+    OptionalLong inserted = candidateConfig != null && row.idempotencyHash() == null
+        ? databaseDialect.security().insertCandidateTask(jdbc, sql, bind)
+        : databaseDialect.security().insertScanTask(jdbc, sql, bind);
+    if (inserted.isPresent()) {
+      if (candidateConfig == null && task.assetId() != null) {
+        materializePendingTaskProjection(task, row.subjectHash(), row.requestedAt());
+      }
+      return inserted.getAsLong();
+    }
+    if (row.idempotencyHash() != null) {
+      List<Long> ids = jdbc.queryForList("""
+          SELECT id FROM security_scan_task
+          WHERE repository_id = ? AND idempotency_key_hash = ?
+          """, Long.class, task.repositoryId(), row.idempotencyHash());
+      if (!ids.isEmpty()) return ids.getFirst();
+    }
+    return jdbc.queryForObject(
+        "SELECT id FROM security_scan_task WHERE dedupe_key = ?",
+        Long.class,
+        row.dedupeKey());
+  }
+
+  private static final String TASK_COLUMNS = """
+      INSERT INTO security_scan_task
+        (repository_id, asset_id, subject_kind, subject_key, subject_key_hash,
+         content_generation, profile_id, profile_revision, requested_scanner_snapshot_id,
+         stage, request_reason, priority, status, attempts, max_attempts, next_attempt_at,
+         requested_by, request_uuid, idempotency_key_hash, requested_at, created_at, updated_at,
+         dedupe_key""";
+  private static final String TASK_PARAMETERS =
+      "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?";
+  private static final String TASK_INSERT = TASK_COLUMNS + ") VALUES ";
+  private static final String TASK_VALUES = "(" + TASK_PARAMETERS + ")";
+  private static final String CANDIDATE_TASK_INSERT = TASK_COLUMNS + """
+      , from_content_event)
+      SELECT %s, from_content_event
+      FROM security_scan_candidate
+      WHERE asset_id = ? AND content_generation = ?
+      """.formatted(TASK_PARAMETERS);
+
+  private record TaskInsert(
+      TaskDraft task, Instant requestedAt, byte[] subjectHash, byte[] dedupeKey,
+      byte[] idempotencyHash) {}
+
+  private static TaskInsert taskInsert(TaskDraft task) {
+    ScanTaskPriorities.requireSupported(task.priority());
     String snapshot = task.requestedScannerSnapshotId() == null
         ? "" : task.requestedScannerSnapshotId().toString();
     byte[] dedupeKey = PersistenceHashes.sha256(
@@ -1144,61 +1235,35 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         task.requestUuid());
     byte[] idempotencyHash = blank(task.idempotencyKey())
         ? null : PersistenceHashes.sha256(task.idempotencyKey());
+    return new TaskInsert(task, requiredNow(task.requestedAt()),
+        PersistenceHashes.sha256(task.subjectKey()), dedupeKey, idempotencyHash);
+  }
 
-    String sql = """
-        INSERT INTO security_scan_task
-          (repository_id, asset_id, subject_kind, subject_key, subject_key_hash,
-           content_generation, profile_id, profile_revision, requested_scanner_snapshot_id,
-           stage, request_reason, priority, status, attempts, max_attempts, next_attempt_at,
-           requested_by, request_uuid, idempotency_key_hash, requested_at, created_at, updated_at,
-           dedupe_key)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """;
-    PreparedStatementSetter bind = ps -> {
-      int index = 1;
-      ps.setLong(index++, task.repositoryId());
-      setNullableLong(ps, index++, task.assetId());
-      ps.setString(index++, task.subjectKind().name());
-      ps.setString(index++, task.subjectKey());
-      ps.setBytes(index++, subjectHash);
-      ps.setLong(index++, task.contentGeneration());
-      ps.setLong(index++, task.profileId());
-      ps.setLong(index++, task.profileRevision());
-      setNullableLong(ps, index++, task.requestedScannerSnapshotId());
-      ps.setString(index++, task.stage().name());
-      ps.setString(index++, task.requestReason().name());
-      ps.setInt(index++, priority);
-      ps.setString(index++, TaskStatus.PENDING.name());
-      ps.setInt(index++, Math.max(1, task.maxAttempts()));
-      ps.setTimestamp(index++, nullableTimestamp(requestedAt));
-      ps.setString(index++, task.requestedBy());
-      ps.setString(index++, task.requestUuid());
-      ps.setBytes(index++, idempotencyHash);
-      ps.setTimestamp(index++, nullableTimestamp(requestedAt));
-      ps.setTimestamp(index++, nullableTimestamp(requestedAt));
-      ps.setTimestamp(index++, nullableTimestamp(requestedAt));
-      ps.setBytes(index, dedupeKey);
-    };
-    OptionalLong inserted = candidateConfig != null && idempotencyHash == null
-        ? databaseDialect.security().insertCandidateTask(jdbc, sql, bind)
-        : JdbcInserts.tryInsert(jdbc, sql, bind);
-    if (inserted.isPresent()) {
-      if (candidateConfig == null && task.assetId() != null) {
-        materializePendingTaskProjection(task, subjectHash, requestedAt);
-      }
-      return inserted.getAsLong();
-    }
-    if (idempotencyHash != null) {
-      List<Long> ids = jdbc.queryForList("""
-          SELECT id FROM security_scan_task
-          WHERE repository_id = ? AND idempotency_key_hash = ?
-          """, Long.class, task.repositoryId(), idempotencyHash);
-      if (!ids.isEmpty()) return ids.getFirst();
-    }
-    return jdbc.queryForObject(
-        "SELECT id FROM security_scan_task WHERE dedupe_key = ?",
-        Long.class,
-        dedupeKey);
+  private static int bindTask(PreparedStatement ps, int index, TaskInsert row) throws SQLException {
+    TaskDraft task = row.task();
+    ps.setLong(index++, task.repositoryId());
+    setNullableLong(ps, index++, task.assetId());
+    ps.setString(index++, task.subjectKind().name());
+    ps.setString(index++, task.subjectKey());
+    ps.setBytes(index++, row.subjectHash());
+    ps.setLong(index++, task.contentGeneration());
+    ps.setLong(index++, task.profileId());
+    ps.setLong(index++, task.profileRevision());
+    setNullableLong(ps, index++, task.requestedScannerSnapshotId());
+    ps.setString(index++, task.stage().name());
+    ps.setString(index++, task.requestReason().name());
+    ps.setInt(index++, task.priority());
+    ps.setString(index++, TaskStatus.PENDING.name());
+    ps.setInt(index++, Math.max(1, task.maxAttempts()));
+    ps.setTimestamp(index++, nullableTimestamp(row.requestedAt()));
+    ps.setString(index++, task.requestedBy());
+    ps.setString(index++, task.requestUuid());
+    ps.setBytes(index++, row.idempotencyHash());
+    ps.setTimestamp(index++, nullableTimestamp(row.requestedAt()));
+    ps.setTimestamp(index++, nullableTimestamp(row.requestedAt()));
+    ps.setTimestamp(index++, nullableTimestamp(row.requestedAt()));
+    ps.setBytes(index++, row.dedupeKey());
+    return index;
   }
 
   /**
@@ -1542,19 +1607,22 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       throw new IllegalArgumentException("leaseUntil must be after now");
     }
     int limit = safeLimit(maxItems);
-    List<ClaimCandidate> candidates = new ArrayList<>(limit * 3);
     int round = claimRound.getAndUpdate(index -> (index + 1) % AUTOMATIC_CLAIM_ROTATION.size());
     int preferredPriority = AUTOMATIC_CLAIM_ROTATION.get(round);
-    candidates.addAll(
-        eligibleClaimCandidates(TaskStatus.PENDING, false, now, limit, preferredPriority));
-    candidates.addAll(
-        eligibleClaimCandidates(TaskStatus.RETRY_WAIT, false, now, limit, preferredPriority));
-    candidates.addAll(
-        eligibleClaimCandidates(TaskStatus.RUNNING, true, now, limit, preferredPriority));
+    List<ClaimCandidate> candidates = eligibleClaimCandidates(now, limit, preferredPriority);
     candidates.sort(Comparator.comparingInt((ClaimCandidate candidate) ->
         candidate.priority() == preferredPriority
             ? PREFERRED_AUTOMATIC_SORT_PRIORITY : candidate.priority())
         .reversed().thenComparing(CLAIM_TIME_ORDER));
+
+    // Spend idle policy turns on new uploads. The regular content turn still drains old retries.
+    if (preferredPriority == ScanTaskPriorities.POLICY && !candidates.isEmpty()
+        && candidates.getFirst().priority() != ScanTaskPriorities.MANUAL
+        && candidates.getFirst().priority() != ScanTaskPriorities.POLICY) {
+      List<ClaimCandidate> recent = recentContentCandidates(now, limit);
+      candidates.removeAll(recent);
+      candidates.addAll(0, recent);
+    }
 
     List<ScanTask> claimed = new ArrayList<>(limit);
     for (ClaimCandidate candidate : candidates) {
@@ -1584,45 +1652,74 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   }
 
   /**
-   * Reads at most {@code limit} rows from each fixed priority range, then merges that bounded set.
-   *
-   * <p>Every UNION branch fixes status, remaining-attempt state and priority before applying the
-   * eligibility timestamp range. The claim indexes can therefore seek directly to ready rows even
-   * when a higher-priority class contains a large future backlog.
+   * Fetch all three status windows in one round trip. Each priority branch seeks directly
+   * to its eligible time range, and each status keeps its own limit so a locked pending
+   * task cannot hide a runnable retry or an expired lease.
    */
-  private List<ClaimCandidate> eligibleClaimCandidates(
-      TaskStatus status, boolean expired, Instant now, int limit, int preferredPriority) {
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, priority, requested_at, eligible_at FROM (");
-    List<Object> args = new ArrayList<>();
-    boolean first = true;
-    for (int priority : ScanTaskPriorities.descending()) {
-      if (!first) sql.append(" UNION ALL ");
-      first = false;
-      sql.append(expired ? EXPIRED_CLAIM_BRANCH : READY_CLAIM_BRANCH);
-      args.add(status.name());
-      args.add(priority);
-      args.add(nullableTimestamp(now));
-      args.add(limit);
-    }
-    sql.append("""
+  private static String claimStatusSql(String branch) {
+    return """
+        (SELECT id, status, priority, requested_at, eligible_at FROM (
+        %s
         ) claimable
         ORDER BY CASE WHEN priority = ? THEN ? ELSE priority END DESC,
                  eligible_at, requested_at, id
-        LIMIT ?
-        """);
-    args.add(preferredPriority);
-    args.add(PREFERRED_AUTOMATIC_SORT_PRIORITY);
-    args.add(limit);
-    return jdbc.query(
-        sql.toString(),
-        (rs, rowNum) -> new ClaimCandidate(
-            rs.getLong("id"),
-            status,
-            rs.getInt("priority"),
-            java.util.Objects.requireNonNull(nullableInstant(rs, "eligible_at")),
-            java.util.Objects.requireNonNull(nullableInstant(rs, "requested_at"))),
-        args.toArray());
+        LIMIT ?)
+        """.formatted(String.join(" UNION ALL ",
+            Collections.nCopies(ScanTaskPriorities.descending().size(), branch)));
+  }
+
+  private List<ClaimCandidate> eligibleClaimCandidates(Instant now, int limit, int preferredPriority) {
+    List<Object> args = new ArrayList<>();
+    var until = nullableTimestamp(now);
+    for (TaskStatus status : CLAIM_STATUSES) {
+      for (int priority : ScanTaskPriorities.descending()) {
+        args.add(status.name());
+        args.add(priority);
+        args.add(until);
+        args.add(limit);
+      }
+      args.add(preferredPriority);
+      args.add(PREFERRED_AUTOMATIC_SORT_PRIORITY);
+      args.add(limit);
+    }
+    return new ArrayList<>(jdbc.query(CLAIM_SQL, JdbcSecurityScanDao::claimCandidate, args.toArray()));
+  }
+
+  private static final String RECENT_CONTENT_BRANCH = """
+      (SELECT id, priority, requested_at, next_attempt_at AS eligible_at, from_content_event
+       FROM %s
+       WHERE status = 'PENDING' AND attempts_remaining = TRUE AND priority = ?
+         AND from_content_event = ? AND next_attempt_at BETWEEN ? AND ?
+       ORDER BY next_attempt_at, requested_at, id
+       LIMIT ?)
+      """;
+
+  private static final String RECENT_CONTENT_SQL = """
+      SELECT id, 'PENDING' AS status, priority, requested_at, eligible_at FROM (
+      %s UNION ALL %s
+      ) recent
+      ORDER BY from_content_event DESC, eligible_at, requested_at, id
+      LIMIT ?
+      """;
+
+  private List<ClaimCandidate> recentContentCandidates(Instant now, int limit) {
+    // Seek into each source independently. A single ORDER BY source, time could walk
+    // all expired event rows before reaching the first eligible backfill.
+    var since = nullableTimestamp(now.minus(1, ChronoUnit.DAYS));
+    var until = nullableTimestamp(now);
+    return jdbc.query(recentContentSql, JdbcSecurityScanDao::claimCandidate,
+        ScanTaskPriorities.CONTENT, true, since, until, limit,
+        ScanTaskPriorities.CONTENT, false, since, until, limit,
+        limit);
+  }
+
+  private static ClaimCandidate claimCandidate(ResultSet rs, int rowNum) throws SQLException {
+    return new ClaimCandidate(
+        rs.getLong("id"),
+        TaskStatus.valueOf(rs.getString("status")),
+        rs.getInt("priority"),
+        Objects.requireNonNull(nullableInstant(rs, "eligible_at")),
+        Objects.requireNonNull(nullableInstant(rs, "requested_at")));
   }
 
   private boolean lockEligibleClaimCandidate(ClaimCandidate candidate, Instant now) {
@@ -1918,28 +2015,165 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   }
 
   @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public int enqueueSnapshotRematches(List<SnapshotRematch> rematches, ScannerSnapshot snapshot) {
+    if (rematches.isEmpty()) return 0;
+    TaskDraft first = rematches.getFirst().task();
+    Map<Long, SnapshotRematch> page = new TreeMap<>();
+    for (SnapshotRematch rematch : rematches) {
+      TaskDraft task = rematch.task();
+      if (task.assetId() == null || task.profileId() != first.profileId()
+          || task.profileRevision() != first.profileRevision()
+          || !Objects.equals(task.requestedScannerSnapshotId(), snapshot.id())
+          || task.stage() != ScanStage.MATCH_ONLY
+          || task.requestReason() != RequestReason.VULNERABILITY_DB_CHANGED
+          || !Objects.equals(task.requestedBy(), first.requestedBy())
+          || blank(task.idempotencyKey()) || page.containsKey(task.assetId())) {
+        throw new IllegalArgumentException("Expected distinct assets for one snapshot rematch page");
+      }
+      page.put(task.assetId(), rematch);
+    }
+
+    lockCurrentRematches(page, first.profileId());
+    if (page.isEmpty()) return 0;
+    Instant now = requiredNow(first.requestedAt());
+    Map<Long, TaskInsert> rows = new TreeMap<>();
+    page.forEach((id, rematch) -> rows.put(id, taskInsert(rematch.task())));
+    List<Object> args = new ArrayList<>();
+    args.add(nullableTimestamp(now));
+    args.add(first.profileId());
+    args.addAll(page.keySet());
+    int marked = jdbc.update("""
+        UPDATE asset_security_state
+        SET scan_state = 'STALE', stale_at = ?, version = version + 1
+        WHERE profile_id = ? AND asset_id IN (%s)
+        """.formatted(rematchSlots(rows.size())), args.toArray());
+    if (marked != rows.size()) {
+      throw new IllegalStateException("Locked rematch state changed during scheduling");
+    }
+
+    // Every accepted row already has a projection. No generated IDs or pending reads are needed.
+    String insert = TASK_INSERT + String.join(",", Collections.nCopies(rows.size(), TASK_VALUES));
+    jdbc.update(databaseDialect.security().insertScanTasksIfAbsent(insert), ps -> {
+      int index = 1;
+      for (TaskInsert row : rows.values()) index = bindTask(ps, index, row);
+    });
+    reactivateSnapshotRematches(rows, snapshot.id(), now, first.requestedBy());
+    cancelQueuedRematchesBefore(first.profileId(), first.profileRevision(), rows.values().stream()
+        .map(row -> new AssetGeneration(row.task().assetId(), row.task().contentGeneration()))
+        .toList(), snapshot, now);
+    return marked;
+  }
+
+  private static String rematchSlots(int count) {
+    return String.join(",", Collections.nCopies(count, "?"));
+  }
+
+  private void lockCurrentRematches(Map<Long, SnapshotRematch> page, long profileId) {
+    // Match lockScanCandidate's parent -> candidate -> state order, ascending within each set.
+    // A separate state read after acquiring the candidate locks sees a publication that won
+    // while we waited, including on PostgreSQL at READ COMMITTED.
+    var valid = new HashSet<Long>();
+    jdbc.query("""
+        SELECT id, repository_id, asset_blob_id FROM asset
+        WHERE id IN (%s) ORDER BY id %s
+        """.formatted(rematchSlots(page.size()), databaseDialect.foreignKeyReferenceLock()), rs -> {
+          long id = rs.getLong("id");
+          SnapshotRematch item = page.get(id);
+          if (item.task().repositoryId() == rs.getLong("repository_id")
+              && item.assetBlobId() == rs.getLong("asset_blob_id")) {
+            valid.add(id);
+          }
+        }, page.keySet().toArray());
+    page.keySet().retainAll(valid);
+    if (page.isEmpty()) return;
+
+    valid.clear();
+    jdbc.query("""
+        SELECT asset_id, asset_blob_id, content_generation FROM security_scan_candidate
+        WHERE asset_id IN (%s) ORDER BY asset_id FOR UPDATE
+        """.formatted(rematchSlots(page.size())), rs -> {
+          long id = rs.getLong("asset_id");
+          SnapshotRematch item = page.get(id);
+          if (item.assetBlobId() == rs.getLong("asset_blob_id")
+              && item.task().contentGeneration() == rs.getLong("content_generation")) {
+            valid.add(id);
+          }
+        }, page.keySet().toArray());
+    page.keySet().retainAll(valid);
+    if (page.isEmpty()) return;
+
+    valid.clear();
+    List<Object> args = new ArrayList<>();
+    args.add(profileId);
+    args.addAll(page.keySet());
+    jdbc.query("""
+        SELECT asset_id, content_generation, latest_scan_run_id FROM asset_security_state
+        WHERE profile_id = ? AND asset_id IN (%s) ORDER BY asset_id FOR UPDATE
+        """.formatted(rematchSlots(page.size())), rs -> {
+          long id = rs.getLong("asset_id");
+          SnapshotRematch item = page.get(id);
+          if (item.task().contentGeneration() == rs.getLong("content_generation")
+              && item.expectedScanRunId() == rs.getLong("latest_scan_run_id")) {
+            valid.add(id);
+          }
+        }, args.toArray());
+    page.keySet().retainAll(valid);
+  }
+
+  private void reactivateSnapshotRematches(
+      Map<Long, TaskInsert> rows, long snapshotId, Instant now, String requestedBy) {
+    // Resolve both unique keys against the corresponding asset. A page can span repositories,
+    // and an idempotency key is unique only within one repository.
+    List<Object> args = new ArrayList<>();
+    args.add(snapshotId);
+    args.addAll(rows.keySet());
+    List<Long> terminal = new ArrayList<>();
+    jdbc.query("""
+        SELECT id, asset_id, repository_id, idempotency_key_hash, dedupe_key
+        FROM security_scan_task
+        WHERE requested_scanner_snapshot_id = ? AND asset_id IN (%s)
+          AND stage = 'MATCH_ONLY' AND request_reason = 'VULNERABILITY_DB_CHANGED'
+          AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+        """.formatted(rematchSlots(rows.size())), rs -> {
+          TaskInsert row = rows.get(rs.getLong("asset_id"));
+          if (row.task().repositoryId() == rs.getLong("repository_id")
+              && (Arrays.equals(row.idempotencyHash(), rs.getBytes("idempotency_key_hash"))
+                  || Arrays.equals(row.dedupeKey(), rs.getBytes("dedupe_key")))) {
+            terminal.add(rs.getLong("id"));
+          }
+        }, args.toArray());
+    if (terminal.isEmpty()) return;
+
+    // Check terminal status again in the write. Never reset a running lease or retry backoff.
+    args.clear();
+    Collections.addAll(args, nullableTimestamp(now), requestedBy, nullableTimestamp(now),
+        nullableTimestamp(now), snapshotId);
+    args.addAll(terminal);
+    jdbc.update(REACTIVATE_SNAPSHOT_TASK + " AND id IN (" + rematchSlots(terminal.size()) + ")",
+        args.toArray());
+  }
+
+  private static final String REACTIVATE_SNAPSHOT_TASK = """
+      UPDATE security_scan_task
+      SET status = 'PENDING', attempts = 0, next_attempt_at = ?, claimed_by = NULL,
+          lease_token = NULL, lease_until = NULL, last_heartbeat_at = NULL,
+          last_error_code = NULL, last_error_summary = NULL, requested_by = ?,
+          requested_at = ?, started_at = NULL, finished_at = NULL, updated_at = ?
+      WHERE requested_scanner_snapshot_id = ?
+        AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+      """;
+
+  @Override
   @Transactional
   public boolean reactivateSnapshotTask(
       long taskId,
       long requestedScannerSnapshotId,
       Instant requestedAt,
       String requestedBy) {
-    return jdbc.update("""
-        UPDATE security_scan_task
-        SET status = 'PENDING', attempts = 0, next_attempt_at = ?, claimed_by = NULL,
-            lease_token = NULL, lease_until = NULL, last_heartbeat_at = NULL,
-            last_error_code = NULL, last_error_summary = NULL, requested_by = ?,
-            requested_at = ?, started_at = NULL, finished_at = NULL, updated_at = ?
-        WHERE id = ?
-          AND requested_scanner_snapshot_id = ?
-          AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
-        """,
-        nullableTimestamp(requestedAt),
-        requestedBy,
-        nullableTimestamp(requestedAt),
-        nullableTimestamp(requestedAt),
-        taskId,
-        requestedScannerSnapshotId) == 1;
+    return jdbc.update(REACTIVATE_SNAPSHOT_TASK + " AND id = ?",
+        nullableTimestamp(requestedAt), requestedBy, nullableTimestamp(requestedAt),
+        nullableTimestamp(requestedAt), requestedScannerSnapshotId, taskId) == 1;
   }
 
   @Override
@@ -1947,12 +2181,32 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   public int cancelQueuedRematchesBefore(
       long replacementTaskId, ScannerSnapshot snapshot, Instant now) {
     ScanTask replacement = findTask(replacementTaskId).orElseThrow();
+    return cancelQueuedRematchesBefore(replacement.profileId(), replacement.profileRevision(),
+        List.of(new AssetGeneration(replacement.assetId(), replacement.contentGeneration())),
+        snapshot, now);
+  }
+
+  private record AssetGeneration(long assetId, long generation) {}
+
+  private int cancelQueuedRematchesBefore(
+      long profileId, long revision, List<AssetGeneration> assets, ScannerSnapshot snapshot,
+      Instant now) {
+    String pairs = String.join(",", Collections.nCopies(assets.size(), "(?, ?)"));
+    List<Object> args = new ArrayList<>();
+    Collections.addAll(args, nullableTimestamp(now), nullableTimestamp(now), profileId);
+    for (var asset : assets) {
+      args.add(asset.assetId());
+      args.add(asset.generation());
+    }
+    Collections.addAll(args, revision, snapshot.adapterName(), snapshot.engineName(),
+        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()),
+        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()), snapshot.id());
     return jdbc.update("""
         UPDATE security_scan_task
         SET status = 'CANCELLED', finished_at = ?, updated_at = ?,
             last_error_code = 'SCAN_SNAPSHOT_SUPERSEDED',
             last_error_summary = NULL
-        WHERE asset_id = ? AND profile_id = ? AND content_generation = ?
+        WHERE profile_id = ? AND (asset_id, content_generation) IN (%s)
           AND profile_revision <= ?
           AND stage = 'MATCH_ONLY' AND request_reason = 'VULNERABILITY_DB_CHANGED'
           AND status IN ('PENDING', 'RETRY_WAIT')
@@ -1964,12 +2218,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
                 OR (vulnerability_database_updated_at = ? AND id < ?)
               )
           )
-        """,
-        nullableTimestamp(now), nullableTimestamp(now), replacement.assetId(),
-        replacement.profileId(), replacement.contentGeneration(), replacement.profileRevision(),
-        snapshot.adapterName(), snapshot.engineName(),
-        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()),
-        nullableTimestamp(snapshot.vulnerabilityDatabaseUpdatedAt()), snapshot.id());
+        """.formatted(pairs), args.toArray());
   }
 
   @Override
@@ -2364,7 +2613,33 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public ScanRun insertRunOrFindExisting(ScanRun run) {
-    OptionalLong inserted = databaseDialect.security().insertScanRun(jdbc, """
+    return storeRun(run, null);
+  }
+
+  @Override
+  @Transactional
+  public ScanRun publishRun(ScanRun run, List<ScanFinding> findings) {
+    return storeRun(run, Objects.requireNonNull(findings));
+  }
+
+  private ScanRun storeRun(ScanRun run, List<ScanFinding> findings) {
+    // A reused run carries no proposed findings. Never recreate it from a stale snapshot.
+    OptionalLong inserted = run.id() == null ? tryInsertRun(run) : OptionalLong.empty();
+    ScanRun stored = inserted.isPresent()
+        ? findRun(inserted.getAsLong()).orElseThrow()
+        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
+    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
+    // Only the database insert result establishes ownership across concurrent publishers.
+    if (inserted.isPresent() && findings != null
+        && (findings.size() != stored.findingCount()
+            || insertFindings(stored.id(), findings) != stored.findingCount())) {
+      throw new IllegalStateException("Scan finding count does not match the published run");
+    }
+    return stored;
+  }
+
+  private OptionalLong tryInsertRun(ScanRun run) {
+    return databaseDialect.security().insertScanRun(jdbc, """
         INSERT INTO security_scan_run
           (task_id, sbom_id, scanner_snapshot_id, match_configuration_digest,
            match_fingerprint, status, scan_completeness, raw_report_blob_id,
@@ -2398,11 +2673,6 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setTimestamp(22, nullableTimestamp(run.createdAt()));
       ps.setTimestamp(23, nullableTimestamp(run.createdAt()));
     });
-    ScanRun stored = inserted.isPresent()
-        ? findRun(inserted.getAsLong()).orElseThrow()
-        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
-    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
-    return stored;
   }
 
   private void ensureBlobReference(String ownerType, long ownerId, long blobId) {
@@ -2817,49 +3087,104 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, Long.class, sbomId);
   }
 
+  // Bound both statement size and the amount of serialized text held while binding a batch.
+  // One unusually large finding still travels alone, with its original column limits.
+  private static final int FINDING_BATCH_ROWS = 128;
+  private static final int FINDING_BATCH_CHARS = 256 * 1024;
+  private static final String FINDING_INSERT = """
+      INSERT INTO security_scan_finding
+        (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
+         data_source, package_url, package_name, installed_version, fixed_versions_json,
+         severity, severity_source, cvss_vector, cvss_score, title, description,
+         primary_url, locations_json, source_status, created_at)
+      VALUES
+      """;
+  private static final String FINDING_VALUES =
+      "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+  private record FindingRow(
+      ScanFinding finding, String aliases, String fixedVersions, String locations) {
+    long textLength() {
+      return (long) aliases.length() + fixedVersions.length() + locations.length()
+          + length(finding.findingKey()) + length(finding.advisoryId())
+          + length(finding.dataSource()) + length(finding.packageUrl())
+          + length(finding.packageName()) + length(finding.installedVersion())
+          + finding.severity().name().length() + length(finding.severitySource())
+          + length(finding.cvssVector()) + length(finding.title()) + length(finding.description())
+          + length(finding.primaryUrl()) + length(finding.sourceStatus());
+    }
+
+    private static int length(String value) {
+      return value == null ? 0 : value.length();
+    }
+  }
+
   @Override
   @Transactional
   public int insertFindings(long scanRunId, List<ScanFinding> findings) {
+    if (findings == null || findings.isEmpty()) return 0;
+    List<FindingRow> batch = new ArrayList<>(Math.min(findings.size(), FINDING_BATCH_ROWS));
     int inserted = 0;
-    for (ScanFinding finding : findings == null ? List.<ScanFinding>of() : findings) {
-      byte[] keyHash = finding.findingKeyHash() == null
-          ? PersistenceHashes.sha256(finding.findingKey()) : finding.findingKeyHash();
-      OptionalLong row = JdbcInserts.tryInsert(jdbc, """
-          INSERT INTO security_scan_finding
-            (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
-             data_source, package_url, package_name, installed_version, fixed_versions_json,
-             severity, severity_source, cvss_vector, cvss_score, title, description,
-             primary_url, locations_json, source_status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          """, ps -> {
-        ps.setLong(1, scanRunId);
-        ps.setString(2, finding.findingKey());
-        ps.setBytes(3, keyHash);
-        ps.setString(4, finding.advisoryId());
-        json.bindSerialized(ps, 5, json.writeValue(finding.aliases()));
-        ps.setString(6, finding.dataSource());
-        ps.setString(7, finding.packageUrl());
-        ps.setString(8, finding.packageName());
-        ps.setString(9, finding.installedVersion());
-        json.bindSerialized(ps, 10, json.writeValue(finding.fixedVersions()));
-        ps.setString(11, finding.severity().name());
-        ps.setString(12, finding.severitySource());
-        ps.setString(13, finding.cvssVector());
-        if (finding.cvssScore() == null) {
-          ps.setNull(14, java.sql.Types.NUMERIC);
-        } else {
-          ps.setDouble(14, finding.cvssScore());
-        }
-        ps.setString(15, truncate(finding.title(), 1024));
-        ps.setString(16, truncate(finding.description(), 65535));
-        ps.setString(17, safeUrl(finding.primaryUrl()));
-        json.bindSerialized(ps, 18, json.writeValue(finding.locations()));
-        ps.setString(19, finding.sourceStatus());
-        ps.setTimestamp(20, nullableTimestamp(finding.createdAt()));
-      });
-      if (row.isPresent()) inserted++;
+    long chars = 0;
+    for (ScanFinding finding : findings) {
+      FindingRow row = new FindingRow(finding, json.writeValue(finding.aliases()),
+          json.writeValue(finding.fixedVersions()), json.writeValue(finding.locations()));
+      long size = row.textLength();
+      if (!batch.isEmpty()
+          && (batch.size() == FINDING_BATCH_ROWS || chars + size > FINDING_BATCH_CHARS)) {
+        inserted += insertFindingBatch(scanRunId, batch);
+        batch.clear();
+        chars = 0;
+      }
+      batch.add(row);
+      chars += size;
     }
-    return inserted;
+    return inserted + insertFindingBatch(scanRunId, batch);
+  }
+
+  private int insertFindingBatch(long runId, List<FindingRow> batch) {
+    String sql = FINDING_INSERT + String.join(",", Collections.nCopies(batch.size(), FINDING_VALUES));
+    var inserted = databaseDialect.security().insertScanFindings(jdbc, sql, ps -> {
+      int index = 1;
+      for (FindingRow row : batch) index = bindFinding(ps, index, runId, row);
+    });
+    if (inserted.isPresent()) return inserted.getAsInt();
+    if (batch.size() == 1) return 0;
+    // MySQL rejected a mixed replay. Preserve new rows without masking non-duplicate errors.
+    int count = 0;
+    for (FindingRow row : batch) count += insertFindingBatch(runId, List.of(row));
+    return count;
+  }
+
+  private int bindFinding(PreparedStatement ps, int index, long runId, FindingRow row)
+      throws SQLException {
+    ScanFinding finding = row.finding();
+    byte[] keyHash = finding.findingKeyHash();
+    ps.setLong(index++, runId);
+    ps.setString(index++, finding.findingKey());
+    ps.setBytes(index++, keyHash == null ? PersistenceHashes.sha256(finding.findingKey()) : keyHash);
+    ps.setString(index++, finding.advisoryId());
+    json.bindSerialized(ps, index++, row.aliases());
+    ps.setString(index++, finding.dataSource());
+    ps.setString(index++, finding.packageUrl());
+    ps.setString(index++, finding.packageName());
+    ps.setString(index++, finding.installedVersion());
+    json.bindSerialized(ps, index++, row.fixedVersions());
+    ps.setString(index++, finding.severity().name());
+    ps.setString(index++, finding.severitySource());
+    ps.setString(index++, finding.cvssVector());
+    if (finding.cvssScore() == null) {
+      ps.setNull(index++, java.sql.Types.NUMERIC);
+    } else {
+      ps.setDouble(index++, finding.cvssScore());
+    }
+    ps.setString(index++, truncate(finding.title(), 1024));
+    ps.setString(index++, truncate(finding.description(), 65535));
+    ps.setString(index++, safeUrl(finding.primaryUrl()));
+    json.bindSerialized(ps, index++, row.locations());
+    ps.setString(index++, finding.sourceStatus());
+    ps.setTimestamp(index++, nullableTimestamp(finding.createdAt()));
+    return index;
   }
 
   @Override
@@ -3083,7 +3408,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   private static final String SEVERITY_RANK_SQL = java.util.Arrays.stream(Severity.values())
       .filter(value -> value.rank() > 0)
       .map(value -> " WHEN '" + value.name() + "' THEN " + value.rank())
-      .collect(java.util.stream.Collectors.joining("", "CASE f.severity", " ELSE 0 END"));
+      .collect(Collectors.joining("", "CASE f.severity", " ELSE 0 END"));
 
   @Override
   public List<ScanFinding> listFindings(FindingQuery query, long afterId, int maxItems) {
@@ -3464,23 +3789,39 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   }
 
   @Override
-  public List<AssetSecurityState> listAssetStatesNeedingSnapshot(
-      long profileId, long scannerSnapshotId, long afterAssetId, int maxItems) {
+  public List<SnapshotRematchCandidate> listSnapshotRematchCandidates(
+      long profileId, long profileRevision, long scannerSnapshotId, long afterAssetId, int maxItems) {
+    // Drive the page from (profile_id, asset_id). Correlated lookups avoid joining and sorting
+    // the whole backlog before LIMIT. A concurrent publication can clear the stale marker,
+    // so an active task alone cannot suppress the next stale transition.
+    // Keep the nullable snapshot comparison as a residual filter with COALESCE. Before
+    // ANALYZE sees a new snapshot, PostgreSQL can otherwise estimate a single matching
+    // task and rescan the growing snapshot index for every asset instead of probing
+    // (asset_id, profile_id, content_generation).
     return jdbc.query("""
-        SELECT s.*
+        SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
+               s.scan_state = 'STALE' AND (
+                 SELECT 1 FROM security_scan_task task
+                 WHERE task.asset_id = s.asset_id
+                   AND task.profile_id = s.profile_id
+                   AND task.content_generation = s.content_generation
+                   AND task.profile_revision = ?
+                   AND COALESCE(task.requested_scanner_snapshot_id = ?, FALSE)
+                   AND task.stage = 'MATCH_ONLY'
+                   AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
+                   AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
+                 LIMIT 1
+               ) IS NOT NULL AS already_scheduled
         FROM asset_security_state s
-        JOIN asset a ON a.id = s.asset_id
-        JOIN repository source_repository ON source_repository.id = a.repository_id
-        JOIN security_scan_candidate candidate
-          ON candidate.asset_id = s.asset_id
-         AND candidate.content_generation = s.content_generation
-        LEFT JOIN security_scan_run run ON run.id = s.latest_scan_run_id
         WHERE s.profile_id = ?
           AND s.asset_id > ?
           AND (
             (
               s.latest_scan_run_id IS NOT NULL
-              AND (run.scanner_snapshot_id IS NULL OR run.scanner_snapshot_id <> ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM security_scan_run run
+                WHERE run.id = s.latest_scan_run_id AND run.scanner_snapshot_id = ?
+              )
             )
             OR (
               s.latest_scan_run_id IS NULL
@@ -3488,24 +3829,32 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
               AND s.policy_reason_code = ?
             )
           )
-          AND EXISTS (
+          AND (
             SELECT 1
-            FROM asset_security_policy_state policy_state
+            FROM security_scan_candidate candidate
+            JOIN asset_security_policy_state policy_state ON policy_state.asset_id = candidate.asset_id
             JOIN repository_security_scan_config config
               ON config.repository_id = policy_state.repository_id
              AND config.profile_id = policy_state.profile_id
              AND config.enabled = TRUE
-            WHERE policy_state.asset_id = s.asset_id
+            CROSS JOIN repository source_repository
+            WHERE source_repository.id = s.repository_id
+              AND candidate.asset_id = s.asset_id
+              AND candidate.content_generation = s.content_generation
               AND policy_state.profile_id = s.profile_id
               AND (
                 (source_repository.type = 'hosted' AND config.scan_hosted_content = TRUE)
                 OR (source_repository.type = 'proxy' AND config.scan_proxy_content = TRUE)
               )
-          )
+            LIMIT 1
+          ) IS NOT NULL
         ORDER BY s.asset_id
         LIMIT ?
-        """, stateMapper, profileId, Math.max(0, afterAssetId), scannerSnapshotId,
-        SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
+        """, (rs, rowNum) -> new SnapshotRematchCandidate(
+            rs.getLong("asset_id"), rs.getLong("content_generation"),
+            nullableLong(rs, "latest_scan_run_id"), rs.getBoolean("already_scheduled")),
+        profileRevision, scannerSnapshotId, profileId, Math.max(0, afterAssetId),
+        scannerSnapshotId, SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
   }
 
   @Override
@@ -3514,7 +3863,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     Instant now = requiredNow(changedAt);
     return jdbc.update("""
         UPDATE security_scan_candidate
-        SET enqueued_generation = content_generation - 1,
+        SET enqueued_generation = content_generation - 1, from_content_event = FALSE,
             changed_at = ?,
             updated_at = ?
         WHERE asset_id = ?

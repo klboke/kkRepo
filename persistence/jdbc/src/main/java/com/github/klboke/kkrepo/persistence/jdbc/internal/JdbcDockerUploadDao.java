@@ -113,6 +113,16 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
           (session_uuid, chunk_index, start_offset, end_offset, blob_ref, object_key, sha256, size)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, uuid, chunkIndex, startOffset, endOffset, blobRef, objectKey, sha256, size);
+    // Only the PATCH writer knows whether its lost-ack cleanup protects live blobs.
+    // Sessions started by new replicas may still be appended by old replicas.
+    if (chunkIndex == 0 && size > 0) {
+      jdbcTemplate.update("""
+          UPDATE docker_upload_session
+          SET next_offset = ?, status = 'STARTED', attributes_json = %s
+          WHERE uuid = ?
+          """.formatted(jsonColumns.setText("attributes_json", PROMOTABLE_CHUNK)), nextOffset, objectKey, uuid);
+      return;
+    }
     jdbcTemplate.update("""
         UPDATE docker_upload_session
         SET next_offset = ?, status = 'STARTED'
@@ -136,6 +146,19 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
         WHERE session_uuid = ?
         """, Integer.class, uuid);
     return next == null ? 0 : next;
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void releaseChunk(String uuid, long chunkId, String objectKey) {
+    // Cleanup skips null references. Retain the key so even a lost PATCH commit acknowledgement
+    // can still identify the registered object while the session exists.
+    int released = jdbcTemplate.update("""
+        UPDATE docker_upload_chunk SET blob_ref = NULL
+        WHERE session_uuid = ? AND id = ? AND object_key = ? AND blob_ref IS NOT NULL
+        """, uuid, chunkId, objectKey);
+    if (released != 1) {
+      throw new IllegalStateException("Docker upload chunk ownership changed during publication");
+    }
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

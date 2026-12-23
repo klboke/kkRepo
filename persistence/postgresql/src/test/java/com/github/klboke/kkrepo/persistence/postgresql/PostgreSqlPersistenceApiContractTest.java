@@ -16,6 +16,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Runs the reusable public persistence contract against the minimum supported PostgreSQL 12. */
 class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
   private static final Set<String> STATE_SENSITIVE_CONTRACTS = Set.of(
+      "migrationJsonBindingExtractionAndBooleanUpdateUsePublicContracts",
+      "repositoryMigrationMergesRangesAcrossRepositoriesInAssetOrder",
       "cleanupPoliciesPersistTargetsSchedulesAndBoundedRunResults",
       "securityScanPolicyDeletionRemovesOnlyUnusedFamiliesAndFencesRevisions",
       "securityScanPolicyDeletionProtectsEveryReferenceIncludingOlderRevisions",
@@ -28,7 +30,11 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningKeepsNewestScannerSnapshotWhenRematchesCompleteOutOfOrder",
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
+      "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
+      "securityScanningUsesIdlePolicyTurnsForNewUploads",
+      "securityScanningPrioritizesContentEventsDuringRecentBackfill",
+      "securityScanningRequeuesAFirstObservationFailureExactlyOnce",
       "securityScanningDefersCapacityWithoutSpendingAttempts",
       "securityScanningRecoversFinalAttemptsAndCleansUnreferencedHistory");
 

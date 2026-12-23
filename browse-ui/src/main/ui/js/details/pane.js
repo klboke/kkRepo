@@ -131,10 +131,10 @@ function renderUsageSection(snippets) {
         <header class="panel-head">Usage</header>
         <div class="panel-body">
           <div class="usage-row">
-            <select class="usage-pick" id="usage-pick" aria-label="Usage">
+            <kk-picker><select class="usage-pick" id="usage-pick" aria-label="Usage" hidden>
               ${snippets.map((snippet, index) =>
                 `<option value="${index}">${escapeHtml(snippet.displayName)}</option>`).join("")}
-            </select>
+            </select></kk-picker>
             <button type="button" class="usage-copy" id="usage-copy" title="Copy" aria-label="Copy usage snippet">${lucideIcon("copy")}</button>
           </div>
           <p class="usage-hint" id="usage-hint">${escapeHtml(first.description || "")}</p>

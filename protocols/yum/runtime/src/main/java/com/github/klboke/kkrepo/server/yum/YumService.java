@@ -4,9 +4,11 @@ import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.yum.RpmCoordinate;
 import com.github.klboke.kkrepo.protocol.yum.RpmDependency;
 import com.github.klboke.kkrepo.protocol.yum.RpmFile;
@@ -26,7 +28,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -43,6 +44,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class YumService {
+  private static final int MAX_COMPONENT_NAME_LENGTH = 512;
+  private static final int MAX_COMPONENT_VERSION_LENGTH = 255;
   private static final String RPM_CONTENT_TYPE = "application/x-rpm";
   private static final String XML_CONTENT_TYPE = "application/xml";
   private static final String GZIP_CONTENT_TYPE = "application/x-gzip";
@@ -95,7 +98,9 @@ public class YumService {
       if (YumMetadataDepth.root(path, runtime.yumRepodataDepth()) == null) {
         throw new RepositoryExceptions.BadRequestException("RPM path is above the configured Yum repodata depth");
       }
-      response = putRpm(runtime, path, body, contentType, createdBy, createdByIp);
+      response = hosted.putWithComponent(runtime, path, body,
+          blankToDefault(contentType, contentType(path)), createdBy, createdByIp,
+          file -> rpmComponent(runtime, path, file));
     } else {
       response = hosted.put(runtime, path, body,
           blankToDefault(contentType, contentType(path)), createdBy, createdByIp);
@@ -110,36 +115,23 @@ public class YumService {
     return response.status() == 201 ? response.withStatus(200) : response;
   }
 
-  private RepositoryResponse putRpm(
-      RepositoryRuntime runtime,
-      String path,
-      InputStream body,
-      String contentType,
-      String createdBy,
-      String createdByIp) {
-    Path tmp = null;
+  private static RawHostedService.ComponentMetadata rpmComponent(
+      RepositoryRuntime runtime, String path, Path file) throws IOException {
+    RpmMetadata rpm;
     try {
-      tmp = Files.createTempFile("kkrepo-yum-", ".rpm");
-      Files.copy(body, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      RpmMetadata metadata = RpmMetadataParser.parse(tmp);
-      Map<String, Object> attrs = new LinkedHashMap<>(metadata.toAttributes());
-      try (InputStream input = Files.newInputStream(tmp)) {
-        return hosted.putWithAttributes(runtime, path, input,
-            blankToDefault(contentType, contentType(path)), attrs, createdBy, createdByIp);
-      }
+      rpm = RpmMetadataParser.parse(file);
     } catch (IllegalArgumentException e) {
       throw new RepositoryExceptions.LayoutPolicyViolation("Invalid RPM package: " + path);
-    } catch (IOException e) {
-      throw new IllegalStateException("Failed to store Yum RPM " + path, e);
-    } finally {
-      if (tmp != null) {
-        try {
-          Files.deleteIfExists(tmp);
-        } catch (IOException ignored) {
-          // best-effort temp cleanup
-        }
-      }
     }
+    // Nexus groups architectures under one name and version-release. Epoch stays in repodata.
+    String version = rpm.version() + "-" + rpm.release();
+    if (rpm.name().length() > MAX_COMPONENT_NAME_LENGTH || version.length() > MAX_COMPONENT_VERSION_LENGTH) {
+      throw new RepositoryExceptions.LayoutPolicyViolation("RPM name or version too long: " + path);
+    }
+    ComponentRecord component = new ComponentRecord(null, runtime.id(), runtime.format(),
+        null, rpm.name(), version, runtime.format().id(),
+        PersistenceHashes.componentCoordinateHash(null, rpm.name(), version), Map.of(), Instant.now());
+    return new RawHostedService.ComponentMetadata(component, rpm.toAttributes());
   }
 
   public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {

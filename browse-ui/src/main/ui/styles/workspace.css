@@ -22,3 +22,11 @@
 .upload-form .upload-status.ok { border-color: var(--success); }
 .upload-form .upload-status.error { border-color: var(--danger); }
 .upload-button[aria-busy="true"] { cursor: progress; }
+
+@media (max-width: 760px) {
+  #browse-view .nx-table:has(> #repository-table) { min-width: 100%; }
+  #browse-view .nx-table:has(> #repository-table) :is(.icon-column, .format-logo) { display: none; }
+  #browse-view .nx-table:has(> #repository-table) :is(th, td) { padding-inline: 5px; }
+  #repository-table .repository-status { width: max-content; }
+  #repository-table .repo-name-link { display: inline-block; width: max-content; max-width: 24vw; white-space: normal; overflow-wrap: anywhere; }
+}

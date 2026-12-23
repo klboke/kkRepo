@@ -162,6 +162,12 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
     }
+    // Gate only the requested protocol endpoint, never a member resolved inside a group.
+    // Keep the existing authentication and permission decisions (including 401/403) in
+    // front of the offline response. Management uploads and browse have their own rules.
+    if (!repository.get().online() && !target.componentUploadRoute() && !target.repositoryBrowseRoute()) {
+      filterChain = (req, res) -> response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Repository is offline");
+    }
     request.setAttribute(REPOSITORY_RECORD_ATTRIBUTE, repository.get());
     request.setAttribute(ENTRY_REPOSITORY_ID_ATTRIBUTE, repository.get().id());
     try {

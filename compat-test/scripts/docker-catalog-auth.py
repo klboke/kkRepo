@@ -6,6 +6,8 @@ Run on an isolated compatibility instance: anonymous configuration is temporaril
 """
 import argparse
 import base64
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -61,7 +63,14 @@ def token_for(base, path, authorization, nexus):
         token_path = realm_path + '?' + urllib.parse.urlencode(query)
     else:
         token_path = '/service/rest/v1/docker/token?scope=registry%3Acatalog%3A*'
-    payload = json.loads(expect(request(base, token_path, authorization), 200)[1])
+    _, body, headers = expect(request(base, token_path, authorization), 200)
+    payload = json.loads(body)
+    # Nexus may omit issued_at. When present, compare it to the issuer's own HTTP clock.
+    if not nexus or 'issued_at' in payload:
+        timestamp = re.sub(r'\.\d+', '', payload['issued_at'])
+        issued_at = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+        response_date = parsedate_to_datetime(headers['Date'])
+        assert abs((issued_at - response_date).total_seconds()) < 10, (issued_at, response_date)
     return 'Bearer ' + (payload.get('token') or payload['access_token'])
 
 
@@ -188,7 +197,8 @@ def exercise(base, credentials, nexus, forwarded_headers=False):
             expect(request(base, roles_api + '/' + role, admin, 'PUT', role_data), 204)
             catalog(base, path, anonymous_token)
             expect(request(base, path, basic(user + ':wrong-password')), 401)
-            expect(request(base, path, 'Bearer invalid-token'), 401)
+            invalid = expect(request(base, path, 'Bearer invalid-token'), 401)
+            assert 'error="invalid_token"' in invalid[2].get('WWW-Authenticate', '')
             expect(request(base, '/service/rest/v1/docker/token?scope=registry%3Acatalog%3A*',
                            basic(user + ':wrong-password')), 401)
             expect(request(base, anonymous_api, admin, 'PUT', dict(original_anonymous, enabled=False)), 200)
