@@ -7,7 +7,12 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /** Exercise the real security filters, DB-backed settings and read-after-write on the other replica. */
@@ -60,5 +65,56 @@ final class NexusManagementSmokeChecks {
     assertEquals(204, request(writer, "DELETE", REPOS + "iac-proxy", null, true).statusCode());
     assertEquals(404, request(reader, "GET", REPOS + "raw/proxy/iac-proxy", null, true).statusCode());
     assertEquals(204, request(reader, "DELETE", BLOB + "iac-files", null, true).statusCode());
+    invalidateAcrossReplicas(writer, reader);
+  }
+
+  private static void invalidateAcrossReplicas(ConfigurableApplicationContext writer,
+      ConfigurableApplicationContext reader) throws Exception {
+    var replaced = new AtomicBoolean();
+    var hits = new AtomicInteger();
+    var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    upstream.createContext("/", exchange -> {
+      hits.incrementAndGet();
+      try (exchange) {
+        if (!replaced.get() && exchange.getRequestURI().getPath().endsWith("missing.txt")) {
+          exchange.sendResponseHeaders(404, -1);
+          return;
+        }
+        byte[] bytes = (replaced.get() ? "after" : "before").getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/plain");
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+      }
+    });
+    upstream.start();
+    try {
+      var created = request(writer, "POST", REPOS + "raw/proxy", """
+          {"name":"iac-refresh","online":true,
+           "storage":{"blobStoreName":"smoke-file","strictContentTypeValidation":true},
+           "negativeCache":{"enabled":true,"timeToLive":1440},
+           "proxy":{"remoteUrl":"http://127.0.0.1:%d/","contentMaxAge":-1,"metadataMaxAge":-1},
+           "httpClient":{"blocked":false,"autoBlock":false}}
+          """.formatted(upstream.getAddress().getPort()), true);
+      assertEquals(201, created.statusCode(), created.body());
+      String file = "/repository/iac-refresh/file.txt";
+      String missing = "/repository/iac-refresh/missing.txt";
+      assertEquals("before", request(reader, "GET", file, null, true).body());
+      assertEquals(404, request(reader, "GET", missing, null, true).statusCode());
+      replaced.set(true);
+      assertEquals("before", request(reader, "GET", file, null, true).body());
+      assertEquals(404, request(reader, "GET", missing, null, true).statusCode());
+      assertEquals(2, hits.get());
+      assertEquals(204, request(writer, "POST", REPOS + "iac-refresh/invalidate-cache", null, true).statusCode());
+      // The reader's token cache has a bounded TTL. Neither content TTL nor 404 TTL may win.
+      long deadline = System.nanoTime() + Duration.ofSeconds(12).toNanos();
+      while (!"after".equals(request(reader, "GET", file, null, true).body()) && System.nanoTime() < deadline) {
+        Thread.sleep(200);
+      }
+      assertEquals("after", request(reader, "GET", file, null, true).body());
+      assertEquals("after", request(reader, "GET", missing, null, true).body());
+      assertEquals(4, hits.get(), "newly verified content should stay cached");
+    } finally {
+      upstream.stop(0);
+    }
   }
 }

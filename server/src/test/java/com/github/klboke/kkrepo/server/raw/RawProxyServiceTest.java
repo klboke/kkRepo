@@ -28,6 +28,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.cache.VersionWatermark;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -273,6 +277,32 @@ class RawProxyServiceTest {
 
     verify(fixture.negativeCache, never()).isNotFoundCached(runtime, "file.txt");
     verify(fixture.proxyStateDao, never()).isBlocked(eq(runtime.id()), any());
+  }
+
+  @Test
+  void a304RenewsAnImmortalRawAssetUnderTheInvalidatedGeneration() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, -1);
+    var watermark = mock(VersionWatermark.class);
+    when(watermark.current("repo:" + runtime.id() + ":CONTENT")).thenReturn(7L);
+    fixture.service.setTokens(new NexusLikeCacheController(watermark, 1));
+    var cached = snapshot(Instant.now());
+    when(fixture.cache.find(eq(runtime.id()), eq("file.txt"), any())).thenReturn(Optional.of(cached));
+    doAnswer(invocation -> {
+      HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
+      return handler.handle(new HttpRemoteFetcher.Result(304, Map.of(), InputStream.nullInputStream()));
+    }).when(fixture.fetcher).fetchWithBodyRetry(any(), eq("file.txt"), any());
+    fixture.service.get(runtime, "file.txt", false);
+    var attributes = org.mockito.ArgumentCaptor.<Map<String, Object>>captor();
+    verify(fixture.assetDao).touchAssetLastUpdatedAndAttributes(eq(cached.assetId()), any(), attributes.capture());
+    verify(fixture.cache).touchVerified(eq(runtime.id()), eq("file.txt"), any(), eq(attributes.getValue()));
+    var info = NexusLikeCacheInfo.fromAttributes(attributes.getValue()).orElseThrow();
+    assertEquals("7", info.cacheToken());
+    assertEquals(NexusCacheType.CONTENT, info.type());
+    var verified = cached.withLastUpdatedAtAndAttributes(info.lastVerified(), attributes.getValue());
+    when(fixture.cache.find(eq(runtime.id()), eq("file.txt"), any())).thenReturn(Optional.of(verified));
+    fixture.service.get(runtime, "file.txt", false);
+    verify(fixture.fetcher, times(1)).fetchWithBodyRetry(any(), eq("file.txt"), any());
   }
 
   @Test

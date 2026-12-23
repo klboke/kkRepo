@@ -8,6 +8,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -44,6 +47,12 @@ public class RawProxyService {
   private final HttpRemoteFetcher fetcher;
   private final ProxyNegativeCache negativeCache;
   private final AssetMetadataCache assetMetadataCache;
+  private NexusLikeCacheController tokens;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void setTokens(NexusLikeCacheController tokens) {
+    this.tokens = tokens;
+  }
 
   public RawProxyService(
       AssetDao assetDao,
@@ -395,6 +404,8 @@ public class RawProxyService {
       HttpRemoteFetcher.Request req,
       ComponentBinding componentBinding,
       String browsePath) {
+    // Capture before I/O. A late response must not publish in a newer generation.
+    var verification = tokens == null ? null : tokens.current(runtime.id(), NexusCacheType.CONTENT, now);
     try {
       RepositoryResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
@@ -404,8 +415,14 @@ public class RawProxyService {
         int status = result.status();
         if (status == 304 && cached.isPresent()
             && (runtime.format() != RepositoryFormat.NUGET || canRevalidate(runtime, cached, sourceFingerprint))) {
-          assetDao.touchAssetLastUpdated(cached.get().assetId(), now);
-          assetMetadataCache.touchVerified(runtime.id(), path, now);
+          if (verification == null) {
+            assetDao.touchAssetLastUpdated(cached.get().assetId(), now);
+            assetMetadataCache.touchVerified(runtime.id(), path, now);
+          } else {
+            var attributes = NexusLikeCacheInfo.applyToAttributes(cached.get().attributes(), verification);
+            assetDao.touchAssetLastUpdatedAndAttributes(cached.get().assetId(), now, attributes);
+            assetMetadataCache.touchVerified(runtime.id(), path, now, attributes);
+          }
           proxyStateDao.recordSuccess(runtime.id(), now);
           negativeCache.invalidate(runtime, negativeCachePath(runtime, path, sourceFingerprint));
           return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
@@ -414,7 +431,7 @@ public class RawProxyService {
           negativeCache.invalidate(runtime, negativeCachePath(runtime, path, sourceFingerprint));
           RawAssetWriter.Stored stored;
           try {
-            stored = persist(runtime, path, result, sourceFingerprint, componentBinding, browsePath);
+            stored = persist(runtime, path, result, sourceFingerprint, componentBinding, browsePath, verification);
           } catch (RepositoryExceptions.BadUpstreamException invalid) {
             if (componentBinding.validation() != null) {
               return handleUpstreamFailure(runtime, path, cached, headOnly,
@@ -488,8 +505,10 @@ public class RawProxyService {
       HttpRemoteFetcher.Result result,
       String sourceFingerprint,
       ComponentBinding componentBinding,
-      String browsePath) {
-    Map<String, String> extras = new HashMap<>();
+      String browsePath,
+      NexusLikeCacheInfo verification) {
+    Map<String, Object> extras = new HashMap<>();
+    if (verification != null) extras.put(NexusLikeCacheInfo.ATTR_CACHE, verification);
     extras.put(REMOTE_SOURCE_FINGERPRINT, sourceFingerprint);
     InputStream body = result.body();
     if (componentBinding.validation() != null) {
@@ -542,6 +561,11 @@ public class RawProxyService {
 
   private boolean isFresh(CachedAssetMetadata snapshot, int ttlMinutes, Instant now) {
     if (snapshot.lastUpdatedAt() == null) return false;
+    if (tokens != null) {
+      var info = NexusLikeCacheInfo.fromAttributes(snapshot.attributes()).orElseGet(() ->
+          new NexusLikeCacheInfo(snapshot.lastUpdatedAt(), "0", NexusCacheType.CONTENT));
+      return !tokens.isStale(snapshot.repositoryId(), NexusCacheType.CONTENT, info, ttlMinutes, now);
+    }
     if (ttlMinutes < 0) return true;
     return snapshot.lastUpdatedAt().plusSeconds(ttlMinutes * 60L).isAfter(now);
   }

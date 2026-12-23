@@ -2,6 +2,8 @@ package com.github.klboke.kkrepo.server.runtime.proxy;
 
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.cache.SharedCache;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +26,12 @@ public class ProxyNegativeCache {
   private final KkRepoMetrics metrics;
   private final boolean enabled;
   private final Duration ttl;
+  private NexusLikeCacheController tokens;
+
+  @Autowired
+  void setTokens(NexusLikeCacheController tokens) {
+    this.tokens = tokens;
+  }
 
   public ProxyNegativeCache(
       SharedCache cache,
@@ -52,7 +60,11 @@ public class ProxyNegativeCache {
     if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return false;
     }
-    boolean cached = cache.getString(NAMESPACE, key(runtime, path)).map(NOT_FOUND::equals).orElse(false);
+    // Check the shared generation only for an actual negative entry. The common miss
+    // on a successful download should not cause a token read. Peers observe the bump
+    // on the bounded repository-token TTL, independently of the negative-cache TTL.
+    boolean cached = cache.getString(NAMESPACE, key(runtime, path))
+        .filter(value -> value.equals(marker(runtime))).isPresent();
     record(runtime, cached ? "negative_hit" : "negative_miss");
     return cached;
   }
@@ -61,7 +73,7 @@ public class ProxyNegativeCache {
     if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return;
     }
-    cache.putString(NAMESPACE, key(runtime, path), NOT_FOUND, Duration.ofMinutes(ttlMinutes(runtime)));
+    cache.putString(NAMESPACE, key(runtime, path), marker(runtime), Duration.ofMinutes(ttlMinutes(runtime)));
     record(runtime, "negative_store");
   }
 
@@ -75,6 +87,10 @@ public class ProxyNegativeCache {
 
   public void invalidateRepository(long repositoryId) {
     cache.evictByPrefix(NAMESPACE, repositoryId + ":");
+  }
+
+  private String marker(RepositoryRuntime runtime) {
+    return tokens == null ? NOT_FOUND : NOT_FOUND + ":" + tokens.currentToken(runtime.id(), NexusCacheType.CONTENT);
   }
 
   private long ttlMinutes(RepositoryRuntime runtime) {
