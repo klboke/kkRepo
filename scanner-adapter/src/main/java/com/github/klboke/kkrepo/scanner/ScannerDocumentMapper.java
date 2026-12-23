@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.klboke.kkrepo.security.scan.FindingProjection;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanCompleteness;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
+import com.github.klboke.kkrepo.security.scan.ScanFingerprints;
 import com.github.klboke.kkrepo.security.scan.ScannerContract;
 import com.github.klboke.kkrepo.security.scan.ScannerContract.CatalogResponse;
 import com.github.klboke.kkrepo.security.scan.ScannerContract.Component;
@@ -27,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /** Maps third-party JSON into the bounded, engine-neutral kkRepo contract. */
 @org.springframework.stereotype.Component
@@ -128,14 +131,10 @@ public class ScannerDocumentMapper {
       String capabilityDigest) {
     try {
       JsonNode root = mapper.readTree(report);
-      List<Finding> findings = new ArrayList<>();
       JsonNode matches = root.path("matches");
-      if (matches.isArray()) {
-        for (JsonNode match : matches) {
-          if (findings.size() >= ScannerContract.MAX_FINDING_PROJECTION_COUNT) break;
-          findings.add(finding(match));
-        }
-      }
+      var projection =
+          FindingProjection.collect(matches.isArray() ? matches : List.of(), this::finding);
+      List<Finding> findings = List.copyOf(projection.byKey().values());
       Map<String, Integer> counts = new LinkedHashMap<>();
       for (Severity severity : Severity.values()) counts.put(severity.name(), 0);
       for (Finding finding : findings) {
@@ -153,8 +152,7 @@ public class ScannerDocumentMapper {
           database.revision(),
           database.updatedAt(),
           capabilityDigest,
-          matches.size() > findings.size()
-              ? ScanCompleteness.PARTIAL : ScanCompleteness.COMPLETE,
+          projection.truncated() ? ScanCompleteness.PARTIAL : ScanCompleteness.COMPLETE,
           report,
           findings,
           summary);
@@ -324,12 +322,19 @@ public class ScannerDocumentMapper {
       if (version.isTextual()) addBounded(fixed, version.asText());
     }
     List<String> locations = new ArrayList<>();
+    // Hash path/layer pairs before display limits. Order and repeated coordinates are immaterial.
+    Set<String> coordinates = new TreeSet<>();
     for (JsonNode location : artifact.path("locations")) {
-      addBounded(locations, firstText(location, "path", "realPath"));
+      String path = firstText(location, "path", "realPath", "accessPath");
+      String layer = text(location, "layerID");
+      if (path != null || layer != null) coordinates.add(ScanFingerprints.sha256(path, layer));
+      addBounded(locations, path);
     }
     Cvss cvss = bestCvss(vulnerability.path("cvss"));
-    String findingKey = sha256(String.join("\0",
-        value(advisory), value(purl), value(packageName), value(installedVersion)));
+    String findingKey = ScanFingerprints.sha256(
+        text(vulnerability, "id"), text(vulnerability, "dataSource"), text(vulnerability, "namespace"),
+        text(artifact, "purl"), text(artifact, "name"), text(artifact, "version"),
+        ScanFingerprints.sha256(coordinates.toArray(String[]::new)));
     List<String> urls = new ArrayList<>();
     for (JsonNode url : vulnerability.path("urls")) {
       if (url.isTextual()) addBounded(urls, url.asText());

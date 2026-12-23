@@ -29,6 +29,12 @@ public interface SecurityPersistenceDialect {
     return JdbcInserts.tryInsert(jdbc, sql, bind);
   }
 
+  /** Returns false for a repeated finding in the same run. No generated key is needed. */
+  default boolean insertScanFinding(
+      JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+    return JdbcInserts.tryUpdate(jdbc, sql, bind);
+  }
+
   /** Preserves the first association time when a replica repeats a run subject. */
   default void insertScanRunSubject(
       JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {

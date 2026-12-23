@@ -629,6 +629,12 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public boolean insertScanFinding(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind) > 0;
+    }
+
+    @Override
     public void insertScanRunSubject(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       jdbc.update(sql + """
