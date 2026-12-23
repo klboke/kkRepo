@@ -30,6 +30,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -286,16 +287,48 @@ public class DockerBlobStore {
         .map(live -> persistBlobRecordReuse(writer, digest, live, imageName, user, remoteAddr)));
   }
 
-  /** Link a live row under its database lock, or stream a verified copy across storage backends. */
-  void importGroupBlob(RepositoryRuntime writer, StoredBlob source, DockerDigest digest,
-      String imageName, String user, String remoteAddr) {
-    AssetBlobRecord blob = source.blob();
-    if (writer.blobStoreId().equals(blob.blobStoreId())) {
-      linkLiveBlob(writer, blob, digest, imageName, user, remoteAddr)
-          .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, digest.value(), 400));
-    } else {
-      putVerifiedBlob(writer, digest, openBlob(blob), blob.size(), contentType(blob), user, remoteAddr);
+  Map<DockerDigest, AssetBlobRecord> findGroupBlobs(RepositoryRuntime member, List<DockerDigest> digests) {
+    var checksums = digests.stream().filter(DockerDigest::isSha256).map(DockerDigest::hex).toList();
+    var byHash = assetDao.findDockerBlobsBySha256(member.id(), checksums);
+    Map<DockerDigest, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (var digest : digests) {
+      if (!digest.isSha256()) {
+        findBlob(member, digest).ifPresent(stored -> found.put(digest, stored.blob()));
+      } else if (byHash.containsKey(digest.hex())) {
+        found.put(digest, byHash.get(digest.hex()));
+      }
     }
+    return found;
+  }
+
+  /** The caller bounds the batch. Never hold database locks across storage reads or digest verification. */
+  void importGroupBlobs(RepositoryRuntime writer, Map<DockerDigest, AssetBlobRecord> sources,
+      String imageName, String user, String remoteAddr) {
+    Map<String, Long> sizes = new LinkedHashMap<>();
+    sources.forEach((digest, blob) -> {
+      if (writer.blobStoreId().equals(blob.blobStoreId())) {
+        sizes.put(digest.hex(), blob.size());
+      } else {
+        putVerifiedBlob(writer, digest, openBlob(blob), blob.size(), contentType(blob), user, remoteAddr);
+      }
+    });
+    if (sizes.isEmpty()) return;
+    var local = sources.entrySet().stream().filter(e -> writer.blobStoreId().equals(e.getValue().blobStoreId()))
+        .map(Map.Entry::getKey).toList();
+    executePersist(() -> {
+      // The source lookup is only a hint. Lock live rows in primary key order on every retry.
+      var live = assetDao.findReusableBlobsBySha256(writer.blobStoreId(), sizes);
+      var existing = assetDao.findAssetsByPaths(writer.id(), local.stream().map(this::blobPath).toList());
+      for (var digest : local) {
+        var blob = live.get(digest.hex());
+        if (blob == null) {
+          throw new DockerProtocolException(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, digest.value(), 400);
+        }
+        persistBlobRecordReuse(writer, digest, blob, imageName, user, remoteAddr,
+            Optional.ofNullable(existing.get(blobPath(digest))));
+      }
+      return null;
+    });
   }
 
   private StoredBlob persistBlob(
@@ -337,10 +370,15 @@ public class DockerBlobStore {
       String imageName,
       String createdBy,
       String createdByIp) {
+    return persistBlobRecordReuse(runtime, digest, blob, imageName, createdBy, createdByIp,
+        assetDao.findAssetByPath(runtime.id(), blobPath(digest)));
+  }
+
+  private StoredBlob persistBlobRecordReuse(RepositoryRuntime runtime, DockerDigest digest, AssetBlobRecord blob,
+      String imageName, String createdBy, String createdByIp, Optional<AssetRecord> existing) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, blobPath(digest));
     Instant now = Instant.now();
     String path = blobPath(digest);
-    Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path);
     Map<String, Object> attrs = new LinkedHashMap<>();
     attrs.put("docker", Map.of(
         "digest", digest.value(),

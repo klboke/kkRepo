@@ -22,7 +22,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerUploadSessionRecord;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
-import com.github.klboke.kkrepo.protocol.docker.DockerManifestMetadata;
+import com.github.klboke.kkrepo.protocol.docker.DockerManifestDescriptor;
 import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -103,6 +103,22 @@ class DockerGroupDeploymentTest {
   }
 
   @Test
+  void uploadStatusUsesOnlyTheSessionAlreadyValidatedForThisGroup() {
+    var record = mock(DockerUploadSessionRecord.class);
+    when(record.repositoryId()).thenReturn(2L);
+    when(record.imageName()).thenReturn("team/app");
+    when(record.attributes()).thenReturn(Map.of(DockerUploadService.ENTRY_GROUP, 1L));
+    when(sessions.findSession("session")).thenReturn(Optional.of(record));
+    when(uploads.statusFromSession(entry.members().getFirst(), record))
+        .thenReturn(new DockerUploadService.UploadStatus("session", 0, 10, false, null));
+    var status = controller().get(request("GET", "/v2/team/app/blobs/uploads/session"), 10, null, null);
+    assertEquals(204, status.getStatusCode().value());
+    assertEquals("0-9", status.getHeaders().getFirst("Range"));
+    verify(sessions).findSession("session");
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
   void uploadCannotMoveAcrossGroupsOrImagesEvenWhenTheHostedMemberIsShared() throws Exception {
     var record = mock(DockerUploadSessionRecord.class);
     when(record.repositoryId()).thenReturn(2L);
@@ -130,10 +146,10 @@ class DockerGroupDeploymentTest {
     var input = new ByteArrayInputStream(new byte[0]);
     var path = parser.parse("team/app/manifests/v1");
     var route = deployment.resolve(entry, path, user);
-    var metadata = new DockerManifestMetadata("type", null, null, Map.of(), List.of());
+    var missing = List.<DockerManifestDescriptor>of();
     when(hosted.putManifest(eq(route.writer()), eq("team/app"), eq("v1"), eq(input),
         eq("type"), eq(List.of()), eq("ci"), eq("local"), any())).thenAnswer(call -> {
-          call.<java.util.function.Consumer<DockerManifestMetadata>>getArgument(8).accept(metadata);
+          call.<java.util.function.Consumer<List<DockerManifestDescriptor>>>getArgument(8).accept(missing);
           return DockerResponse.noBody(201);
         });
     var read = new RepositoryPermission("images", RepositoryFormat.DOCKER, "team/app", PermissionAction.READ);
@@ -142,7 +158,7 @@ class DockerGroupDeploymentTest {
         () -> deployment.publish(route, path, input, "type", List.of(), "local")).status());
     verifyNoInteractions(references);
     assertEquals(201, deployment.publish(route, path, input, "type", List.of(), "local").status());
-    verify(references).importMissing(entry, route.writer(), "team/app", metadata, "ci", "local");
+    verify(references).importMissing(entry, route.writer(), "team/app", missing, "ci", "local");
   }
 
   private DockerRegistryController controller() {

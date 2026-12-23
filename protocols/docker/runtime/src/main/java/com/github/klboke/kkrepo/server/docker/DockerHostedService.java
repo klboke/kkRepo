@@ -4,7 +4,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
-import com.github.klboke.kkrepo.protocol.docker.DockerManifestMetadata;
+import com.github.klboke.kkrepo.protocol.docker.DockerManifestDescriptor;
 import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
@@ -82,7 +82,7 @@ public class DockerHostedService {
 
   DockerResponse putManifest(
       RepositoryRuntime runtime, String imageName, String reference, InputStream body, String contentType,
-      List<String> tags, String userId, String remoteAddr, Consumer<DockerManifestMetadata> prepareReferences)
+      List<String> tags, String userId, String remoteAddr, Consumer<List<DockerManifestDescriptor>> prepareReferences)
       throws IOException {
     ensureType(runtime, RepositoryType.HOSTED);
     ensureMutationsAllowed(runtime, "writing Docker manifests");

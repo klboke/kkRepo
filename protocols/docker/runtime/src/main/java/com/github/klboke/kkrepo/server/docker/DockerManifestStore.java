@@ -146,7 +146,7 @@ public class DockerManifestStore {
   StoredManifest putManifest(
       RepositoryRuntime runtime, String imageName, String reference, byte[] body, String contentType,
       String createdBy, String createdByIp, boolean validateReferences, List<String> tags,
-      Consumer<DockerManifestMetadata> prepareReferences) {
+      Consumer<List<DockerManifestDescriptor>> prepareReferences) {
     DockerPathParser.validateImageName(imageName);
     DockerDigest digest = DockerDigest.sha256(body);
     if (reference != null && DockerPathParser.isDigestReference(reference)
@@ -161,8 +161,10 @@ public class DockerManifestStore {
     } else {
       // Reject forbidden overwrites before importing any dependencies from other members.
       enforceWritePolicy(runtime, imageName, reference, digest, tagReferences);
-      if (missingReference(runtime, imageName, metadata).isPresent()) {
-        prepareReferences.accept(metadata);
+      var digests = metadata.references().stream().map(DockerManifestDescriptor::digest).toList();
+      var missing = dockerDao.findMissingReferencedDigests(runtime.id(), imageName, digests);
+      if (!missing.isEmpty()) {
+        prepareReferences.accept(metadata.references().stream().filter(d -> missing.contains(d.digest())).toList());
         validateReferences(runtime, imageName, metadata);
       }
     }

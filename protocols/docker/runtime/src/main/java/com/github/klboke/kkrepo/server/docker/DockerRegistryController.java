@@ -321,7 +321,8 @@ public class DockerRegistryController {
 
   private ResponseEntity<?> uploadStatus(
       HttpServletRequest request, RepositoryRuntime runtime, DockerTarget target, DockerPath path) {
-    var status = hosted.uploadStatus(uploadTarget(request, runtime, path), path.uploadUuid());
+    var route = deploymentRoute(request, runtime, path);
+    var status = route == null ? hosted.uploadStatus(runtime, path.uploadUuid()) : deployment.uploadStatus(route);
     return ResponseEntity.status(HttpStatus.NO_CONTENT)
         .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
         .header(HttpHeaders.LOCATION, uploadLocation(request, runtime, target, path.imageName(), path.uploadUuid()))

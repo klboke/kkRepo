@@ -134,7 +134,11 @@ public class DockerUploadService {
 
   @Transactional
   public UploadStatus status(RepositoryRuntime runtime, String uuid) {
-    DockerUploadSessionRecord session = session(uuid);
+    return statusFromSession(runtime, session(uuid));
+  }
+
+  UploadStatus statusFromSession(RepositoryRuntime runtime, DockerUploadSessionRecord session) {
+    String uuid = session.uuid();
     if (session.repositoryId() != runtime.id()) {
       throw new DockerProtocolException(DockerErrorCode.BLOB_UPLOAD_UNKNOWN, uuid);
     }

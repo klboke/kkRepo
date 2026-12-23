@@ -7582,6 +7582,19 @@ public abstract class PersistenceApiContract {
       assertFalse(registry.referencedDigestExists(repo, "acme/other", child.digest()));
       assertFalse(registry.referencedDigestExists(repo, image, differentDigest));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of()));
+      var assets = stores().assets();
+      assertEquals(id, assets.findDockerBlobsBySha256(repo, List.of(blob.sha256(), blob.sha256()))
+          .get(blob.sha256()).id());
+      assertTrue(assets.findDockerBlobsBySha256(other, List.of(blob.sha256())).isEmpty());
+      assertTrue(assets.findDockerBlobsBySha256(repo, List.of()).isEmpty());
+      String missing = "sha256:" + "f".repeat(64);
+      assertEquals(Set.of(differentDigest, missing), registry.findMissingReferencedDigests(
+          repo, image, List.of(checksum, child.digest(), legacyDigest, differentDigest, missing, missing)));
+      assertEquals(Set.of(child.digest()), registry.findMissingReferencedDigests(
+          repo, "acme/other", List.of(checksum, child.digest(), legacyDigest)));
+      var large = java.util.stream.IntStream.range(0, 502)
+          .mapToObj(i -> "sha256:%064x".formatted(i)).toList();
+      assertEquals(Set.copyOf(large), registry.findMissingReferencedDigests(repo, image, large));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(checksum)));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(child.digest())));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(
@@ -7594,6 +7607,9 @@ public abstract class PersistenceApiContract {
           other, image, List.of(checksum, legacyDigest)));
 
       stores().assets().markBlobDeletedById(id, "digest-lookup-test");
+      assertTrue(assets.findDockerBlobsBySha256(repo, List.of(blob.sha256())).isEmpty());
+      assertEquals(Set.of(checksum, legacyDigest), registry.findMissingReferencedDigests(
+          repo, image, List.of(child.digest(), checksum, legacyDigest)));
       assertFalse(registry.referencedDigestExists(repo, image, checksum));
       assertFalse(registry.referencedDigestExists(repo, image, legacyDigest));
       assertEquals(Optional.of(checksum), registry.findMissingReferencedDigest(

@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerUploadDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerUploadSessionRecord;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
@@ -39,7 +40,8 @@ public class DockerGroupDeployment {
     this.references = references;
   }
 
-  record Route(RepositoryRuntime group, RepositoryRuntime writer, AuthenticatedSubject subject) {}
+  record Route(RepositoryRuntime group, RepositoryRuntime writer, AuthenticatedSubject subject,
+      DockerUploadSessionRecord session) {}
 
   Route resolve(RepositoryRuntime entry, DockerPath path, AuthenticatedSubject subject) {
     // Re-read the ordered members and their policies on each write, including resumptions on another node.
@@ -54,18 +56,23 @@ public class DockerGroupDeployment {
         || !group.dockerWritableMember().equals(writer.name())) {
       throw new DockerProtocolException(DockerErrorCode.DENIED, "Docker group write target is unavailable", 403);
     }
-    Route route = new Route(group, writer, subject);
-    require(route, path.imageName(), path.kind() == DockerPath.Kind.MANIFEST
+    require(subject, group, writer, path.imageName(), path.kind() == DockerPath.Kind.MANIFEST
         ? PermissionAction.EDIT : PermissionAction.ADD);
+    DockerUploadSessionRecord session = null;
     if (path.kind() == DockerPath.Kind.UPLOAD_SESSION) {
       // The immutable session identity is shared across replicas. Never redirect a UUID on reconfiguration.
-      sessions.findSession(path.uploadUuid())
+      session = sessions.findSession(path.uploadUuid())
           .filter(s -> s.repositoryId() == writer.id() && path.imageName().equals(s.imageName())
               && s.attributes() != null && s.attributes().get(DockerUploadService.ENTRY_GROUP) instanceof Number id
               && id.longValue() == group.id())
           .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.BLOB_UPLOAD_UNKNOWN, path.uploadUuid()));
     }
-    return route;
+    return new Route(group, writer, subject, session);
+  }
+
+  DockerUploadService.UploadStatus uploadStatus(Route route) {
+    // A status request can use the validated snapshot. Mutations still lock and recheck the session.
+    return uploads.statusFromSession(route.writer(), route.session());
   }
 
   DockerUploadService.UploadStatus start(
@@ -83,16 +90,17 @@ public class DockerGroupDeployment {
       List<String> tags, String remoteAddr) throws IOException {
     String image = path.imageName();
     return hosted.putManifest(route.writer(), image, path.reference(), body, contentType, tags,
-        route.subject().userId(), remoteAddr, metadata -> {
-          require(route, image, PermissionAction.ADD);
+        route.subject().userId(), remoteAddr, missing -> {
+          require(route.subject(), route.group(), route.writer(), image, PermissionAction.ADD);
           requirePermission(route.subject(), route.group(), image, PermissionAction.READ);
-          references.importMissing(route.group(), route.writer(), image, metadata, route.subject().userId(), remoteAddr);
+          references.importMissing(route.group(), route.writer(), image, missing, route.subject().userId(), remoteAddr);
         });
   }
 
-  private void require(Route route, String image, PermissionAction action) {
-    requirePermission(route.subject(), route.group(), image, action);
-    requirePermission(route.subject(), route.writer(), image, action);
+  private void require(AuthenticatedSubject subject, RepositoryRuntime group, RepositoryRuntime writer,
+      String image, PermissionAction action) {
+    requirePermission(subject, group, image, action);
+    requirePermission(subject, writer, image, action);
   }
 
   private void requirePermission(

@@ -57,19 +57,26 @@ final class DockerWritableGroupSmokeChecks {
     byte[] layer = "shared layer only in second member".getBytes(StandardCharsets.UTF_8);
     String digest = DockerDigest.sha256(layer).value();
     request(first, "PUT", start(first, SOURCE) + "?digest=" + digest, layer, 201);
+    byte[] sibling = "another layer in the second member".getBytes(StandardCharsets.UTF_8);
+    String siblingDigest = DockerDigest.sha256(sibling).value();
+    request(second, "PUT", start(second, SOURCE) + "?digest=" + siblingDigest, sibling, 201);
     request(second, "HEAD", GROUP + "blobs/" + digest, null, 200);
     request(second, "HEAD", WRITER + "blobs/" + digest, null, 404);
     byte[] manifest = ("""
         {"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
          "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%d},
-         "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"%s","size":%d}]}
-        """).formatted(configDigest, config.length, digest, layer.length).getBytes(StandardCharsets.UTF_8);
+         "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"%s","size":%d},
+                   {"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"%s","size":%d}]}
+        """).formatted(configDigest, config.length, digest, layer.length, siblingDigest, sibling.length)
+        .getBytes(StandardCharsets.UTF_8);
     String ref = "manifests/v1";
     request(first, "PUT", GROUP + ref, manifest, 201);
     request(second, "PUT", GROUP + ref, manifest, 403);
     request(first, "DELETE", GROUP + ref, null, 405);
     request(second, "DELETE", GROUP + "blobs/" + digest, null, 405);
     request(second, "DELETE", SOURCE + "blobs/" + digest, null, 202);
+    request(first, "DELETE", SOURCE + "blobs/" + siblingDigest, null, 202);
+    assertArrayEquals(sibling, request(second, "GET", WRITER + "blobs/" + siblingDigest, null, 200).body());
     assertArrayEquals(manifest, request(second, "GET", GROUP + ref, null, 200).body());
     assertArrayEquals(layer, request(first, "GET", WRITER + "blobs/" + digest, null, 200).body());
     request(second, "POST", "/v2/images/team/other/blobs/uploads/?mount=" + digest

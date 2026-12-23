@@ -408,6 +408,19 @@ class DockerUploadServiceTest {
   }
 
   @Test
+  void groupStatusHasTheHostedRangeWithoutReloadingTheValidatedSnapshot() {
+    var dao = mock(DockerUploadDao.class);
+    var service = service(dao, mock(DockerBlobStore.class), null, 3600);
+    var runtime = hostedRuntime();
+    var snapshot = session("upload-1", runtime, 3);
+    when(dao.findSession("upload-1")).thenReturn(Optional.of(snapshot));
+    var status = service.statusFromSession(runtime, snapshot);
+    assertEquals("0-2", status.rangeHeader());
+    assertEquals(service.status(runtime, "upload-1"), status);
+    verify(dao).findSession("upload-1");
+  }
+
+  @Test
   void statusRejectsUploadSessionFromAnotherRepository() {
     DockerUploadDao uploadDao = mock(DockerUploadDao.class);
     DockerUploadService service = service(
