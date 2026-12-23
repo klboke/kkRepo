@@ -13,6 +13,8 @@
   font-variant-numeric: tabular-nums;
 }
 .audit-field .date-time-field > input { background: transparent; color: var(--ink-1); height: 100%; }
+/* The audit field already draws a single focus ring around the label, text and calendar. */
+.nx-shell .audit-field .date-time-field > input:focus { outline: none; box-shadow: none; }
 .nx-shell .date-time-field > input::placeholder { color: var(--ink-3); font-size: var(--fs-xs); }
 .audit-field:has([aria-invalid="true"]) { border-color: var(--danger); }
 .date-time-toggle, .date-time-panel button:where(:not(.picker-trigger, .create-button)) {
