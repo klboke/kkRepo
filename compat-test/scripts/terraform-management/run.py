@@ -1,4 +1,5 @@
 """Run only against two disposable, freshly bootstrapped servers. No production state is used."""
+import json
 import os
 from pathlib import Path
 import secrets
@@ -22,12 +23,42 @@ RESOURCES = {
 }
 
 
+def proxy_matrix():
+    """Exercise the remaining unsigned proxy recipes with inert, offline upstreams."""
+    special = {
+        "apt": {"apt": {"distribution": "stable", "flat": False}},
+        "cargo": {"cargo": {"require_authentication": False}},
+        "conan": {"conan": {"conan_version": "V2"}},
+        "nuget": {"nuget_proxy": {"nuget_version": "V3", "query_cache_item_max_age": 3600}},
+        "swift": {"swift": {"require_authentication": False}},
+        "terraform": {"terraform": {"require_authentication": False}},
+    }
+    urls = {"swift": "https://github.com/", "huggingface": "https://huggingface.co/",
+            "terraform": "https://registry.terraform.io/", "nuget": "https://api.nuget.org/v3/index.json"}
+    formats = ("ansiblegalaxy", "apt", "cargo", "composer", "conan", "conda", "go", "helm",
+               "huggingface", "npm", "nuget", "pub", "pypi", "r", "rubygems", "swift", "terraform", "yum")
+    return {
+        f"sonatyperepo_repository_{fmt}_proxy": {"fixture": {
+            "name": "${var.prefix}-" + fmt, "online": False, "storage": "${local.proxy_storage}",
+            "negative_cache": "${local.negative_cache}",
+            "http_client": {"blocked": True, "auto_block": True, "connection": "${local.connection}"},
+            "proxy": {"remote_url": urls.get(fmt, "https://example.org/"),
+                      "content_max_age": 1440, "metadata_max_age": 1440},
+            **special.get(fmt, {}),
+        }} for fmt in formats
+    }
+
+
 def main():
     if os.environ.get("COMPAT_WRITE_ENABLED") != "true":
         raise SystemExit("Set COMPAT_WRITE_ENABLED=true only on disposable instances")
     version = os.environ.get("COMPAT_PROVIDER_VERSION", "1.23.0")
     if version not in ("1.23.0", "1.24.0"):
         raise SystemExit("Choose provider 1.23.0 or 1.24.0")
+    extra = proxy_matrix() if os.environ.get("COMPAT_PROXY_MATRIX") == "true" else {}
+    resources = dict(RESOURCES)
+    for key, value in extra.items():
+        resources[key.removeprefix("sonatyperepo_") + ".fixture"] = value["fixture"]["name"].split("-")[-1]
     prefix = "tf-" + secrets.token_hex(6)
     password = "Test1!" + secrets.token_hex(20)
     targets = ("NEXUS", "KKREPO")
@@ -56,6 +87,8 @@ def main():
             work.mkdir()
             (work / "main.tf").write_text(FIXTURE.read_text().replace(
                 'version = "1.24.0"', f'version = "{version}"'))
+            if extra:
+                (work / "matrix.tf.json").write_text(json.dumps({"resource": extra}))
             args = ["init", "-backend=false"]
             if os.environ.get("COMPAT_TERRAFORM_MIRROR"):
                 args.append("-plugin-dir=" + os.environ["COMPAT_TERRAFORM_MIRROR"])
@@ -70,7 +103,7 @@ def main():
                 run(target, target, "plan", "-detailed-exitcode")
                 imported = "import-" + target
                 init(target, imported)
-                for address, name in RESOURCES.items():
+                for address, name in resources.items():
                     run(target, imported, "import", "sonatyperepo_" + address,
                         prefix + "-" + name, imported=True)
                 # Neither server returns passwords. The provider imports a disabled firewall as absent.

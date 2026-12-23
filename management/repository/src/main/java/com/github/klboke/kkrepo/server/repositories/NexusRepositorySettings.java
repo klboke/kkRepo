@@ -132,6 +132,15 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
     if (view.format() == RepositoryFormat.NPM && view.proxy() != null) {
       row.put("npm", Map.of("removeQuarantinedVersions", false));
     }
+    if (view.format() == RepositoryFormat.CONAN && view.proxy() != null) {
+      row.put("conanProxy", Map.of("conanVersion", "V2"));
+    }
+    if (view.format() == RepositoryFormat.SWIFT && view.proxy() != null) {
+      row.put("swift", Map.of("requireAuthentication", false));
+    }
+    if (view.format() == RepositoryFormat.TERRAFORM && view.type() != RepositoryType.HOSTED) {
+      row.put("terraform", Map.of("requireAuthentication", false));
+    }
     if (view.format() == RepositoryFormat.NUGET && view.proxy() != null) {
       row.put("nugetProxy", Map.of("nugetVersion", options.text("nugetVersion", "V3"),
           "queryCacheItemMaxAge", options.integer("queryCacheItemMaxAge", 3600, -1)));

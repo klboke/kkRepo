@@ -84,3 +84,13 @@ must retain at least one target. An unknown or incompatible name rejects the tra
 The OCI REST alias uses Docker repository permissions. Cosign enforcement and active Sonatype
 Firewall modes require functionality outside this adapter. Formats without a kkRepo recipe
 (such as CocoaPods and p2) return 501 on typed reads to prevent an accidental recreate.
+
+Set `COMPAT_PROXY_MATRIX=true` to add 18 unsigned proxy formats. Together with the main
+fixture this covers 22 proxy formats and 29 resources on each instance. The examples use
+blocked upstreams for these additional repositories. The checks cover configuration and Terraform state. The Alpine proxy signing key is outside the fixture.
+
+A manual invalidation bumps shared cache tokens before commit. The serving node immediately
+drops its local entries. Other replicas refresh tokens within the configured watermark and
+repository-token TTLs. Negative entries and Raw assets check the token even with a long or
+unlimited content TTL. A conditional 304 updates verification on the asset, keeping the
+token separate from reusable blobs.

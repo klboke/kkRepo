@@ -97,9 +97,20 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
         if (upstream.has("indexUrl")) options.put("indexUrl", upstream.text("indexUrl"));
       }
     }
+    if ((format == RepositoryFormat.SWIFT && proxy && root.section("swift").flag("requireAuthentication", false))
+        || (format == RepositoryFormat.TERRAFORM && !hosted
+            && root.section("terraform").flag("requireAuthentication", false))) {
+      throw invalid("requireAuthentication");
+    }
+    if (format == RepositoryFormat.CONAN && proxy
+        && !"V2".equals(root.section("conanProxy").text("conanVersion", "V2"))) {
+      throw invalid("conanProxy.conanVersion");
+    }
     if (format == RepositoryFormat.NUGET && proxy) {
       NexusFields nuget = root.section("nugetProxy");
-      options.put("nugetVersion", nuget.text("nugetVersion", "V3"));
+      String nugetVersion = nuget.text("nugetVersion", "V3");
+      if (!Set.of("V2", "V3").contains(nugetVersion)) throw invalid("nugetProxy.nugetVersion");
+      options.put("nugetVersion", nugetVersion);
       options.put("queryCacheItemMaxAge", nuget.integer("queryCacheItemMaxAge", 3600, -1));
     }
     CreateCommand command = new CreateCommand(name, recipe.name(), root.flag("online", true),
