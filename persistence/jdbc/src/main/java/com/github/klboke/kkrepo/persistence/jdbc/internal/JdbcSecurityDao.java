@@ -18,6 +18,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect.
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -175,6 +176,35 @@ public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdb
         passwordHash,
         source,
         userId);
+  }
+
+  @Override
+  public List<ObjectKey> missingObjects(List<ObjectKey> keys) {
+    // Keep the original indexed predicates and database collation. Return positions
+    // so duplicates and the source ordering are preserved across bounded batches.
+    List<ObjectKey> missing = new ArrayList<>();
+    for (int start = 0; start < keys.size(); start += 100) {
+      List<String> probes = new ArrayList<>();
+      List<String> args = new ArrayList<>();
+      for (int i = start; i < Math.min(start + 100, keys.size()); i++) {
+        ObjectKey key = keys.get(i);
+        String predicate = switch (key.type()) {
+          case USER -> "security_user WHERE source = ? AND user_id = ?";
+          case ROLE -> "security_role WHERE role_id = ?";
+          case PRIVILEGE -> "security_privilege WHERE privilege_id = ?";
+          case API_KEY -> "api_key WHERE domain = ? AND owner_source = ? AND owner_user_id = ?";
+        };
+        if (key.type() == ObjectType.API_KEY) args.add(key.domain());
+        if (key.type() == ObjectType.API_KEY || key.type() == ObjectType.USER) args.add(key.source());
+        args.add(key.id());
+        probes.add("SELECT " + (i - start) + " AS pos WHERE NOT EXISTS (SELECT 1 FROM " + predicate + ")");
+      }
+      String sql = String.join(" UNION ALL ", probes) + " ORDER BY pos";
+      for (int index : jdbcTemplate.queryForList(sql, Integer.class, args.toArray())) {
+        missing.add(keys.get(start + index));
+      }
+    }
+    return missing;
   }
 
   public Optional<SecurityUserRecord> findUser(String source, String userId) {

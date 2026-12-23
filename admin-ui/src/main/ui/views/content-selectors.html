@@ -28,7 +28,7 @@
                 <p class="form-note" id="selector-syntax">CSEL supports path and format; ==, !=, =^ (prefix), =~ (regex), and/or, and parentheses. Paths start with /. Use maven2 for Maven.</p>
                 <p class="form-note" id="selector-legacy" hidden>Imported expressions retain their existing behavior. Changed CSEL expressions must use path and format.</p>
                 <fieldset class="form-grid"><legend>Preview stored assets</legend>
-                  <label class="full-width"><span>Repository</span><select id="selector-repository"></select></label>
+                  <label class="full-width"><span>Repository</span><kk-picker><select id="selector-repository" hidden></select></kk-picker></label>
                   <div class="form-actions full-width"><button class="create-button secondary" id="selector-preview" type="button">Preview</button></div>
                 </fieldset>
                 <p class="form-note">Preview shows up to 10 stored assets. Group access is evaluated through the group URL; preview member repositories here.</p>
@@ -49,7 +49,7 @@
                   <label><span>Name <span class="required-mark">*</span></span><input id="selector-privilege-name" required pattern="[a-zA-Z0-9\-][a-zA-Z0-9_.\-]*" maxlength="255"></label>
                   <label><span>Content selector</span><input id="selector-privilege-selector" readonly></label>
                   <label class="full-width"><span>Description</span><input id="selector-privilege-description" maxlength="1024"></label>
-                  <label class="full-width"><span>Repository scope</span><select id="selector-privilege-repository"></select></label>
+                  <label class="full-width"><span>Repository scope</span><kk-picker><select id="selector-privilege-repository" hidden></select></kk-picker></label>
                 </div>
                 <fieldset class="form-grid"><legend>Actions</legend>
                   <label class="checkbox-field"><input type="checkbox" name="selector-action" value="browse" checked><span>browse</span></label>

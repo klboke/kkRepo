@@ -1,3 +1,5 @@
+import { bindPickers } from "./picker.js";
+
 function passwordControl(input) {
   const field = document.createElement("div");
   field.className = "credential-field";
@@ -53,6 +55,7 @@ function updateFileSelection(input) {
 }
 
 export function bindFormControls() {
+  bindPickers();
   document.querySelectorAll('.view input[type="password"][autocomplete="new-password"]').forEach(passwordControl);
   document.addEventListener("change", event => {
     if (event.target.matches('.view input[type="file"]')) updateFileSelection(event.target);

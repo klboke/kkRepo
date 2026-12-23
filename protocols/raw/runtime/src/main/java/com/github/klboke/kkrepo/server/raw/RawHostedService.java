@@ -6,12 +6,15 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
+import com.github.klboke.kkrepo.server.blob.BufferedUpload;
+import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
@@ -82,6 +85,38 @@ public class RawHostedService {
   public RepositoryResponse putWithAttributes(RepositoryRuntime runtime, String rawPath, InputStream body,
       String contentType, Map<String, ?> blobAttributes, String createdBy, String createdByIp) {
     return put(runtime, rawPath, body, contentType, blobAttributes, createdBy, createdByIp, true);
+  }
+
+  public record ComponentMetadata(ComponentRecord component, Map<String, ?> blobAttributes) {}
+
+  @FunctionalInterface
+  public interface ComponentMetadataReader {
+    ComponentMetadata read(Path file) throws IOException;
+  }
+
+  /** Inspect the same staged file that supplies the checksums and blob for a client upload. */
+  public RepositoryResponse putWithComponent(RepositoryRuntime runtime, String rawPath, InputStream body,
+      String contentType, String createdBy, String createdByIp, ComponentMetadataReader metadataReader) {
+    ensureHosted(runtime);
+    String path = normalizeAssetPath(rawPath);
+    var onConflict = enforceWritePolicy(runtime, path).checkUpdateAllowed()
+        ? RawAssetWriter.OnConflict.REPLACE : RawAssetWriter.OnConflict.REJECT;
+    BlobStorage storage = blobStorage(runtime);
+    Path file = null;
+    try {
+      BufferedUpload upload = BufferedUpload.create(
+          body, storage, "kkrepo-raw-", BufferedUpload.Checksums.WITH_SHA512);
+      file = upload.file();
+      ComponentMetadata metadata = metadataReader.read(file);
+      writer.writeBuffered(runtime, storage, requireBlobStore(runtime), path, upload, contentType,
+          metadata.blobAttributes(), createdBy, createdByIp, metadata.component(), path, onConflict,
+          hostedAssetAttributes(runtime, false));
+      return RepositoryResponse.created();
+    } catch (IOException e) {
+      throw new IllegalStateException("Failed to read upload " + path, e);
+    } finally {
+      TempBlobFiles.deleteQuietly(file);
+    }
   }
 
   public RepositoryResponse putGenerated(RepositoryRuntime runtime, String rawPath, InputStream body,
@@ -288,17 +323,16 @@ public class RawHostedService {
     if (enforcePolicy) {
       enforceWritePolicy(runtime, path);
     }
-    BlobStorage storage = blobStorage(runtime);
-    if (runtime.format() == RepositoryFormat.YUM) {
-      // Provenance belongs to the asset binding: blob deduplication can cross users/repositories.
-      writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
-          blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp,
-          Map.of(AssetAttributes.YUM_GENERATED_METADATA, !enforcePolicy));
-    } else {
-      writer.write(runtime, storage, requireBlobStore(runtime), path, body, contentType,
-          blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);
-    }
+    writer.write(runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
+        blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp,
+        hostedAssetAttributes(runtime, !enforcePolicy));
     return RepositoryResponse.created();
+  }
+
+  private static Map<String, ?> hostedAssetAttributes(RepositoryRuntime runtime, boolean generated) {
+    // Provenance belongs to the asset binding: blob deduplication can cross users/repositories.
+    return runtime.format() == RepositoryFormat.YUM
+        ? Map.of(AssetAttributes.YUM_GENERATED_METADATA, generated) : Map.of();
   }
 
   public RepositoryResponse delete(RepositoryRuntime runtime, String rawPath) {
@@ -331,7 +365,7 @@ public class RawHostedService {
     throw new RepositoryExceptions.NotFoundException("You can't browse this way");
   }
 
-  private void enforceWritePolicy(RepositoryRuntime runtime, String path) {
+  private WritePolicy enforceWritePolicy(RepositoryRuntime runtime, String path) {
     WritePolicy policy = WritePolicy.parse(runtime.writePolicy());
     if (policy == WritePolicy.DENY) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
@@ -339,6 +373,7 @@ public class RawHostedService {
     if (policy == WritePolicy.ALLOW_ONCE && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
     }
+    return policy;
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {

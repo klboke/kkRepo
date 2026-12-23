@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.securityscan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -42,7 +43,7 @@ class SecurityScanTaskWorkerTest {
   void claimsExecutesAndRecordsACompletedTask() {
     Fixture fixture = new Fixture(4);
     try {
-      fixture.worker.runOnce();
+      fixture.runAndWait();
       verify(fixture.coordinator).claim(anyString(), eq(1));
       verify(fixture.executor).execute(fixture.task);
       verify(fixture.metrics).recordTask(
@@ -54,12 +55,69 @@ class SecurityScanTaskWorkerTest {
   }
 
   @Test
+  void refillsOnlyTheFreeSlotWhileAnotherScanIsStillRunning() throws Exception {
+    Fixture fixture = new Fixture(4, 2);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    CountDownLatch refilled = new CountDownLatch(1);
+    ScanTask slow = mock(ScanTask.class);
+    ScanTask next = mock(ScanTask.class);
+    try {
+      when(fixture.coordinator.claim(anyString(), eq(2)))
+          .thenReturn(List.of(slow, fixture.task));
+      when(fixture.coordinator.claim(anyString(), eq(1))).thenReturn(List.of(next));
+      doAnswer(call -> {
+        started.countDown();
+        release.await(10, TimeUnit.SECONDS);
+        return null;
+      }).when(fixture.executor).execute(slow);
+      doAnswer(call -> {
+        refilled.countDown();
+        release.await(10, TimeUnit.SECONDS);
+        return null;
+      }).when(fixture.executor).execute(next);
+
+      fixture.worker.runOnce();
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+      fixture.awaitSlots(1);
+      fixture.worker.runOnce();
+      assertTrue(refilled.await(5, TimeUnit.SECONDS));
+      fixture.worker.runOnce();
+      verify(fixture.coordinator, times(1)).claim(anyString(), eq(2));
+      verify(fixture.coordinator, times(1)).claim(anyString(), eq(1));
+      release.countDown();
+      fixture.awaitSlots(2);
+    } finally {
+      release.countDown();
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void reusesSlotAfterFailureBeforeTaskExecution() {
+    Fixture fixture = new Fixture();
+    try {
+      when(fixture.assets.findAssetById(10L))
+          .thenThrow(new IllegalStateException("asset lookup failed"))
+          .thenReturn(Optional.empty());
+
+      fixture.runAndWait();
+      verify(fixture.executor, never()).execute(any());
+      fixture.runAndWait();
+      verify(fixture.coordinator, times(2)).claim(anyString(), eq(1));
+      verify(fixture.executor).execute(fixture.task);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
   void containsClaimFailureAndSupersededTask() {
     Fixture claimFailure = new Fixture();
     try {
       when(claimFailure.coordinator.claim(anyString(), eq(1)))
           .thenThrow(new IllegalStateException("database unavailable"));
-      claimFailure.worker.runOnce();
+      claimFailure.runAndWait();
       verify(claimFailure.executor, never()).execute(any());
     } finally {
       claimFailure.worker.shutdown();
@@ -71,7 +129,7 @@ class SecurityScanTaskWorkerTest {
           .thenThrow(new SecurityScanExecutor.SupersededSecurityScanTaskException(5L));
       when(superseded.finalizer.cancelCurrentTask(eq(superseded.task), any()))
           .thenReturn(false);
-      superseded.worker.runOnce();
+      superseded.runAndWait();
       verify(superseded.finalizer).cancelCurrentTask(eq(superseded.task), any());
       verify(superseded.metrics).recordTask(
           eq("MAVEN2"), any(), any(), eq("superseded"), any());
@@ -86,7 +144,7 @@ class SecurityScanTaskWorkerTest {
     try {
       when(retryable.executor.execute(retryable.task))
           .thenThrow(new ScannerAdapterException("DOWN", "scanner down", true));
-      retryable.worker.runOnce();
+      retryable.runAndWait();
       verify(retryable.finalizer).failCurrentTask(
           eq(retryable.task), eq("DOWN"), eq("scanner down"), eq(true), any());
       verify(retryable.metrics).recordTask(
@@ -101,7 +159,7 @@ class SecurityScanTaskWorkerTest {
       when(terminal.task.maxAttempts()).thenReturn(5);
       when(terminal.executor.execute(terminal.task))
           .thenThrow(new ScannerAdapterException("INVALID", "bad response", false));
-      terminal.worker.runOnce();
+      terminal.runAndWait();
       verify(terminal.finalizer).failCurrentTask(
           eq(terminal.task), eq("INVALID"), eq("bad response"), eq(false), any());
       verify(terminal.metrics).recordTask(
@@ -114,7 +172,7 @@ class SecurityScanTaskWorkerTest {
     try {
       when(unexpected.executor.execute(unexpected.task))
           .thenThrow(new IllegalStateException());
-      unexpected.worker.runOnce();
+      unexpected.runAndWait();
       verify(unexpected.finalizer).failCurrentTask(
           eq(unexpected.task),
           eq("SCAN_INTERNAL_ERROR"),
@@ -139,7 +197,7 @@ class SecurityScanTaskWorkerTest {
       });
       Instant before = Instant.now();
 
-      fixture.worker.runOnce();
+      fixture.runAndWait();
 
       var nextAttempt = ArgumentCaptor.forClass(Instant.class);
       verify(fixture.finalizer).deferForCapacity(
@@ -163,7 +221,7 @@ class SecurityScanTaskWorkerTest {
       doThrow(new SecurityScanFinalizer.LostSecurityScanLeaseException(5L))
           .when(fixture.finalizer).deferForCapacity(eq(fixture.task), eq(capacity), any());
 
-      fixture.worker.runOnce();
+      fixture.runAndWait();
 
       verify(fixture.metrics).recordTask(eq("MAVEN2"), any(), any(), eq("lease_lost"), any());
       verify(fixture.finalizer, never()).failCurrentTask(any(), any(), any(), anyBoolean(), any());
@@ -194,7 +252,7 @@ class SecurityScanTaskWorkerTest {
       }).when(fixture.metrics).recordTask(
           eq("MAVEN2"), any(), any(), eq("retry"), any());
 
-      fixture.worker.runOnce();
+      fixture.runAndWait();
 
       var cleanupOrder = org.mockito.Mockito.inOrder(fixture.adapter, fixture.finalizer);
       cleanupOrder.verify(fixture.adapter).cancel("5:lease");
@@ -218,7 +276,7 @@ class SecurityScanTaskWorkerTest {
     try {
       when(executionLoss.executor.execute(executionLoss.task))
           .thenThrow(new SecurityScanFinalizer.LostSecurityScanLeaseException(5L));
-      executionLoss.worker.runOnce();
+      executionLoss.runAndWait();
       verify(executionLoss.finalizer, never()).failCurrentTask(
           any(), anyString(), anyString(), eq(true), any());
       verify(executionLoss.metrics).recordTask(
@@ -234,7 +292,7 @@ class SecurityScanTaskWorkerTest {
       doThrow(new SecurityScanFinalizer.LostSecurityScanLeaseException(5L))
           .when(finalizationLoss.finalizer)
           .failCurrentTask(any(), anyString(), anyString(), eq(true), any());
-      finalizationLoss.worker.runOnce();
+      finalizationLoss.runAndWait();
       verify(finalizationLoss.metrics).recordTask(
           eq("MAVEN2"), any(), any(), eq("retry"), any());
     } finally {
@@ -354,7 +412,7 @@ class SecurityScanTaskWorkerTest {
           .thenReturn(List.of(fixture.task));
       when(fixture.coordinator.claim(anyString(), eq(1))).thenReturn(List.of());
 
-      fixture.worker.runOnce();
+      fixture.runAndWait();
 
       verify(fixture.finalizer).failCurrentTask(
           eq(fixture.task),
@@ -385,7 +443,25 @@ class SecurityScanTaskWorkerTest {
       this(1);
     }
 
+    void runAndWait() {
+      worker.runOnce();
+      awaitSlots(responseMemoryBudget.maxConcurrentTasks());
+    }
+
+    void awaitSlots(int expected) {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (worker.availableSlots() != expected && System.nanoTime() < deadline) {
+        java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+      }
+      assertEquals(expected, worker.availableSlots());
+    }
+
     Fixture(int batchSize) {
+      this(batchSize, 1);
+    }
+
+    Fixture(int batchSize, int slots) {
+      properties.setResponseMemoryBudgetBytes(slots * 256L * 1024 * 1024);
       properties.setEnabled(true);
       properties.getWorker().setBatchSize(batchSize);
       properties.getWorker().setLeaseSeconds(30);

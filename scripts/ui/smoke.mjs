@@ -54,20 +54,54 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyAuditDates(page) {
+  const from = page.locator("#audit-log-from");
+  const to = page.locator("#audit-log-to");
+  const calendar = page.locator(".date-time-panel");
+  await from.fill("2024-02-28 12:34");
+  await from.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(calendar.locator('[data-day="2024-02-29"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
+  await expect(from).toHaveValue("2024-02-28 12:34");
+  await to.click();
+  const query = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
+  });
+  await calendar.locator('[data-hours="24"]').click();
+  const bounds = new URL((await query).url()).searchParams;
+  await expect(from).toHaveValue(bounds.get("from").replace("T", " "));
+  await expect(to).toHaveValue(bounds.get("to").replace("T", " "));
+  await page.locator("#audit-log-reset-button").click();
+  await expect(from).toHaveValue("");
+  await expect(to).toHaveValue("");
+}
+
 async function verifyCleanupPolicyEditor(page) {
   await page.locator("#cleanup-tab-policies").click();
   await page.locator("#create-cleanup-policy-button").click();
-  const format = page.locator("#cleanup-policy-format");
-  await format.selectOption("maven2");
+  const format = page.locator("#cleanup-policy-format-trigger");
+  await format.click();
+  await page.getByRole("option", { name: "Maven", exact: true }).click();
+  await expect(page.locator("#cleanup-policy-format")).toHaveValue("maven2");
   await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
   await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
   const metadata = page.locator("#cleanup-policy-metadata-limit");
-  const mode = page.locator("#cleanup-policy-mode");
+  const mode = page.locator("#cleanup-policy-mode-trigger");
   const snapshotHelp = page.locator("#cleanup-policy-snapshot-help");
   const tooltip = page.locator("#field-help-popover");
   await expect(metadata).toBeHidden();
   await expect(snapshotHelp).toBeHidden();
-  await mode.selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await mode.click();
+  await mode.press("End");
+  await mode.press("Escape");
+  await expect(mode).toBeFocused();
+  await expect(metadata).toBeHidden();
+  await mode.press("End");
+  await mode.press("Enter");
+  await expect(page.locator("#cleanup-policy-mode")).toHaveValue("MAVEN_SNAPSHOT_BUILDS");
   await expect(metadata).toBeVisible();
   await expect(snapshotHelp).toBeVisible();
   await expect(mode).toHaveAccessibleDescription(/Keep at least one build per SNAPSHOT version/);
@@ -96,7 +130,8 @@ async function verifyCleanupPolicyEditor(page) {
     await expect(tooltip).toBeHidden();
     await expect(input).toBeVisible();
   }
-  await format.selectOption("raw");
+  await format.click();
+  await page.getByRole("option", { name: "Raw", exact: true }).click();
   await expect(snapshotHelp).toBeHidden();
   await expect(metadata).toBeHidden();
   await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
@@ -119,6 +154,14 @@ async function verifyCleanupPolicyEditor(page) {
   await expect(option.locator("input")).toBeChecked();
   await page.locator("#cleanup-policy-name").click();
   await expect(search).toBeHidden();
+  const zone = page.locator("#cleanup-policy-time-zone");
+  await page.locator("#cleanup-policy-cron-expression").fill("0 0 2 * * ?");
+  await zone.fill("utc");
+  await page.getByRole("option", { name: "UTC", exact: true }).click();
+  await expect(zone).toHaveValue("UTC");
+  await zone.fill("Asia/Tokyo");
+  await zone.press("Tab");
+  await expect(zone).toHaveValue("Asia/Tokyo");
   await picker.locator(".cleanup-repository-chip").click();
   await expect(search).toBeVisible();
   await page.locator("#cancel-cleanup-policy-button").click();
@@ -462,12 +505,14 @@ try {
   await expect(page.locator("#repository-form-modal")).toBeHidden();
 
   for (const [hash, view] of [
+    ["security/audit-log", "security-audit-log"],
     ["repository/cleanup/runs", "cleanup-policies"], ["security/artifact-scanning/tasks", "security-scanning"],
     ["repository/blobstores", "blobstores"], ["migration/repository-data", "repository-data-migration"],
     ["migration/ohpm", "ohpm-import"], ["system/ui-settings", "ui-settings"],
   ]) {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
+    if (view === "security-audit-log") await verifyAuditDates(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);

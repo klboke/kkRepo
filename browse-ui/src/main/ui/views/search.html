@@ -101,13 +101,14 @@
               <input id="component-keyword" type="search" placeholder="Any">
             </label>
             <div class="search-criteria" id="component-criteria"></div>
-            <select class="search-criterion-add" id="component-criterion-add" aria-label="Add criterion">
-              <option value="">Add criterion</option>
-              <option value="repository_name">Repository</option>
-              <option value="group">Group</option>
-              <option value="name">Name</option>
-              <option value="version">Version</option>
-            </select>
+            <button class="search-format-trigger search-criterion-add" id="component-criterion-add" type="button"
+                aria-haspopup="menu" aria-controls="component-criterion-menu" aria-expanded="false">
+              <span class="lucide-icon icon-plus" aria-hidden="true"></span>
+              <span>Add criterion</span>
+              <span class="search-format-caret lucide-icon icon-chevron-down" aria-hidden="true"></span>
+            </button>
+            <div class="search-criterion-menu" id="component-criterion-menu" role="menu"
+                aria-labelledby="component-criterion-add" popover="manual" hidden></div>
             <button class="criteria-button" id="component-search-button" type="submit">Search</button>
           </form>
           <div class="result-note" id="component-result-note"><span class="lucide-icon icon-info" aria-hidden="true"></span> Only showing the first 20 of <span id="component-total">0</span> results</div>

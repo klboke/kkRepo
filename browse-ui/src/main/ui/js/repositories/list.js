@@ -1,3 +1,4 @@
+import { repositoryStatus } from "#ui-shared/repository-status.js";
 import { copyRepositoryUrl } from "../controls/clipboard.js";
 import { formatBadge, lucideIcon, repoIcon } from "../controls/icons.js";
 import { escapeHtml } from "../details/format.js";
@@ -47,6 +48,7 @@ async function fetchRepositories() {
 }
 
 function normalizeRepository(repo) {
+  const status = repositoryStatus(repo);
   return {
     name: repo.name,
     type: (repo.type || "").toLowerCase(),
@@ -56,7 +58,8 @@ function normalizeRepository(repo) {
     docker: repo.docker || null,
     apt: repo.apt || null,
     hostedVersionPolicy: repo.hosted ? repo.hosted.versionPolicy : null,
-    status: repo.online ? "Online" : "Offline",
+    status: status.label,
+    statusTone: status.tone,
   };
 }
 
@@ -161,7 +164,7 @@ function renderRepoList() {
       <td><a class="repo-name-link" href="${escapeHtml(repositoryBrowseHash(repo.name))}">${escapeHtml(repo.name)}</a></td>
       <td>${escapeHtml(repo.type)}</td>
       <td>${formatBadge(repo.format)}</td>
-      <td><span class="state-badge compact ${repo.status === "Online" ? "ok" : "warn"}">${escapeHtml(repo.status)}</span></td>
+      <td><span class="state-badge compact repository-status ${repo.statusTone}">${escapeHtml(repo.status)}</span></td>
       <td class="repo-url-cell">
         <div class="repo-url-content">
           <a class="repo-url-link" href="${escapeHtml(clientUrl)}" target="_blank" rel="noopener">${escapeHtml(clientUrl)}</a>
