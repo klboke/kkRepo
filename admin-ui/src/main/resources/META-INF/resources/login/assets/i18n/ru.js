@@ -395,6 +395,8 @@ window.kkrepoI18n?.registerDictionary("ru", {
     "Source": "Источник",
     "All sources": "Все источники",
     "Online": "Онлайн",
+    "Online - Remote Blocked": "Онлайн – Источник заблокирован",
+    "Online - Remote Auto Blocked": "Онлайн – Источник заблокирован автоматически",
     "Offline": "Офлайн",
     "Status": "Статус",
     "URL": "URL",

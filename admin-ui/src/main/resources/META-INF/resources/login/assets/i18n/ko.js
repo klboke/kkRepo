@@ -395,6 +395,8 @@ window.kkrepoI18n?.registerDictionary("ko", {
     "Source": "소스",
     "All sources": "모든 소스",
     "Online": "온라인",
+    "Online - Remote Blocked": "온라인 – 원격 차단됨",
+    "Online - Remote Auto Blocked": "온라인 – 원격 자동 차단됨",
     "Offline": "오프라인",
     "Status": "상태",
     "URL": "URL",

@@ -395,6 +395,8 @@ window.kkrepoI18n?.registerDictionary("pl", {
     "Source": "Źródło",
     "All sources": "Wszystkie źródła",
     "Online": "Online",
+    "Online - Remote Blocked": "Online – Zdalne repozytorium zablokowane",
+    "Online - Remote Auto Blocked": "Online – Zdalne repozytorium zablokowane automatycznie",
     "Offline": "Offline",
     "Status": "Status",
     "URL": "URL",

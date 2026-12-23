@@ -527,6 +527,8 @@ public abstract class PersistenceApiContract {
     states.recordFailure(changed, 60, "upstream unavailable", now);
     states.recordFailure(unchanged, 60, "other upstream unavailable", now);
     assertTrue(states.isBlocked(changed, now));
+    assertTrue(states.blockedRepositoryIds(now).containsAll(Set.of(changed, unchanged)));
+    assertFalse(states.blockedRepositoryIds(now.plusSeconds(60)).contains(changed));
 
     states.clearBackoff(changed);
     states.clearBackoff(changed);
@@ -538,6 +540,8 @@ public abstract class PersistenceApiContract {
     assertNull(state.lastError());
     assertFalse(states.isBlocked(changed, now));
     assertTrue(states.isBlocked(unchanged, now));
+    assertFalse(states.blockedRepositoryIds(now).contains(changed));
+    assertTrue(states.blockedRepositoryIds(now).contains(unchanged));
   }
 
   @Test

@@ -395,6 +395,8 @@ window.kkrepoI18n?.registerDictionary("tr", {
     "Source": "Kaynak",
     "All sources": "Tüm kaynaklar",
     "Online": "Çevrimiçi",
+    "Online - Remote Blocked": "Çevrimiçi – Uzak depo engellendi",
+    "Online - Remote Auto Blocked": "Çevrimiçi – Uzak depo otomatik engellendi",
     "Offline": "Çevrimdışı",
     "Status": "Durum",
     "URL": "URL",

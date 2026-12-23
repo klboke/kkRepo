@@ -299,22 +299,17 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public List<RepositoryView> list() {
-    if (repositoryCatalogCache != null) {
-      var cached = repositoryCatalogCache.current();
-      if (cached.isPresent()) {
-        RepositoryCatalogCache.RepositoryCatalog catalog = cached.get();
-        List<RepositoryView> result = new ArrayList<>(catalog.records().size());
-        for (RepositoryRecord record : catalog.records()) {
-          result.add(toView(record, catalog.blobStoreNames(), catalog.membersOf(record.id())));
-        }
-        return result;
-      }
-    }
-    List<RepositoryRecord> records = repositoryDao.list();
-    Map<Long, String> blobStoreNames = blobStoreNameIndex();
+    var catalog = repositoryCatalogCache == null ? null : repositoryCatalogCache.current().orElse(null);
+    List<RepositoryRecord> records = catalog == null ? repositoryDao.list() : catalog.records();
+    Map<Long, String> blobStoreNames = catalog == null ? blobStoreNameIndex() : catalog.blobStoreNames();
+    // Backoff can start or expire without a configuration change. Keep it out of
+    // the catalog snapshot and read it once per list, even on a warm replica.
+    Set<Long> blocked = proxyState != null && records.stream().anyMatch(RepositoryService::onlineProxy)
+        ? proxyState.blockedRepositoryIds(java.time.Instant.now()) : Set.of();
     List<RepositoryView> result = new ArrayList<>(records.size());
     for (RepositoryRecord record : records) {
-      result.add(toView(record, blobStoreNames));
+      List<String> members = catalog == null ? memberNames(record) : catalog.membersOf(record.id());
+      result.add(toView(record, blobStoreNames, members, onlineProxy(record) && blocked.contains(record.id())));
     }
     return result;
   }
@@ -324,7 +319,9 @@ public class RepositoryService implements RepositoryQueries {
   public RepositoryView get(String name) {
     RepositoryRecord record = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
-    return toView(record, blobStoreNameIndex());
+    boolean blocked = onlineProxy(record) && proxyState != null
+        && proxyState.isBlocked(record.id(), java.time.Instant.now());
+    return toView(record, blobStoreNameIndex(), memberNames(record), blocked);
   }
 
   @Transactional
@@ -1292,15 +1289,19 @@ public class RepositoryService implements RepositoryQueries {
 
   // ---- view assembly --------------------------------------------------------
 
-  private RepositoryView toView(RepositoryRecord record, Map<Long, String> blobStoreNames) {
-    List<String> groupMemberNames = record.type() == RepositoryType.GROUP
+  private static boolean onlineProxy(RepositoryRecord record) {
+    return record.online() && record.type() == RepositoryType.PROXY;
+  }
+
+  private List<String> memberNames(RepositoryRecord record) {
+    return record.type() == RepositoryType.GROUP
         ? repositoryDao.listMembers(record.id()).stream().map(RepositoryRecord::name).toList()
         : List.of();
-    return toView(record, blobStoreNames, groupMemberNames);
   }
 
   private RepositoryView toView(
-      RepositoryRecord record, Map<Long, String> blobStoreNames, List<String> groupMemberNames) {
+      RepositoryRecord record, Map<Long, String> blobStoreNames,
+      List<String> groupMemberNames, boolean remoteAutoBlocked) {
     String blobStoreName = record.blobStoreId() == null
         ? null
         : blobStoreNames.get(record.blobStoreId());
@@ -1337,7 +1338,7 @@ public class RepositoryService implements RepositoryQueries {
             ? new YumSettings(YumMetadataDepth.read(record.attributes())) : null,
         record.format() == RepositoryFormat.CONAN && record.type() != RepositoryType.GROUP
             ? ConanManifestPolicy.read(record.attributes()) : null,
-        routingRules == null ? null : routingRules.name(record.routingRuleId()));
+        routingRules == null ? null : routingRules.name(record.routingRuleId()), remoteAutoBlocked);
   }
 
   private Map<Long, String> blobStoreNameIndex() {

@@ -395,6 +395,8 @@ window.kkrepoI18n?.registerDictionary("es", {
     "Source": "Origen",
     "All sources": "Todos los orígenes",
     "Online": "En línea",
+    "Online - Remote Blocked": "En línea – Remoto bloqueado",
+    "Online - Remote Auto Blocked": "En línea – Remoto bloqueado automáticamente",
     "Offline": "Sin conexión",
     "Status": "Estado",
     "URL": "URL",

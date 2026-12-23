@@ -22,7 +22,7 @@ function setup(fetch) {
   declarations.context(context);
   vm.runInContext('var repositories = [], blobStores = [], repositoryUsage, blobStoreUsage; let repositoryLoadVersion = 0, blobStoreLoadVersion = 0; var repositorySort = {key:"name",direction:"asc"}, blobStoreSort = {key:"name",direction:"asc"};\n'
     + declarations("repositoryRequest", "listRepositoryRecipes", "listRepositories")
-    + declarations("filteredRepositories", "repositorySortValue", "sortRepositories")
+    + declarations("repositoryStatus", "filteredRepositories", "repositorySortValue", "sortRepositories")
     + declarations("blobStoreSortValue", "sortBlobStores", "toggleBlobStoreSort")
     + declarations(
       "inventoryValue", "formatInventoryBytes", "renderInventoryMetric", "renderGroupUsage",
