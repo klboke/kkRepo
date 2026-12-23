@@ -3032,11 +3032,36 @@ public abstract class PersistenceApiContract {
         1, 1, 0, 1, 0, 0, 0, Severity.HIGH,
         List.of("linux/amd64"), List.of("linux/arm64"),
         now, now.plusSeconds(2), now.plusSeconds(2));
+    SecurityScanDao.ScanFinding finding = new SecurityScanDao.ScanFinding(
+        null, 0, "GHSA-fixture|pkg:maven/com.acme/app@1.0", null,
+        "GHSA-fixture", List.of("CVE-2026-0001"), "fixture",
+        "pkg:maven/com.acme/app@1.0", "app", "1.0", List.of("1.1"),
+        Severity.HIGH, "fixture", "CVSS:3.1/AV:N", 8.1,
+        "<script>fixture</script>", "details", "javascript:alert(1)",
+        List.of("app.jar"), "active", now.plusSeconds(2));
+    assertThrows(
+        IllegalStateException.class,
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of())),
+        "a missing detail must roll back the new run and its blob reference");
+    assertTrue(scans.findRunByMatchFingerprint(runDraft.matchFingerprint()).isEmpty());
+
     List<Long> runIds = invokeConcurrently(List.of(
-        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id()),
-        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id())), 2);
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of(finding)).id()),
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of(finding)).id())), 2);
     assertEquals(1, new HashSet<>(runIds).size());
     long runId = runIds.getFirst();
+    var lateFinding = new SecurityScanDao.ScanFinding(
+        null, 0, "late-key", null, "late-advisory", List.of(), "fixture", null, "other", "1.0",
+        List.of(), Severity.HIGH, "fixture", null, null, null, null, null, List.of(), "active", now);
+    var winningRun = inTransaction(() -> replays.publishRun(runDraft, List.of(lateFinding)));
+    assertEquals(runId, winningRun.id());
+    assertEquals(runId, inTransaction(() -> replays.publishRun(winningRun, List.of())).id());
+    var published = scans.listFindings(null, runId, null, 0, 10);
+    assertEquals(winningRun.findingCount(), published.size());
+    assertEquals(
+        List.of(finding.findingKey()),
+        published.stream().map(SecurityScanDao.ScanFinding::findingKey).toList(),
+        "a losing publisher cannot append different findings to an immutable run");
     assertEquals(List.of("linux/amd64"), scans.findRun(runId).orElseThrow().scannedPlatforms());
     assertEquals(List.of("linux/arm64"), scans.findRun(runId).orElseThrow().missingPlatforms());
     long groupRepositoryId =
@@ -3068,15 +3093,8 @@ public abstract class PersistenceApiContract {
             .id(),
         "global run pages must search names inside the visible repository relation");
 
-    SecurityScanDao.ScanFinding finding = new SecurityScanDao.ScanFinding(
-        null, runId, "GHSA-fixture|pkg:maven/com.acme/app@1.0", null,
-        "GHSA-fixture", List.of("CVE-2026-0001"), "fixture",
-        "pkg:maven/com.acme/app@1.0", "app", "1.0", List.of("1.1"),
-        Severity.HIGH, "fixture", "CVSS:3.1/AV:N", 8.1,
-        "<script>fixture</script>", "details", "javascript:alert(1)",
-        List.of("app.jar"), "active", now.plusSeconds(2));
-    assertEquals(1, inTransaction(() -> scans.insertFindings(runId, List.of(finding))));
-    assertEquals(0, inTransaction(() -> scans.insertFindings(runId, List.of(finding))));
+    assertEquals(0, inTransaction(() -> replays.insertFindings(runId, List.of(finding))),
+        "expected duplicate findings must not raise a database error");
     SecurityScanDao.ScanFinding storedFinding =
         scans.listFindings(repositoryId, runId, Severity.HIGH, 0, 10).getFirst();
     assertNull(storedFinding.primaryUrl(), "unsafe finding URLs must not reach the UI projection");

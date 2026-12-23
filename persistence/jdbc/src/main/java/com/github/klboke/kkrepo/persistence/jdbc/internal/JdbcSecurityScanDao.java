@@ -2613,7 +2613,33 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public ScanRun insertRunOrFindExisting(ScanRun run) {
-    OptionalLong inserted = databaseDialect.security().insertScanRun(jdbc, """
+    return storeRun(run, null);
+  }
+
+  @Override
+  @Transactional
+  public ScanRun publishRun(ScanRun run, List<ScanFinding> findings) {
+    return storeRun(run, Objects.requireNonNull(findings));
+  }
+
+  private ScanRun storeRun(ScanRun run, List<ScanFinding> findings) {
+    // A reused run carries no proposed findings. Never recreate it from a stale snapshot.
+    OptionalLong inserted = run.id() == null ? tryInsertRun(run) : OptionalLong.empty();
+    ScanRun stored = inserted.isPresent()
+        ? findRun(inserted.getAsLong()).orElseThrow()
+        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
+    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
+    // Only the database insert result establishes ownership across concurrent publishers.
+    if (inserted.isPresent() && findings != null
+        && (findings.size() != stored.findingCount()
+            || insertFindings(stored.id(), findings) != stored.findingCount())) {
+      throw new IllegalStateException("Scan finding count does not match the published run");
+    }
+    return stored;
+  }
+
+  private OptionalLong tryInsertRun(ScanRun run) {
+    return databaseDialect.security().insertScanRun(jdbc, """
         INSERT INTO security_scan_run
           (task_id, sbom_id, scanner_snapshot_id, match_configuration_digest,
            match_fingerprint, status, scan_completeness, raw_report_blob_id,
@@ -2647,11 +2673,6 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setTimestamp(22, nullableTimestamp(run.createdAt()));
       ps.setTimestamp(23, nullableTimestamp(run.createdAt()));
     });
-    ScanRun stored = inserted.isPresent()
-        ? findRun(inserted.getAsLong()).orElseThrow()
-        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
-    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
-    return stored;
   }
 
   private void ensureBlobReference(String ownerType, long ownerId, long blobId) {
@@ -3073,7 +3094,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     for (ScanFinding finding : findings == null ? List.<ScanFinding>of() : findings) {
       byte[] keyHash = finding.findingKeyHash() == null
           ? PersistenceHashes.sha256(finding.findingKey()) : finding.findingKeyHash();
-      OptionalLong row = JdbcInserts.tryInsert(jdbc, """
+      boolean added = databaseDialect.security().insertScanFinding(jdbc, """
           INSERT INTO security_scan_finding
             (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
              data_source, package_url, package_name, installed_version, fixed_versions_json,
@@ -3106,7 +3127,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         ps.setString(19, finding.sourceStatus());
         ps.setTimestamp(20, nullableTimestamp(finding.createdAt()));
       });
-      if (row.isPresent()) inserted++;
+      if (added) inserted++;
     }
     return inserted;
   }
