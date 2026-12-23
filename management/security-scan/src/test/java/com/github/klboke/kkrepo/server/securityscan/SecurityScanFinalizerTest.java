@@ -61,7 +61,7 @@ class SecurityScanFinalizerTest {
     RepositoryScanConfig config = config(1L, policyId, configAge);
     ScanRun run = run(completedAt);
 
-    when(scans.insertRunOrFindExisting(run)).thenReturn(run);
+    when(scans.publishRun(eq(run), any())).thenReturn(run);
     if (policyConfigured) {
       when(scans.findPolicy(101L))
           .thenReturn(Optional.of(policy(101L, Severity.HIGH, policyAge, completedAt)));
@@ -89,6 +89,25 @@ class SecurityScanFinalizerTest {
         Arguments.of(3600L, null, false, completedAt.plusSeconds(3600)),
         Arguments.of(null, 1800L, true, completedAt.plusSeconds(1800)),
         Arguments.of(3600L, 1800L, true, completedAt.plusSeconds(1800)));
+  }
+
+  @Test
+  void losingPublisherUsesTheWinningRunForTheCurrentTask() {
+    var scans = mock(SecurityScanDao.class);
+    var service = finalizer(scans);
+    var now = Instant.parse("2026-09-21T00:00:00Z");
+    var draft = run(null, 5L, 40L, now);
+    var winner = run(30L, 77L, 40L, now);
+    var proposed = List.of(finding(now), otherFinding(now));
+    when(scans.publishRun(draft, proposed)).thenReturn(winner);
+    when(scans.taskProjectionIsSuperseded(5L)).thenReturn(true);
+    when(scans.completeTask(eq(5L), eq("lease"), any())).thenReturn(true);
+
+    assertEquals(winner, service.finalizeRun(
+        task(1, 3), profile(now), config(1L, null, null), "sha256:" + "a".repeat(64), draft, proposed));
+
+    verify(scans).listFindings(null, winner.id(), null, 0, 1000);
+    verify(scans, never()).insertFindings(anyLong(), any());
   }
 
   @Test
@@ -290,7 +309,7 @@ class SecurityScanFinalizerTest {
     ScanRun run = run(now);
     Sbom sbom = mock(Sbom.class);
     when(sbom.subjectKind()).thenReturn(SubjectKind.ASSET_BLOB);
-    when(scans.insertRunOrFindExisting(run)).thenReturn(run);
+    when(scans.publishRun(eq(run), any())).thenReturn(run);
     when(scans.findSbom(run.sbomId())).thenReturn(Optional.of(sbom));
     when(scans.findPolicy(101L)).thenReturn(Optional.of(policy(101L, Severity.HIGH, now)));
     when(scans.taskProjectionIsSuperseded(5L)).thenReturn(true);
@@ -335,7 +354,7 @@ class SecurityScanFinalizerTest {
         "Temporary exception", null, null, "admin", "admin",
         now.plusSeconds(3600), now, now);
 
-    when(scans.insertRunOrFindExisting(run)).thenReturn(run);
+    when(scans.publishRun(eq(run), any())).thenReturn(run);
     when(scans.listFindings(eq(null), eq(30L), eq(null), eq(0L), eq(1000)))
         .thenReturn(List.of(finding, otherFinding));
     when(scans.listActiveWaivers(
@@ -418,7 +437,7 @@ class SecurityScanFinalizerTest {
         "approved", null, null, "admin", "admin", null, now, now);
 
     when(repositories.findById(1L)).thenReturn(Optional.of(hostedRepository(1L)));
-    when(scans.insertRunOrFindExisting(run)).thenReturn(run);
+    when(scans.publishRun(eq(run), any())).thenReturn(run);
     when(scans.listFindings(eq(null), eq(30L), eq(null), eq(0L), eq(1000)))
         .thenReturn(List.of(finding));
     when(scans.listFindings(eq(null), eq(30L), eq(null), eq(60L), eq(1000)))
@@ -478,7 +497,7 @@ class SecurityScanFinalizerTest {
         now,
         2L);
 
-    when(scans.insertRunOrFindExisting(olderRun)).thenReturn(olderRun);
+    when(scans.publishRun(eq(olderRun), any())).thenReturn(olderRun);
     when(scans.findAssetState(10L, 1L)).thenReturn(Optional.of(newerState));
     when(scans.upsertAssetStateIfCurrent(any())).thenReturn(newerState);
     when(scans.completeTask(eq(5L), eq("lease"), any())).thenReturn(true);
@@ -563,7 +582,7 @@ class SecurityScanFinalizerTest {
         true,
         now);
 
-    when(scans.insertRunOrFindExisting(run)).thenReturn(run);
+    when(scans.publishRun(eq(run), any())).thenReturn(run);
     when(scans.findSbom(20L)).thenReturn(Optional.of(sbom));
     when(scans.findPolicy(101L)).thenReturn(Optional.of(policy));
     when(scans.findRepositoryConfig(1L)).thenReturn(Optional.of(config));
@@ -702,7 +721,7 @@ class SecurityScanFinalizerTest {
     return run(30L, 5L, 40L, now);
   }
 
-  private static ScanRun run(long id, long taskId, long snapshotId, Instant now) {
+  private static ScanRun run(Long id, long taskId, long snapshotId, Instant now) {
     return new ScanRun(
         id, taskId, 20L, snapshotId, "b".repeat(64), "c".repeat(64),
         ScanState.COMPLETE, ScanCompleteness.COMPLETE, 50L, "d".repeat(64),

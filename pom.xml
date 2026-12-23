@@ -89,7 +89,7 @@
   </modules>
 
   <properties>
-    <revision>1.6.0</revision>
+    <revision>1.7.1</revision>
     <java.version>25</java.version>
     <spring.boot.version>4.1.2</spring.boot.version>
     <native-build-tools-plugin.version>1.1.21</native-build-tools-plugin.version>
@@ -103,7 +103,7 @@
     <commons.compress.version>1.28.0</commons.compress.version>
     <json5.java.version>3.0.0</json5.java.version>
     <xz.version>1.13</xz.version>
-    <zstd.jni.version>1.6.0-1</zstd.jni.version>
+    <zstd.jni.version>1.6.0-2</zstd.jni.version>
     <commons.lang3.version>3.22.0</commons.lang3.version>
     <bouncycastle.version>1.87</bouncycastle.version>
     <jacoco.version>0.8.16</jacoco.version>

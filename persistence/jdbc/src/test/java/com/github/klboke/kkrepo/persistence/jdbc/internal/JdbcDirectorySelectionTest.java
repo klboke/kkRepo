@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.RowMapper;
 class JdbcDirectorySelectionTest {
   @Test void treeTraversalIsRepositoryScopedBoundedAndDoesNotInterpretPathsAsWildcards() {
     var jdbc = new RecordingJdbc();
-    var nodes = new JdbcBrowseNodeDao(jdbc);
+    var nodes = new JdbcBrowseNodeDao(jdbc, false);
     assertTrue(nodes.listDeletionChildren(7, List.of(), 500).isEmpty());
     assertTrue(nodes.listDeletionChildren(7, List.of(11L), 0).isEmpty());
     assertNull(jdbc.sql, "empty or exhausted traversals must not query the database");

@@ -10,7 +10,7 @@ repositories. Docker clients use registry `/v2/...` routes rather than the norma
 | --- | --- | --- |
 | Private images/artifacts | `docker-hosted` | Blob store, write policy, connector/routing settings |
 | Upstream pull-through cache | `docker-proxy` | Remote registry, credentials, cache TTLs |
-| Unified pulls | `docker-group` | Hosted before proxy |
+| Unified pulls and optional pushes | `docker-group` | Put the hosted deployment target first |
 
 For Docker Hub, use the registry endpoint such as `https://registry-1.docker.io/`; kkRepo handles the
 client-visible `library` namespace behavior for official images.
@@ -103,7 +103,8 @@ docker push nexus.example.com/docker-hosted/team/alpine:3.20
 docker pull nexus.example.com/docker-group/team/alpine:3.20
 ```
 
-Push only to hosted. Proxy and group are read endpoints even when the caller is authenticated.
+Proxy repositories are read-only. Groups default to read-only and return `405` for pushes until an
+administrator selects a writable repository.
 
 For CLI and CI logins, especially for users without a local or LDAP password (OIDC single sign-on), generate a user token in Browse under **My Token** with the `UserToken` domain. Like a Nexus user token, it is a user code and passcode pair shown as `<user code>:<passcode>`. Enter the user code as the username and the passcode as the password:
 
@@ -121,6 +122,42 @@ prefix `/v2/` in `docker pull`, `docker tag`, or `docker push` arguments. Global
 Docker tags from the shared database, including existing tags, with repository and content-selector
 permissions applied. Search by image name, tag, or manifest digest; deleted tags disappear.
 
+## Push and pull through one group connector
+
+In **Group members**, move a direct Docker hosted member to the top, then select it under
+**Writable repository**. Expose the group connector on port 5000. The members need no connectors.
+The repository API accepts the following settings in the create or update body.
+
+```json
+{
+  "group": {
+    "memberNames": ["docker-hosted", "docker-proxy"],
+    "writableMember": "docker-hosted"
+  }
+}
+```
+
+```bash
+docker login reg.example.com:5000
+docker tag team/app:v1 reg.example.com:5000/team/app:v1
+docker push reg.example.com:5000/team/app:v1
+docker pull reg.example.com:5000/team/app:v1
+docker pull reg.example.com:5000/library/alpine:3.20
+```
+
+- Set `group.writableMember` to `null` with the member list to disable pushes. Reordering never
+  selects another writer. A member-only update cannot remove or move the configured writer.
+- Grant push permissions on both the group and its target. The hosted write policy applies.
+  Mounts require source read access. Restrict push permissions to your private image paths to
+  avoid shadowing upstream tags.
+- Each replica checks the current target against the shared upload session. After changing
+  targets, start a new upload. The group URL remains visible during upload and publication.
+- When a client skips a layer already available through the group, publishing the manifest
+  links the live blob to the target or copies and verifies it across blob stores. This requires
+  group read access and permission to add blobs. Missing dependencies fail publication.
+- Registry `DELETE` on the group only cancels uploads. Delete published references in the
+  intended hosted repository through Browse. Another member can then supply the same tag.
+
 ## Repository Behavior
 
 - Hosted supports blob upload sessions, manifests, tags, cross-repository blob mounts, and OCI
@@ -128,8 +165,8 @@ permissions applied. Search by image name, tag, or manifest digest; deleted tags
 - Blobs are content-addressed and may be shared safely while repository-level references remain the
   source of authorization and lifecycle state.
 - Proxy caches upstream manifests and blobs and preserves digest verification.
-- Group resolves manifests by member order and keeps subsequent blob reads bound to the selected
-  source.
+- Group resolves manifests by member order. A writable group always checks its hosted target first,
+  even when a replica previously found the tag in a proxy.
 - Browse and Search expose manifest, tag, media type, platform, blob, and referrer metadata.
 
 ## Cleanup And Security
