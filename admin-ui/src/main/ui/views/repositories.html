@@ -528,13 +528,36 @@
             </fieldset>
             <fieldset class="form-grid" id="repository-group-fields" hidden>
               <legend>Group members</legend>
-              <label class="full-width" id="repository-writable-member-field" hidden>
-                <span>Writable repository</span>
-                <select id="repository-writable-member">
-                  <option value="">Read-only</option>
-                </select>
-                <small>Put a Docker hosted repository first, then select it here to enable pushes.</small>
-              </label>
+              <div class="form-field full-width" id="repository-writable-member-field" hidden>
+                <span class="field-label"><span id="writable-member-label">Writable repository</span>
+                  <span class="field-help" tabindex="0" role="note" data-tooltip-placement="top"
+                    aria-label="Put a Docker hosted repository first, then select it here to enable pushes."
+                    data-tooltip="Put a Docker hosted repository first, then select it here to enable pushes.">
+                    <span class="lucide-icon icon-info" aria-hidden="true"></span>
+                  </span>
+                </span>
+                <div class="recipe-combobox">
+                  <button class="recipe-combobox-trigger" id="repository-writable-member" type="button" role="combobox"
+                    aria-haspopup="listbox" aria-expanded="false" aria-controls="writable-member-options"
+                    aria-labelledby="writable-member-label writable-member-value" disabled>
+                    <span class="recipe-combobox-value" id="writable-member-value">
+                      <span id="writable-member-placeholder">Read-only</span>
+                      <span id="writable-member-name" data-i18n-skip hidden></span>
+                    </span>
+                    <span class="recipe-combobox-caret lucide-icon icon-chevron-down" aria-hidden="true"></span>
+                  </button>
+                  <div class="recipe-combobox-popover" id="writable-member-popover" popover="manual" hidden>
+                    <div class="recipe-combobox-options" id="writable-member-options" role="listbox" aria-labelledby="writable-member-label">
+                      <div class="recipe-combobox-option" id="writable-member-none" role="option" aria-selected="true">
+                        <span>Read-only</span><span class="lucide-icon icon-check" aria-hidden="true"></span>
+                      </div>
+                      <div class="recipe-combobox-option" id="writable-member-hosted" role="option" aria-selected="false">
+                        <span id="writable-member-candidate" data-i18n-skip></span><span class="lucide-icon icon-check" aria-hidden="true"></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <div class="full-width member-transfer" id="member-transfer">
                 <div class="member-pane" data-side="available">
                   <div class="member-pane-head">

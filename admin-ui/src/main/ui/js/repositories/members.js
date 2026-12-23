@@ -3,6 +3,7 @@ import { escapeHtml, lowerOrEmpty, lucideIcon } from "../controls/display.js";
 import { editingRepositoryName, repositoryFormMode } from "./form.js";
 import { listState } from "./list.js";
 import { currentRecipe } from "./recipes.js";
+import { bindWritableMemberPicker, syncWritableMember } from "./writable-member.js";
 
 const memberTransfer = {
   selected: [],
@@ -36,16 +37,8 @@ function refreshRepositoryMemberOptions() {
     [...memberTransfer.highlight.available].filter((n) => validNames.has(n) && !memberTransfer.selected.includes(n)));
   memberTransfer.highlight.selected = new Set(
     [...memberTransfer.highlight.selected].filter((n) => memberTransfer.selected.includes(n)));
-  const writable = document.getElementById("repository-writable-member");
   const first = candidates.find(repo => repo.name === memberTransfer.selected[0]);
-  const eligible = currentRecipe()?.format === "docker" && first?.type === "HOSTED";
-  // An order change must never silently redirect future pushes to a different member.
-  if (writable.options[1]?.value !== (eligible ? first.name : undefined)) {
-    writable.length = 1;
-    if (eligible) writable.add(new Option(first.name, first.name));
-    writable.value = "";
-  }
-  writable.disabled = !eligible;
+  syncWritableMember(currentRecipe()?.format === "docker" && first?.type === "HOSTED" ? first.name : "");
   renderMemberTransfer(candidates);
 }
 
@@ -145,6 +138,7 @@ function bindMemberTransferEvents() {
   const root = document.getElementById("member-transfer");
   if (!root || root.dataset.bound === "1") return;
   root.dataset.bound = "1";
+  bindWritableMemberPicker();
 
   const onListClick = (side) => (event) => {
     const row = event.target.closest(".member-row");

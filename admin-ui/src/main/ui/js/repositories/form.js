@@ -501,6 +501,7 @@ function showEditRepositoryForm(name) {
     repo.pypi?.indexPath ?? "/simple";
   if (repo.type === "GROUP" && repo.group && Array.isArray(repo.group.memberNames)) {
     memberTransfer.selected = [...repo.group.memberNames];
+    document.getElementById("repository-writable-member").value = repo.group.writableMember || "";
   }
   if (repo.docker) {
     document.getElementById("repository-docker-https-enabled").checked = Boolean(repo.docker.httpsConnectorEnabled);
@@ -554,9 +555,6 @@ function showEditRepositoryForm(name) {
         ? (repo.alpine.upstreamPublicKeys[0] || "") : "";
   }
   refreshRepositoryRecipeControls();
-  if (repo.type === "GROUP" && repo.format === "docker") {
-    document.getElementById("repository-writable-member").value = repo.group?.writableMember || "";
-  }
   if (repo.format === "conan") loadConanStatus(repo.name);
   if (repo.format === "apt") loadAptStatus(repo.name);
   if (repo.format === "alpine") loadAlpineStatus(repo.name);

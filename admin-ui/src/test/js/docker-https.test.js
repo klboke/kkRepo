@@ -76,24 +76,57 @@ test('Docker group deployment is explicit, survives editing and never moves with
   context.memberCandidates = () => [{ name: 'one', type: 'HOSTED' }, { name: 'two', type: 'HOSTED' },
     { name: 'remote', type: 'PROXY' }];
   context.renderMemberTransfer = () => {};
-  context.Option = function(text, value) { this.text = text; this.value = value; };
-  const select = element('repository-writable-member');
-  select.options = [{ value: '' }];
-  Object.defineProperty(select, 'length', { set: length => { select.options.length = length; } });
-  select.add = option => select.options.push(option);
-  vm.runInContext(declarations('refreshRepositoryMemberOptions'), context);
+  const trigger = element('repository-writable-member');
+  const candidate = element('writable-member-candidate');
+  const panel = element('writable-member-popover');
+  const hosted = element('writable-member-hosted');
+  const readOnly = element('writable-member-none');
+  for (const el of [trigger, hosted, readOnly, context.document, context.window]) {
+    el.addEventListener = (event, listener) => { el[event] = listener; };
+    el.setAttribute = (name, value) => { el[name] = value; };
+    el.removeAttribute = name => { delete el[name]; };
+    el.classList = { add() {}, remove() {} };
+    el.scrollIntoView = el.focus = () => {};
+  }
+  context.placeAnchoredPanel = (anchor, popup, options) => {
+    assert.equal(anchor, trigger);
+    assert.equal(popup, panel);
+    assert.equal(options.matchWidth, true);
+    panel.hidden = false;
+    return () => { panel.hidden = true; };
+  };
+  const key = key => trigger.keydown({ key, preventDefault() {}, stopPropagation() {} });
+  vm.runInContext(declarations('syncWritableMember', 'bindWritableMemberPicker', 'refreshRepositoryMemberOptions'), context);
+  context.bindWritableMemberPicker();
 
   context.showEditRepositoryForm('images');
   assert.equal(context.repositoryFormPayload().group.writableMember, 'one');
   context.memberTransfer.selected = ['two', 'one'];
   context.refreshRepositoryMemberOptions();
   assert.equal(context.repositoryFormPayload().group.writableMember, null);
-  assert.equal(select.options[1].value, 'two');
-  select.value = 'two';
+  assert.equal(candidate.textContent, 'two');
+  assert.equal(readOnly['aria-selected'], 'true');
+  trigger.click();
+  assert.equal(trigger['aria-expanded'], 'true');
+  key('ArrowDown');
+  key('Escape');
+  assert.equal(trigger['aria-expanded'], 'false');
+  assert.equal(panel.hidden, true);
+  assert.equal(context.repositoryFormPayload().group.writableMember, null);
+  key('End');
+  key('Enter');
+  assert.equal(hosted['aria-selected'], 'true');
+  assert.equal(element('writable-member-name').textContent, 'two');
+  trigger.click();
+  readOnly.click();
+  assert.equal(context.repositoryFormPayload().group.writableMember, null);
+  trigger.click();
+  hosted.click();
   context.refreshRepositoryMemberOptions();
   assert.equal(context.repositoryFormPayload().group.writableMember, 'two');
   context.memberTransfer.selected = ['remote', 'two'];
   context.refreshRepositoryMemberOptions();
-  assert.equal(select.disabled, true);
+  assert.equal(trigger.disabled, true);
+  assert.equal(element('writable-member-name').hidden, true);
   assert.equal(context.repositoryFormPayload().group.writableMember, null);
 });
