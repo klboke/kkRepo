@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -592,7 +593,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public String claimScanCandidatesSql() {
+    public String claimScanCandidatesSql(boolean preferEvents) {
       // Keep the parent lookup parameterized even when only a few candidates are pending.
       return """
           SELECT c.*
@@ -602,10 +603,10 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
             LIMIT 1 FOR KEY SHARE SKIP LOCKED
           ) locked_asset ON TRUE
           WHERE c.pending = TRUE
-          ORDER BY c.changed_at, c.asset_id
+          ORDER BY %sc.changed_at, c.asset_id
           LIMIT ?
           FOR UPDATE OF c SKIP LOCKED
-          """;
+          """.formatted(preferEvents ? "c.from_content_event DESC, " : "");
     }
 
     @Override
@@ -626,6 +627,13 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       return jdbc.query(sql + " ON CONFLICT (match_fingerprint) DO NOTHING RETURNING id", bind,
           PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    @Override
+    public OptionalInt insertScanFindings(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return OptionalInt.of(
+          jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind));
     }
 
     @Override
@@ -783,6 +791,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
     private PostgreSqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "CURRENT_TIMESTAMP(3) - (? * INTERVAL '1 second')";
     }
 
     @Override

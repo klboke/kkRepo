@@ -6,6 +6,11 @@ import java.util.Map;
 public final class RepositoryAttributes {
   private RepositoryAttributes() {}
 
+  public static String dockerWritableMember(Map<String, Object> attributes) {
+    Object value = nested(attributes, "group", "writableMember");
+    return value instanceof String name && !name.isBlank() ? name : null;
+  }
+
   public static int yumRepodataDepth(Map<String, Object> attributes) {
     Object value = nested(attributes, "yum", "repodataDepth");
     // Older migrations retained the source configuration without activating its Yum settings.

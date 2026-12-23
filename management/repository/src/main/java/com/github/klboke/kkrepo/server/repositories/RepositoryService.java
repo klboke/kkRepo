@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
@@ -299,22 +300,17 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public List<RepositoryView> list() {
-    if (repositoryCatalogCache != null) {
-      var cached = repositoryCatalogCache.current();
-      if (cached.isPresent()) {
-        RepositoryCatalogCache.RepositoryCatalog catalog = cached.get();
-        List<RepositoryView> result = new ArrayList<>(catalog.records().size());
-        for (RepositoryRecord record : catalog.records()) {
-          result.add(toView(record, catalog.blobStoreNames(), catalog.membersOf(record.id())));
-        }
-        return result;
-      }
-    }
-    List<RepositoryRecord> records = repositoryDao.list();
-    Map<Long, String> blobStoreNames = blobStoreNameIndex();
+    var catalog = repositoryCatalogCache == null ? null : repositoryCatalogCache.current().orElse(null);
+    List<RepositoryRecord> records = catalog == null ? repositoryDao.list() : catalog.records();
+    Map<Long, String> blobStoreNames = catalog == null ? blobStoreNameIndex() : catalog.blobStoreNames();
+    // Backoff can start or expire without a configuration change. Keep it out of
+    // the catalog snapshot and read it once per list, even on a warm replica.
+    Set<Long> blocked = proxyState != null && records.stream().anyMatch(RepositoryService::onlineProxy)
+        ? proxyState.blockedRepositoryIds(java.time.Instant.now()) : Set.of();
     List<RepositoryView> result = new ArrayList<>(records.size());
     for (RepositoryRecord record : records) {
-      result.add(toView(record, blobStoreNames));
+      List<String> members = catalog == null ? memberNames(record) : catalog.membersOf(record.id());
+      result.add(toView(record, blobStoreNames, members, onlineProxy(record) && blocked.contains(record.id())));
     }
     return result;
   }
@@ -324,7 +320,9 @@ public class RepositoryService implements RepositoryQueries {
   public RepositoryView get(String name) {
     RepositoryRecord record = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
-    return toView(record, blobStoreNameIndex());
+    boolean blocked = onlineProxy(record) && proxyState != null
+        && proxyState.isBlocked(record.id(), java.time.Instant.now());
+    return toView(record, blobStoreNameIndex(), memberNames(record), blocked);
   }
 
   @Transactional
@@ -343,6 +341,7 @@ public class RepositoryService implements RepositoryQueries {
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       attributes.put("raw", rawAttributes(command.raw()));
     }
@@ -395,7 +394,7 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
-      case GROUP -> attributes.put("group", Map.of());
+      case GROUP -> attributes.putIfAbsent("group", Map.of());
     }
 
     RepositoryRecord toInsert = new RepositoryRecord(
@@ -467,6 +466,7 @@ public class RepositoryService implements RepositoryQueries {
     Map<String, Object> attributes = new LinkedHashMap<>(
         existing.attributes() == null ? Map.of() : existing.attributes());
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       RawSettings current = readRawAttributes(existing);
       RawSettings merged = command.raw() == null
@@ -542,7 +542,7 @@ public class RepositoryService implements RepositoryQueries {
         attributes.put("proxy", proxyAttributes(merged));
       }
       case GROUP -> {
-        // nothing extra on the repository row; members are replaced separately if provided
+        // Group settings were applied above. Replace ordered membership in the same transaction.
       }
     }
 
@@ -688,12 +688,13 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView replaceMembers(String name, List<String> memberNames) {
-    RepositoryRecord existing = repositoryDao.findByName(name)
+    RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(memberNames));
+    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(
+        memberNames, RepositoryAttributes.dockerWritableMember(existing.attributes())));
     repositoryDao.replaceMembers(existing.id(), memberIds);
     invalidateNpmGroupAfterCommit(existing.format(), existing.id());
     invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -1292,15 +1293,19 @@ public class RepositoryService implements RepositoryQueries {
 
   // ---- view assembly --------------------------------------------------------
 
-  private RepositoryView toView(RepositoryRecord record, Map<Long, String> blobStoreNames) {
-    List<String> groupMemberNames = record.type() == RepositoryType.GROUP
+  private static boolean onlineProxy(RepositoryRecord record) {
+    return record.online() && record.type() == RepositoryType.PROXY;
+  }
+
+  private List<String> memberNames(RepositoryRecord record) {
+    return record.type() == RepositoryType.GROUP
         ? repositoryDao.listMembers(record.id()).stream().map(RepositoryRecord::name).toList()
         : List.of();
-    return toView(record, blobStoreNames, groupMemberNames);
   }
 
   private RepositoryView toView(
-      RepositoryRecord record, Map<Long, String> blobStoreNames, List<String> groupMemberNames) {
+      RepositoryRecord record, Map<Long, String> blobStoreNames,
+      List<String> groupMemberNames, boolean remoteAutoBlocked) {
     String blobStoreName = record.blobStoreId() == null
         ? null
         : blobStoreNames.get(record.blobStoreId());
@@ -1325,7 +1330,8 @@ public class RepositoryService implements RepositoryQueries {
       case HOSTED -> hosted = new HostedSettings(
           record.writePolicy(), record.versionPolicy(), record.layoutPolicy());
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
-      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames);
+      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames,
+          RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
     return new RepositoryView(
@@ -1337,7 +1343,7 @@ public class RepositoryService implements RepositoryQueries {
             ? new YumSettings(YumMetadataDepth.read(record.attributes())) : null,
         record.format() == RepositoryFormat.CONAN && record.type() != RepositoryType.GROUP
             ? ConanManifestPolicy.read(record.attributes()) : null,
-        routingRules == null ? null : routingRules.name(record.routingRuleId()));
+        routingRules == null ? null : routingRules.name(record.routingRuleId()), remoteAutoBlocked);
   }
 
   private Map<Long, String> blobStoreNameIndex() {
@@ -1832,7 +1838,25 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
+  private static void applyGroupSettings(
+      RepositoryRecipe recipe, GroupSettings group, Map<String, Object> attributes) {
+    if (group == null) return;
+    if (group.writableMember() != null
+        && (recipe.format() != RepositoryFormat.DOCKER || recipe.type() != RepositoryType.GROUP)) {
+      throw new RepositoryValidationException("group.writableMember is only supported for Docker groups");
+    }
+    if (recipe.format() == RepositoryFormat.DOCKER && recipe.type() == RepositoryType.GROUP) {
+      attributes.put("group", group.writableMember() == null
+          ? Map.of() : Map.of("writableMember", group.writableMember()));
+    }
+  }
+
   private List<Long> resolveMemberIds(String groupName, RepositoryFormat format, GroupSettings group) {
+    if (group != null && group.writableMember() != null
+        && (group.memberNames() == null || group.memberNames().isEmpty()
+            || !group.writableMember().equals(group.memberNames().getFirst()))) {
+      throw new RepositoryValidationException("group.writableMember must be the first member of the group");
+    }
     if (group == null || group.memberNames() == null) {
       return List.of();
     }
@@ -1857,6 +1881,9 @@ public class RepositoryService implements RepositoryQueries {
       if (member.format() != format) {
         badFormat.add(memberName);
         continue;
+      }
+      if (memberName.equals(group.writableMember()) && member.type() != RepositoryType.HOSTED) {
+        throw new RepositoryValidationException("group.writableMember must be a Docker hosted repository");
       }
       if (member.type() == RepositoryType.GROUP && !supportsNestedGroups(format)) {
         nested.add(memberName);

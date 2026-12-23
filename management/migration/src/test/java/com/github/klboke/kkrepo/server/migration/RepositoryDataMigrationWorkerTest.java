@@ -5,10 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -33,6 +33,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -40,18 +42,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 
 class RepositoryDataMigrationWorkerTest {
-  @Test
-  void batchProgressTargetsIncludeRepositoryAndJobRows() {
-    RepositoryDataMigrationWorker.BatchProgressTargets targets =
-        RepositoryDataMigrationWorker.batchProgressTargets(List.of(
-            claim(10L, 100L, "com/acme/app/1.0/app-1.0.jar"),
-            claim(11L, 100L, "com/acme/lib/1.0/lib-1.0.jar"),
-            claim(10L, 100L, "com/acme/app/1.0/app-1.0.pom")));
-
-    assertEquals(List.of(10L, 11L), targets.repositoryJobIds());
-    assertEquals(List.of(100L), targets.jobIds());
-  }
-
   @Test
   void cargoDynamicConfigIsNotMigratedAsSourceBlob() {
     assertFalse(RepositoryDataMigrationWorker.shouldMigrateSourceAsset(RepositoryFormat.CARGO, "config.json"));
@@ -114,6 +104,28 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
+  void discoveryRetainsTheLastCommittedCursorWhenTheSourceStopsAdvancing() throws Exception {
+    Fixture fixture = fixture();
+    var repo = repositoryJob(RepositoryFormat.CARGO, Map.of());
+    when(fixture.migrationDao.claimRepositoryForDiscovery(100L, 300)).thenReturn(Optional.of(repo));
+    when(fixture.migrationJobDao.findById(100L)).thenReturn(Optional.of(new MigrationJobRecord(
+        100L, null, "http://nexus", "running", Map.of(), Map.of(), null, null)));
+    var page = new RepositoryAssetPage("source", null, "last", false, List.of(), List.of());
+    var script = mock(NexusRestClient.RepositoryDataScriptSession.class);
+    when(script.readPage(eq("source"), eq("cargo"), any(), any(), eq(100), any())).thenReturn(page);
+    when(fixture.migrationDao.storeDiscoveryPage(7L, null, "last", false, false, List.of(), Map.of())).thenReturn(true);
+    try (var clients = org.mockito.Mockito.mockConstruction(NexusRestClient.class,
+        (client, context) -> when(client.openRepositoryDataScript()).thenReturn(script))) {
+      assertTrue((Boolean) invoke(fixture.worker, "discoverOneRepository", new Class<?>[] {Long.class}, 100L));
+      verify(fixture.migrationDao).markDiscoveryFailure(eq(7L), eq("last"), any());
+      verify(script).close();
+      verify(clients.constructed().getFirst()).close();
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
   void discoveryPageFiltersOldAndDynamicAssetsAndPersistsCursor() {
     Fixture fixture = fixture();
     try {
@@ -136,17 +148,17 @@ class RepositoryDataMigrationWorkerTest {
           new Class<?>[] {
               RepositoryDataMigrationRepositoryRecord.class,
               RepositoryAssetPage.class,
-              Instant.class
+              Instant.class, String.class, boolean.class
           },
-          repository, page, Instant.parse("2026-01-02T00:00:00Z")));
+          repository, page, Instant.parse("2026-01-02T00:00:00Z"), null, false));
 
       @SuppressWarnings("unchecked")
       ArgumentCaptor<List<RepositoryDataMigrationAssetRecord>> records =
           ArgumentCaptor.forClass(List.class);
-      verify(fixture.migrationDao).upsertDiscoveredAssets(eq(7L), records.capture(), eq(Map.of()));
+      verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq("de/mo/demo"),
+          eq(true), eq(false), records.capture(), eq(Map.of()));
       assertEquals(List.of("de/mo/demo"),
           records.getValue().stream().map(RepositoryDataMigrationAssetRecord::sourcePath).toList());
-      verify(fixture.migrationDao).finishDiscoveryPage(7L, "de/mo/demo", true);
     } finally {
       fixture.worker.shutdown();
     }
@@ -171,13 +183,30 @@ class RepositoryDataMigrationWorkerTest {
         return existing;
       });
       invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
-          RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class
-      }, repository, page, null);
+          RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+      }, repository, page, null, null, false);
       @SuppressWarnings("unchecked")
       ArgumentCaptor<List<RepositoryDataMigrationAssetRecord>> records = ArgumentCaptor.forClass(List.class);
-      verify(fixture.migrationDao).upsertDiscoveredAssets(eq(7L), records.capture(), eq(existing));
+      verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq(tarball),
+          eq(true), eq(false), records.capture(), eq(existing));
       assertEquals(List.of("demo", "@scope/demo", tarball),
           records.getValue().stream().map(RepositoryDataMigrationAssetRecord::sourcePath).toList());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void resumedPackageWorkerChecksForDrainedRepositoriesWithoutNewClaims() {
+    Fixture fixture = fixture();
+    try {
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.MAVEN2, "migrating", null, 100, 8, 8, 8, 0, null, null, Map.of(), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(
+          List.of(repositoryJob(RepositoryFormat.MAVEN2, Map.of()), active));
+      fixture.worker.triggerPackages(100L);
+      verify(fixture.migrationDao, timeout(5000)).refreshRepositoryProgress(8L);
+      verify(fixture.migrationDao, never()).refreshRepositoryProgress(7L);
     } finally {
       fixture.worker.shutdown();
     }
@@ -208,6 +237,55 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
+  void aSlowDownloadKeepsItsClaimWhileFreeSlotsRefillUsingOneClient() throws Exception {
+    Fixture fixture = fixture();
+    AssetClaim slow = claim(10, 100, "slow.jar");
+    AssetClaim fast = claim(11, 100, "fast.jar");
+    AssetClaim replacement = claim(12, 100, "replacement.jar");
+    var refilled = new CountDownLatch(1);
+    var renewed = new CountDownLatch(1);
+    when(fixture.migrationJobDao.findById(100L)).thenReturn(Optional.of(new MigrationJobRecord(
+        100L, null, "http://nexus", "RUNNING", Map.of("concurrency", 2), Map.of(), null, null)));
+    when(fixture.migrationDao.claimAssetsForMigration(100L, 2, 5, 300))
+        .thenReturn(List.of(slow, fast)).thenReturn(List.of());
+    when(fixture.migrationDao.claimAssetsForMigration(100L, 1, 5, 300))
+        .thenReturn(List.of(replacement)).thenReturn(List.of());
+    org.mockito.Mockito.doAnswer(invocation -> {
+      if (((java.util.Collection<?>) invocation.getArgument(0)).contains(slow)) renewed.countDown();
+      return null;
+    }).when(fixture.migrationDao).renewAssetClaims(any());
+    when(fixture.writer.write(eq(1L), any(), any(), any(), eq(true)))
+        .thenReturn(new RepositoryDataMigrationWriter.WriteResult(20L, 30L, 40L, "object"));
+    try (var clients = org.mockito.Mockito.mockConstruction(NexusRestClient.class, (client, context) -> {
+      when(client.getRepositoryAsset(eq("source"), any())).thenAnswer(invocation -> {
+        String path = invocation.getArgument(1);
+        if (path.equals("replacement.jar")) refilled.countDown();
+        if (path.equals("slow.jar")) {
+          assertTrue(refilled.await(5, TimeUnit.SECONDS));
+          assertTrue(renewed.await(5, TimeUnit.SECONDS));
+        }
+        @SuppressWarnings("unchecked")
+        HttpResponse<InputStream> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(HttpHeaders.of(Map.of(), (a, b) -> true));
+        when(response.body()).thenReturn(new ByteArrayInputStream(new byte[] {1}));
+        return response;
+      });
+    })) {
+      fixture.worker.runPackages(100L, TimeUnit.MILLISECONDS.toNanos(20));
+      assertEquals(1, clients.constructed().size());
+      verify(clients.constructed().getFirst()).close();
+      for (var asset : List.of(slow, fast, replacement)) {
+        verify(fixture.migrationDao).markAssetMigrated(asset, 20L, 30L, 40L);
+        verify(fixture.migrationDao).refreshRepositoryProgress(asset.asset().repositoryJobId());
+      }
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
   void migrateOneMarksSuccessfulDownloadAndTargetIds() throws Exception {
     Fixture fixture = fixture();
     try {
@@ -230,8 +308,8 @@ class RepositoryDataMigrationWorkerTest {
           claim, client, true);
 
       verify(fixture.migrationDao).markAssetMigrated(
-          claim.asset().id(), claim.asset().repositoryJobId(), 20L, 30L, 40L);
-      verify(fixture.migrationDao, never()).markAssetFailed(anyLong(), anyLong(), anyInt(), any());
+          claim, 20L, 30L, 40L);
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
     } finally {
       fixture.worker.shutdown();
     }
@@ -265,9 +343,9 @@ class RepositoryDataMigrationWorkerTest {
         ordered.verify(client).getRepositoryAsset("source", "@scope/demo");
         ordered.verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(false), eq(snapshot));
       }
-      verify(fixture.migrationDao).markAssetMigrated(claim.asset().id(), claim.asset().repositoryJobId(),
+      verify(fixture.migrationDao).markAssetMigrated(claim,
           null, 20L, 32L);
-      verify(fixture.migrationDao, never()).markAssetFailed(anyLong(), anyLong(), anyInt(), any());
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
     } finally {
       fixture.worker.shutdown();
     }
@@ -293,7 +371,7 @@ class RepositoryDataMigrationWorkerTest {
 
       verify(body).close();
       verify(fixture.migrationDao).markAssetFailed(
-          eq(failed.asset().id()), eq(failed.asset().repositoryJobId()), eq(5),
+          eq(failed), eq(5),
           org.mockito.ArgumentMatchers.contains("HTTP 404"));
 
       AssetClaim skipped = claim(11L, 100L, RepositoryFormat.CARGO, "/config.json");
@@ -302,7 +380,7 @@ class RepositoryDataMigrationWorkerTest {
           new Class<?>[] {AssetClaim.class, NexusRestClient.class, boolean.class},
           skipped, client, true);
       verify(fixture.migrationDao).markAssetMigrated(
-          skipped.asset().id(), skipped.asset().repositoryJobId(), null, null, null);
+          skipped, null, null, null);
       verify(client, never()).getRepositoryAsset("source", "/config.json");
     } finally {
       fixture.worker.shutdown();
@@ -445,6 +523,6 @@ class RepositoryDataMigrationWorkerTest {
         1L,
         format,
         "http://nexus.example",
-        Map.of());
+        Map.of(), Instant.EPOCH);
   }
 }

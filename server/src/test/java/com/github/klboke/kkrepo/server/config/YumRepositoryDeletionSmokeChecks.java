@@ -32,6 +32,7 @@ final class YumRepositoryDeletionSmokeChecks {
     var assets = first.getBean(AssetDao.class);
     var otherRepositories = second.getBean(RepositoryService.class);
     second.getBean(BlobStorageRegistry.class).refreshAll();
+    verifyRpmComponentBindings(first, second);
     create(repositories, "delete-yum-never-used", 0);
     assertEquals(204, request(second, "DELETE", "/internal/repositories/delete-yum-never-used", null, true).statusCode());
     for (boolean legacy : List.of(false, true)) {
@@ -151,6 +152,43 @@ final class YumRepositoryDeletionSmokeChecks {
     assertTrue(assets.findAssetById(kept.id()).isPresent());
     assertEquals(Boolean.TRUE, transaction(first).execute(status -> assets.lockLiveBlobById(kept.assetBlobId()).isPresent()));
     assertArrayEquals(bytes, raw.get(shared, "keep.xml", false).body().readAllBytes());
+  }
+
+  private static void verifyRpmComponentBindings(
+      ConfigurableApplicationContext first, ConfigurableApplicationContext second) {
+    var repositories = first.getBean(RepositoryService.class);
+    create(repositories, "yum-components", 0);
+    var repo = first.getBean(RepositoryRuntimeRegistry.class).resolve("yum-components").orElseThrow();
+    var yum = first.getBean(YumService.class);
+    var assets = second.getBean(AssetDao.class);
+    var components = second.getBean(ComponentDao.class);
+    String x86 = "Packages/renamed.rpm";
+    String arm = "other/demo-1.2.3-4.aarch64.rpm";
+    byte[] bytes = YumTestFixtures.rpmFixture();
+    // A legacy path component is replaced only when its own asset is uploaded again.
+    first.getBean(RawHostedService.class).put(repo, x86, new ByteArrayInputStream(bytes),
+        "application/x-rpm", "admin", null);
+    var legacy = assets.findAssetByPath(repo.id(), x86).orElseThrow();
+    yum.put(repo, arm, new ByteArrayInputStream(YumTestFixtures.rpmFixture("demo", "1.2.3", "aarch64")),
+        "application/x-rpm", "admin", null);
+    drain(first);
+    assertEquals(legacy.componentId(), assets.findAssetByPath(repo.id(), x86).orElseThrow().componentId());
+    var component = components.findByNameAndVersion(repo.id(), "demo", "1.2.3-4").orElseThrow();
+    yum.put(repo, x86, new ByteArrayInputStream(bytes), "application/x-rpm", "admin", null);
+    assertTrue(components.findById(legacy.componentId()).isEmpty());
+    for (String path : List.of(x86, arm)) {
+      var asset = assets.findAssetByPath(repo.id(), path).orElseThrow();
+      assertEquals(component.id(), asset.componentId());
+      assertEquals(false, asset.attributes().get(AssetAttributes.YUM_GENERATED_METADATA));
+      assertEquals(component.id(),
+          second.getBean(BrowseNodeDao.class).findNode(repo.id(), path).orElseThrow().componentId());
+    }
+    assertEquals(204, yum.delete(repo, x86).status());
+    assertEquals(List.of(arm), assets.listAssetsByComponent(component.id()).stream().map(a -> a.path()).toList());
+    assertEquals(204, yum.delete(repo, arm).status());
+    assertTrue(components.findById(component.id()).isEmpty());
+    drain(first);
+    repositories.delete(repo.name());
   }
 
   private static void create(RepositoryService service, String name, int depth) {

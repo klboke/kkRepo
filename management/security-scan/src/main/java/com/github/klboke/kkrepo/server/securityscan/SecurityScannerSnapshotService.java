@@ -34,12 +34,16 @@ public class SecurityScannerSnapshotService {
     this.metrics = metrics;
   }
 
+  static boolean isCurrentObservation(ScannerSnapshot snapshot, Instant now) {
+    return snapshot.observedAt() != null
+        && !SecurityScannerStatus.observedTooFarInFuture(snapshot.observedAt(), now)
+        && snapshot.observedAt().plus(OBSERVATION_TTL).isAfter(now);
+  }
+
   public ScannerSnapshot readySnapshot() {
     Instant now = Instant.now();
     var recent = scans.latestScannerSnapshot()
-        .filter(snapshot -> snapshot.observedAt() != null
-            && !SecurityScannerStatus.observedTooFarInFuture(snapshot.observedAt(), now)
-            && snapshot.observedAt().plus(OBSERVATION_TTL).isAfter(now));
+        .filter(snapshot -> isCurrentObservation(snapshot, now));
     if (recent.isPresent()) {
       requireReady(recent.get(), now);
       ScannerSnapshot authoritative = authoritativeSnapshot(recent.get(), now);

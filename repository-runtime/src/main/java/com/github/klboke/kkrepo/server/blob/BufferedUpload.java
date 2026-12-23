@@ -12,7 +12,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * Streams an upload through one bounded buffer while calculating its content identity.
+ * Streams an upload through a bounded buffer while calculating its content identity.
  * Input streams belong to callers. A successfully created file transfers to the caller, which may
  * retain it for a response or delete it through {@link TempBlobFiles}; failed staging is cleaned up.
  * These files are request-scoped staging, never durable repository state.
@@ -54,7 +54,9 @@ public record BufferedUpload(Path file, Digests digests) {
     MessageDigest sha1 = digest("SHA-1");
     MessageDigest sha256 = digest("SHA-256");
     MessageDigest sha512 = checksums == Checksums.WITH_SHA512 ? digest("SHA-512") : null;
-    byte[] buffer = new byte[TempBlobFiles.responseBufferSize()];
+    // Avoid a full transfer buffer for small packages and generated repository metadata.
+    int bufferSize = TempBlobFiles.responseBufferSize();
+    byte[] buffer = new byte[Math.min(bufferSize, 16 * 1024)];
     long size = 0;
     for (int read; (read = input.read(buffer)) >= 0;) {
       if (read == 0) continue;
@@ -64,6 +66,9 @@ public record BufferedUpload(Path file, Digests digests) {
       if (sha512 != null) sha512.update(buffer, 0, read);
       output.write(buffer, 0, read);
       size += read;
+      if (buffer.length < bufferSize && size >= buffer.length) {
+        buffer = new byte[bufferSize];
+      }
     }
     return new Digests(hex(md5), hex(sha1), hex(sha256), sha512 == null ? null : hex(sha512), size);
   }

@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -70,6 +71,14 @@ public class DockerUploadService {
       RepositoryRuntime sourceRuntime,
       String createdBy,
       String createdByIp) {
+    return start(runtime, imageName, mountDigest, fromImage, sourceRuntime, createdBy, createdByIp, null);
+  }
+
+  static final String ENTRY_GROUP = "entryGroupId";
+
+  UploadStatus start(
+      RepositoryRuntime runtime, String imageName, String mountDigest, String fromImage,
+      RepositoryRuntime sourceRuntime, String createdBy, String createdByIp, Long entryGroupId) {
     if (mountDigest != null && sourceRuntime != null) {
       DockerDigest digest = DockerDigest.parse(mountDigest);
       var mounted = mountExistingBlob(runtime, sourceRuntime, digest, imageName, fromImage, createdBy, createdByIp);
@@ -94,7 +103,9 @@ public class DockerUploadService {
         Instant.now().plusSeconds(uploadTtlSeconds),
         null,
         null,
-        Map.of("multiReplicaSemantics", "session and chunk offsets are shared-database truth; chunk bytes are blob-store objects"),
+        entryGroupId == null
+            ? Map.of("multiReplicaSemantics", "session and chunk offsets are shared-database truth; chunk bytes are blob-store objects")
+            : Map.of(ENTRY_GROUP, entryGroupId),
         null,
         null));
     recordUpload(runtime, "start", "created");
@@ -123,7 +134,11 @@ public class DockerUploadService {
 
   @Transactional
   public UploadStatus status(RepositoryRuntime runtime, String uuid) {
-    DockerUploadSessionRecord session = session(uuid);
+    return statusFromSession(runtime, session(uuid));
+  }
+
+  UploadStatus statusFromSession(RepositoryRuntime runtime, DockerUploadSessionRecord session) {
+    String uuid = session.uuid();
     if (session.repositoryId() != runtime.id()) {
       throw new DockerProtocolException(DockerErrorCode.BLOB_UPLOAD_UNKNOWN, uuid);
     }
@@ -161,33 +176,38 @@ public class DockerUploadService {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "digest query parameter is required", 400);
     }
     UploadSnapshot snapshot = snapshot(runtime, uuid, true);
-    // A complete, sized body can be verified directly. Even a zero-byte PATCH must
-    // keep its chunk sequence so publication still fences concurrent appends.
-    boolean whole = finalChunkLength != null && finalChunkLength > 0
-        && snapshot.offset() == 0 && snapshot.chunkIndex() == 0 && snapshot.chunks().isEmpty();
-    ChunkUpload extra = null;
     if (finalChunkLength == null || finalChunkLength != 0) {
       validateRange(snapshot, finalChunkLength, contentRange);
-      if (!whole) {
-        extra = uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk,
-            finalChunkLength == null ? -1 : finalChunkLength);
-      }
     }
-    ChunkUpload finalUpload = extra;
-    List<DockerUploadChunkRecord> chunks = new ArrayList<>(snapshot.chunks());
+    boolean sizedBody = finalChunkLength != null && finalChunkLength > 0;
+    if (sizedBody && finalChunkLength > Long.MAX_VALUE - snapshot.offset()) {
+      throw new DockerProtocolException(DockerErrorCode.SIZE_INVALID, "upload size overflow", 400);
+    }
+    // Only an unknown-length PUT must be staged to determine the size before writing the blob.
+    ChunkUpload extra = finalChunkLength == null || finalChunkLength < 0
+        ? uploadChunk(runtime, uuid, snapshot.chunkIndex(), finalChunk, -1) : null;
+    List<DockerUploadChunkRecord> chunks = snapshot.chunks();
     if (extra != null) {
+      chunks = new ArrayList<>(chunks);
       chunks.add(new DockerUploadChunkRecord(0L, uuid, snapshot.chunkIndex(), snapshot.offset(),
           snapshot.offset() + Math.max(0, extra.size() - 1), extra.blobRef(), extra.objectKey(),
           extra.sha256(), extra.size(), Instant.now()));
     }
-    long size = whole ? finalChunkLength : totalChunkSize(chunks);
-    try (InputStream in = whole ? finalChunk : chunkStream(runtime, chunks)) {
+    long size = sizedBody ? snapshot.offset() + finalChunkLength : totalChunkSize(chunks);
+    var candidate = snapshot.promotableChunk(finalChunkLength, expectedDigest);
+    BlobReference staged = candidate == null ? null : BlobReferenceCodec.reference(
+        candidate.blobRef(), candidate.objectKey(), candidate.sha256(), candidate.size());
+    try (InputStream in = completionStream(runtime, chunks, sizedBody ? finalChunk : null)) {
       var stored = blobStore.putVerifiedBlob(runtime, expectedDigest, in, size,
-          "application/octet-stream", createdBy, createdByIp,
+          "application/octet-stream", createdBy, createdByIp, staged,
           persist -> transactions.execute("Complete Docker upload", () -> {
             ensureUnchanged(runtime, uuid, snapshot);
-            if (finalUpload != null) appendChunk(uuid, snapshot, finalUpload);
+            if (extra != null) appendChunk(uuid, snapshot, extra);
             var result = persist.get();
+            // Deduplication can select a different object. Leave that unused chunk for upload cleanup.
+            if (candidate != null && candidate.objectKey().equals(result.blob().objectKey())) {
+              uploadDao.releaseChunk(uuid, candidate.id(), candidate.objectKey());
+            }
             uploadDao.completeSession(uuid, expectedDigest.value(), expectedDigest.algorithm(), size);
             return result;
           }));
@@ -210,6 +230,7 @@ public class DockerUploadService {
       var session = lockedSession(uuid, runtime);
       ensureActive(session);
       return new UploadSnapshot(session.nextOffset(), uploadDao.nextChunkIndex(uuid),
+          Objects.toString(session.attributes().get(DockerUploadDao.PROMOTABLE_CHUNK), null),
           includeChunks ? List.copyOf(uploadDao.listChunks(uuid)) : List.of());
     });
   }
@@ -240,8 +261,11 @@ public class DockerUploadService {
   private void discardUnpublishedChunk(RepositoryRuntime runtime, String uuid, ChunkUpload chunk) {
     try {
       // A commit acknowledgement may have been lost; never delete a durably registered chunk.
-      if (uploadDao.listChunks(uuid).stream().anyMatch(row -> chunk.objectKey().equals(row.objectKey()))) return;
-      blobStore.storage(runtime).delete(BlobReferenceCodec.reference(
+      boolean registered = transactions.execute("Check Docker chunk ownership", () ->
+          uploadDao.lockSession(uuid).isPresent() && uploadDao.listChunks(uuid).stream()
+              .anyMatch(row -> chunk.objectKey().equals(row.objectKey())));
+      if (registered) return;
+      blobStore.discardUnregisteredChunk(runtime, BlobReferenceCodec.reference(
           chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size()));
     } catch (RuntimeException cleanup) {
       log.warn("Failed cleaning unpublished Docker chunk uuid={} objectKey={}", uuid, chunk.objectKey(), cleanup);
@@ -254,7 +278,22 @@ public class DockerUploadService {
     }
   }
 
-  private record UploadSnapshot(long offset, int chunkIndex, List<DockerUploadChunkRecord> chunks) {}
+  private record UploadSnapshot(
+      long offset, int chunkIndex, String promotableKey, List<DockerUploadChunkRecord> chunks) {
+    DockerUploadChunkRecord promotableChunk(Long finalLength, DockerDigest digest) {
+      if (finalLength == null || finalLength != 0 || chunkIndex != 1 || chunks.size() != 1
+          || promotableKey == null || !digest.isSha256()) {
+        return null;
+      }
+      var chunk = chunks.getFirst();
+      if (chunk.id() == null || chunk.blobRef() == null || !promotableKey.equals(chunk.objectKey())
+          || chunk.chunkIndex() != 0 || chunk.startOffset() != 0 || chunk.size() <= 0
+          || chunk.size() != offset || chunk.endOffset() != offset - 1 || !digest.hex().equals(chunk.sha256())) {
+        return null;
+      }
+      return chunk;
+    }
+  }
 
   @Transactional
   public void cancel(RepositoryRuntime runtime, String uuid) {
@@ -309,9 +348,11 @@ public class DockerUploadService {
     }
   }
 
-  private InputStream chunkStream(RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks) {
-    BlobStorage storage = blobStore.storage(runtime);
-    return new ChunkSequenceInputStream(storage, chunks);
+  private InputStream completionStream(
+      RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks, InputStream tail) {
+    if (tail != null && chunks.isEmpty()) return tail;
+    var stored = new ChunkSequenceInputStream(blobStore.storage(runtime), chunks);
+    return tail == null ? stored : new SequenceInputStream(stored, tail);
   }
 
   private static long copyDigesting(InputStream in, java.io.OutputStream out, MessageDigest digest) throws IOException {

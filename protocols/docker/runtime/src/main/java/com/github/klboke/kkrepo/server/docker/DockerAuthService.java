@@ -103,7 +103,7 @@ public class DockerAuthService {
       }
     }
     String token = randomToken();
-    Instant expiresAt = Instant.now().plusSeconds(tokenTtlSeconds);
+    Instant issuedAt = Instant.now();
     tokenDao.insert(
         sha256(token),
         authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
@@ -113,8 +113,8 @@ public class DockerAuthService {
         subject.apiKeyGeneration(),
         TokenKind.USER,
         granted.stream().map(Scope::toMap).toList(),
-        expiresAt);
-    return new TokenView(token, token, tokenTtlSeconds, issuedAt(expiresAt));
+        issuedAt.plusSeconds(tokenTtlSeconds));
+    return new TokenView(token, token, tokenTtlSeconds, issuedAt.toString());
   }
 
   /** Bearer tokens issued from a key that was reset must not outlive the old secret. */
@@ -516,10 +516,6 @@ public class DockerAuthService {
     } catch (Exception e) {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }
-  }
-
-  private static String issuedAt(Instant expiresAt) {
-    return expiresAt.minusSeconds(1).toString();
   }
 
   public record TokenView(String token, String access_token, long expires_in, String issued_at) {

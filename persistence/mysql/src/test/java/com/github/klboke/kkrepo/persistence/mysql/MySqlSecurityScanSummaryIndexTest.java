@@ -15,6 +15,27 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 class MySqlSecurityScanSummaryIndexTest extends MySqlIntegrationTestSupport {
 
   @Test
+  void contentEventIndexesResumeAfterPartiallyCommittedDdl() throws IOException {
+    String path = "db/migration/mysql/V78__scan_content_event_priority.sql";
+    assertEquals(2, occurrences(resource(path), "ALGORITHM=INPLACE, LOCK=NONE"));
+    jdbc().execute("ALTER TABLE security_scan_task DROP INDEX idx_security_scan_task_event");
+    for (int attempt = 0; attempt < 2; attempt++) {
+      jdbc().execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+        ScriptUtils.executeSqlScript(connection,
+            new EncodedResource(new ClassPathResource(path), StandardCharsets.UTF_8));
+        return null;
+      });
+      assertEquals(List.of("pending", "from_content_event", "changed_at", "asset_id"),
+          indexColumns("security_scan_candidate", "idx_security_scan_candidate_event"));
+      assertEquals("D", indexDirection(
+          "security_scan_candidate", "idx_security_scan_candidate_event", "from_content_event"));
+      assertEquals(List.of("status", "attempts_remaining", "priority", "from_content_event",
+          "next_attempt_at", "requested_at", "id"),
+          indexColumns("security_scan_task", "idx_security_scan_task_event"));
+    }
+  }
+
+  @Test
   void completionIndexesResumeAfterPartiallyCommittedOnlineDdl() throws Exception {
     String path = "db/migration/mysql/V55__security_scan_completion_indexes.sql";
     String migration = resource(path);
