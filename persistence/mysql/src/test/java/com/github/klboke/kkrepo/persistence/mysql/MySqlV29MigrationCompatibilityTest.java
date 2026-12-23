@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 /** Guards the frozen V1-V29 chain and validates repeat startup after newer migrations. */
 class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 78;
+  private static final int LATEST_MIGRATION = 79;
   private static final Map<String, String> V29_SHA256 = checksums();
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -197,6 +197,10 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         flyway().info().current().getVersion().getVersion());
+    assertEquals(1, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM security_privilege
+        WHERE privilege_id = 'nx-metrics-all' AND type = 'application' AND read_only = TRUE
+        """, Integer.class));
   }
 
   @Test

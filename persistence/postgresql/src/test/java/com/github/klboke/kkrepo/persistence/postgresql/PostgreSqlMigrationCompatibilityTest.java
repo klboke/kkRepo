@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 78;
+  private static final int LATEST_MIGRATION = 79;
 
   @Test
   void contentEventIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
@@ -154,6 +154,10 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         flyway().info().current().getVersion().getVersion());
+    assertEquals(1, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM security_privilege
+        WHERE privilege_id = 'nx-metrics-all' AND type = 'application' AND read_only = TRUE
+        """, Integer.class));
   }
 
   @Test

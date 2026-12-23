@@ -38,6 +38,8 @@ class MySqlScanningPrivilegeMigrationTest extends MySqlIntegrationTestSupport {
         INSERT INTO security_privilege
           (privilege_id, name, description, type, read_only, properties_json)
         VALUES
+          ('manual-metrics', 'nx-metrics-all', 'preserve manual metrics access', 'application', FALSE,
+            '{"domain":"metrics","actions":"read"}'),
           ('custom-scan-reader', 'nx-security-scanning-read', 'manual reader', 'application', FALSE,
             '{"domain":"security-scanning","actions":"read"}'),
           ('nx-security-scanning-update', 'custom-update-name', 'keep custom actions', 'application', FALSE,
