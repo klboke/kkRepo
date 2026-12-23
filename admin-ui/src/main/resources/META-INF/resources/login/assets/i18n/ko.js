@@ -373,6 +373,8 @@ window.kkrepoI18n?.registerDictionary("ko", {
     "Inherit server default": "서버 기본값 상속",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "Cargo 레지스트리의 `auth-required` 클라이언트 힌트를 제어합니다. 리포지토리 액세스는 여전히 익명 설정과 보안 권한에 따라 결정됩니다.",
     "Authentication requirements": "인증 요구 사항",
+    "Writable repository": "쓰기 대상 저장소",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "Docker 호스팅 저장소를 맨 위에 놓고 여기에서 선택하면 푸시할 수 있습니다.",
     "Group members": "group 멤버",
     "Available": "사용 가능",
     "Selected": "선택됨",

@@ -25,6 +25,15 @@
 .recipe-combobox-popover:not([hidden]) { display: flex; flex-direction: column; }
 .recipe-combobox-search { flex: none; }
 .recipe-combobox-options { min-height: 0; overscroll-behavior: contain; }
+#repository-writable-member { height: 36px; border-radius: var(--r-sm); }
+#writable-member-popover { min-width: 0; padding: 5px; }
+#writable-member-value, #writable-member-candidate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#writable-member-options .icon-check { flex: 0 0 16px; margin-inline-start: auto; color: var(--success); }
+#writable-member-options [aria-selected="false"] .icon-check { visibility: hidden; }
 .row-menu { width: 156px; padding: 4px; }
 .row-menu button {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;

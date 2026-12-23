@@ -373,6 +373,8 @@ window.kkrepoI18n?.registerDictionary("uk", {
     "Inherit server default": "Успадковувати значення сервера за замовчуванням",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "Керує підказкою для клієнтів `auth-required` реєстру Cargo. Доступ до репозиторію, як і раніше, визначається налаштуваннями анонімного доступу та привілеями безпеки.",
     "Authentication requirements": "Вимоги до автентифікації",
+    "Writable repository": "Репозиторій для запису",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "Перемістіть локальний репозиторій Docker на перше місце й виберіть його тут, щоб дозволити надсилання образів.",
     "Group members": "Учасники групи",
     "Available": "Доступні",
     "Selected": "Вибрані",

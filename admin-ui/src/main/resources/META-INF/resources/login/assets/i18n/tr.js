@@ -373,6 +373,8 @@ window.kkrepoI18n?.registerDictionary("tr", {
     "Inherit server default": "Sunucu varsayılanını devral",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "Cargo kayıt defterinin `auth-required` istemci ipucunu denetler. Depo erişimi yine anonim ayarlar ve güvenlik ayrıcalıklarıyla belirlenir.",
     "Authentication requirements": "Kimlik doğrulama gereksinimleri",
+    "Writable repository": "Yazılabilir depo",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "Barındırılan bir Docker deposunu ilk sıraya taşıyın ve gönderimi etkinleştirmek için burada seçin.",
     "Group members": "Group üyeleri",
     "Available": "Kullanılabilir",
     "Selected": "Seçili",

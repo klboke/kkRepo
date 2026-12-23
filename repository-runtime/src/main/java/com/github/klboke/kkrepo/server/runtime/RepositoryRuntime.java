@@ -48,7 +48,8 @@ public record RepositoryRuntime(
     int yumRepodataDepth,
     Integer conanManifestMaxEntries,
     Integer conanManifestMaxBytes,
-    boolean streamingEnabled) {
+    boolean streamingEnabled,
+    String dockerWritableMember) {
   /** Compatibility constructor for callers without progressive proxy delivery. */
   public RepositoryRuntime(
     long id,
@@ -82,7 +83,7 @@ public record RepositoryRuntime(
     int yumRepodataDepth,
     Integer conanManifestMaxEntries,
     Integer conanManifestMaxBytes) {
-    this(id, name, format, type, recipeName, online, blobStoreId, writePolicy, versionPolicy, layoutPolicy, strictContentTypeValidation, proxyRemoteUrl, contentMaxAgeMinutes, metadataMaxAgeMinutes, autoBlock, proxyRemoteUsername, proxyRemotePassword, proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication, members, outboundProxy, minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, false);
+    this(id, name, format, type, recipeName, online, blobStoreId, writePolicy, versionPolicy, layoutPolicy, strictContentTypeValidation, proxyRemoteUrl, contentMaxAgeMinutes, metadataMaxAgeMinutes, autoBlock, proxyRemoteUsername, proxyRemotePassword, proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication, members, outboundProxy, minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, false, null);
   }
 
   /** Compatibility constructor for snapshots without Conan manifest overrides. */
@@ -639,7 +640,7 @@ public record RepositoryRuntime(
         proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort,
         dockerConnectorPublicUrl, cargoRequireAuthentication, replacement, outboundProxy,
         minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth,
-        conanManifestMaxEntries, conanManifestMaxBytes);
+        conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember);
   }
 
   /** Authentication and discovery never inherit the content-only standalone star. */
