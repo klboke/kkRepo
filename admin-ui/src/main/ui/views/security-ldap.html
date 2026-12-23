@@ -32,7 +32,7 @@
                   <p class="security-provider-section-copy">Use a complete URL, or configure the protocol, host, port, and search base separately.</p>
                   <div class="security-provider-section-grid">
                     <label><span>URL <span class="required-mark">*</span></span><input id="security-ldap-url" type="url" placeholder="ldap://ldap.example.com:389/dc=example,dc=com"></label>
-                    <label><span>Protocol</span><select id="security-ldap-protocol"><option value="ldap">ldap</option><option value="ldaps">ldaps</option></select></label>
+                    <label><span>Protocol</span><kk-picker><select id="security-ldap-protocol" hidden><option value="ldap">ldap</option><option value="ldaps">ldaps</option></select></kk-picker></label>
                     <label><span>Host <span class="required-mark">*</span></span><input id="security-ldap-host" type="text"></label>
                     <label><span>Port</span><input id="security-ldap-port" type="number" min="1"></label>
                     <label class="checkbox-field security-provider-toggle-field"><input id="security-ldap-trust-store" type="checkbox"><span>Use trust store</span></label>
@@ -69,7 +69,7 @@
                   <legend>Group mapping</legend>
                   <div class="security-provider-section-grid">
                     <label class="checkbox-field security-provider-toggle-field"><input id="security-ldap-groups-as-roles" type="checkbox" checked><span>Groups as roles</span></label>
-                    <label><span>Group type</span><select id="security-ldap-group-type"><option value="static">static</option><option value="dynamic">dynamic</option></select></label>
+                    <label><span>Group type</span><kk-picker><select id="security-ldap-group-type" hidden><option value="static">static</option><option value="dynamic">dynamic</option></select></kk-picker></label>
                     <label><span>Group base DN</span><input id="security-ldap-group-base-dn" type="text"></label>
                     <label class="checkbox-field security-provider-toggle-field"><input id="security-ldap-group-subtree" type="checkbox" checked><span>Group subtree</span></label>
                     <label><span>Group ID attribute</span><input id="security-ldap-group-id-attribute" type="text" value="cn"></label>

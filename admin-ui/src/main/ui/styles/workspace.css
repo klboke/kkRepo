@@ -42,6 +42,9 @@
 }
 .row-menu button:hover, .row-menu button:focus-visible { background: var(--surface-muted); }
 .row-menu [data-action="delete"] { color: var(--danger); }
+.store-filter .picker-trigger { width: auto; max-width: min(300px, 100%); }
+.store-filter .icon-database { color: var(--brand); font-size: 16px; }
+.store-filter .picker-trigger:is(:hover,[aria-expanded="true"]) { background: var(--brand-tint); }
 .summary-grid {
   gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--line);
 }
@@ -83,7 +86,7 @@
 }
 @media (max-width: 760px) {
   #repository-usage-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  #repositories-view .action-bar .select-filter { flex: 1 1 120px; }
+  #repositories-view .store-filter .picker-trigger { flex: 1 1 120px; max-width: 100%; }
   #repositories-view .column-choice { min-height: 32px; }
   #repositories-view .usage-table .icon-column { display: none; }
   #repositories-view .usage-table .actions-column { width: 1%; min-width: 0; }

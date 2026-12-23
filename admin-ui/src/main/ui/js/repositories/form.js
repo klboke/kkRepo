@@ -109,7 +109,7 @@ function refreshRepositoryBlobStoreOptions() {
   }
   const options = names
     .map((name) =>
-      `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`)
     .join("");
   select.innerHTML = options || '<option value="">No blob stores</option>';
   if (previous && names.includes(previous)) {
