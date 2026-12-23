@@ -25,6 +25,14 @@
 .recipe-combobox-popover:not([hidden]) { display: flex; flex-direction: column; }
 .recipe-combobox-search { flex: none; }
 .recipe-combobox-options { min-height: 0; overscroll-behavior: contain; }
+.row-menu { width: 156px; padding: 4px; }
+.row-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
+  padding-inline: 10px; background: transparent; border: 0; border-radius: var(--r-xs);
+  color: var(--ink-2); cursor: pointer; font: inherit; text-align: start;
+}
+.row-menu button:hover, .row-menu button:focus-visible { background: var(--surface-muted); }
+.row-menu [data-action="delete"] { color: var(--danger); }
 .store-filter {
   width: auto;
   max-width: min(300px, 100%);
@@ -56,14 +64,6 @@
 #repository-store-options [aria-selected="true"] { color: var(--brand-strong); background: var(--brand-tint); }
 #repository-store-options .recipe-combobox-option:hover { background: var(--surface-sunken); }
 #repository-store-filter:focus-visible + #repository-store-options .is-active { outline: 2px solid var(--brand); outline-offset: -2px; }
-.row-menu { width: 156px; padding: 4px; }
-.row-menu button {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
-  padding-inline: 10px; background: transparent; border: 0; border-radius: var(--r-xs);
-  color: var(--ink-2); cursor: pointer; font: inherit; text-align: start;
-}
-.row-menu button:hover, .row-menu button:focus-visible { background: var(--surface-muted); }
-.row-menu [data-action="delete"] { color: var(--danger); }
 .summary-grid {
   gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--line);
 }
