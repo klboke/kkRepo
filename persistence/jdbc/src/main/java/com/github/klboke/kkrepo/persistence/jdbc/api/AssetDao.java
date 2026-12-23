@@ -122,6 +122,9 @@ public interface AssetDao {
 
   Optional<AssetRecord> findDockerBlobAssetBySha256(long repositoryId, String sha256);
 
+  /** A live blob per checksum, restricted to Docker BLOB assets of this repository. */
+  Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums);
+
   /**
    * Returns existing paths in one backend-specific batch when available. The default keeps
    * lightweight test adapters source-compatible.

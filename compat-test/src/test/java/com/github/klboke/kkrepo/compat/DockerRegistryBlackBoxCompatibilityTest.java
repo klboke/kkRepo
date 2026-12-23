@@ -36,6 +36,35 @@ class DockerRegistryBlackBoxCompatibilityTest {
       .build();
 
   @Test
+  void writableGroupPushIsReadableFromGroupAndDesignatedHostedConnector() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.enabled() && config.configured() && config.writeEnabled()
+        && config.nexusGroupEndpoint().isPresent() && config.nexusPlusGroupEndpoint().isPresent()
+        && Boolean.parseBoolean(setting("compat.docker.writableGroup", "COMPAT_DOCKER_WRITABLE_GROUP")
+            .orElse("false")), "Requires a licensed Nexus writable group and matching kkRepo connectors");
+    String image = config.uploadImage() + "/group-" + System.nanoTime();
+    byte[] layer = image.getBytes(StandardCharsets.UTF_8);
+    String digest = "sha256:" + sha256(layer);
+    byte[] manifest = singleLayerManifest(digest, layer.length).getBytes(StandardCharsets.UTF_8);
+    String path = image + "/manifests/v1";
+    for (var pair : List.of(List.of(config.nexusGroup(), config.nexus()),
+        List.of(config.nexusPlusGroup(), config.nexusPlus()))) {
+      Endpoint group = pair.getFirst();
+      pushBlob(group, image, "sha256:" + sha256(new byte[0]), new byte[0], true);
+      pushBlob(group, image, digest, layer, true);
+      Exchange published = put(group, group.v2(path), DockerConstants.MEDIA_TYPE_OCI_MANIFEST, manifest, true);
+      assertEquals(201, published.status(), group.name());
+      for (Endpoint endpoint : pair) {
+        Exchange fetched = get(endpoint, endpoint.v2(path), dockerAccept(), true);
+        assertEquals(200, fetched.status(), endpoint.name());
+        assertEquals("sha256:" + sha256(manifest), fetched.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+        assertArrayEquals(manifest, fetched.body());
+        assertArrayEquals(layer, get(endpoint, endpoint.v2(image + "/blobs/" + digest), "*/*", true).body());
+      }
+    }
+  }
+
+  @Test
   void hostedTagPaginationMatchesNexus() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),

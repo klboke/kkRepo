@@ -645,6 +645,7 @@ class DatabaseServerSmokeTest {
 
     verifyPagedVersionRetention(first, second);
     DockerBrowseDeleteSmokeChecks.exercise(first, second);
+    DockerWritableGroupSmokeChecks.exercise(first, second);
     com.github.klboke.kkrepo.server.migration.DockerMigrationCleanupSmokeChecks.exercise(
         first, second, dockerMigrationDatabase(first), dockerMigrationDatabase(second));
   }

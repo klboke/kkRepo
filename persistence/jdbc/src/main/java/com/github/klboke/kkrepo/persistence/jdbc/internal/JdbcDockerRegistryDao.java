@@ -59,6 +59,7 @@ public class JdbcDockerRegistryDao implements DockerRegistryDao {
   private final JdbcTemplate jdbcTemplate;
   private final JsonColumns jsonColumns;
   private final String referencedDigestSql;
+  private final String legacyDigestsSql;
   private final RowMapper<DockerManifestRecord> manifestMapper;
   private final RowMapper<DockerTagRecord> tagMapper;
   private final RowMapper<DockerManifestReferenceRecord> referenceMapper;
@@ -111,6 +112,8 @@ public class JdbcDockerRegistryDao implements DockerRegistryDao {
       JdbcTemplate jdbcTemplate, JsonColumns jsonColumns, DatabaseDialect dialect) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonColumns = jsonColumns;
+    this.legacyDigestsSql = "SELECT DISTINCT " + jsonColumns.extractText("a.attributes_json", "docker", "digest")
+        + " " + LIVE_DOCKER_BLOB + " AND " + dialect.dockerDigestPrefix("a") + " IN (%s)";
     this.referencedDigestSql = """
         SELECT CASE
           WHEN EXISTS (SELECT 1 %s AND b.sha256 = ?) THEN TRUE
@@ -593,23 +596,60 @@ public class JdbcDockerRegistryDao implements DockerRegistryDao {
   @Override
   public Optional<String> findMissingReferencedDigest(
       long repositoryId, String imageName, List<String> digests) {
+    return missingDigests(repositoryId, imageName, digests, true).stream().findFirst();
+  }
+
+  @Override
+  public Set<String> findMissingReferencedDigests(
+      long repositoryId, String imageName, List<String> digests) {
+    return missingDigests(repositoryId, imageName, digests, false);
+  }
+
+  private Set<String> missingDigests(
+      long repositoryId, String imageName, List<String> digests, boolean firstOnly) {
     var ordered = new ArrayList<>(new LinkedHashSet<>(digests));
+    Set<String> missing = new LinkedHashSet<>();
     for (int start = 0; start < ordered.size(); start += DIGEST_QUERY_BATCH_SIZE) {
       var batch = ordered.subList(start, Math.min(ordered.size(), start + DIGEST_QUERY_BATCH_SIZE));
       var checksums = batch.stream().map(JdbcDockerRegistryDao::sha256Hex)
           .filter(Objects::nonNull).distinct().toList();
       Set<String> found = findLiveBlobChecksums(repositoryId, checksums);
-      for (String digest : batch) {
-        String checksum = sha256Hex(digest);
-        if (checksum != null && found.contains(checksum)) {
-          continue;
-        }
-        if (!referencedDigestExists(repositoryId, imageName, digest)) {
-          return Optional.of(digest);
-        }
+      var candidates = batch.stream().filter(d -> {
+        String checksum = sha256Hex(d);
+        return checksum == null || !found.contains(checksum);
+      }).toList();
+      if (candidates.isEmpty()) continue;
+      if (candidates.size() == 1) {
+        String digest = candidates.getFirst();
+        if (!referencedDigestExists(repositoryId, imageName, digest)) missing.add(digest);
+      } else {
+        missing.addAll(missingAfterFallbacks(repositoryId, imageName, candidates));
       }
+      if (firstOnly && !missing.isEmpty()) break;
     }
-    return Optional.empty();
+    return missing;
+  }
+
+  private Set<String> missingAfterFallbacks(long repositoryId, String imageName, List<String> candidates) {
+    var missing = new LinkedHashSet<>(candidates);
+    var args = new ArrayList<Object>();
+    args.add(repositoryId);
+    args.add(hash(imageName));
+    candidates.forEach(d -> args.add(hash(d)));
+    missing.removeAll(jdbcTemplate.queryForList("""
+        SELECT digest FROM docker_manifest
+        WHERE repository_id = ? AND image_name_hash = ? AND deleted_at IS NULL
+          AND digest_hash IN (%s)
+        """.formatted(placeholders(candidates.size())), String.class, args.toArray()));
+    if (missing.isEmpty()) return missing;
+
+    // Narrow by the indexed prefix, then compare the complete digest (including long legacy digests).
+    args.clear();
+    args.add(repositoryId);
+    args.addAll(missing);
+    String prefixes = String.join(",", java.util.Collections.nCopies(missing.size(), "LEFT(?, 191)"));
+    missing.removeAll(jdbcTemplate.queryForList(legacyDigestsSql.formatted(prefixes), String.class, args.toArray()));
+    return missing;
   }
 
   private Set<String> findLiveBlobChecksums(long repositoryId, List<String> checksums) {

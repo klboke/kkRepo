@@ -400,6 +400,8 @@
     "Inherit server default": "继承服务端默认值",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "控制 Cargo registry `auth-required` 客户端提示。仓库访问仍由匿名访问设置和安全权限决定。",
     "Authentication requirements": "认证要求",
+    "Writable repository": "可写仓库",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "将 Docker 托管仓库排在首位，然后在此选择该仓库以启用推送。",
     "Group members": "组成员",
     "Available": "可用",
     "Selected": "已选",
