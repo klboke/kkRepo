@@ -36,6 +36,16 @@ function refreshRepositoryMemberOptions() {
     [...memberTransfer.highlight.available].filter((n) => validNames.has(n) && !memberTransfer.selected.includes(n)));
   memberTransfer.highlight.selected = new Set(
     [...memberTransfer.highlight.selected].filter((n) => memberTransfer.selected.includes(n)));
+  const writable = document.getElementById("repository-writable-member");
+  const first = candidates.find(repo => repo.name === memberTransfer.selected[0]);
+  const eligible = currentRecipe()?.format === "docker" && first?.type === "HOSTED";
+  // An order change must never silently redirect future pushes to a different member.
+  if (writable.options[1]?.value !== (eligible ? first.name : undefined)) {
+    writable.length = 1;
+    if (eligible) writable.add(new Option(first.name, first.name));
+    writable.value = "";
+  }
+  writable.disabled = !eligible;
   renderMemberTransfer(candidates);
 }
 

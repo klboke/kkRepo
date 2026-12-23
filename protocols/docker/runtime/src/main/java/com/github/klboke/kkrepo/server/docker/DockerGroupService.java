@@ -72,7 +72,9 @@ public class DockerGroupService {
       boolean headOnly,
       List<String> acceptHeaders) {
     ensureGroup(group);
-    RepositoryRuntime cached = cachedManifestMember(group, imageName, reference).orElse(null);
+    // A lagging member hint on another replica must not shadow a newly published tag.
+    RepositoryRuntime cached = group.dockerWritableMember() == null
+        ? cachedManifestMember(group, imageName, reference).orElse(null) : null;
     if (cached != null) {
       try {
         DockerResponse response = getManifestFromMember(cached, imageName, reference, headOnly, acceptHeaders);
@@ -104,7 +106,8 @@ public class DockerGroupService {
 
   public DockerResponse getBlob(RepositoryRuntime group, String imageName, DockerDigest digest, boolean headOnly) {
     ensureGroup(group);
-    RepositoryRuntime cached = cachedBlobMember(group, imageName, digest).orElse(null);
+    RepositoryRuntime cached = group.dockerWritableMember() == null
+        ? cachedBlobMember(group, imageName, digest).orElse(null) : null;
     if (cached != null) {
       try {
         DockerResponse response = getBlobFromMember(cached, imageName, digest, headOnly);
@@ -262,7 +265,7 @@ public class DockerGroupService {
 
   private void rememberManifestHit(
       RepositoryRuntime group, RepositoryRuntime member, String imageName, String reference) {
-    if (groupMemberAssetCache == null) {
+    if (groupMemberAssetCache == null || group.dockerWritableMember() != null) {
       return;
     }
     groupMemberAssetCache.put(group, manifestKey(imageName, reference), NexusCacheType.METADATA, member.id());
@@ -286,7 +289,7 @@ public class DockerGroupService {
   }
 
   private void rememberBlobHit(RepositoryRuntime group, RepositoryRuntime member, String imageName, DockerDigest digest) {
-    if (groupMemberAssetCache != null) {
+    if (groupMemberAssetCache != null && group.dockerWritableMember() == null) {
       groupMemberAssetCache.put(group, blobKey(imageName, digest), NexusCacheType.CONTENT, member.id());
       recordCache(group, "group_member_blob", "store");
     }

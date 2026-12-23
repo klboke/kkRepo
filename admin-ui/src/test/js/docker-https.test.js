@@ -68,3 +68,32 @@ test('connector URL reflects its actual transport independently of the console',
   repo.docker.connectorPublicUrl = 'https://external.example';
   assert.equal(context.repositoryDisplayUrl(repo), 'https://external.example');
 });
+
+test('Docker group deployment is explicit, survives editing and never moves with the member order', () => {
+  const { context, element } = form({ name: 'images', recipe: 'docker-group', format: 'docker', type: 'GROUP',
+    group: { memberNames: ['one', 'two'], writableMember: 'one' } });
+  context.currentRecipe = () => ({ type: 'GROUP', format: 'docker' });
+  context.memberCandidates = () => [{ name: 'one', type: 'HOSTED' }, { name: 'two', type: 'HOSTED' },
+    { name: 'remote', type: 'PROXY' }];
+  context.renderMemberTransfer = () => {};
+  context.Option = function(text, value) { this.text = text; this.value = value; };
+  const select = element('repository-writable-member');
+  select.options = [{ value: '' }];
+  Object.defineProperty(select, 'length', { set: length => { select.options.length = length; } });
+  select.add = option => select.options.push(option);
+  vm.runInContext(declarations('refreshRepositoryMemberOptions'), context);
+
+  context.showEditRepositoryForm('images');
+  assert.equal(context.repositoryFormPayload().group.writableMember, 'one');
+  context.memberTransfer.selected = ['two', 'one'];
+  context.refreshRepositoryMemberOptions();
+  assert.equal(context.repositoryFormPayload().group.writableMember, null);
+  assert.equal(select.options[1].value, 'two');
+  select.value = 'two';
+  context.refreshRepositoryMemberOptions();
+  assert.equal(context.repositoryFormPayload().group.writableMember, 'two');
+  context.memberTransfer.selected = ['remote', 'two'];
+  context.refreshRepositoryMemberOptions();
+  assert.equal(select.disabled, true);
+  assert.equal(context.repositoryFormPayload().group.writableMember, null);
+});

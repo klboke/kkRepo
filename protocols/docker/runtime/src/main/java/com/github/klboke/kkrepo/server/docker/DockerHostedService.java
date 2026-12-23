@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
+import com.github.klboke.kkrepo.protocol.docker.DockerManifestMetadata;
 import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
@@ -13,6 +14,7 @@ import java.io.InputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -75,13 +77,21 @@ public class DockerHostedService {
       List<String> tags,
       String userId,
       String remoteAddr) throws IOException {
+    return putManifest(runtime, imageName, reference, body, contentType, tags, userId, remoteAddr, null);
+  }
+
+  DockerResponse putManifest(
+      RepositoryRuntime runtime, String imageName, String reference, InputStream body, String contentType,
+      List<String> tags, String userId, String remoteAddr, Consumer<DockerManifestMetadata> prepareReferences)
+      throws IOException {
     ensureType(runtime, RepositoryType.HOSTED);
     ensureMutationsAllowed(runtime, "writing Docker manifests");
     if (reference != null && !DockerPathParser.isDigestReference(reference)) {
       DockerPathParser.validateTag(reference);
     }
     var stored = manifestStore.putManifest(
-        runtime, imageName, reference, body.readAllBytes(), contentType, userId, remoteAddr, true, tags);
+        runtime, imageName, reference, body.readAllBytes(), contentType, userId, remoteAddr, true, tags,
+        prepareReferences);
     DockerResponse response = DockerResponse.noBody(201)
         .withHeader(DockerConstants.CONTENT_DIGEST_HEADER, stored.manifest().digest());
     if (stored.manifest().subjectDigest() != null) {
@@ -220,7 +230,7 @@ public class DockerHostedService {
     }
   }
 
-  private static void ensureMutationsAllowed(RepositoryRuntime runtime, String operation) {
+  static void ensureMutationsAllowed(RepositoryRuntime runtime, String operation) {
     String policy = runtime.writePolicy() == null || runtime.writePolicy().isBlank()
         ? "ALLOW_ONCE"
         : runtime.writePolicy().trim().toUpperCase(java.util.Locale.ROOT);

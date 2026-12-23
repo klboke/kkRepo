@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
@@ -343,6 +344,7 @@ public class RepositoryService implements RepositoryQueries {
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       attributes.put("raw", rawAttributes(command.raw()));
     }
@@ -395,7 +397,7 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
-      case GROUP -> attributes.put("group", Map.of());
+      case GROUP -> attributes.putIfAbsent("group", Map.of());
     }
 
     RepositoryRecord toInsert = new RepositoryRecord(
@@ -467,6 +469,7 @@ public class RepositoryService implements RepositoryQueries {
     Map<String, Object> attributes = new LinkedHashMap<>(
         existing.attributes() == null ? Map.of() : existing.attributes());
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       RawSettings current = readRawAttributes(existing);
       RawSettings merged = command.raw() == null
@@ -542,7 +545,7 @@ public class RepositoryService implements RepositoryQueries {
         attributes.put("proxy", proxyAttributes(merged));
       }
       case GROUP -> {
-        // nothing extra on the repository row; members are replaced separately if provided
+        // Group settings were applied above. Replace ordered membership in the same transaction.
       }
     }
 
@@ -688,12 +691,13 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView replaceMembers(String name, List<String> memberNames) {
-    RepositoryRecord existing = repositoryDao.findByName(name)
+    RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(memberNames));
+    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(
+        memberNames, RepositoryAttributes.dockerWritableMember(existing.attributes())));
     repositoryDao.replaceMembers(existing.id(), memberIds);
     invalidateNpmGroupAfterCommit(existing.format(), existing.id());
     invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -1325,7 +1329,8 @@ public class RepositoryService implements RepositoryQueries {
       case HOSTED -> hosted = new HostedSettings(
           record.writePolicy(), record.versionPolicy(), record.layoutPolicy());
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
-      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames);
+      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames,
+          RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
     return new RepositoryView(
@@ -1832,7 +1837,25 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
+  private static void applyGroupSettings(
+      RepositoryRecipe recipe, GroupSettings group, Map<String, Object> attributes) {
+    if (group == null) return;
+    if (group.writableMember() != null
+        && (recipe.format() != RepositoryFormat.DOCKER || recipe.type() != RepositoryType.GROUP)) {
+      throw new RepositoryValidationException("group.writableMember is only supported for Docker groups");
+    }
+    if (recipe.format() == RepositoryFormat.DOCKER && recipe.type() == RepositoryType.GROUP) {
+      attributes.put("group", group.writableMember() == null
+          ? Map.of() : Map.of("writableMember", group.writableMember()));
+    }
+  }
+
   private List<Long> resolveMemberIds(String groupName, RepositoryFormat format, GroupSettings group) {
+    if (group != null && group.writableMember() != null
+        && (group.memberNames() == null || group.memberNames().isEmpty()
+            || !group.writableMember().equals(group.memberNames().getFirst()))) {
+      throw new RepositoryValidationException("group.writableMember must be the first member of the group");
+    }
     if (group == null || group.memberNames() == null) {
       return List.of();
     }
@@ -1857,6 +1880,9 @@ public class RepositoryService implements RepositoryQueries {
       if (member.format() != format) {
         badFormat.add(memberName);
         continue;
+      }
+      if (memberName.equals(group.writableMember()) && member.type() != RepositoryType.HOSTED) {
+        throw new RepositoryValidationException("group.writableMember must be a Docker hosted repository");
       }
       if (member.type() == RepositoryType.GROUP && !supportsNestedGroups(format)) {
         nested.add(memberName);

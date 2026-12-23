@@ -528,6 +528,13 @@
             </fieldset>
             <fieldset class="form-grid" id="repository-group-fields" hidden>
               <legend>Group members</legend>
+              <label class="full-width" id="repository-writable-member-field" hidden>
+                <span>Writable repository</span>
+                <select id="repository-writable-member">
+                  <option value="">Read-only</option>
+                </select>
+                <small>Put a Docker hosted repository first, then select it here to enable pushes.</small>
+              </label>
               <div class="full-width member-transfer" id="member-transfer">
                 <div class="member-pane" data-side="available">
                   <div class="member-pane-head">

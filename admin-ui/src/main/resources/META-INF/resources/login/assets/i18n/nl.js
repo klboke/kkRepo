@@ -373,6 +373,8 @@ window.kkrepoI18n?.registerDictionary("nl", {
     "Inherit server default": "Serverstandaard overnemen",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "Bepaalt de clienthint `auth-required` van de Cargo-registry. Toegang tot de repository wordt nog steeds bepaald door de instellingen voor anonieme toegang en beveiligingsprivileges.",
     "Authentication requirements": "Authenticatievereisten",
+    "Writable repository": "Schrijfbare repository",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "Zet een gehoste Docker-repository bovenaan en selecteer deze hier om pushen toe te staan.",
     "Group members": "Group-leden",
     "Available": "Beschikbaar",
     "Selected": "Geselecteerd",

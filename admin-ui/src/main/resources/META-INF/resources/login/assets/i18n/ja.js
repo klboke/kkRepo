@@ -373,6 +373,8 @@ window.kkrepoI18n?.registerDictionary("ja", {
     "Inherit server default": "サーバーのデフォルトを継承",
     "Controls the Cargo registry `auth-required` client hint. Repository access is still decided by anonymous settings and security privileges.": "Cargo レジストリの `auth-required` クライアントヒントを制御します。リポジトリへのアクセスは引き続き匿名設定とセキュリティ権限によって決まります。",
     "Authentication requirements": "認証要件",
+    "Writable repository": "書き込み先リポジトリ",
+    "Put a Docker hosted repository first, then select it here to enable pushes.": "Docker ホスト型リポジトリを先頭に配置し、ここで選択するとプッシュできます。",
     "Group members": "group メンバー",
     "Available": "利用可能",
     "Selected": "選択済み",

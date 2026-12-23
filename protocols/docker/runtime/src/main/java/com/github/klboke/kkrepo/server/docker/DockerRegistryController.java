@@ -58,6 +58,13 @@ public class DockerRegistryController {
     this.routingPolicy = policy;
   }
 
+  private DockerGroupDeployment deployment;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void setDeployment(DockerGroupDeployment deployment) {
+    this.deployment = deployment;
+  }
+
   private final RepositoryRuntimeRegistry registry;
   private final DockerHostedService hosted;
   private final DockerProxyService proxy;
@@ -149,13 +156,18 @@ public class DockerRegistryController {
     if (path.kind() != DockerPath.Kind.UPLOAD_START) {
       throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker POST path", 405);
     }
-    MountSource source = mount == null || mount.isBlank() ? null : mountSource(runtime, target, path.imageName(), from);
+    var route = deploymentRoute(request, runtime, path);
+    MountSource source = mount == null || mount.isBlank() ? null
+        : mountSource(route == null ? runtime : route.group(), target, path.imageName(), from);
     if (source != null) {
       ensureMountSourcePullAllowed(request, source.runtime(), source.imageName());
     }
-    var status = hosted.startUpload(
-        runtime, path.imageName(), mount, source == null ? from : source.imageName(), source == null ? null : source.runtime(),
-        userId(request), ClientAddress.from(request));
+    String sourceImage = source == null ? from : source.imageName();
+    RepositoryRuntime sourceRuntime = source == null ? null : source.runtime();
+    var status = route == null
+        ? hosted.startUpload(runtime, path.imageName(), mount, sourceImage, sourceRuntime,
+            userId(request), ClientAddress.from(request))
+        : deployment.start(route, path.imageName(), mount, sourceImage, sourceRuntime, ClientAddress.from(request));
     if (status.mounted()) {
       return ResponseEntity.status(HttpStatus.CREATED)
           .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
@@ -177,7 +189,8 @@ public class DockerRegistryController {
       throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker PATCH path", 405);
     }
     var status = hosted.appendUpload(
-        runtime, path.uploadUuid(), request.getInputStream(), request.getContentLengthLong(), contentRange);
+        uploadTarget(request, runtime, path), path.uploadUuid(), request.getInputStream(),
+        request.getContentLengthLong(), contentRange);
     return uploadAccepted(request, runtime, target, path.imageName(), status);
   }
 
@@ -192,15 +205,17 @@ public class DockerRegistryController {
     RepositoryRuntime runtime = runtime(target, request);
     DockerPath path = target.path();
     if (path.kind() == DockerPath.Kind.MANIFEST) {
-      DockerResponse response = hosted.putManifest(
-          runtime, path.imageName(), path.reference(), request.getInputStream(), contentType, tags,
-          userId(request), ClientAddress.from(request))
-          .withHeader(HttpHeaders.LOCATION, manifestLocation(request, runtime, target, path.imageName(), path.reference()));
+      var route = deploymentRoute(request, runtime, path);
+      DockerResponse response = route == null
+          ? hosted.putManifest(runtime, path.imageName(), path.reference(), request.getInputStream(),
+              contentType, tags, userId(request), ClientAddress.from(request))
+          : deployment.publish(route, path, request.getInputStream(), contentType, tags, ClientAddress.from(request));
+      response.withHeader(HttpHeaders.LOCATION, manifestLocation(request, runtime, target, path.imageName(), path.reference()));
       return stream(response, request, false);
     }
     if (path.kind() == DockerPath.Kind.UPLOAD_SESSION) {
       var result = hosted.completeUpload(
-          runtime,
+          uploadTarget(request, runtime, path),
           path.uploadUuid(),
           request.getInputStream(),
           request.getContentLengthLong(),
@@ -226,12 +241,27 @@ public class DockerRegistryController {
       return stream(hosted.deleteManifest(runtime, path.imageName(), path.reference()), request, false);
     }
     if (path.kind() == DockerPath.Kind.UPLOAD_SESSION) {
-      return stream(hosted.cancelUpload(runtime, path.uploadUuid()), request, false);
+      return stream(hosted.cancelUpload(uploadTarget(request, runtime, path), path.uploadUuid()), request, false);
     }
     if (path.kind() == DockerPath.Kind.BLOB) {
       return stream(hosted.deleteBlob(runtime, path.digest()), request, false);
     }
     throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker DELETE path", 405);
+  }
+
+  private DockerGroupDeployment.Route deploymentRoute(
+      HttpServletRequest request, RepositoryRuntime entry, DockerPath path) {
+    if (!entry.isGroup()) return null;
+    if (entry.dockerWritableMember() == null) {
+      throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported repository type", 405);
+    }
+    return deployment.resolve(entry, path,
+        (AuthenticatedSubject) request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
+  }
+
+  private RepositoryRuntime uploadTarget(HttpServletRequest request, RepositoryRuntime entry, DockerPath path) {
+    var route = deploymentRoute(request, entry, path);
+    return route == null ? entry : route.writer();
   }
 
   private ResponseEntity<Void> registryBase() {
@@ -291,7 +321,7 @@ public class DockerRegistryController {
 
   private ResponseEntity<?> uploadStatus(
       HttpServletRequest request, RepositoryRuntime runtime, DockerTarget target, DockerPath path) {
-    var status = hosted.uploadStatus(runtime, path.uploadUuid());
+    var status = hosted.uploadStatus(uploadTarget(request, runtime, path), path.uploadUuid());
     return ResponseEntity.status(HttpStatus.NO_CONTENT)
         .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
         .header(HttpHeaders.LOCATION, uploadLocation(request, runtime, target, path.imageName(), path.uploadUuid()))
@@ -468,7 +498,8 @@ public class DockerRegistryController {
       int slash = from.indexOf('/');
       if (slash > 0) {
         String candidateRepository = from.substring(0, slash);
-        var resolved = registry.resolve(candidateRepository);
+        var resolved = candidateRepository.equals(targetRuntime.name())
+            ? java.util.Optional.of(targetRuntime) : registry.resolve(candidateRepository);
         if (resolved.isPresent() && resolved.get().format() == RepositoryFormat.DOCKER) {
           sourceRuntime = resolved.get();
           sourceImage = from.substring(slash + 1);

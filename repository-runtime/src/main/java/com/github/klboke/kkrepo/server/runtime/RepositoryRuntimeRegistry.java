@@ -463,7 +463,8 @@ public class RepositoryRuntimeRegistry {
             ? RepositoryAttributes.yumRepodataDepth(record.attributes()) : 0,
         conan == null ? null : conan.manifestMaxEntries(),
         conan == null ? null : conan.manifestMaxBytes(),
-        proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))));
+        proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))),
+        RepositoryAttributes.dockerWritableMember(attrs));
   }
 
   private static Integer asInt(Object value) {

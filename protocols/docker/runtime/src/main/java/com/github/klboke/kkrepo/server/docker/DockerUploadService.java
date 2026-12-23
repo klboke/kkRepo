@@ -71,6 +71,14 @@ public class DockerUploadService {
       RepositoryRuntime sourceRuntime,
       String createdBy,
       String createdByIp) {
+    return start(runtime, imageName, mountDigest, fromImage, sourceRuntime, createdBy, createdByIp, null);
+  }
+
+  static final String ENTRY_GROUP = "entryGroupId";
+
+  UploadStatus start(
+      RepositoryRuntime runtime, String imageName, String mountDigest, String fromImage,
+      RepositoryRuntime sourceRuntime, String createdBy, String createdByIp, Long entryGroupId) {
     if (mountDigest != null && sourceRuntime != null) {
       DockerDigest digest = DockerDigest.parse(mountDigest);
       var mounted = mountExistingBlob(runtime, sourceRuntime, digest, imageName, fromImage, createdBy, createdByIp);
@@ -95,7 +103,9 @@ public class DockerUploadService {
         Instant.now().plusSeconds(uploadTtlSeconds),
         null,
         null,
-        Map.of("multiReplicaSemantics", "session and chunk offsets are shared-database truth; chunk bytes are blob-store objects"),
+        entryGroupId == null
+            ? Map.of("multiReplicaSemantics", "session and chunk offsets are shared-database truth; chunk bytes are blob-store objects")
+            : Map.of(ENTRY_GROUP, entryGroupId),
         null,
         null));
     recordUpload(runtime, "start", "created");

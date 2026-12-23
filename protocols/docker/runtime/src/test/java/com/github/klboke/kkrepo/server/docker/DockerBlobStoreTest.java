@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -70,6 +71,51 @@ class DockerBlobStoreTest {
 
     verify(assetDao, never()).touchLastDownloaded(
         org.mockito.ArgumentMatchers.eq(88L), any(Instant.class));
+  }
+
+  @Test
+  void groupReuseAndMountRecheckTheLiveRowAndHandleConcurrentCleanup() {
+    var digest = DockerDigest.sha256("payload".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    var source = new DockerBlobStore.StoredBlob(null, existingBlob(digest, "old"));
+    var dao = new RecordingAssetDao(existingBlob(digest, "replacement"));
+    var storage = new RecordingBlobStorage();
+    var store = new DockerBlobStore(dao, new FixedBlobStorageRegistry(storage), mock(AssetMetadataCache.class), null);
+    assertTrue(store.mountBlob(runtime(), runtime(), digest, "team/unknown", "ci", "local").isEmpty());
+    var mounted = store.mountBlob(runtime(), runtime(), source, digest, "team/app", "ci", "local");
+    assertEquals("replacement", mounted.orElseThrow().blob().objectKey());
+    store.importGroupBlob(runtime(), source, digest, "team/app", "ci", "local");
+    assertEquals(2, dao.reusedAssetPaths.size());
+    assertEquals(0, storage.putCalls);
+
+    var collected = new DockerBlobStore(new RecordingAssetDao(null), new FixedBlobStorageRegistry(storage),
+        mock(AssetMetadataCache.class), null);
+    assertTrue(collected.mountBlob(runtime(), runtime(), source, digest, "team/app", "ci", "local").isEmpty());
+    var error = assertThrows(DockerProtocolException.class,
+        () -> collected.importGroupBlob(runtime(), source, digest, "team/app", "ci", "local"));
+    assertEquals(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, error.code());
+  }
+
+  @Test
+  void groupImportAcrossStoresVerifiesContentAndCreatesAnIndependentAsset() {
+    byte[] bytes = "payload".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    var digest = DockerDigest.sha256(bytes);
+    var source = mock(AssetBlobRecord.class);
+    when(source.blobStoreId()).thenReturn(2L);
+    when(source.size()).thenReturn((long) bytes.length);
+    var dao = new RecordingAssetDao(null);
+    var storage = new RecordingBlobStorage();
+    var store = org.mockito.Mockito.spy(
+        new DockerBlobStore(dao, new FixedBlobStorageRegistry(storage), mock(AssetMetadataCache.class), null));
+    org.mockito.Mockito.doReturn(new ByteArrayInputStream(bytes), new ByteArrayInputStream(new byte[bytes.length]))
+        .when(store).openBlob(source);
+
+    var blob = new DockerBlobStore.StoredBlob(null, source);
+    store.importGroupBlob(runtime(), blob, digest, "team/app", "ci", "local");
+    assertEquals(1, storage.putCalls);
+    var error = assertThrows(DockerProtocolException.class,
+        () -> store.importGroupBlob(runtime(), blob, digest, "team/app", "ci", "local"));
+    assertEquals(DockerErrorCode.DIGEST_INVALID, error.code());
+    assertEquals(1, dao.reusedAssetPaths.size());
   }
 
   @Test
@@ -294,6 +340,11 @@ class DockerBlobStoreTest {
 
     @Override
     public Optional<AssetRecord> findAssetByPath(long repositoryId, String path) {
+      return Optional.empty();
+    }
+
+    @Override
+    public Optional<AssetRecord> findDockerBlobAssetBySha256(long repositoryId, String sha256) {
       return Optional.empty();
     }
 

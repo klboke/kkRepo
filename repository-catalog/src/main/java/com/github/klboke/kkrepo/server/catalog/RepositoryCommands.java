@@ -561,7 +561,13 @@ public final class RepositoryCommands {
   public record PypiSettings(String indexPath) {
   }
 
-  public record GroupSettings(
-      List<String> memberNames) {
+  public record GroupSettings(List<String> memberNames, String writableMember) {
+    public GroupSettings(List<String> memberNames) {
+      this(memberNames, null);
+    }
+
+    public GroupSettings {
+      writableMember = writableMember == null || writableMember.isBlank() ? null : writableMember.trim();
+    }
   }
 }

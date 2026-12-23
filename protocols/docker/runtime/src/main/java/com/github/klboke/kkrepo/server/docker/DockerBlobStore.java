@@ -261,12 +261,8 @@ public class DockerBlobStore {
     if (!sameBlobStore(target, source)) {
       return Optional.empty();
     }
-    Optional<StoredBlob> sourceBlob = findBlob(source, digest);
-    if (sourceBlob.isEmpty()) {
-      return Optional.empty();
-    }
-    return Optional.of(executePersist(() -> persistBlobRecordReuse(
-        target, digest, sourceBlob.get().blob(), imageName, createdBy, createdByIp)));
+    return findBlob(source, digest).flatMap(blob ->
+        mountBlob(target, source, blob, digest, imageName, createdBy, createdByIp));
   }
 
   public Optional<StoredBlob> mountBlob(
@@ -280,8 +276,26 @@ public class DockerBlobStore {
     if (sourceBlob == null || !sameBlobStore(target, source)) {
       return Optional.empty();
     }
-    return Optional.of(executePersist(() -> persistBlobRecordReuse(
-        target, digest, sourceBlob.blob(), imageName, createdBy, createdByIp)));
+    return linkLiveBlob(target, sourceBlob.blob(), digest, imageName, createdBy, createdByIp);
+  }
+
+  // A lookup before publication is only a hint. Cleanup may have reclaimed that row in the meantime.
+  private Optional<StoredBlob> linkLiveBlob(RepositoryRuntime writer, AssetBlobRecord blob, DockerDigest digest,
+      String imageName, String user, String remoteAddr) {
+    return executePersist(() -> assetDao.findReusableBlobBySha256(writer.blobStoreId(), digest.hex(), blob.size())
+        .map(live -> persistBlobRecordReuse(writer, digest, live, imageName, user, remoteAddr)));
+  }
+
+  /** Link a live row under its database lock, or stream a verified copy across storage backends. */
+  void importGroupBlob(RepositoryRuntime writer, StoredBlob source, DockerDigest digest,
+      String imageName, String user, String remoteAddr) {
+    AssetBlobRecord blob = source.blob();
+    if (writer.blobStoreId().equals(blob.blobStoreId())) {
+      linkLiveBlob(writer, blob, digest, imageName, user, remoteAddr)
+          .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, digest.value(), 400));
+    } else {
+      putVerifiedBlob(writer, digest, openBlob(blob), blob.size(), contentType(blob), user, remoteAddr);
+    }
   }
 
   private StoredBlob persistBlob(
