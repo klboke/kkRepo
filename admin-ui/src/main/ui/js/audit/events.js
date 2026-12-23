@@ -1,7 +1,24 @@
+import { bindDateTime, setDateTime, wallTime } from "#ui-shared/date-time.js";
 import { auditLogPage, auditLogTotalPages, loadAuditLogs, resetAuditLogFilters } from "./log.js";
 
 export function bindAuditEvents() {
-  document.getElementById("audit-log-filter-form").addEventListener("submit", (event) => {
+  const form = document.getElementById("audit-log-filter-form");
+  const from = document.getElementById("audit-log-from");
+  const to = document.getElementById("audit-log-to");
+  function onRange(hours) {
+    const end = Date.now();
+    setDateTime(from, wallTime(new Date(end - hours * 3600000), form.dataset.timeZone));
+    setDateTime(to, wallTime(new Date(end), form.dataset.timeZone));
+    form.requestSubmit();
+  }
+  bindDateTime(from.id, { onRange, startOfDay: true });
+  bindDateTime(to.id, { onRange });
+  // Editing either boundary can correct a reversed range.
+  from.addEventListener("input", () => {
+    to.setCustomValidity("");
+    to.removeAttribute("aria-invalid");
+  });
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     loadAuditLogs(0);
   });

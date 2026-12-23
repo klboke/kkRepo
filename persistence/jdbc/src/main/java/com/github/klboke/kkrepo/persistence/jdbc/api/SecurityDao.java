@@ -12,6 +12,20 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SecurityDao {
+  enum ObjectType { USER, ROLE, PRIVILEGE, API_KEY }
+
+  /** Natural keys only. Migration validation never needs a password hash or token material. */
+  record ObjectKey(ObjectType type, String id, String source, String domain) {}
+
+  default List<ObjectKey> missingObjects(List<ObjectKey> keys) {
+    return keys.stream().filter(key -> switch (key.type()) {
+      case USER -> findUser(key.source(), key.id()).isEmpty();
+      case ROLE -> findRole(key.id()).isEmpty();
+      case PRIVILEGE -> findPrivilege(key.id()).isEmpty();
+      case API_KEY -> findApiKey(key.domain(), key.source(), key.id()).isEmpty();
+    }).toList();
+  }
+
   long insertUser(SecurityUserRecord record);
 
   void updateUser(SecurityUserRecord record);

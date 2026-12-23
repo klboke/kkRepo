@@ -262,6 +262,9 @@ public interface SecurityScanDao {
 
   ScanRun insertRunOrFindExisting(ScanRun run);
 
+  /** Publishes the immutable run and its findings together. Replays only read the winning result. */
+  ScanRun publishRun(ScanRun run, List<ScanFinding> findings);
+
   Optional<ScanRun> findRun(long runId);
 
   Optional<ScanRun> findRunByMatchFingerprint(String matchFingerprint);

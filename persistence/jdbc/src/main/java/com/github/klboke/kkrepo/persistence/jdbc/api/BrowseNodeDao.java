@@ -8,6 +8,13 @@ import java.util.Optional;
 public interface BrowseNodeDao {
   void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId);
 
+  /** Coordinate the first inserts under a new root before taking asset foreign-key locks. */
+  default void guardRootCreation(long repositoryId, String fullPath) {}
+
+  default void upsertSiblingAssets(long repositoryId, Map<String, Long> paths, Long componentId) {
+    paths.forEach((path, assetId) -> upsertPathAncestors(repositoryId, path, assetId, componentId));
+  }
+
   int deleteByAssetId(long assetId);
 
   int deleteAllForRepository(long repositoryId);

@@ -19,10 +19,8 @@ import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationB
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationResult;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationService;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper;
-import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusApiKey;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusContentSelector;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusRole;
-import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusUser;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusUserRoleMapping;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationWriter;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusUserTokenReport;
@@ -31,6 +29,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.MigrationJobDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectKey;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -44,7 +44,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Supplier;
 import org.bouncycastle.bcpg.ArmoredOutputStream;
 import org.bouncycastle.openpgp.PGPSecretKey;
@@ -208,11 +207,13 @@ public class NexusApiMigrationService {
   }
 
   private NexusInventory inventory(NexusMigrationRequest request) throws Exception {
-    return new NexusRestClient(
+    try (var client = new NexusRestClient(
         request.sourceBaseUrl(),
         request.sourceUsername(),
         request.sourcePassword(),
-        objectMapper).readInventory();
+        objectMapper)) {
+      return client.readInventory();
+    }
   }
 
   NexusMigrationPreflight preflight(
@@ -744,8 +745,19 @@ public class NexusApiMigrationService {
           List.of()));
     } else {
       checks.add(validateBlobStores(inventory, request.targetBlobStore()));
-      checks.add(validateRepositories(inventory));
-      checks.add(validateGroupMembers(inventory));
+      var expected = expectedRepositoryNames(inventory);
+      var names = new LinkedHashSet<>(expected);
+      var groups = inventory.repositories().stream()
+          .filter(document -> NexusRepositorySupport.supportedRecipe(repositoryFormat(document), repositoryType(document))
+              && repositoryTypeEnum(document) == RepositoryType.GROUP)
+          .toList();
+      for (var group : groups) {
+        names.add(repositoryName(group));
+        names.addAll(groupMembers(group));
+      }
+      var targets = names.isEmpty() ? Map.<String, RepositoryRecord>of() : repositoryDao.findByNames(List.copyOf(names));
+      checks.add(validateRepositories(expected, targets));
+      checks.add(validateGroupMembers(groups, targets));
       List<String> routingFailures = routingRules.validate(preflight.routingRules());
       checks.add(new ValidationCheck("routing-rules", "rules and repository bindings",
           routingFailures.isEmpty() ? "PASS" : "FAIL",
@@ -823,10 +835,9 @@ public class NexusApiMigrationService {
             missing);
   }
 
-  private ValidationCheck validateRepositories(NexusInventory inventory) {
-    List<String> expectedNames = expectedRepositoryNames(inventory);
+  private ValidationCheck validateRepositories(List<String> expectedNames, Map<String, RepositoryRecord> targets) {
     List<String> missing = expectedNames.stream()
-        .filter(name -> repositoryDao.findByName(name).isEmpty())
+        .filter(name -> !targets.containsKey(name))
         .toList();
     return missing.isEmpty()
         ? new ValidationCheck(
@@ -843,25 +854,18 @@ public class NexusApiMigrationService {
             missing);
   }
 
-  private ValidationCheck validateGroupMembers(NexusInventory inventory) {
+  private ValidationCheck validateGroupMembers(List<RepositoryDocument> groups, Map<String, RepositoryRecord> targets) {
     List<String> mismatches = new ArrayList<>();
-    for (RepositoryDocument document : inventory.repositories()) {
-      if (!NexusRepositorySupport.supportedRecipe(repositoryFormat(document), repositoryType(document))
-          || repositoryTypeEnum(document) != RepositoryType.GROUP) {
-        continue;
-      }
+    var members = groups.isEmpty() ? Map.<Long, List<String>>of() : repositoryDao.listAllGroupMembers();
+    for (RepositoryDocument document : groups) {
       String groupName = repositoryName(document);
-      Optional<RepositoryRecord> group = repositoryDao.findByName(groupName);
-      if (group.isEmpty() || group.get().id() == null) {
+      RepositoryRecord group = targets.get(groupName);
+      if (group == null || group.id() == null) {
         mismatches.add(groupName + ": group repository is missing");
         continue;
       }
-      List<String> expected = groupMembers(document).stream()
-          .filter(name -> repositoryDao.findByName(name).isPresent())
-          .toList();
-      List<String> actual = repositoryDao.listMembers(group.get().id()).stream()
-          .map(RepositoryRecord::name)
-          .toList();
+      List<String> expected = groupMembers(document).stream().filter(targets::containsKey).toList();
+      List<String> actual = members.getOrDefault(group.id(), List.of());
       if (!expected.equals(actual)) {
         mismatches.add(groupName + ": expected " + expected + " but found " + actual);
       }
@@ -883,29 +887,19 @@ public class NexusApiMigrationService {
 
   private ValidationCheck validateSecurityObjects(NexusSecurityExport export) {
     NexusSecurityMigrationBatch batch = new NexusSecurityExportReader().read(export);
-    List<String> missing = new ArrayList<>();
-    for (NexusUser user : batch.users()) {
-      if (securityDao.findUser(user.source(), user.id()).isEmpty()) {
-        missing.add("user:" + user.source() + "/" + user.id());
-      }
-    }
-    batch.roles().forEach(role -> {
-      if (securityDao.findRole(role.id()).isEmpty()) {
-        missing.add("role:" + role.id());
-      }
-    });
-    batch.privileges().forEach(privilege -> {
-      if (securityDao.findPrivilege(privilege.id()).isEmpty()) {
-        missing.add("privilege:" + privilege.id());
-      }
-    });
-    // Every source key counts, so keys that were deliberately not migrated (e.g. Nexus Pro user tokens)
-    // stay visible as missing in addition to the dedicated user token check.
-    for (NexusApiKey apiKey : batch.apiKeys()) {
-      if (securityDao.findApiKey(apiKey.domain(), apiKey.ownerSource(), apiKey.ownerUserId()).isEmpty()) {
-        missing.add("api-key:" + apiKey.domain() + "/" + apiKey.ownerSource() + "/" + apiKey.ownerUserId());
-      }
-    }
+    List<ObjectKey> keys = new ArrayList<>();
+    batch.users().forEach(user -> keys.add(new ObjectKey(ObjectType.USER, user.id(), user.source(), null)));
+    batch.roles().forEach(role -> keys.add(new ObjectKey(ObjectType.ROLE, role.id(), null, null)));
+    batch.privileges().forEach(privilege -> keys.add(new ObjectKey(ObjectType.PRIVILEGE, privilege.id(), null, null)));
+    // Include deliberately skipped keys such as Nexus Pro user tokens in the missing report.
+    batch.apiKeys().forEach(key -> keys.add(new ObjectKey(
+        ObjectType.API_KEY, key.ownerUserId(), key.ownerSource(), key.domain())));
+    List<String> missing = keys.isEmpty() ? List.of() : securityDao.missingObjects(keys).stream().map(key -> switch (key.type()) {
+      case USER -> "user:" + key.source() + "/" + key.id();
+      case ROLE -> "role:" + key.id();
+      case PRIVILEGE -> "privilege:" + key.id();
+      case API_KEY -> "api-key:" + key.domain() + "/" + key.source() + "/" + key.id();
+    }).toList();
     return missing.isEmpty()
         ? new ValidationCheck(
             "security",

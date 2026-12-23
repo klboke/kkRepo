@@ -120,6 +120,7 @@
   margin-top: 6px;
 }
 .proxy-settings-actions input { flex: 1; }
+.proxy-settings-toolbar .picker-trigger { width: auto; }
 .proxy-settings-dialog {
   padding: 0;
   width: min(640px, calc(100vw - 28px));
@@ -172,7 +173,7 @@
   margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
 }
-.outbound-proxy-mode select { max-width: min(100%, 275px); }
+.outbound-proxy-mode .picker-trigger { max-width: min(100%, 275px); }
 @media (max-width: 960px) {
   .proxy-settings-layout { grid-template-columns: minmax(0, 1fr); }
 }
@@ -250,19 +251,10 @@
 .ohpm-import-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .ohpm-import-source { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
 .ohpm-import-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.ohpm-import-source .ohpm-import-line, .ohpm-import-jobs > .ohpm-import-line { margin: 6px 0; }
+#ohpm-import-picker, .ohpm-import-jobs > .ohpm-import-line { margin: 6px 0; }
+#ohpm-import-drop-error { color: var(--danger); }
 .ohpm-import-jobs { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
-#ohpm-import-jobs {
-  min-width: 0;
-  max-width: 100%;
-  flex: 1 1 260px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-}
+.ohpm-import-line .picker-trigger { flex: 1 1 260px; }
 .ohpm-import-jobs .field-label, .ohpm-import-source .field-label { font-weight: 600; }
 .ohpm-import-report-head { justify-content: space-between; margin: 16px 0 8px; }
 #ohpm-import-form .create-button:disabled { opacity: .5; cursor: default; }
