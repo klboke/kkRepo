@@ -36,19 +36,7 @@ public interface CleanupPolicyDao {
   }
 
   /** A null repository ID selects all bindings for a single repositorySettings snapshot. */
-  default Map<Long, List<String>> repositoryPolicyNames(Long repositoryId) {
-    Map<Long, List<String>> result = new java.util.LinkedHashMap<>();
-    var policies = listPolicies();
-    var targets = listTargets(policies.stream().map(CleanupPolicy::id).toList());
-    for (var policy : policies) {
-      for (var target : targets.getOrDefault(policy.id(), List.of())) {
-        if (repositoryId == null || repositoryId == target.id()) {
-          result.computeIfAbsent(target.id(), ignored -> new java.util.ArrayList<>()).add(policy.name());
-        }
-      }
-    }
-    return result;
-  }
+  Map<Long, List<String>> repositoryPolicyNames(Long repositoryId);
 
   Optional<CleanupPolicy> findPolicy(long policyId);
 

@@ -709,8 +709,25 @@ public class RepositoryService implements RepositoryQueries {
     if (view.type() == RepositoryType.HOSTED) {
       throw new RepositoryValidationException("You can invalidate cache of proxy or group repository only");
     }
-    invalidateRuntimeCache(view.id(), view.name());
-    invalidateRepositoryCacheTokensAfterCommit(view.id());
+    // Proxy reads (including cached 404s) use the member's generation. Only descend
+    // from the requested group, never from other groups that share a proxy with it.
+    invalidateCacheTree(view.id(), view.type(), new HashSet<>(), new HashSet<>());
+  }
+
+  private void invalidateCacheTree(long id, RepositoryType type, Set<Long> expanded, Set<Long> invalidated) {
+    if (!expanded.add(id)) {
+      return;
+    }
+    if (cacheController != null) {
+      invalidateRepositoryCacheTokensAfterCommit(id, invalidated);
+    }
+    if (type == RepositoryType.GROUP) {
+      for (RepositoryRecord member : repositoryDao.listMembers(id)) {
+        if (member.type() != RepositoryType.HOSTED) {
+          invalidateCacheTree(member.id(), member.type(), expanded, invalidated);
+        }
+      }
+    }
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)

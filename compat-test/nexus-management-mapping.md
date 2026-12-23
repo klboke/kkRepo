@@ -10,6 +10,7 @@ requests from `sonatype-nexus-community/sonatyperepo` 1.23.0 and 1.24.0. Paths b
 | Repositories list and summary | GET v1/repositories and v1/repositories/{name} return lower-case type, format, absolute URL and attributes | Repository catalog |
 | Edit settings | GET v1/repositorySettings and GET v1/repositories/{format}/{type}/{name} return configuration, including storage, proxy and ordered members | Repository management |
 | New, edit, delete repository | POST v1/repositories/{format}/{type} returns 201, PUT on that path plus /{name} and DELETE v1/repositories/{name} return 204. Maven uses maven in the path and maven2 in the body | Repository management |
+| Invalidate a proxy or group cache | POST v1/repositories/{name}/invalidate-cache returns 204. Group invalidation reaches its proxy members | Repository cache generations |
 | Blob Stores list and detail | GET v1/blobstores returns an array. GET v1/blobstores/file/{name} returns path and softQuota, without a numeric ID. GET v1/blobstores/{name}/quota-status reports isViolation | Storage management |
 | New, edit, delete blob store | POST v1/blobstores/file returns 204, POST s3 and azure return 201. PUT v1/blobstores/{type}/{name} and DELETE v1/blobstores/{name} return 204 | Storage management |
 | Users, roles, privileges, selectors, realms, anonymous settings and routing rules | v1/security/* and v1/routing-rules | Existing security and routing rule controllers |
@@ -89,8 +90,10 @@ Set `COMPAT_PROXY_MATRIX=true` to add 18 unsigned proxy formats. Together with t
 fixture this covers 22 proxy formats and 29 resources on each instance. The examples use
 blocked upstreams for these additional repositories. The checks cover configuration and Terraform state. The Alpine proxy signing key is outside the fixture.
 
-A manual invalidation bumps shared cache tokens before commit. The serving node immediately
-drops its local entries. Other replicas refresh tokens within the configured watermark and
-repository-token TTLs. Negative entries and Raw assets check the token even with a long or
+A manual invalidation bumps shared cache tokens before commit. A group also invalidates
+its proxy and nested group members. Each affected repository advances once, even if
+several paths lead to the same proxy. Other groups containing that proxy refresh their
+own tokens without invalidating unrelated members. The writer evicts local tokens after
+commit. Other replicas refresh within the configured watermark and repository-token TTLs. Negative entries and Raw assets check the token even with a long or
 unlimited content TTL. A conditional 304 updates verification on the asset, keeping the
 token separate from reusable blobs.

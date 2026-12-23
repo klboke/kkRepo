@@ -571,7 +571,7 @@ public class HttpRemoteFetcher {
       }
       RepositoryOrigin origin = new RepositoryOrigin(URI.create(runtime.proxyRemoteUrl()),
           remoteAuthorizationHeader(runtime), runtime.ntlmCredentials());
-      return new Request(url, etag, lastModified, timeout, timeoutProfile, headOnly,
+      return new Request(url, etag, lastModified, configured.timeout, timeoutProfile, headOnly,
           configured.repository(), configured.format(), target.getHost(), configured.authorizationHeader(),
           configured.allowedUnsignedRedirectHosts(), configured.outboundProxy(), accept, requestBody,
           requestContentType, configured.ntlmCredentials(), origin, configured.redirectPolicy(), byteRange);

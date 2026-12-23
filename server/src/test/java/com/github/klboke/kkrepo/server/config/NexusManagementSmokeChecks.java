@@ -96,15 +96,21 @@ final class NexusManagementSmokeChecks {
            "httpClient":{"blocked":false,"autoBlock":false}}
           """.formatted(upstream.getAddress().getPort()), true);
       assertEquals(201, created.statusCode(), created.body());
-      String file = "/repository/iac-refresh/file.txt";
-      String missing = "/repository/iac-refresh/missing.txt";
+      var group = request(writer, "POST", REPOS + "raw/group", """
+          {"name":"iac-all","online":true,
+           "storage":{"blobStoreName":"smoke-file","strictContentTypeValidation":true},
+           "group":{"memberNames":["iac-refresh"]}}
+          """, true);
+      assertEquals(201, group.statusCode(), group.body());
+      String file = "/repository/iac-all/file.txt";
+      String missing = "/repository/iac-all/missing.txt";
       assertEquals("before", request(reader, "GET", file, null, true).body());
       assertEquals(404, request(reader, "GET", missing, null, true).statusCode());
       replaced.set(true);
       assertEquals("before", request(reader, "GET", file, null, true).body());
       assertEquals(404, request(reader, "GET", missing, null, true).statusCode());
       assertEquals(2, hits.get());
-      assertEquals(204, request(writer, "POST", REPOS + "iac-refresh/invalidate-cache", null, true).statusCode());
+      assertEquals(204, request(writer, "POST", REPOS + "iac-all/invalidate-cache", null, true).statusCode());
       // The reader's token cache has a bounded TTL. Neither content TTL nor 404 TTL may win.
       long deadline = System.nanoTime() + Duration.ofSeconds(12).toNanos();
       while (!"after".equals(request(reader, "GET", file, null, true).body()) && System.nanoTime() < deadline) {
@@ -112,6 +118,7 @@ final class NexusManagementSmokeChecks {
       }
       assertEquals("after", request(reader, "GET", file, null, true).body());
       assertEquals("after", request(reader, "GET", missing, null, true).body());
+      assertEquals("after", request(reader, "GET", "/repository/iac-refresh/file.txt", null, true).body());
       assertEquals(4, hits.get(), "newly verified content should stay cached");
     } finally {
       upstream.stop(0);

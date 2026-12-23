@@ -96,8 +96,10 @@ class NexusManagementBlackBoxCompatibilityTest {
         assertEquals(prefix, settings.at("/storage/blobStoreName").asText());
         assertEquals(settings.get("storage"), named(get("v1/repositorySettings"), name).get("storage"));
         if (type.equals("group")) assertEquals(prefix + "-proxy", settings.at("/group/memberNames/1").asText());
-        if (type.equals("proxy")) {
+        if (type.equals("proxy") || type.equals("group")) {
           send("POST", REPOS + name + "/invalidate-cache", null, 204);
+        }
+        if (type.equals("proxy")) {
           assertEquals(17, settings.at("/negativeCache/timeToLive").asInt());
           assertTrue(settings.at("/httpClient/blocked").asBoolean());
         }

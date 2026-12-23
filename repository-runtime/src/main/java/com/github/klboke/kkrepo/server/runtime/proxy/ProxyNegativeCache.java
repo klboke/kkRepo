@@ -1,9 +1,8 @@
 package com.github.klboke.kkrepo.server.runtime.proxy;
 
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.cache.SharedCache;
-import com.github.klboke.kkrepo.server.cache.NexusCacheType;
-import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.runtime.RepositoryContentToken;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,20 +25,14 @@ public class ProxyNegativeCache {
   private final KkRepoMetrics metrics;
   private final boolean enabled;
   private final Duration ttl;
-  private NexusLikeCacheController tokens;
+  private final RepositoryContentToken tokens;
 
-  @Autowired
-  void setTokens(NexusLikeCacheController tokens) {
-    this.tokens = tokens;
+  public ProxyNegativeCache(SharedCache cache, boolean enabled, long ttlMinutes) {
+    this(cache, enabled, ttlMinutes, null);
   }
 
-  public ProxyNegativeCache(
-      SharedCache cache,
-      @Value("${kkrepo.proxy.negative-cache.enabled:${kkrepo.maven.proxy-negative-cache.enabled:true}}")
-      boolean enabled,
-      @Value("${kkrepo.proxy.negative-cache.ttl-minutes:${kkrepo.maven.proxy-negative-cache.ttl-minutes:5}}")
-      long ttlMinutes) {
-    this(cache, enabled, ttlMinutes, null);
+  public ProxyNegativeCache(SharedCache cache, boolean enabled, long ttlMinutes, KkRepoMetrics metrics) {
+    this(cache, enabled, ttlMinutes, metrics, null);
   }
 
   @Autowired
@@ -49,7 +42,9 @@ public class ProxyNegativeCache {
       boolean enabled,
       @Value("${kkrepo.proxy.negative-cache.ttl-minutes:${kkrepo.maven.proxy-negative-cache.ttl-minutes:5}}")
       long ttlMinutes,
-      KkRepoMetrics metrics) {
+      KkRepoMetrics metrics,
+      RepositoryContentToken tokens) {
+    this.tokens = tokens;
     this.cache = cache;
     this.metrics = metrics;
     this.enabled = enabled;
@@ -90,7 +85,7 @@ public class ProxyNegativeCache {
   }
 
   private String marker(RepositoryRuntime runtime) {
-    return tokens == null ? NOT_FOUND : NOT_FOUND + ":" + tokens.currentToken(runtime.id(), NexusCacheType.CONTENT);
+    return tokens == null ? NOT_FOUND : NOT_FOUND + ":" + tokens.currentContentToken(runtime.id());
   }
 
   private long ttlMinutes(RepositoryRuntime runtime) {
