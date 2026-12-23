@@ -37,7 +37,6 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
           AND i.indisvalid AND i.indpred IS NOT NULL
         """, Integer.class));
   }
->>>>>>> upstream/main
 
   @Test
   void completionIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
