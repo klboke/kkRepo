@@ -411,6 +411,8 @@ window.kkrepoI18n?.registerDictionary("ja", {
     "Source": "ソース",
     "All sources": "すべてのソース",
     "Online": "オンライン",
+    "Online - Remote Blocked": "オンライン – リモートをブロック中",
+    "Online - Remote Auto Blocked": "オンライン – リモートを自動ブロック中",
     "Offline": "オフライン",
     "Status": "ステータス",
     "URL": "URL",

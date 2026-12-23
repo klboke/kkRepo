@@ -411,6 +411,8 @@ window.kkrepoI18n?.registerDictionary("nl", {
     "Source": "Bron",
     "All sources": "Alle bronnen",
     "Online": "Online",
+    "Online - Remote Blocked": "Online – Externe bron geblokkeerd",
+    "Online - Remote Auto Blocked": "Online – Externe bron automatisch geblokkeerd",
     "Offline": "Offline",
     "Status": "Status",
     "URL": "URL",

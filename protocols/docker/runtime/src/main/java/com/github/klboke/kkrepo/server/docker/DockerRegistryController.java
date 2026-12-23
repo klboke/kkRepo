@@ -161,6 +161,7 @@ public class DockerRegistryController {
         : mountSource(route == null ? runtime : route.group(), target, path.imageName(), from);
     if (source != null) {
       ensureMountSourcePullAllowed(request, source.runtime(), source.imageName());
+      requireOnline(source.runtime());
     }
     String sourceImage = source == null ? from : source.imageName();
     RepositoryRuntime sourceRuntime = source == null ? null : source.runtime();
@@ -447,6 +448,7 @@ public class DockerRegistryController {
     if (runtime.format() != RepositoryFormat.DOCKER) {
       throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, target.repository());
     }
+    requireOnline(runtime);
     if (routingPolicy != null && ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod()))) {
       // The target parser has already decoded segments and normalized digest identities.
       // Match that same resource, including connector routes without a repository prefix.
@@ -464,6 +466,12 @@ public class DockerRegistryController {
       runtime = routingPolicy.prepareCanonical(runtime, path, request);
     }
     return runtime;
+  }
+
+  private static void requireOnline(RepositoryRuntime runtime) {
+    if (!runtime.online()) {
+      throw new DockerProtocolException(DockerErrorCode.UNAVAILABLE, "Repository is offline");
+    }
   }
 
   private static String userId(HttpServletRequest request) {

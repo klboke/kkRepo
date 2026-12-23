@@ -14,6 +14,7 @@ public enum DockerErrorCode {
   TAG_INVALID("manifest tag did not match URI"),
   UNAUTHORIZED("authentication required"),
   DENIED("requested access to the resource is denied"),
+  UNAVAILABLE("service unavailable"),
   UNSUPPORTED("operation is unsupported");
 
   private final String defaultMessage;

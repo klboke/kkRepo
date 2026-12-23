@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doReturn;
@@ -1565,6 +1569,26 @@ class RepositoryServiceTest {
     var unblock = json.readValue("{\"blockOutboundConnections\":false}", ProxySettings.class);
     assertEquals(false, service.update("blocked-proxy", new UpdateCommand(null, null, null, null,
         unblock, null, null, null, null)).proxy().blockOutboundConnections());
+  }
+
+  @Test
+  void proxyBackoffIsReadOncePerListAndNeverCopiedOntoHostedRepositories() {
+    var first = new RepositoryRecord(11L, "first", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of());
+    var second = new RepositoryRecord(12L, "second", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.com", null, null, null, true, Map.of());
+    var service = service(new StubRepositoryDao(repository(1L), first, second));
+    var states = mock(ProxyStateDao.class);
+    service.setOutboundProxySettings(mock(OutboundProxySettings.class), states);
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of(10L, 11L));
+    assertEquals(List.of("first"), service.list().stream()
+        .filter(RepositoryView::remoteAutoBlocked).map(RepositoryView::name).toList());
+    verify(states).blockedRepositoryIds(any());
+    verify(states, never()).isBlocked(anyLong(), any());
+    when(states.isBlocked(eq(11L), any())).thenReturn(true);
+    assertTrue(service.get("first").remoteAutoBlocked());
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of());
+    assertFalse(service.list().stream().anyMatch(RepositoryView::remoteAutoBlocked));
   }
 
   @Test

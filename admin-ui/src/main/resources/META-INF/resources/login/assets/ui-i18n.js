@@ -438,6 +438,8 @@
     "Source": "来源",
     "All sources": "全部来源",
     "Online": "在线",
+    "Online - Remote Blocked": "在线，已阻止回源",
+    "Online - Remote Auto Blocked": "在线，已自动阻止回源",
     "Offline": "离线",
     "Status": "状态",
     "URL": "URL",

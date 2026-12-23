@@ -411,6 +411,8 @@ window.kkrepoI18n?.registerDictionary("de", {
     "Source": "Quelle",
     "All sources": "Alle Quellen",
     "Online": "Online",
+    "Online - Remote Blocked": "Online – Gegenstelle gesperrt",
+    "Online - Remote Auto Blocked": "Online – Gegenstelle automatisch gesperrt",
     "Offline": "Offline",
     "Status": "Status",
     "URL": "URL",

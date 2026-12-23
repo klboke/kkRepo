@@ -411,6 +411,8 @@ window.kkrepoI18n?.registerDictionary("uk", {
     "Source": "Джерело",
     "All sources": "Усі джерела",
     "Online": "Онлайн",
+    "Online - Remote Blocked": "Онлайн – Джерело заблоковано",
+    "Online - Remote Auto Blocked": "Онлайн – Джерело заблоковано автоматично",
     "Offline": "Офлайн",
     "Status": "Статус",
     "URL": "URL",
