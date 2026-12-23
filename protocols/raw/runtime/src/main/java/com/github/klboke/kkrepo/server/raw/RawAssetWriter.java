@@ -156,8 +156,15 @@ class RawAssetWriter {
       Map<String, ?> extraBlobAttributes,
       String createdBy,
       String createdByIp) {
-    DigestedUpload upload = uploadFileWithDigests(
-        runtime, storage, blobStoreId, path, file, extraBlobAttributes);
+    BufferedUpload.Digests computed;
+    try {
+      computed = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
+    }
+    DigestedUpload upload = uploadBuffered(
+        runtime, storage, blobStoreId, path, new BufferedUpload(file, computed),
+        extraBlobAttributes, null);
     try {
       return executePersist(
           "Store staged file blob " + runtime.name() + "/" + path,
@@ -197,7 +204,8 @@ class RawAssetWriter {
         "Link existing unindexed blob " + runtime.name() + "/" + path,
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
-            createdBy, createdByIp, ComponentBinding.none(), Map.of(), null, null, true));
+            createdBy, createdByIp, ComponentBinding.none(), Map.of(), null, null,
+            OnConflict.REPLACE));
   }
 
   private AssetBlobRecord persistStagedBlob(
@@ -289,7 +297,7 @@ class RawAssetWriter {
           "Persist raw asset " + runtime.name() + "/" + path,
           () -> persist(runtime, storage, blobStoreId, path, upload, contentTypeHint,
               extraBlobAttributes, createdBy, createdByIp, ComponentBinding.none(),
-              Map.of(), null, null, false));
+              Map.of(), null, null, OnConflict.KEEP));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
       TempBlobFiles.deleteQuietly(upload.tempFile());
       return stored.created();

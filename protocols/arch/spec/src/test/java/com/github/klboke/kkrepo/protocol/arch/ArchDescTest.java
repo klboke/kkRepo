@@ -29,6 +29,17 @@ class ArchDescTest {
   }
 
   @Test
+  void finalReleaseRanksAheadOfAlphabeticPrereleaseSuffix() {
+    // pacman vercmp: an exhausted segment followed by an alphabetic suffix in the other version
+    // makes that other version the pre-release (older), so clients discover the final release.
+    assertTrue(ArchVersions.compare("1.0-1", "1.0rc-1") > 0);
+    assertTrue(ArchVersions.compare("1.0rc-1", "1.0-1") < 0);
+    assertTrue(ArchVersions.compare("1.0", "1.0a") > 0);
+    // A numeric continuation is still newer, not a pre-release.
+    assertTrue(ArchVersions.compare("1.0-1", "1.0.1-1") < 0);
+  }
+
+  @Test
   void comparatorIsAntisymmetricForEmptyTokens() {
     String[] values = {"1.0", "1", "1..2", "1-2", "1+2", "1_2", ".1", "1."};
     for (String left : values) {

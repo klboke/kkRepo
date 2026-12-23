@@ -160,6 +160,31 @@ class ArchServiceTest {
   }
 
   @Test
+  void groupDatabaseSelectsTheFinalReleaseAheadOfItsReleaseCandidate() {
+    // Upstream finding (klboke review): grouping 1.0rc-1 and 1.0-1 of the same package used to
+    // advertise only 1.0rc-1 because the comparator treated an exhausted token list as older even
+    // when the other version carried a trailing alphabetic pre-release suffix.
+    RepositoryRuntime member = new RepositoryRuntime(
+        2L, "arch-member", RepositoryFormat.ARCH, RepositoryType.HOSTED, "arch-hosted", true,
+        1L, "ALLOW", null, null, true, null, null, null, null, null, List.of());
+    RepositoryRuntime group = new RepositoryRuntime(
+        3L, "arch-group", RepositoryFormat.ARCH, RepositoryType.GROUP, "arch-group", true,
+        1L, null, null, null, true, null, null, null, null, null, List.of(member));
+    when(components.listByRepositoryId(2L)).thenReturn(List.of(
+        archComponent("demo", "1.0rc-1", "x86_64", "demo-1.0rc-1-x86_64.pkg.tar.zst"),
+        archComponent("demo", "1.0-1", "x86_64", "demo-1.0-1-x86_64.pkg.tar.zst")));
+    when(database.buildDescs(any(), eq(false))).thenReturn(new byte[0]);
+
+    service.get(group, new ArchPathParser().parse("core.db"), false);
+
+    org.mockito.ArgumentCaptor<List<com.github.klboke.kkrepo.protocol.arch.ArchDesc>> descs =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(database).buildDescs(descs.capture(), eq(false));
+    org.junit.jupiter.api.Assertions.assertEquals(1, descs.getValue().size());
+    org.junit.jupiter.api.Assertions.assertEquals("1.0-1", descs.getValue().get(0).version());
+  }
+
+  @Test
   void rotatesKeysAndExposesTheirStatus() {
     ArchSigningKeyDao.SigningKey row = new ArchSigningKeyDao.SigningKey(
         1L, 2, "KEYID", "FINGERPRINT", "encrypted", "public", true, Instant.EPOCH);
