@@ -25,6 +25,37 @@
 .recipe-combobox-popover:not([hidden]) { display: flex; flex-direction: column; }
 .recipe-combobox-search { flex: none; }
 .recipe-combobox-options { min-height: 0; overscroll-behavior: contain; }
+.store-filter {
+  width: auto;
+  max-width: min(300px, 100%);
+  height: 36px;
+  gap: 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+}
+.store-filter .icon-database { color: var(--brand); font-size: 16px; }
+.store-filter .recipe-combobox-caret { margin-inline-start: auto; }
+.store-filter:hover, .store-filter[aria-expanded="true"] {
+  background: var(--brand-tint);
+  border-color: var(--brand);
+}
+#repository-store-name, #repository-store-all { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#repository-store-options {
+  padding: 5px;
+  max-width: min(380px, calc(100vw - 20px));
+  overscroll-behavior: contain;
+}
+#repository-store-options .recipe-combobox-option {
+  flex: none;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+#repository-store-options .lucide-icon { color: var(--ink-3); font-size: 16px; }
+#repository-store-options .icon-check { margin-inline-start: auto; color: var(--brand); }
+#repository-store-options [aria-selected="false"] .icon-check { visibility: hidden; }
+#repository-store-options [aria-selected="true"] { color: var(--brand-strong); background: var(--brand-tint); }
+#repository-store-options .recipe-combobox-option:hover { background: var(--surface-sunken); }
+#repository-store-filter:focus-visible + #repository-store-options .is-active { outline: 2px solid var(--brand); outline-offset: -2px; }
 .row-menu { width: 156px; padding: 4px; }
 .row-menu button {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
@@ -74,7 +105,7 @@
 }
 @media (max-width: 760px) {
   #repository-usage-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  #repositories-view .action-bar .select-filter { flex: 1 1 120px; }
+  #repositories-view .action-bar .store-filter { flex: 1 1 120px; max-width: 100%; }
   #repositories-view .column-choice { min-height: 32px; }
   #repositories-view .usage-table .icon-column { display: none; }
   #repositories-view .usage-table .actions-column { width: 1%; min-width: 0; }

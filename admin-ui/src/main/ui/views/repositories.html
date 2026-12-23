@@ -11,7 +11,15 @@
               <input id="repository-filter" type="search" placeholder="Filter">
             </label>
             <button class="create-button secondary" id="repository-usage-refresh" type="button"><span class="lucide-icon icon-refresh-cw" aria-hidden="true"></span> Refresh</button>
-            <label class="select-filter"><span>Blob store</span><select id="repository-store-filter" aria-label="Filter by blob store"><option value="">All blob stores</option></select></label>
+            <button class="recipe-combobox-trigger store-filter" id="repository-store-filter" type="button"
+                role="combobox" aria-label="Filter by blob store" aria-expanded="false" aria-controls="repository-store-options">
+              <span class="lucide-icon icon-database" aria-hidden="true"></span>
+              <span id="repository-store-all">All blob stores</span>
+              <span id="repository-store-name" data-i18n-skip hidden></span>
+              <span class="recipe-combobox-caret lucide-icon icon-chevron-down" aria-hidden="true"></span>
+            </button>
+            <div class="recipe-combobox-popover" id="repository-store-options" role="listbox"
+                aria-label="Filter by blob store" popover="manual" hidden></div>
             <label class="column-choice"><input type="checkbox" id="repository-all-columns"><span>All columns</span></label>
           </div>
           <div class="usage-overview">

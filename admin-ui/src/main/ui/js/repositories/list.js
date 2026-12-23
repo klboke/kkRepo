@@ -124,15 +124,35 @@ function repositoryDisplayUrl(repo) {
   return repo.url || "";
 }
 
+function setRepositoryStoreFilter(selected) {
+  const trigger = document.getElementById("repository-store-filter");
+  trigger.value = selected;
+  document.getElementById("repository-store-all").hidden = Boolean(selected);
+  const name = document.getElementById("repository-store-name");
+  name.hidden = !selected;
+  name.textContent = selected;
+  name.title = selected;
+}
+
 function refreshRepositoryStoreFilter() {
-  const select = document.getElementById("repository-store-filter");
-  const selected = select.value;
+  const trigger = document.getElementById("repository-store-filter");
+  const selected = trigger.value;
   const names = [...new Set(listState.repositories.map((repo) => repo.blobStoreName).filter(Boolean))].sort();
   // Preserve a drill-down to a store with no visible repositories.
   if (selected && !names.includes(selected)) names.push(selected);
-  select.innerHTML = '<option value="">All blob stores</option>'
-    + names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
-  select.value = selected;
+  const options = document.getElementById("repository-store-options");
+  options.innerHTML = ["", ...names].map((store, index) => `
+    <div class="recipe-combobox-option" role="option" id="repository-store-option-${index}"
+        aria-selected="${store === selected}" data-value="${escapeHtml(store)}">
+      ${lucideIcon(store ? "database" : "layers")}
+      ${store ? `<span data-i18n-skip>${escapeHtml(store)}</span>` : "<span>All blob stores</span>"}
+      ${lucideIcon("check")}
+    </div>`).join("");
+  if (trigger.getAttribute("aria-expanded") === "true") {
+    const current = options.querySelector('[aria-selected="true"]');
+    current.classList.add("is-active");
+    trigger.setAttribute("aria-activedescendant", current.id);
+  }
 }
 
 async function loadRepositories() {
@@ -174,5 +194,6 @@ export {
   listState,
   loadRepositories,
   renderRepositories,
+  setRepositoryStoreFilter,
   toggleRepositorySort,
 };

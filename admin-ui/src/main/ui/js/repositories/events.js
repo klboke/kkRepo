@@ -1,6 +1,7 @@
 import * as proxySettings from "../proxy-settings.js";
 import { copyLocationValue } from "../controls/clipboard.js";
 import { bindRequiredFieldErrors } from "../controls/fields.js";
+import { bindFilterPicker } from "../controls/filter-picker.js";
 import {
   conanManifestFields,
   loadConanStatus,
@@ -18,7 +19,7 @@ import {
   showCreateRepositoryForm,
   showEditRepositoryForm,
 } from "./form.js";
-import { loadRepositories, renderRepositories } from "./list.js";
+import { loadRepositories, renderRepositories, setRepositoryStoreFilter } from "./list.js";
 import { bindMemberTransferEvents } from "./members.js";
 import { bindRepositoryRecipeCombobox } from "./recipes.js";
 import {
@@ -41,7 +42,10 @@ import { bindRepositoryRowActions } from "./row-actions.js";
 export function bindRepositoriesEvents() {
   bindRepositoryRowActions(deleteRepository);
   document.getElementById("repository-filter").addEventListener("input", renderRepositories);
-  document.getElementById("repository-store-filter").addEventListener("change", renderRepositories);
+  bindFilterPicker(document.getElementById("repository-store-filter"), name => {
+    setRepositoryStoreFilter(name);
+    renderRepositories();
+  });
   document.getElementById("repository-usage-refresh").addEventListener("click", () => loadRepositories());
   window.addEventListener("resize", positionBlobStoreActionMenu);
   proxySettings.bind();

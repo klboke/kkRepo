@@ -8,12 +8,12 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(fetch) {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '' });
+    if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '', getAttribute: () => null });
     return elements.get(id);
   };
   const context = {
     document: { documentElement: { lang: 'en' }, getElementById: element, querySelectorAll: () => [] },
-    fetch, escapeHtml: String, responseErrorMessage: async () => 'unavailable', showToast() {},
+    fetch, lucideIcon: () => '', responseErrorMessage: async () => 'unavailable', showToast() {},
     renderBlobStores() { context.blobRenders++; }, renderRepositories() { context.repoRenders++; },
     refreshRepositoryBlobStoreOptions() {}, refreshRepositoryMemberOptions() {}, autoCheckBlobStores() {},
     lowerOrEmpty: value => String(value || '').toLowerCase(), repositoryDisplayUrl: () => '',
@@ -21,17 +21,48 @@ function setup(fetch) {
   };
   declarations.context(context);
   vm.runInContext('var repositories = [], blobStores = [], repositoryUsage, blobStoreUsage; let repositoryLoadVersion = 0, blobStoreLoadVersion = 0; var repositorySort = {key:"name",direction:"asc"}, blobStoreSort = {key:"name",direction:"asc"};\n'
-    + declarations("repositoryRequest", "listRepositoryRecipes", "listRepositories")
+    + declarations("escapeHtml", "repositoryRequest", "listRepositoryRecipes", "listRepositories")
     + declarations("filteredRepositories", "repositorySortValue", "sortRepositories")
     + declarations("blobStoreSortValue", "sortBlobStores", "toggleBlobStoreSort")
     + declarations(
       "inventoryValue", "formatInventoryBytes", "renderInventoryMetric", "renderGroupUsage",
-      "renderRepositoryMetric", "renderUsageSummary", "refreshRepositoryStoreFilter",
+      "renderRepositoryMetric", "renderUsageSummary", "refreshRepositoryStoreFilter", "setRepositoryStoreFilter",
+      "showBlobStoreRepositories",
       "fetchInventoryUsage", "loadBlobStores", "loadRepositoryRecipes", "loadRepositories",
     ), context);
   return { context, element, run: code => vm.runInContext(code, context) };
 }
 const response = value => ({ ok: true, json: async () => value });
+
+test('the store picker lists each visible store once and keeps literal store names', () => {
+  const { context: c, element, run } = setup();
+  run('repositories = ["z", "a", "a", "x&y", null].map(blobStoreName => ({blobStoreName}))');
+  c.setRepositoryStoreFilter('x&y');
+  c.refreshRepositoryStoreFilter();
+  const html = element('repository-store-options').innerHTML;
+  assert.deepEqual(Array.from(html.matchAll(/data-value="([^"]*)"/g), match => match[1]), ['', 'a', 'x&amp;y', 'z']);
+  assert.match(html, /aria-selected="true" data-value="x&amp;y"/);
+  assert.match(html, /data-i18n-skip>x&amp;y<\/span>/);
+  assert.equal(element('repository-store-name').textContent, 'x&y');
+  assert.equal(element('repository-store-all').hidden, true);
+  assert.equal(c.filteredRepositories().length, 1);
+});
+
+test('a drill-down to an unused store survives reload and can be cleared', () => {
+  const { context: c, element, run } = setup();
+  c.switchView = view => assert.equal(view, 'repositories');
+  run('repositories = [{ blobStoreName: "default" }]');
+  element('repository-filter').value = 'old keyword';
+  c.showBlobStoreRepositories('empty');
+  c.refreshRepositoryStoreFilter();
+  assert.equal(element('repository-filter').value, '');
+  assert.equal(c.filteredRepositories().length, 0);
+  assert.match(element('repository-store-options').innerHTML, /aria-selected="true" data-value="empty"/);
+  c.setRepositoryStoreFilter('');
+  assert.equal(element('repository-store-all').hidden, false);
+  assert.equal(c.filteredRepositories().length, 1);
+});
+
 test('decimal-string JSON metrics preserve the full long range and reject already-rounded numbers', () => {
   const { context: c } = setup();
   const snapshot = JSON.parse('{"usage":{"1":{"assetCount":"9007199254740993","totalBytes":"9223372036854775807","unknownSizeCount":"0"}}}');
