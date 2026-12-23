@@ -54,6 +54,31 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyAuditDates(page) {
+  const from = page.locator("#audit-log-from");
+  const to = page.locator("#audit-log-to");
+  const calendar = page.locator(".date-time-panel");
+  await from.fill("2024-02-28 12:34");
+  await from.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(calendar.locator('[data-day="2024-02-29"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
+  await expect(from).toHaveValue("2024-02-28 12:34");
+  await to.click();
+  const query = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
+  });
+  await calendar.locator('[data-hours="24"]').click();
+  const bounds = new URL((await query).url()).searchParams;
+  await expect(from).toHaveValue(bounds.get("from").replace("T", " "));
+  await expect(to).toHaveValue(bounds.get("to").replace("T", " "));
+  await page.locator("#audit-log-reset-button").click();
+  await expect(from).toHaveValue("");
+  await expect(to).toHaveValue("");
+}
+
 async function verifyCleanupPolicyEditor(page) {
   await page.locator("#cleanup-tab-policies").click();
   await page.locator("#create-cleanup-policy-button").click();
@@ -480,12 +505,14 @@ try {
   await expect(page.locator("#repository-form-modal")).toBeHidden();
 
   for (const [hash, view] of [
+    ["security/audit-log", "security-audit-log"],
     ["repository/cleanup/runs", "cleanup-policies"], ["security/artifact-scanning/tasks", "security-scanning"],
     ["repository/blobstores", "blobstores"], ["migration/repository-data", "repository-data-migration"],
     ["migration/ohpm", "ohpm-import"], ["system/ui-settings", "ui-settings"],
   ]) {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
+    if (view === "security-audit-log") await verifyAuditDates(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);

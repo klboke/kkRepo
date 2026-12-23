@@ -153,7 +153,7 @@ function openPicker(trigger, filter = "") {
   });
   if (!panel.childElementCount) return;
   // A native dialog makes everything outside its subtree inert, including other popovers.
-  (trigger.closest('dialog, [aria-modal="true"]') || document.body).append(panel);
+  (trigger.closest('dialog, [aria-modal="true"], .date-time-panel') || document.body).append(panel);
   const release = placeAnchoredPanel(anchor, panel, {
     alignEnd: Boolean(store) || panel.classList.contains("compact"), maxHeight: 320, onDetach: closePicker
   });

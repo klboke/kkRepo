@@ -1,0 +1,110 @@
+.date-time-field {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+.nx-shell .date-time-field > input {
+  width: 100%;
+  min-width: 0;
+  padding-inline-end: 32px;
+  font: var(--fw-regular) var(--fs-sm)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.audit-field .date-time-field > input { background: transparent; color: var(--ink-1); height: 100%; }
+.nx-shell .date-time-field > input::placeholder { color: var(--ink-3); font-size: var(--fs-xs); }
+.audit-field:has([aria-invalid="true"]) { border-color: var(--danger); }
+.date-time-toggle, .date-time-panel button:where(:not(.picker-trigger, .create-button)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.date-time-toggle { position: absolute; inset-inline-end: 4px; width: 28px; height: 28px; }
+.audit-field .date-time-toggle { inset-inline-end: -4px; }
+.date-time-toggle:is(:hover, [aria-expanded="true"]), .date-time-panel button:where(:not(.picker-trigger, .create-button)):hover {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+.date-time-panel {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 145;
+  inset: auto;
+  margin: 0;
+  width: min(338px, 100vw - 20px);
+  max-width: min(360px, 100vw - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-1);
+  font: var(--fw-medium) var(--fs-sm)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.date-heading, .date-footer, .date-ranges, .date-clock { display: flex; align-items: center; gap: 4px; }
+.date-ranges { padding: 3px; border-radius: var(--r-md); margin-bottom: 10px; background: var(--surface-muted); }
+.date-time-panel .date-ranges button {
+  flex: 1 1 auto;
+  padding: 6px 4px;
+  min-height: 30px;
+  color: var(--brand-strong);
+  font-size: var(--fs-xs);
+}
+.date-heading { padding-inline-start: 7px; margin-bottom: 4px; }
+.date-heading strong { margin-inline-end: auto; font-size: 15px; }
+.date-heading button { width: 30px; height: 30px; }
+.date-heading .lucide-icon { font-size: 16px; }
+.date-week, .date-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; }
+.date-week { padding-block: 5px; font-size: var(--fs-xs); color: var(--ink-3); }
+.date-days { gap: 2px 0; }
+.date-days button { width: min(100%, 36px); height: 32px; position: relative; }
+.date-time-panel .date-days .adjacent { color: var(--ink-3); opacity: .68; }
+.date-days [aria-current="date"]::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.date-time-panel .date-days button[aria-pressed="true"] {
+  color: var(--surface);
+  background: var(--brand);
+  font-weight: var(--fw-bold);
+}
+.date-clock { border-top: 1px solid var(--line); padding-block: 10px; margin-top: 10px; color: var(--ink-3); }
+.date-zone { margin-inline-end: auto; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: var(--fs-xs); }
+.date-clock .picker-trigger { padding-inline: 8px 5px; gap: 4px; width: 54px; height: 31px; }
+.date-footer { border-top: 1px solid var(--line); padding-top: 9px; flex-wrap: wrap; }
+.date-footer button { min-height: 32px; padding: 0 5px; font-size: var(--fs-xs); }
+.date-footer [data-action="clear"] { margin-inline-end: auto; }
+.date-time-panel .date-footer .create-button { padding-inline: 10px; font-size: var(--fs-sm); }
+@media (max-width: 1640px) and (min-width: 1161px) {
+  .audit-filter-bar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+  .audit-filter-bar .audit-query { grid-column: span 2; }
+  .audit-filter-bar .select-filter { grid-column: span 1; }
+  .audit-filter-bar .audit-field:first-of-type { grid-column: 1; }
+}
+@media (min-width: 981px) and (max-width: 1160px) {
+  .audit-filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .audit-filter-bar .audit-query { grid-column: 1 / -1; }
+}
+@media (max-width: 610px) {
+  .audit-filter-bar .audit-field { grid-column: 1 / -1; }
+}
+@media (max-height: 700px) {
+  .date-days button { height: 27px; }
+  .date-time-panel { padding-block: 8px; }
+  .date-clock { margin-top: 6px; padding-block: 6px; }
+}

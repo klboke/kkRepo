@@ -8,6 +8,9 @@ function assertCustomPickers(source, file) {
   for (const [tag] of source.matchAll(/<select\b[^>]*>/gi)) {
     assert.match(tag, /\shidden(?=[\s>])/, hint + " " + tag);
   }
+  assert.doesNotMatch(source,
+    /(?:<input\b[^>]*\stype\s*=|\.type\s*=|\.setAttribute\(\s*["'`]type["'`]\s*,)\s*["'`]?(?:date|time|datetime-local|month|week)(?=["'`\s/>])/i,
+    file + " must use the shared date-time picker (see AGENTS.md)");
   assert.doesNotMatch(source, /<input\b[^>]*\slist\s*=|\.createElement\(\s*["'`]select["'`]|\.setAttribute\(\s*["'`]list["'`]/i, hint);
 }
 
