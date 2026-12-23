@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -629,6 +630,13 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public OptionalInt insertScanFindings(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return OptionalInt.of(
+          jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind));
+    }
+
+    @Override
     public void insertScanRunSubject(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       jdbc.update(sql + """
@@ -783,6 +791,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
     private PostgreSqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "CURRENT_TIMESTAMP(3) - (? * INTERVAL '1 second')";
     }
 
     @Override
