@@ -120,17 +120,30 @@ public class DockerAuthService {
         ? null
         : stagingSessions.stagingSessionOf(subject).orElse(null);
     Instant expiresAt = issuedAt.plusSeconds(tokenTtlSeconds);
-    tokenDao.insert(
-        sha256(token),
-        authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
-        subject.userId(),
-        subject.realmId(),
-        subject.apiKeyId(),
-        subject.apiKeyGeneration(),
-        TokenKind.USER,
-        granted.stream().map(Scope::toMap).toList(),
-        stagingSession,
-        expiresAt);
+    if (stagingSession == null) {
+      tokenDao.insert(
+          sha256(token),
+          authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
+          subject.userId(),
+          subject.realmId(),
+          subject.apiKeyId(),
+          subject.apiKeyGeneration(),
+          TokenKind.USER,
+          granted.stream().map(Scope::toMap).toList(),
+          expiresAt);
+    } else {
+      tokenDao.insert(
+          sha256(token),
+          authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
+          subject.userId(),
+          subject.realmId(),
+          subject.apiKeyId(),
+          subject.apiKeyGeneration(),
+          TokenKind.USER,
+          granted.stream().map(Scope::toMap).toList(),
+          stagingSession,
+          expiresAt);
+    }
     return new TokenView(token, token, tokenTtlSeconds, issuedAt.toString());
   }
 
