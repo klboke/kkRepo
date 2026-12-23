@@ -76,6 +76,56 @@ class WingetSearchTest {
   }
 
   @Test
+  void substringAndStartsWithSearchesAreCaseInsensitive() throws Exception {
+    // The default CLI query for `winget search contoso` uses Substring and must not miss
+    // a mixed-case package.
+    WingetIndex tool = index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of("cli"));
+
+    assertTrue(WingetSearch.matches(tool,
+        request("{\"Query\":{\"KeyWord\":\"contoso\",\"MatchType\":\"Substring\"}}")));
+    assertTrue(WingetSearch.matches(tool,
+        request("{\"Query\":{\"KeyWord\":\"CONTOSO\",\"MatchType\":\"Substring\"}}")));
+    assertTrue(WingetSearch.matches(tool,
+        request("{\"Query\":{\"KeyWord\":\"cont\",\"MatchType\":\"StartsWith\"}}")));
+    assertTrue(WingetSearch.matches(tool,
+        request("{\"Query\":{\"KeyWord\":\"TOOL\",\"MatchType\":\"StartsWith\"}}")));
+    // Exact stays case-sensitive.
+    assertFalse(WingetSearch.matches(tool,
+        request("{\"Query\":{\"KeyWord\":\"contoso.tool\",\"MatchType\":\"Exact\"}}")));
+  }
+
+  @Test
+  void queryAndInclusionsAreUnionedBeforeFilters() throws Exception {
+    // The exact query matches Alpha.One and the inclusion matches Beta.Two; the combined request
+    // must return both, then filters narrow the union.
+    List<WingetIndex> indexes = List.of(
+        index("Alpha.One", "1.0.0", "One", "Alpha", List.of("cli")),
+        index("Beta.Two", "1.0.0", "Two", "Beta", List.of("gui")));
+
+    String combined = """
+        {"Query":{"KeyWord":"Alpha.One","MatchType":"Exact"},
+         "Inclusions":[{"PackageMatchField":"PackageIdentifier",
+           "RequestMatch":{"KeyWord":"Beta.Two","MatchType":"Exact"}}]}
+        """;
+    WingetSearch.Page page = WingetSearch.searchPage(indexes, request(combined), 10);
+    assertEquals(2, page.packages().size());
+    assertTrue(WingetSearch.matches(indexes.get(0), request(combined)));
+    assertTrue(WingetSearch.matches(indexes.get(1), request(combined)));
+
+    // A filter that only Alpha.One satisfies removes Beta.Two from the union.
+    String filtered = """
+        {"Query":{"KeyWord":"Alpha.One","MatchType":"Exact"},
+         "Inclusions":[{"PackageMatchField":"PackageIdentifier",
+           "RequestMatch":{"KeyWord":"Beta.Two","MatchType":"Exact"}}],
+         "Filters":[{"PackageMatchField":"Publisher",
+           "RequestMatch":{"KeyWord":"Alpha","MatchType":"Exact"}}]}
+        """;
+    WingetSearch.Page narrowed = WingetSearch.searchPage(indexes, request(filtered), 10);
+    assertEquals(List.of("Alpha.One"), narrowed.packages().stream()
+        .map(WingetPackage::packageIdentifier).toList());
+  }
+
+  @Test
   void inclusionsAreOredAndFiltersAreAnded() throws Exception {
     WingetIndex tool = index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of("cli"));
 
@@ -131,6 +181,35 @@ class WingetSearchTest {
     assertEquals(List.of(), WingetSearch.prefilterTerms(null));
     assertEquals(8, WingetSearch.prefilterTerms(
         request("{\"Query\":{\"KeyWord\":\"a b c d e f g h i j\"}}")).size());
+  }
+
+  @Test
+  void prefilterTermGroupsUnionTheQueryAndTheInclusions() throws Exception {
+    assertEquals(List.of(List.of("contoso", "tool")),
+        WingetSearch.prefilterTermGroups(
+            request("{\"Query\":{\"KeyWord\":\"  Contoso   Tool \"}}")));
+
+    String combined = """
+        {"Query":{"KeyWord":"alpha one"},
+         "Inclusions":[{"PackageMatchField":"PackageIdentifier",
+           "RequestMatch":{"KeyWord":"Beta Two","MatchType":"Exact"}},
+          {"PackageMatchField":"Tag","RequestMatch":{"KeyWord":"  cli  ","MatchType":"Substring"}}]}
+        """;
+    assertEquals(List.of(
+            List.of("alpha", "one"), List.of("beta", "two"), List.of("cli")),
+        WingetSearch.prefilterTermGroups(request(combined)));
+
+    // A blank-keyword matcher is a wildcard: the union matches everything, so no narrowing.
+    // (parse() rejects blank keywords; wildcard matchers only arise from direct construction.)
+    WingetSearchRequest wildcard = new WingetSearchRequest(
+        new WingetSearchRequest.SearchMatch("alpha", WingetSearchRequest.MatchType.SUBSTRING),
+        List.of(new WingetSearchRequest.PackageMatchFilter(
+            WingetSearchRequest.PackageMatchField.TAG,
+            new WingetSearchRequest.SearchMatch("   ", WingetSearchRequest.MatchType.SUBSTRING))),
+        List.of(), null, false);
+    assertEquals(List.of(), WingetSearch.prefilterTermGroups(wildcard));
+    assertEquals(List.of(), WingetSearch.prefilterTermGroups(request("{}")));
+    assertEquals(List.of(), WingetSearch.prefilterTermGroups(null));
   }
 
   private WingetSearchRequest request(String json) throws Exception {

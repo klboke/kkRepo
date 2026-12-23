@@ -19,7 +19,7 @@ final class FakeWingetDao implements WingetDao {
   public Optional<ManifestRecord> find(
       long repositoryId, String packageIdentifier, String packageVersion, String channel) {
     return rows.stream().filter(row -> row.repositoryId() == repositoryId
-        && row.packageIdentifier().equals(packageIdentifier)
+        && row.packageIdentifier().equalsIgnoreCase(packageIdentifier)
         && row.packageVersion().equals(packageVersion)
         && row.channel().equals(channel == null ? "" : channel)).findFirst();
   }
@@ -27,23 +27,27 @@ final class FakeWingetDao implements WingetDao {
   @Override
   public List<ManifestRecord> listByPackage(long repositoryId, String packageIdentifier) {
     return rows.stream().filter(row -> row.repositoryId() == repositoryId
-        && row.packageIdentifier().equals(packageIdentifier)).toList();
+        && row.packageIdentifier().equalsIgnoreCase(packageIdentifier)).toList();
   }
 
   @Override
   public List<ManifestRecord> listSummaries(long repositoryId, List<String> packageIdentifiers) {
-    Set<String> ids = new HashSet<>(packageIdentifiers);
+    Set<String> ids = new HashSet<>();
+    for (String identifier : packageIdentifiers) {
+      ids.add(identifier.toLowerCase(java.util.Locale.ROOT));
+    }
     return rows.stream().filter(row -> row.repositoryId() == repositoryId
-        && ids.contains(row.packageIdentifier())).toList();
+        && ids.contains(row.packageIdentifier().toLowerCase(java.util.Locale.ROOT))).toList();
   }
 
   @Override
   public List<String> searchPackageIdentifiers(
-      long repositoryId, List<String> terms, int limit, int offset) {
+      long repositoryId, List<List<String>> termGroups, int limit, int offset) {
     List<ManifestRecord> matching = rows.stream()
         .filter(row -> row.repositoryId() == repositoryId)
-        .filter(row -> terms.stream().allMatch(term ->
-            row.searchText().toLowerCase().contains(term.toLowerCase())))
+        .filter(row -> termGroups.isEmpty() || termGroups.stream().anyMatch(terms ->
+            terms.stream().allMatch(term ->
+                row.searchText().toLowerCase().contains(term.toLowerCase()))))
         .sorted(Comparator.comparing(ManifestRecord::updatedAt).reversed()
             .thenComparing(ManifestRecord::packageIdentifier))
         .toList();
@@ -68,7 +72,7 @@ final class FakeWingetDao implements WingetDao {
       long repositoryId, String packageIdentifier, String packageVersion, String channel) {
     int before = rows.size();
     rows.removeIf(row -> row.repositoryId() == repositoryId
-        && row.packageIdentifier().equals(packageIdentifier)
+        && row.packageIdentifier().equalsIgnoreCase(packageIdentifier)
         && row.packageVersion().equals(packageVersion)
         && (channel == null || channel.isBlank() || row.channel().equals(channel)));
     return before - rows.size();
@@ -78,7 +82,7 @@ final class FakeWingetDao implements WingetDao {
   public int deletePackage(long repositoryId, String packageIdentifier) {
     int before = rows.size();
     rows.removeIf(row -> row.repositoryId() == repositoryId
-        && row.packageIdentifier().equals(packageIdentifier));
+        && row.packageIdentifier().equalsIgnoreCase(packageIdentifier));
     return before - rows.size();
   }
 

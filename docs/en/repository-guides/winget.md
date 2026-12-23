@@ -81,10 +81,16 @@ on the hosted repository.
 
 - WinGet stores manifests as metadata, not blobs. Cleanup policies, artifact scanning, and Browse
   asset views are intentionally not applicable to this format.
-- Proxy search returns the upstream first page without a `ContinuationToken`, including when it
-  falls back to cached manifests: the outbound fetcher does not expose arbitrary request headers, so
-  a token could not be forwarded to the upstream. Group search returns one merged page. Hosted
-  search implements continuation tokens.
+- Proxy search follows the upstream `ContinuationToken` pages until the client's `MaximumResults`
+  is satisfied (or every upstream page when the client omits it) and returns one combined page
+  without a `ContinuationToken`, including when it falls back to cached manifests: relaying a
+  token to the client would loop the request, because the outbound fetcher does not expose
+  arbitrary request headers. Group search returns one merged page and follows each member's
+  cursor. Hosted search implements continuation tokens.
+- Proxy repositories treat the configured remote URL as the WinGet source URL: protocol endpoints
+  (`/manifestSearch`, `/packageManifests/{id}`) are appended to it directly, matching what a
+  client configured with the same source would request. Sources already ending in `/api` keep
+  their layout.
 - A `404` from `packageManifests` means the identifier/version is not present. A `409` on publish
   means the exact version and channel already exists; publish a new version or use `PUT` to replace.
 - A `415` means the request `Content-Type` is not `application/json`.

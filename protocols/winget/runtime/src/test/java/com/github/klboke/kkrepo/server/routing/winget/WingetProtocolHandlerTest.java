@@ -53,7 +53,7 @@ class WingetProtocolHandlerTest {
     com.github.klboke.kkrepo.protocol.winget.WingetPackage pkg =
         new com.github.klboke.kkrepo.protocol.winget.WingetPackage(
             "Contoso.Tool", "Contoso Tool", "Contoso", List.of(summary));
-    when(service.search(any(), any(), any(), eq(0), eq(20)))
+    when(service.search(any(), any(), any(), eq(0), isNull()))
         .thenReturn(new WingetSearchPage(List.of(pkg), 40));
 
     var response = handler.handle(request("api/manifestSearch", HttpMethod.POST,
@@ -157,7 +157,7 @@ class WingetProtocolHandlerTest {
 
   @Test
   void unexpectedServiceFailureIsAnInternalError() {
-    when(service.search(any(), any(), any(), anyInt(), anyInt()))
+    when(service.search(any(), any(), any(), anyInt(), any()))
         .thenThrow(new IllegalStateException("index unavailable"));
 
     var response = handler.handle(request("api/manifestSearch", HttpMethod.POST,

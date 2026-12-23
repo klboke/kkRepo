@@ -2,6 +2,8 @@ package com.github.klboke.kkrepo.server.winget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -9,8 +11,10 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.protocol.winget.WingetException;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifestParser;
+import com.github.klboke.kkrepo.protocol.winget.WingetPackage;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearchRequest;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -164,6 +168,79 @@ class WingetProxyServiceTest {
     assertNull(page.nextOffset());
   }
 
+  @Test
+  void searchFollowsEveryUpstreamPageWhenMaximumResultsIsOmitted() throws Exception {
+    // 21 packages, two upstream pages, and a request body with no MaximumResults: the response
+    // page size must not truncate the whole search.
+    String pageOne = page(20, "Contoso.Tool", "\"ContinuationToken\":\"upstream-page-2\"");
+    String pageTwo = page(1, "Fabrikam.Tool", "");
+    List<HttpRemoteFetcher.Request> sent = new ArrayList<>();
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      HttpRemoteFetcher.Request outbound = invocation.getArgument(0, HttpRemoteFetcher.Request.class);
+      sent.add(outbound);
+      boolean secondPage = outbound.extraHeaders().entrySet().stream().anyMatch(header ->
+          header.getKey().equalsIgnoreCase("ContinuationToken")
+              && header.getValue().equals("upstream-page-2"));
+      return new HttpRemoteFetcher.Result(200, Map.of(),
+          new ByteArrayInputStream((secondPage ? pageTwo : pageOne)
+              .getBytes(StandardCharsets.UTF_8)));
+    });
+
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null);
+
+    // Every match is retrieved exactly once through the proxy repository type.
+    assertEquals(21, page.packages().size());
+    assertEquals(21, page.packages().stream().map(WingetPackage::packageIdentifier).distinct().count());
+    assertNull(page.nextOffset());
+    assertEquals(2, sent.size());
+    assertEquals("upstream-page-2", sent.get(1).extraHeaders().get("ContinuationToken"));
+  }
+
+  @Test
+  void upstream204IsAnEmptySearchResultBeforeTheCacheFallback() throws Exception {
+    // 204 is a successful search with no matches, not an upstream failure: the stale cache must
+    // not leak in and no 502 may be raised.
+    hosted.cache(runtime, manifest("Cached.Tool", "9.9.9"));
+    when(fetcher.fetch(any())).thenAnswer(invocation ->
+        new HttpRemoteFetcher.Result(204, Map.of(),
+            new ByteArrayInputStream(new byte[0])));
+
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null);
+
+    assertTrue(page.packages().isEmpty());
+    assertNull(page.nextOffset());
+  }
+
+  @Test
+  void upstreamEndpointsAppendToTheConfiguredSourceUrl() throws Exception {
+    // A client configured with the same source URL calls /catalog/packageManifests/..., so the
+    // outgoing request must go to the source root, not to /catalog/api/packageManifests.
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      upstreamUrls.add(invocation.getArgument(0, HttpRemoteFetcher.Request.class).url());
+      return new HttpRemoteFetcher.Result(404, Map.of(),
+          new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)));
+    });
+
+    assertThrows(WingetException.class,
+        () -> proxy.manifest(runtime("https://example.test/catalog"), "Contoso.Tool", null, null));
+    assertEquals("https://example.test/catalog/packageManifests/Contoso.Tool", upstreamUrls.get(0));
+
+    upstreamUrls.clear();
+    proxy.search(runtime("https://example.test/catalog"), searchAll(), new byte[0], null);
+    assertEquals("https://example.test/catalog/manifestSearch", upstreamUrls.get(0));
+
+    // Sources that already end in /api keep their layout.
+    upstreamUrls.clear();
+    proxy.search(runtime("https://example.test/api"), searchAll(), new byte[0], null);
+    assertEquals("https://example.test/api/manifestSearch", upstreamUrls.get(0));
+
+    upstreamUrls.clear();
+    assertThrows(WingetException.class,
+        () -> proxy.manifest(
+            runtime("https://example.test/api"), "Contoso.Tool", null, null));
+    assertEquals("https://example.test/api/packageManifests/Contoso.Tool", upstreamUrls.get(0));
+  }
+
   private void serveManifestHonouringFilters(String identifier, String... versions)
       throws IOException {
     when(fetcher.fetch(any())).thenAnswer(invocation -> {
@@ -194,6 +271,28 @@ class WingetProxyServiceTest {
         mapper.readTree("{\"MaximumResults\":" + maximumResults + "}"));
   }
 
+  /** A search request with no MaximumResults: the whole match set must stay retrievable. */
+  private WingetSearchRequest searchAll() throws Exception {
+    return WingetSearchRequest.parse(mapper.readTree("{\"FetchAllManifests\":true}"));
+  }
+
+  /** A search response page with {@code count} distinct packages plus optional trailing JSON. */
+  private static String page(int count, String prefix, String extra) {
+    StringBuilder data = new StringBuilder("{\"Data\":[");
+    for (int i = 0; i < count; i++) {
+      if (i > 0) data.append(',');
+      data.append("""
+          {"PackageIdentifier":"%s.%d","PackageName":"%s %d","Publisher":"%s",
+           "Versions":[{"PackageVersion":"1.0.0"}]}"""
+          .formatted(prefix, i, prefix, i, prefix));
+    }
+    data.append(']');
+    if (!extra.isEmpty()) {
+      data.append(',').append(extra);
+    }
+    return data.append('}').toString();
+  }
+
   private static List<String> versions(WingetManifest manifest) {
     return manifest.versions().stream().map(version -> version.packageVersion()).sorted().toList();
   }
@@ -218,9 +317,13 @@ class WingetProxyServiceTest {
   }
 
   private static RepositoryRuntime proxyRuntime() {
+    return runtime(UPSTREAM);
+  }
+
+  private static RepositoryRuntime runtime(String remoteUrl) {
     return new RepositoryRuntime(
         2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
         true, 1L, null,
-        null, null, true, UPSTREAM, 60, 30, true, null, List.of());
+        null, null, true, remoteUrl, 60, 30, true, null, List.of());
   }
 }

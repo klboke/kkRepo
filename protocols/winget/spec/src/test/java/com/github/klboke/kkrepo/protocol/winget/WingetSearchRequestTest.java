@@ -19,7 +19,9 @@ class WingetSearchRequestTest {
     assertNull(defaults.query());
     assertEquals(List.of(), defaults.inclusions());
     assertEquals(List.of(), defaults.filters());
-    assertEquals(WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS, defaults.maximumResults());
+    // Omitted MaximumResults is unbounded: the default is only a response page size.
+    assertNull(defaults.maximumResults());
+    assertEquals(WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS, defaults.maximumResultsOrDefault());
     assertFalse(defaults.fetchAllManifests());
 
     WingetSearchRequest direct = new WingetSearchRequest(null, null, null, 5, false);
@@ -29,8 +31,9 @@ class WingetSearchRequestTest {
     assertEquals(1, parse("{\"MaximumResults\":0}").maximumResults());
     assertEquals(WingetSearchRequest.MAXIMUM_RESULTS_LIMIT,
         parse("{\"MaximumResults\":100000}").maximumResults());
+    assertNull(parse("{\"MaximumResults\":null}").maximumResults());
     assertEquals(WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS,
-        parse("{\"MaximumResults\":null}").maximumResults());
+        parse("{\"MaximumResults\":null}").maximumResultsOrDefault());
     assertTrue(parse("{\"FetchAllManifests\":true}").fetchAllManifests());
   }
 

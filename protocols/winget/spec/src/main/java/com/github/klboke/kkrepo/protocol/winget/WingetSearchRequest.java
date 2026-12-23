@@ -10,10 +10,15 @@ public record WingetSearchRequest(
     SearchMatch query,
     List<PackageMatchFilter> inclusions,
     List<PackageMatchFilter> filters,
-    int maximumResults,
+    Integer maximumResults,
     boolean fetchAllManifests) {
 
-  public static final int DEFAULT_MAXIMUM_RESULTS = 20;
+/**
+ * Page size used when the client omits {@code MaximumResults}. It bounds one response, not the
+ * whole search: hosted repositories return a continuation token while more results remain, and
+ * proxy and group repositories aggregate every upstream page instead of truncating.
+ */
+public static final int DEFAULT_MAXIMUM_RESULTS = 20;
   public static final int MAXIMUM_RESULTS_LIMIT = 1000;
 
   public WingetSearchRequest {
@@ -89,17 +94,22 @@ public record WingetSearchRequest(
     SearchMatch query = parseSearchMatch(root.get("Query"), "Query");
     List<PackageMatchFilter> inclusions = parseFilters(root.get("Inclusions"), "Inclusions");
     List<PackageMatchFilter> filters = parseFilters(root.get("Filters"), "Filters");
-    int maximumResults = DEFAULT_MAXIMUM_RESULTS;
+    Integer maximumResults = null;
     JsonNode maximumNode = root.get("MaximumResults");
     if (maximumNode != null && !maximumNode.isNull()) {
       if (!maximumNode.isIntegralNumber()) {
         throw WingetException.badRequest("MaximumResults must be an integer");
       }
-      maximumResults = maximumNode.asInt(DEFAULT_MAXIMUM_RESULTS);
+      // A client-supplied value is a total limit for the whole search; an omitted value is not.
+      maximumResults = Math.max(1, Math.min(maximumNode.asInt(MAXIMUM_RESULTS_LIMIT), MAXIMUM_RESULTS_LIMIT));
     }
-    maximumResults = Math.max(1, Math.min(maximumResults, MAXIMUM_RESULTS_LIMIT));
     boolean fetchAll = root.path("FetchAllManifests").asBoolean(false);
     return new WingetSearchRequest(query, inclusions, filters, maximumResults, fetchAll);
+  }
+
+  /** The page size to use for one search response when the client did not bound the search. */
+  public int maximumResultsOrDefault() {
+    return maximumResults == null ? DEFAULT_MAXIMUM_RESULTS : maximumResults;
   }
 
   private static SearchMatch parseSearchMatch(JsonNode node, String field) {

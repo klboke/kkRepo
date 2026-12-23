@@ -74,9 +74,14 @@ curl --fail-with-body \
 ## 运维与排查
 
 - WinGet 清单是元数据而不是 Blob；Cleanup、制品扫描和 Browse 资产视图不适用于该格式。
-- Proxy 搜索只返回上游第一页，且不返回 `ContinuationToken`（回退到缓存清单时同样如此）：
-  出站 fetcher 不支持任意请求 header，无法将 token 转发给上游。Group 搜索返回一个合并页。
+- Proxy 搜索会持续跟随上游的 `ContinuationToken` 翻页，直到满足客户端的 `MaximumResults`
+  （客户端未提供时则取回全部上游页），最终返回一个不含 `ContinuationToken` 的合并页
+  （回退到缓存清单时同样如此）：向客户端转发 token 会造成循环请求，因为出站 fetcher 不支持
+  任意请求 header。Group 搜索返回一个合并页，并跟随各成员的翻页游标。
   Hosted 搜索实现 continuation token。
+- Proxy 仓库把配置的 Remote URL 视为 WinGet source 地址：协议端点
+  （`/manifestSearch`、`/packageManifests/{id}`）直接追加在该地址之后，与客户端配置同一
+  source 时的请求路径一致；以 `/api` 结尾的 source 保持原有布局。
 - `packageManifests` 返回 `404` 表示标识或版本不存在；发布返回 `409` 表示相同版本和通道已存在，
   应发布新版本或使用 `PUT` 替换。
 - `415` 表示请求的 `Content-Type` 不是 `application/json`。

@@ -52,10 +52,17 @@ public class WingetService {
     };
   }
 
+  /**
+   * {@code limit} is the client-supplied {@code MaximumResults} total; {@code null} means the
+   * client omitted it, so the search must not stop at the default page size: hosted repositories
+   * page with a continuation token, proxy and group repositories aggregate every upstream match.
+   */
   public WingetSearchPage search(
-      RepositoryRuntime runtime, WingetSearchRequest request, byte[] rawBody, int offset, int limit) {
+      RepositoryRuntime runtime, WingetSearchRequest request, byte[] rawBody, int offset,
+      Integer limit) {
     return switch (runtime.type()) {
-      case HOSTED -> hosted.search(runtime, request, offset, limit);
+      case HOSTED -> hosted.search(runtime, request, offset,
+          limit == null ? WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS : limit);
       case PROXY -> proxy.search(runtime, request, rawBody, limit);
       case GROUP -> groupSearch(runtime, request, rawBody, limit);
     };
@@ -83,28 +90,37 @@ public class WingetService {
   }
 
   private WingetSearchPage groupSearch(
-      RepositoryRuntime group, WingetSearchRequest request, byte[] rawBody, int limit) {
+      RepositoryRuntime group, WingetSearchRequest request, byte[] rawBody, Integer limit) {
     Map<String, WingetPackage> packages = new LinkedHashMap<>();
     for (RepositoryRuntime member : group.members()) {
-      WingetSearchPage page;
-      try {
-        page = search(member, request, rawBody, 0, limit);
-      } catch (RuntimeException failure) {
-        log.debug("WinGet group member {} search failed: {}", member.name(), failure.getMessage());
-        continue;
-      }
-      for (WingetPackage candidate : page.packages()) {
-        WingetPackage current = packages.get(candidate.packageIdentifier());
-        if (current == null) {
-          packages.put(candidate.packageIdentifier(), candidate);
-        } else {
-          packages.put(candidate.packageIdentifier(), mergePackage(current, candidate));
+      // Hosted members page their own results: follow the member cursor so an unbounded search
+      // sees every package, not just the first member page.
+      int memberOffset = 0;
+      while (true) {
+        WingetSearchPage page;
+        try {
+          page = search(member, request, rawBody, memberOffset, limit);
+        } catch (RuntimeException failure) {
+          log.debug("WinGet group member {} search failed: {}", member.name(), failure.getMessage());
+          break;
         }
+        for (WingetPackage candidate : page.packages()) {
+          WingetPackage current = packages.get(candidate.packageIdentifier());
+          if (current == null) {
+            packages.put(candidate.packageIdentifier(), candidate);
+          } else {
+            packages.put(candidate.packageIdentifier(), mergePackage(current, candidate));
+          }
+        }
+        if ((limit != null && packages.size() >= limit) || page.nextOffset() == null) {
+          break;
+        }
+        memberOffset = page.nextOffset();
       }
-      if (packages.size() >= limit) break;
+      if (limit != null && packages.size() >= limit) break;
     }
     List<WingetPackage> results = new ArrayList<>(packages.values());
-    if (results.size() > limit) {
+    if (limit != null && results.size() > limit) {
       results = new ArrayList<>(results.subList(0, limit));
     }
     return new WingetSearchPage(results, null);

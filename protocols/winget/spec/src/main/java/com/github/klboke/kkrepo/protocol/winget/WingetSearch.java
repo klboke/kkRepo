@@ -77,13 +77,58 @@ public final class WingetSearch {
     return new Page(results, consumed);
   }
 
-  /** Collects the coarse SQL terms for a request's free-text query. */
+  /**
+   * Collects the coarse SQL terms for a request's free-text query.
+   *
+   * @deprecated use {@link #prefilterTermGroups(WingetSearchRequest)}, which unions the query with
+   *     the inclusions the same way the in-memory predicate does.
+   */
+  @Deprecated
   public static List<String> prefilterTerms(WingetSearchRequest request) {
     if (request == null || request.query() == null || request.query().keyWord() == null) {
       return List.of();
     }
+    return terms(request.query().keyWord());
+  }
+
+  /**
+   * Collects the coarse SQL candidate terms as OR-ed groups: the first group carries the query
+   * terms, and each inclusion filter adds one more group. A candidate qualifies for the SQL
+   * prefilter when it matches every term of at least one group, mirroring the union of
+   * {@code Query} and {@code Inclusions} the in-memory predicate applies.
+   */
+  public static List<List<String>> prefilterTermGroups(WingetSearchRequest request) {
+    if (request == null) {
+      return List.of();
+    }
+    List<List<String>> groups = new ArrayList<>();
+    if (request.query() != null) {
+      addTermGroup(groups, request.query().keyWord());
+    }
+    for (WingetSearchRequest.PackageMatchFilter filter : request.inclusions()) {
+      if (filter.requestMatch() != null) {
+        addTermGroup(groups, filter.requestMatch().keyWord());
+      }
+    }
+    return groups;
+  }
+
+  private static void addTermGroup(List<List<String>> groups, String keyword) {
+    if (keyword == null || keyword.isBlank()) {
+      // A wildcard matcher (blank keyword) matches everything, so the union degenerates to the
+      // whole catalog and the SQL prefilter must not narrow it.
+      groups.clear();
+      return;
+    }
+    List<String> terms = terms(keyword);
+    if (!terms.isEmpty()) {
+      groups.add(terms);
+    }
+  }
+
+  private static List<String> terms(String keyword) {
     List<String> terms = new ArrayList<>();
-    for (String term : request.query().keyWord().trim().split("\\s+")) {
+    for (String term : keyword.trim().split("\\s+")) {
       if (!term.isEmpty()) {
         terms.add(term.toLowerCase(Locale.ROOT));
       }
@@ -95,11 +140,15 @@ public final class WingetSearch {
   }
 
   public static boolean matches(WingetIndex index, WingetSearchRequest request) {
-    if (request.query() != null && !matchesQuery(index, request.query())) {
-      return false;
+    // Query and Inclusions are a union (either one may match), then Filters are AND-ed on top.
+    boolean base;
+    if (request.inclusions().isEmpty()) {
+      base = request.query() == null || matchesQuery(index, request.query());
+    } else {
+      base = (request.query() != null && matchesQuery(index, request.query()))
+          || request.inclusions().stream().anyMatch(filter -> matchesFilter(index, filter));
     }
-    if (!request.inclusions().isEmpty()
-        && request.inclusions().stream().noneMatch(filter -> matchesFilter(index, filter))) {
+    if (!base) {
       return false;
     }
     return request.filters().stream().allMatch(filter -> matchesFilter(index, filter));
@@ -155,10 +204,16 @@ public final class WingetSearch {
           if (value.equalsIgnoreCase(keyword)) return true;
         }
         case STARTS_WITH -> {
-          if (value.startsWith(keyword)) return true;
+          // Case-insensitive like the reference client: `winget search cont` finds Contoso.Tool.
+          if (value.toLowerCase(Locale.ROOT).startsWith(keyword.toLowerCase(Locale.ROOT))) {
+            return true;
+          }
         }
         case SUBSTRING -> {
-          if (value.contains(keyword)) return true;
+          // The default CLI query type must not miss mixed-case packages.
+          if (value.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))) {
+            return true;
+          }
         }
         case SUBSTRING_IGNORE_CASE -> {
           if (value.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))) {

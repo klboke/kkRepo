@@ -19,6 +19,17 @@ public final class WingetProtocol {
   public static final String INFORMATION_PATH = "api/information";
   public static final String MANIFEST_SEARCH_PATH = "api/manifestSearch";
   public static final String PACKAGE_MANIFESTS_PATH = "api/packageManifests";
+
+  /**
+   * Endpoints appended to a configured upstream source URL. The configured remote URL is the
+   * source URL a WinGet client would use, so the endpoints are appended directly: a source of
+   * {@code https://example.test/catalog} is queried at
+   * {@code https://example.test/catalog/packageManifests/{id}}, and a source already ending in
+   * {@code /api} keeps working unchanged. The {@code api/}-prefixed constants above describe this
+   * server's own routes, not the upstream layout.
+   */
+  public static final String UPSTREAM_MANIFEST_SEARCH_PATH = "manifestSearch";
+  public static final String UPSTREAM_PACKAGE_MANIFESTS_PATH = "packageManifests";
   public static final String AUTHENTICATION_HEADER = "Windows-Package-Manager";
 
   private WingetProtocol() {}

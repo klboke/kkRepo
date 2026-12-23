@@ -91,6 +91,22 @@ class WingetServiceTest {
   }
 
   @Test
+  void groupSearchFollowsMemberPagesWhenMaximumResultsIsOmitted() throws Exception {
+    // 21 packages on one hosted member: the group must follow the member's continuation cursor
+    // instead of stopping after the first 20-package page.
+    for (int i = 0; i < 21; i++) {
+      publish(1L, "Contoso.Tool" + i, "1.0.0");
+    }
+
+    WingetSearchPage page = service.search(group(1L), request(), null, 0, null);
+
+    assertEquals(21, page.packages().size());
+    assertEquals(21, page.packages().stream()
+        .map(pkg -> pkg.packageIdentifier()).distinct().count());
+    assertNull(page.nextOffset());
+  }
+
+  @Test
   void groupSearchKeepsWorkingWhenAMemberThrows() throws Exception {
     publish(1L, "Contoso.Tool", "1.0.0");
 
@@ -142,6 +158,11 @@ class WingetServiceTest {
   private WingetSearchRequest request(int maximumResults) throws Exception {
     return WingetSearchRequest.parse(
         mapper.readTree("{\"MaximumResults\":" + maximumResults + "}"));
+  }
+
+  /** A search request with no MaximumResults: unbounded total, page size 20. */
+  private WingetSearchRequest request() throws Exception {
+    return WingetSearchRequest.parse(mapper.readTree("{}"));
   }
 
   private static RepositoryRuntime runtime(long id, RepositoryType type, String writePolicy) {

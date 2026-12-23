@@ -26,12 +26,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Hosted WinGet manifest lifecycle: publication, replacement, deletion and search. */
 @Service
+// The hosted write path serializes WingetIndex into summary_json and reads it back with
+// Jackson's treeToValue, so the record needs native reflection metadata.
+@RegisterReflectionForBinding(WingetIndex.class)
 public class WingetHostedService {
   private static final int SQL_PAGE_SIZE = 200;
 
@@ -99,11 +103,12 @@ public class WingetHostedService {
   public WingetSearchPage search(
       RepositoryRuntime runtime, WingetSearchRequest request, int offset, int limit) {
     List<WingetPackage> results = new ArrayList<>();
-    List<String> terms = WingetSearch.prefilterTerms(request);
+    List<List<String>> termGroups = WingetSearch.prefilterTermGroups(request);
     int cursor = Math.max(0, offset);
     boolean exhausted = false;
     while (results.size() < limit) {
-      List<String> identifiers = dao.searchPackageIdentifiers(runtime.id(), terms, SQL_PAGE_SIZE, cursor);
+      List<String> identifiers =
+          dao.searchPackageIdentifiers(runtime.id(), termGroups, SQL_PAGE_SIZE, cursor);
       if (identifiers.isEmpty()) {
         exhausted = true;
         break;
