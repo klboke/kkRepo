@@ -589,6 +589,31 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   }
 
   @Override
+  public Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums) {
+    List<String> hashes = checksums.stream().distinct().toList();
+    Map<String, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (int start = 0; start < hashes.size(); start += 500) {
+      List<String> batch = hashes.subList(start, Math.min(hashes.size(), start + 500));
+      var args = new ArrayList<Object>();
+      args.add(repositoryId);
+      args.addAll(batch);
+      jdbcTemplate.query("""
+          SELECT b.* FROM asset_blob b
+          JOIN asset a ON a.asset_blob_id = b.id
+          JOIN (
+            SELECT MIN(a.id) AS id FROM asset a
+            JOIN asset_blob b ON b.id = a.asset_blob_id
+            WHERE a.repository_id = ? AND a.format = 'docker' AND a.kind = 'BLOB'
+              AND b.deleted_at IS NULL AND b.sha256 IN (%s)
+            GROUP BY b.sha256
+          ) first_asset ON first_asset.id = a.id
+          """.formatted(placeholders(batch.size())), blobRowMapper, args.toArray())
+          .forEach(blob -> found.put(blob.sha256(), blob));
+    }
+    return found;
+  }
+
+  @Override
   public Set<String> findExistingAssetPaths(long repositoryId, Collection<String> paths) {
     if (paths == null || paths.isEmpty()) {
       return Set.of();

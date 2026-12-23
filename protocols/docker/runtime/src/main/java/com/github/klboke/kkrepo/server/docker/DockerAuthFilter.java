@@ -76,7 +76,10 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     }
     request.setAttribute(
         RepositoryRequestAttributes.ENTRY_REPOSITORY_ID, runtime.get().id());
-    String action = dockerAction(request.getMethod(), target.path());
+    // Cancelling a group upload belongs to the same push scope as starting or resuming it.
+    String action = runtime.get().isGroup() && runtime.get().dockerWritableMember() != null
+        && target.path().kind() == DockerPath.Kind.UPLOAD_SESSION
+        ? "push" : dockerAction(request.getMethod(), target.path());
     Optional<DockerAuthService.BearerAuthentication> bearerAuthentication;
     try {
       bearerAuthentication = bearer(request)

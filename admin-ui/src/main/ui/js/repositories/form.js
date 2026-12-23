@@ -109,7 +109,7 @@ function refreshRepositoryBlobStoreOptions() {
   }
   const options = names
     .map((name) =>
-      `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`)
     .join("");
   select.innerHTML = options || '<option value="">No blob stores</option>';
   if (previous && names.includes(previous)) {
@@ -145,6 +145,7 @@ function refreshRepositoryRecipeControls() {
   document.getElementById("repository-outbound-proxy-fields").hidden = type !== "PROXY";
   proxySettings?.refreshRepositoryForm();
   document.getElementById("repository-group-fields").hidden = type !== "GROUP";
+  document.getElementById("repository-writable-member-field").hidden = type !== "GROUP" || format !== "docker";
   document.getElementById("repository-raw-fields").hidden = format !== "raw";
   document.getElementById("repository-docker-fields").hidden = format !== "docker";
   document.getElementById("repository-cargo-fields").hidden =
@@ -261,6 +262,9 @@ function repositoryFormPayload() {
     payload.group = {
       memberNames: [...memberTransfer.selected]
     };
+    if (recipe.format === "docker") {
+      payload.group.writableMember = document.getElementById("repository-writable-member").value || null;
+    }
   }
   if (recipe?.format === "conan" && type !== "GROUP") {
     // Display values and durable nullable overrides are deliberately separate.
@@ -390,6 +394,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-alpine-private-key").value = "";
   document.getElementById("repository-alpine-status").textContent = "Alpine status not loaded.";
   memberTransfer.selected = [];
+  document.getElementById("repository-writable-member").value = "";
   memberTransfer.highlight.available.clear();
   memberTransfer.highlight.selected.clear();
   memberTransfer.filter = "";
@@ -496,6 +501,7 @@ function showEditRepositoryForm(name) {
     repo.pypi?.indexPath ?? "/simple";
   if (repo.type === "GROUP" && repo.group && Array.isArray(repo.group.memberNames)) {
     memberTransfer.selected = [...repo.group.memberNames];
+    document.getElementById("repository-writable-member").value = repo.group.writableMember || "";
   }
   if (repo.docker) {
     document.getElementById("repository-docker-https-enabled").checked = Boolean(repo.docker.httpsConnectorEnabled);

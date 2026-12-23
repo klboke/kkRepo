@@ -131,7 +131,7 @@ function refreshRepositoryStoreFilter() {
   // Preserve a drill-down to a store with no visible repositories.
   if (selected && !names.includes(selected)) names.push(selected);
   select.innerHTML = '<option value="">All blob stores</option>'
-    + names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+    + names.map((name) => `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`).join("");
   select.value = selected;
 }
 
