@@ -24,13 +24,17 @@ class ProxyNegativeCacheTest {
     assertFalse(cache.isNotFoundCached(runtime, "file.txt"));
     verifyNoInteractions(tokens);
     when(tokens.currentContentToken(17L)).thenReturn("1");
-    cache.rememberNotFound(runtime, "file.txt");
+    cache.rememberNotFound(runtime, "file.txt", cache.captureToken(runtime));
     assertTrue(cache.isNotFoundCached(runtime, "file.txt"));
+    String inFlight = cache.captureToken(runtime);
     when(tokens.currentContentToken(17L)).thenReturn("2");
     assertFalse(cache.isNotFoundCached(runtime, "file.txt"));
-    cache.rememberNotFound(runtime, "file.txt");
+    cache.rememberNotFound(runtime, "late.txt", inFlight);
+    assertFalse(cache.isNotFoundCached(runtime, "late.txt"));
+    cache.rememberNotFound(runtime, "file.txt", cache.captureToken(runtime));
     assertTrue(cache.isNotFoundCached(runtime, "file.txt"));
     when(runtime.negativeCacheMinutes()).thenReturn(0);
+    cache.rememberNotFound(runtime, "file.txt", cache.captureToken(runtime));
     assertFalse(cache.isNotFoundCached(runtime, "file.txt"));
   }
 }

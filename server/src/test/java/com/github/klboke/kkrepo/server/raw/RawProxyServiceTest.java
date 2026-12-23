@@ -83,7 +83,7 @@ class RawProxyServiceTest {
     assertSame(cached, fixture.service.getAsset(runtime, "file.txt", true));
     assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.getAsset(runtime, "file.txt", true));
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "file.txt");
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq("file.txt"), any());
   }
 
   @ParameterizedTest
@@ -303,6 +303,28 @@ class RawProxyServiceTest {
     when(fixture.cache.find(eq(runtime.id()), eq("file.txt"), any())).thenReturn(Optional.of(verified));
     fixture.service.get(runtime, "file.txt", false);
     verify(fixture.fetcher, times(1)).fetchWithBodyRetry(any(), eq("file.txt"), any());
+  }
+
+  @Test
+  void aDelayed404RetainsTheGenerationFromBeforeTheUpstreamRequest() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, -1);
+    var watermark = mock(VersionWatermark.class);
+    String key = "repo:" + runtime.id() + ":CONTENT";
+    when(watermark.current(key)).thenReturn(7L);
+    var tokens = new NexusLikeCacheController(watermark, 60);
+    fixture.service.setTokens(tokens);
+    doAnswer(invocation -> {
+      when(watermark.current(key)).thenReturn(8L);
+      tokens.invalidate(runtime.id(), NexusCacheType.CONTENT);
+      assertEquals("8", tokens.currentContentToken(runtime.id()));
+      HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
+      return handler.handle(new HttpRemoteFetcher.Result(404, Map.of(), InputStream.nullInputStream()));
+    }).when(fixture.fetcher).fetchWithBodyRetry(any(), eq("missing.txt"), any());
+
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "missing.txt", false));
+    verify(fixture.negativeCache).rememberNotFound(runtime, "missing.txt", "7");
   }
 
   @Test
@@ -792,7 +814,7 @@ class RawProxyServiceTest {
     when(fixture.negativeCache.isNotFoundCached(eq(runtime), any(String.class)))
         .thenAnswer(invocation -> misses.contains(invocation.getArgument(1)));
     doAnswer(invocation -> { misses.add(invocation.getArgument(1)); return null; })
-        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class));
+        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class), any());
     doAnswer(invocation -> {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
@@ -844,7 +866,7 @@ class RawProxyServiceTest {
     when(fixture.negativeCache.isNotFoundCached(eq(runtime), any(String.class)))
         .thenAnswer(invocation -> misses.contains(invocation.getArgument(1)));
     doAnswer(invocation -> { misses.add(invocation.getArgument(1)); return null; })
-        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class));
+        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class), any());
     doAnswer(invocation -> {
       HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(404, Map.of(), InputStream.nullInputStream()));

@@ -55,20 +55,25 @@ public class ProxyNegativeCache {
     if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return false;
     }
-    // Check the shared generation only for an actual negative entry. The common miss
-    // on a successful download should not cause a token read. Peers observe the bump
-    // on the bounded repository-token TTL, independently of the negative-cache TTL.
+    // An empty lookup on a local read needs no token. Peers observe invalidation
+    // within the bounded repository-token TTL, independently of the negative TTL.
     boolean cached = cache.getString(NAMESPACE, key(runtime, path))
-        .filter(value -> value.equals(marker(runtime))).isPresent();
+        .filter(value -> value.equals(NOT_FOUND + ":" + currentToken(runtime))).isPresent();
     record(runtime, cached ? "negative_hit" : "negative_miss");
     return cached;
   }
 
-  public void rememberNotFound(RepositoryRuntime runtime, String path) {
-    if (!enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
+  /** Call immediately before remote I/O. A delayed 404 must retain the generation it started in. */
+  public String captureToken(RepositoryRuntime runtime) {
+    return enabled && runtime.isProxy() && ttlMinutes(runtime) > 0 ? currentToken(runtime) : null;
+  }
+
+  public void rememberNotFound(RepositoryRuntime runtime, String path, String tokenBeforeFetch) {
+    if (tokenBeforeFetch == null || !enabled || !runtime.isProxy() || ttlMinutes(runtime) <= 0) {
       return;
     }
-    cache.putString(NAMESPACE, key(runtime, path), marker(runtime), Duration.ofMinutes(ttlMinutes(runtime)));
+    cache.putString(NAMESPACE, key(runtime, path), NOT_FOUND + ":" + tokenBeforeFetch,
+        Duration.ofMinutes(ttlMinutes(runtime)));
     record(runtime, "negative_store");
   }
 
@@ -84,8 +89,8 @@ public class ProxyNegativeCache {
     cache.evictByPrefix(NAMESPACE, repositoryId + ":");
   }
 
-  private String marker(RepositoryRuntime runtime) {
-    return tokens == null ? NOT_FOUND : NOT_FOUND + ":" + tokens.currentContentToken(runtime.id());
+  private String currentToken(RepositoryRuntime runtime) {
+    return tokens == null ? "0" : tokens.currentContentToken(runtime.id());
   }
 
   private long ttlMinutes(RepositoryRuntime runtime) {

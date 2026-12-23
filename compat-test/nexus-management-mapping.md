@@ -94,6 +94,8 @@ A manual invalidation bumps shared cache tokens before commit. A group also inva
 its proxy and nested group members. Each affected repository advances once, even if
 several paths lead to the same proxy. Other groups containing that proxy refresh their
 own tokens without invalidating unrelated members. The writer evicts local tokens after
-commit. Other replicas refresh within the configured watermark and repository-token TTLs. Negative entries and Raw assets check the token even with a long or
-unlimited content TTL. A conditional 304 updates verification on the asset, keeping the
+commit. Other replicas refresh within the configured watermark and repository-token TTLs.
+Each proxy captures the token before fetching from its upstream, so a delayed 404 keeps
+its old generation. Negative entries and Raw assets check the token even with a long
+or unlimited content TTL. A conditional 304 updates verification on the asset, keeping the
 token separate from reusable blobs.

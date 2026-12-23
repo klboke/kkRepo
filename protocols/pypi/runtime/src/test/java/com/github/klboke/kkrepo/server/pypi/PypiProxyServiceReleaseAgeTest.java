@@ -104,7 +104,7 @@ class PypiProxyServiceReleaseAgeTest {
     assertEquals(NOW.minus(Duration.ofHours(1)).plus(Duration.ofHours(48)), denied.eligibleAt());
     verify(fixture.cache, never()).find(eq(10L), eq(path), any());
     // A denial must never be remembered as "not found": the file matures later.
-    verify(fixture.negativeCache, never()).rememberNotFound(any(), anyString());
+    verify(fixture.negativeCache, never()).rememberNotFound(any(), anyString(), any());
   }
 
   @Test

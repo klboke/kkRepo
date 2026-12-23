@@ -11,6 +11,8 @@ import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -57,7 +59,7 @@ final class NexusManagementSmokeChecks {
         """, true).statusCode());
     assertEquals(404, request(writer, "GET", REPOS + "iac-invalid", null, true).statusCode());
     var cache = writer.getBean(ProxyNegativeCache.class);
-    cache.rememberNotFound(runtime, "missing");
+    cache.rememberNotFound(runtime, "missing", cache.captureToken(runtime));
     assertTrue(cache.isNotFoundCached(runtime, "missing"));
     cache.invalidate(runtime, "missing");
     assertFalse(cache.isNotFoundCached(runtime, "missing"));
@@ -72,10 +74,18 @@ final class NexusManagementSmokeChecks {
       ConfigurableApplicationContext reader) throws Exception {
     var replaced = new AtomicBoolean();
     var hits = new AtomicInteger();
+    // Invalidate on the fetching replica between upstream request and response.
+    var invalidateDuringFetch = new FutureTask<>(() ->
+        request(writer, "POST", REPOS + "iac-refresh/invalidate-cache", null, true).statusCode());
     var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     upstream.createContext("/", exchange -> {
       hits.incrementAndGet();
       try (exchange) {
+        if (exchange.getRequestURI().getPath().endsWith("late.txt") && !invalidateDuringFetch.isDone()) {
+          invalidateDuringFetch.run();
+          exchange.sendResponseHeaders(404, -1);
+          return;
+        }
         if (!replaced.get() && exchange.getRequestURI().getPath().endsWith("missing.txt")) {
           exchange.sendResponseHeaders(404, -1);
           return;
@@ -120,6 +130,12 @@ final class NexusManagementSmokeChecks {
       assertEquals("after", request(reader, "GET", missing, null, true).body());
       assertEquals("after", request(reader, "GET", "/repository/iac-refresh/file.txt", null, true).body());
       assertEquals(4, hits.get(), "newly verified content should stay cached");
+
+      String late = "/repository/iac-refresh/late.txt";
+      assertEquals(404, request(writer, "GET", late, null, true).statusCode());
+      assertEquals(204, invalidateDuringFetch.get(5, TimeUnit.SECONDS));
+      assertEquals("after", request(writer, "GET", late, null, true).body());
+      assertEquals(6, hits.get(), "the late 404 must not suppress the next fetch");
     } finally {
       upstream.stop(0);
     }

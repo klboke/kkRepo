@@ -406,6 +406,7 @@ public class RawProxyService {
       String browsePath) {
     // Capture before I/O. A late response must not publish in a newer generation.
     var verification = tokens == null ? null : tokens.current(runtime.id(), NexusCacheType.CONTENT, now);
+    String negativeToken = verification == null ? negativeCache.captureToken(runtime) : verification.cacheToken();
     try {
       RepositoryResponse response = com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
@@ -464,7 +465,9 @@ public class RawProxyService {
               && (runtime.format() != RepositoryFormat.NUGET || canRevalidate(runtime, cached, sourceFingerprint))) {
             return reader.serveSnapshot(cached.get(), headOnly, path, runtime.rawContentDispositionOrDefault());
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, negativeCachePath(runtime, path, sourceFingerprint));
+          if (status == 404) {
+            negativeCache.rememberNotFound(runtime, negativeCachePath(runtime, path, sourceFingerprint), negativeToken);
+          }
           throw new RepositoryExceptions.NotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
