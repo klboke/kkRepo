@@ -18,12 +18,53 @@ function load(globals = {}) {
     "searchHash", "parseBrowseHash", "parseNexusSearchRoute",
     "SEARCH_CRITERIA", "CRITERION_SEPARATOR", "parseSearchCriteria", "encodeSearchCriteria", "unquoted",
     "searchCriterionProblem", "hasCoordinateCriteria", "criteriaSearchParams", "criterionRow",
+    "searchCriterionChoices", "addSearchCriterion",
     "CRITERIA_PAGE_SIZE", "fetchCriteriaComponents",
   ), context);
   return context;
 }
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test("the criterion menu uses the input labels and Nexus IDs for the selected format", () => {
+  const context = load({ document: { querySelectorAll: () => [] } });
+  const choices = format => plain(context.searchCriterionChoices(format)).map(({ id, label }) => [id, label]);
+  assert.deepEqual(choices("maven2"), [
+    ["repository_name", "Repository"], ["attributes.maven2.groupId", "Group ID"],
+    ["attributes.maven2.artifactId", "Artifact ID"], ["version", "Version"],
+  ]);
+  assert.deepEqual(choices("npm"), [
+    ["repository_name", "Repository"], ["group.raw", "Group"], ["name.raw", "Name"], ["version", "Version"],
+  ]);
+});
+
+test("choosing a new criterion appends and focuses the matching search field", () => {
+  let inserted, focused = false;
+  const container = {
+    insertAdjacentHTML: (position, html) => { inserted = { position, html }; },
+    lastElementChild: { querySelector: () => ({ focus: () => { focused = true; } }) },
+  };
+  const context = load({ document: { querySelectorAll: () => [], getElementById: () => container } });
+  const artifact = context.searchCriterionChoices("maven2").find(choice => choice.label === "Artifact ID");
+  context.addSearchCriterion(artifact, "maven2");
+  assert.equal(inserted.position, "beforeend");
+  assert.match(inserted.html, /data-search-criterion="attributes\.maven2\.artifactId" value=""/);
+  assert.equal(focused, true);
+});
+
+test("choosing a criterion already present in a Nexus link focuses its field without duplicating it", () => {
+  let focused;
+  const fields = ["group", "attributes.nuget.id"].map(id => ({
+    dataset: { searchCriterion: id }, focus: () => { focused = id; },
+  }));
+  const context = load({ document: { querySelectorAll: () => fields } });
+  const choices = context.searchCriterionChoices("nuget");
+  context.addSearchCriterion(choices.find(choice => choice.id === "group.raw"), "nuget");
+  assert.equal(focused, "group");
+  context.addSearchCriterion(choices.find(choice => choice.id === "name.raw"), "nuget");
+  assert.equal(focused, "attributes.nuget.id");
+  assert.equal(choices.find(choice => choice.id === "version").field, undefined);
+});
 
 function open(context, hash) {
   context.window.location.hash = hash;

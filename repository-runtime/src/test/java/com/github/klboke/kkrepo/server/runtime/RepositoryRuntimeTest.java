@@ -5,14 +5,32 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class RepositoryRuntimeTest {
+
+  @Test
+  void routingProjectionPreservesTheConfiguredWriterWithoutSelectingAnotherMember() {
+    var catalog = org.mockito.Mockito.mock(RepositoryDao.class);
+    var group = new RepositoryRecord(1L, "images", RepositoryFormat.DOCKER, RepositoryType.GROUP,
+        "docker-group", true, 1L, null, null, null, null, null, true,
+        Map.of("group", Map.of("writableMember", "writer")));
+    org.mockito.Mockito.when(catalog.findById(1L)).thenReturn(Optional.of(group));
+    var runtime = new RepositoryRuntimeRegistry(catalog, 0).resolveFreshById(1L).orElseThrow();
+    assertEquals("writer", runtime.dockerWritableMember());
+    assertEquals("writer", runtime.withMembers(List.of()).dockerWritableMember());
+    RepositoryPathPolicy policy = (repository, path, request) -> repository;
+    assertThrows(RepositoryPathPolicy.Blocked.class, () -> policy.forInternalRead(runtime, "/v2/team/app"));
+  }
 
   @Test
   void publicHttpsRuntimeRequiresHttpsUpstreamAndDirectTransport() {

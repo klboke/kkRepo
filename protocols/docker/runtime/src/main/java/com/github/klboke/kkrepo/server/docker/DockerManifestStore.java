@@ -35,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -138,6 +139,14 @@ public class DockerManifestStore {
       String createdByIp,
       boolean validateReferences,
       List<String> tags) {
+    return putManifest(runtime, imageName, reference, body, contentType, createdBy, createdByIp,
+        validateReferences, tags, null);
+  }
+
+  StoredManifest putManifest(
+      RepositoryRuntime runtime, String imageName, String reference, byte[] body, String contentType,
+      String createdBy, String createdByIp, boolean validateReferences, List<String> tags,
+      Consumer<List<DockerManifestDescriptor>> prepareReferences) {
     DockerPathParser.validateImageName(imageName);
     DockerDigest digest = DockerDigest.sha256(body);
     if (reference != null && DockerPathParser.isDigestReference(reference)
@@ -145,11 +154,20 @@ public class DockerManifestStore {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "manifest digest does not match reference", 400);
     }
     DockerManifestMetadata metadata = manifestParser.parse(body, contentType);
-    if (validateReferences) {
-      validateReferences(runtime, imageName, metadata);
-    }
     List<String> tagReferences = tagReferences(reference, tags);
-    enforceWritePolicy(runtime, imageName, reference, digest, tagReferences);
+    if (prepareReferences == null) {
+      if (validateReferences) validateReferences(runtime, imageName, metadata);
+      enforceWritePolicy(runtime, imageName, reference, digest, tagReferences);
+    } else {
+      // Reject forbidden overwrites before importing any dependencies from other members.
+      enforceWritePolicy(runtime, imageName, reference, digest, tagReferences);
+      var digests = metadata.references().stream().map(DockerManifestDescriptor::digest).toList();
+      var missing = dockerDao.findMissingReferencedDigests(runtime.id(), imageName, digests);
+      if (!missing.isEmpty()) {
+        prepareReferences.accept(metadata.references().stream().filter(d -> missing.contains(d.digest())).toList());
+        validateReferences(runtime, imageName, metadata);
+      }
+    }
     BlobStorage storage = blobStore.storage(runtime);
     BlobReference blobReference = storage.put(
         runtime.name(),
@@ -509,10 +527,15 @@ public class DockerManifestStore {
         "annotations", annotations);
   }
 
-  private void validateReferences(
+  private java.util.Optional<String> missingReference(
       RepositoryRuntime runtime, String imageName, DockerManifestMetadata metadata) {
     var digests = metadata.references().stream().map(DockerManifestDescriptor::digest).toList();
-    var missing = dockerDao.findMissingReferencedDigest(runtime.id(), imageName, digests);
+    return dockerDao.findMissingReferencedDigest(runtime.id(), imageName, digests);
+  }
+
+  private void validateReferences(
+      RepositoryRuntime runtime, String imageName, DockerManifestMetadata metadata) {
+    var missing = missingReference(runtime, imageName, metadata);
     if (missing.isPresent()) {
       throw new DockerProtocolException(
           DockerErrorCode.MANIFEST_BLOB_UNKNOWN,

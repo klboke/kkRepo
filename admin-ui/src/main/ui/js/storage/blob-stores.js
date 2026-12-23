@@ -764,7 +764,7 @@ async function deleteBlobStore(id) {
 
 function showBlobStoreRepositories(name) {
   const select = document.getElementById("repository-store-filter");
-  select.innerHTML = `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
+  select.innerHTML = `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`;
   select.value = name;
   document.getElementById("repository-filter").value = "";
   listState.repositorySort = { key: "totalBytes", direction: "desc" };

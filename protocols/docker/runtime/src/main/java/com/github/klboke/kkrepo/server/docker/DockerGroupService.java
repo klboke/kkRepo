@@ -72,7 +72,9 @@ public class DockerGroupService {
       boolean headOnly,
       List<String> acceptHeaders) {
     ensureGroup(group);
-    RepositoryRuntime cached = cachedManifestMember(group, imageName, reference).orElse(null);
+    // A lagging member hint on another replica must not shadow a newly published tag.
+    RepositoryRuntime cached = group.dockerWritableMember() == null
+        ? cachedManifestMember(group, imageName, reference).orElse(null) : null;
     if (cached != null) {
       try {
         DockerResponse response = getManifestFromMember(cached, imageName, reference, headOnly, acceptHeaders);
@@ -104,32 +106,44 @@ public class DockerGroupService {
 
   public DockerResponse getBlob(RepositoryRuntime group, String imageName, DockerDigest digest, boolean headOnly) {
     ensureGroup(group);
-    RepositoryRuntime cached = cachedBlobMember(group, imageName, digest).orElse(null);
-    if (cached != null) {
-      try {
-        DockerResponse response = getBlobFromMember(cached, imageName, digest, headOnly);
-        rememberBlobHit(group, cached, imageName, digest);
-        return response;
-      } catch (DockerProtocolException e) {
-        if (e.code() != DockerErrorCode.BLOB_UNKNOWN && e.code() != DockerErrorCode.NAME_UNKNOWN) {
-          throw e;
-        }
-        recordCache(group, "group_member_blob", "stale");
+    List<RepositoryRuntime> members = group.members();
+    boolean writable = group.dockerWritableMember() != null;
+    GroupMemberAssetCache.Generation generation = null;
+    RepositoryRuntime cached = null;
+    if (writable && !members.isEmpty()) {
+      // Never let a cached fallback hide a hosted write, even before the invalidation reaches this node.
+      var response = tryBlob(members.getFirst(), imageName, digest, headOnly);
+      if (response != null) return response;
+      members = members.subList(1, members.size());
+      if (members.size() > 1 && groupMemberAssetCache != null) {
+        generation = groupMemberAssetCache.captureGeneration(group, NexusCacheType.CONTENT).orElse(null);
+        cached = groupMemberAssetCache.getIfCurrent(group, blobKey(imageName, digest), NexusCacheType.CONTENT, generation)
+            .flatMap(id -> findMember(group, id)).filter(m -> m.id() != group.members().getFirst().id()).orElse(null);
+        recordCache(group, "group_member_blob", cached == null ? "miss" : "hit");
       }
+    } else if (!writable) {
+      cached = cachedBlobMember(group, imageName, digest).orElse(null);
     }
-    for (RepositoryRuntime member : group.members()) {
-      if (cached != null && member.id() == cached.id()) {
-        continue;
-      }
-      try {
-        DockerResponse response = getBlobFromMember(member, imageName, digest, headOnly);
-        rememberBlobHit(group, member, imageName, digest);
+    if (cached != null) {
+      var response = tryBlob(cached, imageName, digest, headOnly);
+      if (response != null) {
+        if (!writable) rememberBlobHit(group, cached, imageName, digest);
         return response;
-      } catch (DockerProtocolException e) {
-        if (e.code() != DockerErrorCode.BLOB_UNKNOWN && e.code() != DockerErrorCode.NAME_UNKNOWN) {
-          throw e;
-        }
       }
+      recordCache(group, "group_member_blob", "stale");
+    }
+    for (RepositoryRuntime member : members) {
+      if (cached != null && member.id() == cached.id()) continue;
+      var response = tryBlob(member, imageName, digest, headOnly);
+      if (response == null) continue;
+      if (generation != null) {
+        groupMemberAssetCache.putIfCurrent(group, blobKey(imageName, digest), NexusCacheType.CONTENT,
+            member.id(), generation);
+        recordCache(group, "group_member_blob", "store");
+      } else if (!writable) {
+        rememberBlobHit(group, member, imageName, digest);
+      }
+      return response;
     }
     throw new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value());
   }
@@ -251,18 +265,23 @@ public class DockerGroupService {
     };
   }
 
-  private DockerResponse getBlobFromMember(
+  private DockerResponse tryBlob(
       RepositoryRuntime member, String imageName, DockerDigest digest, boolean headOnly) {
-    return switch (member.type()) {
-      case HOSTED -> hosted.getBlob(member, imageName, digest, headOnly);
-      case PROXY -> proxy.getBlob(member, imageName, digest, headOnly);
-      case GROUP -> getBlob(member, imageName, digest, headOnly);
-    };
+    try {
+      return switch (member.type()) {
+        case HOSTED -> hosted.getBlob(member, imageName, digest, headOnly);
+        case PROXY -> proxy.getBlob(member, imageName, digest, headOnly);
+        case GROUP -> getBlob(member, imageName, digest, headOnly);
+      };
+    } catch (DockerProtocolException e) {
+      if (e.code() == DockerErrorCode.BLOB_UNKNOWN || e.code() == DockerErrorCode.NAME_UNKNOWN) return null;
+      throw e;
+    }
   }
 
   private void rememberManifestHit(
       RepositoryRuntime group, RepositoryRuntime member, String imageName, String reference) {
-    if (groupMemberAssetCache == null) {
+    if (groupMemberAssetCache == null || group.dockerWritableMember() != null) {
       return;
     }
     groupMemberAssetCache.put(group, manifestKey(imageName, reference), NexusCacheType.METADATA, member.id());

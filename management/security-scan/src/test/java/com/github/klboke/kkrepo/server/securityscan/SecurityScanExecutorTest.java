@@ -104,6 +104,40 @@ class SecurityScanExecutorTest {
   }
 
   @Test
+  void countsAndPersistsTheSameDistinctFindingsWithLegacyOrMissingKeys() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.ASSET_BLOB);
+    when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());
+    var first = locatedFinding("old-key", "app.jar");
+    var second = locatedFinding("old-key", "other.jar");
+    var fallback = locatedFinding(null, "bin/a", "bin/b");
+    var reordered = locatedFinding("", "bin/b", "bin/a", "bin/a");
+    when(fixture.adapter.match(any(), any())).thenReturn(new MatchResponse(
+        "adapter", "1", "grype", "2.0", "db-1", NOW, "cap",
+        ScanCompleteness.COMPLETE, "{}".getBytes(),
+        List.of(first, second, first, fallback, reordered), null));
+
+    ScanRun run = fixture.executor.execute(fixture.task);
+
+    assertEquals(ScanState.COMPLETE, run.status());
+    assertEquals(3, run.findingCount());
+    assertEquals(3, run.highCount());
+    assertEquals(3, run.fixableFindingCount());
+    ArgumentCaptor<List<SecurityScanDao.ScanFinding>> stored = ArgumentCaptor.captor();
+    verify(fixture.finalizer).finalizeRun(any(), any(), any(), anyString(), any(), stored.capture());
+    assertEquals(run.findingCount(), stored.getValue().size());
+    assertEquals(3, stored.getValue().stream()
+        .map(SecurityScanDao.ScanFinding::findingKey).distinct().count());
+    assertEquals(List.of(first.locations(), second.locations(), fallback.locations()),
+        stored.getValue().stream().map(SecurityScanDao.ScanFinding::locations).toList());
+  }
+
+  private static Finding locatedFinding(String key, String... paths) {
+    return new Finding(
+        key, "CVE-1", List.of(), "fixture", "pkg:maven/acme/app@1", "app", "1", List.of("2"),
+        Severity.HIGH, "fixture", null, null, null, null, null, List.of(paths), "active");
+  }
+
+  @Test
   void isolatesCondaCatalogAndSbomReuseFromGenericArchives() throws Exception {
     Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.CONDA_PACKAGE);
     when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());

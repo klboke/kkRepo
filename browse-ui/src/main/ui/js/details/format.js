@@ -1,11 +1,4 @@
-import { escapeHtml } from "#ui-shared/markup.js";
-function formatBytes(size) {
-  if (size == null || isNaN(size)) return "";
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KiB`;
-  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
-  return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
-}
+import { escapeHtml, formatBytes } from "#ui-shared/markup.js";
 
 function formatBytesDetail(size) {
   if (size == null || isNaN(size)) return "-";

@@ -16,7 +16,7 @@
                 <div class="form-title" id="routing-rule-form-title">Create routing rule</div>
                 <div class="form-grid">
                   <label><span>Name <span class="required-mark">*</span></span><input id="routing-rule-name" required maxlength="200" pattern="[a-zA-Z0-9\-][a-zA-Z0-9_.\-]*"></label>
-                  <label><span>Mode</span><select id="routing-rule-mode"><option value="BLOCK">Block matching paths</option><option value="ALLOW">Allow only matching paths</option></select></label>
+                  <label><span>Mode</span><kk-picker><select id="routing-rule-mode" hidden><option value="BLOCK">Block matching paths</option><option value="ALLOW">Allow only matching paths</option></select></kk-picker></label>
                   <label class="full-width"><span>Description</span><input id="routing-rule-description" maxlength="1024"></label>
                   <label class="full-width"><span>Matchers <span class="required-mark">*</span></span><textarea id="routing-rule-matchers" rows="5" required spellcheck="false" placeholder="/com/company/.*" aria-describedby="routing-rule-syntax"></textarea></label>
                 </div>

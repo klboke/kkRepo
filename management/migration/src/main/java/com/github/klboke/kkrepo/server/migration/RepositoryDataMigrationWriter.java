@@ -392,15 +392,29 @@ class RepositoryDataMigrationWriter {
             if (repository.format() == RepositoryFormat.DOCKER && dockerRegistryDao != null) {
               dockerRegistryDao.lockRepositoryForMutation(repository.id());
             }
-            WriteResult persisted = persist(repository, source, upload, contentType, null, expectedPackument);
+            WriteResult persisted = persist(repository, source, upload, contentType, null, expectedPackument, null);
             indexMigratedDockerAsset(repository, source, upload, contentType, persisted);
             projectMigratedHuggingFace(
                 repository, source, upload, contentType, persisted, huggingFaceIdentity);
+            // Recheck under the transaction's row locks after uploading, on every retry.
+            Map<String, Long> sizes = new LinkedHashMap<>();
+            checksumUploads.values().forEach(item -> {
+              Digests digest = item.upload().digests();
+              sizes.put(digest.sha256(), digest.size());
+            });
+            var reusable = sizes.isEmpty() ? Map.<String, AssetBlobRecord>of()
+                : assetDao.findReusableBlobsBySha256(repository.blobStoreId(), sizes);
+            Map<String, Long> siblings = new LinkedHashMap<>();
             for (Map.Entry<MavenPath, ChecksumUpload> entry : checksumUploads.entrySet()) {
               ChecksumUpload checksum = entry.getValue();
               WriteResult persistedChecksum = persist(
-                  repository, checksum.source(), checksum.upload(), MavenContentType.CHECKSUM, persisted.componentId(), null);
+                  repository, checksum.source(), checksum.upload(), MavenContentType.CHECKSUM,
+                  persisted.componentId(), null, reusable);
+              siblings.put(checksum.source().sourcePath(), persistedChecksum.assetId());
               checksumResults.put(entry.getKey(), persistedChecksum);
+            }
+            if (!siblings.isEmpty()) {
+              browseNodeDao.upsertSiblingAssets(repository.id(), siblings, persisted.componentId());
             }
             return persisted;
           });
@@ -434,14 +448,33 @@ class RepositoryDataMigrationWriter {
     if (!RepositoryDataMigrationPaths.shouldGenerateMavenChecksumSiblings(mainPath)) {
       return Map.of();
     }
+    Map<GeneratedMavenChecksum, Digests> payloads = new LinkedHashMap<>();
+    Map<String, Long> sizes = new LinkedHashMap<>();
+    for (var checksum : generatedMavenChecksums(mainPath, digests)) {
+      byte[] bytes = checksum.payload();
+      Digests hashes = new Digests(
+          hex(digest(HashType.MD5.javaAlgorithm()).digest(bytes)),
+          hex(digest(HashType.SHA1.javaAlgorithm()).digest(bytes)),
+          hex(digest(HashType.SHA256.javaAlgorithm()).digest(bytes)),
+          hex(digest(HashType.SHA512.javaAlgorithm()).digest(bytes)), bytes.length);
+      payloads.put(checksum, hashes);
+      sizes.put(hashes.sha256(), hashes.size());
+    }
+    var existing = assetDao.findReusableBlobsBySha256(repository.blobStoreId(), sizes);
     Map<MavenPath, ChecksumUpload> uploads = new LinkedHashMap<>();
     try {
-      for (GeneratedMavenChecksum checksum : generatedMavenChecksums(mainPath, digests)) {
-        RepositoryDataMigrationAssetRecord checksumSource =
-            generatedChecksumSource(source, checksum.path().path(), checksum.payload().length);
-        DigestedUpload checksumUpload = uploadWithDigests(
-            repository, storage, checksumSource, new ByteArrayInputStream(checksum.payload()), true);
-        uploads.put(checksum.path(), new ChecksumUpload(checksumSource, checksumUpload));
+      for (var entry : payloads.entrySet()) {
+        var checksum = entry.getKey();
+        var hashes = entry.getValue();
+        var previous = existing.get(hashes.sha256());
+        String path = checksum.path().path();
+        // The four tiny checksum payloads already live in memory.
+        BlobReference ref = previous == null
+            ? storage.put(repository.name(), path, new ByteArrayInputStream(checksum.payload()),
+                hashes.size(), hashes.sha256())
+            : BlobReferenceCodec.reference(previous.blobRef(), previous.objectKey(), previous.sha256(), previous.size());
+        var staged = new DigestedUpload(ref, hashes, null, previous == null);
+        uploads.put(checksum.path(), new ChecksumUpload(generatedChecksumSource(source, path, hashes.size()), staged));
       }
       return uploads;
     } catch (RuntimeException e) {
@@ -564,7 +597,7 @@ class RepositoryDataMigrationWriter {
   private static RepositoryDataMigrationAssetRecord generatedChecksumSource(
       RepositoryDataMigrationAssetRecord source,
       String checksumPath,
-      int payloadSize) {
+      long payloadSize) {
     LinkedHashMap<String, Object> metadata = new LinkedHashMap<>();
     metadata.put("source", "nexus-repository-data-migration");
     metadata.put("generatedFrom", source.sourcePath());
@@ -583,7 +616,7 @@ class RepositoryDataMigrationWriter {
         source.version(),
         "checksum",
         MavenContentType.CHECKSUM,
-        (long) payloadSize,
+        payloadSize,
         null,
         source.sourceLastUpdatedAt(),
         source.sourceLastDownloadedAt(),
@@ -626,7 +659,8 @@ class RepositoryDataMigrationWriter {
       DigestedUpload upload,
       String contentType,
       Long componentIdOverride,
-      NpmPackumentSnapshot expectedPackument) {
+      NpmPackumentSnapshot expectedPackument,
+      Map<String, AssetBlobRecord> checksumBlobs) {
     Instant now = Instant.now();
     Instant lastUpdatedAt = source.sourceLastUpdatedAt() == null ? now : source.sourceLastUpdatedAt();
     BlobReference ref = upload.reference();
@@ -636,6 +670,12 @@ class RepositoryDataMigrationWriter {
         ? migratedCargoMetadata(source, upload)
         : null;
 
+    String browsePath = repository.format() == RepositoryFormat.HUGGINGFACE
+        ? requireHuggingFaceMigrationIdentity(source).browsePath()
+        : source.sourcePath();
+    if (checksumBlobs == null) {
+      browseNodeDao.guardRootCreation(repository.id(), browsePath);
+    }
     assetDao.prepareWrite(repository.id(), repository.format(), source.sourcePath());
     Optional<AssetRecord> existing = assetDao.findAssetByPath(repository.id(), source.sourcePath());
     if (expectedPackument != null) {
@@ -649,8 +689,12 @@ class RepositoryDataMigrationWriter {
     }
     Long previousBlobId = existing.map(AssetRecord::assetBlobId).orElse(null);
 
-    AssetBlobRecord persistedBlob = assetDao.findReusableBlobBySha256(
-        repository.blobStoreId(), digests.sha256(), digests.size()).orElse(null);
+    AssetBlobRecord persistedBlob = checksumBlobs == null
+        ? assetDao.findReusableBlobBySha256(repository.blobStoreId(), digests.sha256(), digests.size()).orElse(null)
+        : checksumBlobs.get(digests.sha256());
+    if (persistedBlob == null && !upload.uploaded()) {
+      throw new IllegalStateException("Reusable blob disappeared during migration of " + source.sourcePath());
+    }
     long blobId;
     if (persistedBlob == null) {
       Map<String, Object> blobAttributes = blobAttributes(digests);
@@ -726,11 +770,9 @@ class RepositoryDataMigrationWriter {
     if (previousBlobId != null && previousBlobId != blobId) {
       assetDao.markBlobDeletedIfUnreferenced(previousBlobId, "asset replaced by repository data migration");
     }
-    String browsePath = repository.format() == RepositoryFormat.HUGGINGFACE
-        ? requireHuggingFaceMigrationIdentity(source).browsePath()
-        : source.sourcePath();
-    browseNodeDao.upsertPathAncestors(
-        repository.id(), browsePath, persistedAsset.id(), componentId);
+    if (checksumBlobs == null) {
+      browseNodeDao.upsertPathAncestors(repository.id(), browsePath, persistedAsset.id(), componentId);
+    }
     enqueueDerivedIndex(repository, source);
     if (repository.format() == RepositoryFormat.NPM && assetMetadataCache != null) {
       assetMetadataCache.evictAfterCommit(repository.id(), source.sourcePath());
@@ -1049,7 +1091,7 @@ class RepositoryDataMigrationWriter {
   }
 
   private void deleteTemp(DigestedUpload upload) {
-    if (upload != null) {
+    if (upload != null && upload.tempFile() != null) {
       TempBlobFiles.deleteQuietly(upload.tempFile());
     }
   }
