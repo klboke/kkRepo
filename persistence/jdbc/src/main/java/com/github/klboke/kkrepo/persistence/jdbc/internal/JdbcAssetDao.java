@@ -294,6 +294,26 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         .flatMap(this::lockLiveBlobById);
   }
 
+  @Override
+  public Map<String, AssetBlobRecord> findReusableBlobsBySha256(long storeId, Map<String, Long> sizes) {
+    if (sizes.isEmpty()) return Map.of();
+    // Limit each lookup separately even if many old imports share the same checksum.
+    // Lock live rows by primary key in one order inside the publication transaction.
+    String candidates = String.join(" UNION ALL ",
+        Collections.nCopies(sizes.size(), "(" + reusableBlobIdSql(false) + ")"));
+    List<Object> args = new ArrayList<>();
+    sizes.forEach((hash, size) -> Collections.addAll(args, storeId, hash, size));
+    List<AssetBlobRecord> rows = jdbcTemplate.query("""
+        SELECT b.* FROM asset_blob b
+        JOIN (%s) candidates ON candidates.id = b.id
+        WHERE b.deleted_at IS NULL
+        ORDER BY b.id FOR UPDATE OF b
+        """.formatted(candidates), blobRowMapper, args.toArray());
+    Map<String, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (var row : rows) found.put(row.sha256(), row);
+    return found;
+  }
+
   public Optional<AssetBlobRecord> recoverDeletedBlobBySha256(long blobStoreId, String sha256, long size) {
     if (sha256 == null || sha256.isBlank()) return Optional.empty();
     return findReusableBlobIdBySha256(blobStoreId, sha256, size, true)
@@ -566,6 +586,31 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         ORDER BY a.id
         LIMIT 1
         """, assetRowMapper, repositoryId, sha256).stream().findFirst();
+  }
+
+  @Override
+  public Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums) {
+    List<String> hashes = checksums.stream().distinct().toList();
+    Map<String, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (int start = 0; start < hashes.size(); start += 500) {
+      List<String> batch = hashes.subList(start, Math.min(hashes.size(), start + 500));
+      var args = new ArrayList<Object>();
+      args.add(repositoryId);
+      args.addAll(batch);
+      jdbcTemplate.query("""
+          SELECT b.* FROM asset_blob b
+          JOIN asset a ON a.asset_blob_id = b.id
+          JOIN (
+            SELECT MIN(a.id) AS id FROM asset a
+            JOIN asset_blob b ON b.id = a.asset_blob_id
+            WHERE a.repository_id = ? AND a.format = 'docker' AND a.kind = 'BLOB'
+              AND b.deleted_at IS NULL AND b.sha256 IN (%s)
+            GROUP BY b.sha256
+          ) first_asset ON first_asset.id = a.id
+          """.formatted(placeholders(batch.size())), blobRowMapper, args.toArray())
+          .forEach(blob -> found.put(blob.sha256(), blob));
+    }
+    return found;
   }
 
   @Override

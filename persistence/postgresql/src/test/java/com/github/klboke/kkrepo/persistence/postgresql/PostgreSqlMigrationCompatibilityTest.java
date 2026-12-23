@@ -12,7 +12,28 @@ import org.junit.jupiter.api.Test;
 
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 79;
+  private static final int LATEST_MIGRATION = 80;
+
+  @Test
+  void contentEventIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
+    String path = "db/migration/postgresql/V78__scan_content_event_priority.sql";
+    try (InputStream stream = getClass().getResourceAsStream("/" + path + ".conf")) {
+      assertNotNull(stream);
+      assertEquals("executeInTransaction=false", new String(stream.readAllBytes(), StandardCharsets.UTF_8).trim());
+    }
+    jdbc().execute("DROP INDEX idx_security_scan_task_event");
+    jdbc().execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+      org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+          new org.springframework.core.io.support.EncodedResource(
+              new org.springframework.core.io.ClassPathResource(path), StandardCharsets.UTF_8));
+      return null;
+    });
+    assertEquals(2, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname IN ('idx_security_scan_candidate_event', 'idx_security_scan_task_event')
+          AND i.indisvalid AND i.indpred IS NOT NULL
+        """, Integer.class));
+  }
 
   @Test
   void completionIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {

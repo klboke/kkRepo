@@ -11,7 +11,7 @@
               <input id="repository-filter" type="search" placeholder="Filter">
             </label>
             <button class="create-button secondary" id="repository-usage-refresh" type="button"><span class="lucide-icon icon-refresh-cw" aria-hidden="true"></span> Refresh</button>
-            <label class="select-filter"><span>Blob store</span><select id="repository-store-filter" aria-label="Filter by blob store"><option value="">All blob stores</option></select></label>
+            <kk-picker class="store-filter"><select id="repository-store-filter" aria-label="Filter by blob store" hidden><option value="">All blob stores</option></select></kk-picker>
             <label class="column-choice"><input type="checkbox" id="repository-all-columns"><span>All columns</span></label>
           </div>
           <div class="usage-overview">
@@ -76,7 +76,7 @@
               </label>
               <label>
                 <span>Blob store <span class="required-mark">*</span></span>
-                <select id="repository-blobstore" name="blobStoreName"></select>
+                <kk-picker><select id="repository-blobstore" name="blobStoreName" hidden></select></kk-picker>
               </label>
               <label class="checkbox-field">
                 <input id="repository-online" name="online" type="checkbox" checked>
@@ -91,10 +91,10 @@
               <legend>Raw settings</legend>
               <label>
                 <span>Content disposition</span>
-                <select id="repository-raw-content-disposition">
+                <kk-picker><select id="repository-raw-content-disposition" hidden>
                   <option value="ATTACHMENT">Attachment</option>
                   <option value="INLINE">Inline</option>
-                </select>
+                </select></kk-picker>
                 <small>Choose Inline to display HTML pages in the browser. Only use it for trusted content.</small>
               </label>
             </fieldset>
@@ -107,31 +107,31 @@
               </label>
               <label>
                 <span>Write policy</span>
-                <select id="repository-write-policy">
+                <kk-picker><select id="repository-write-policy" hidden>
                   <option value="ALLOW">Allow redeploy</option>
                   <option value="ALLOW_ONCE">Disable redeploy</option>
                   <option value="DENY">Read-only</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="maven-only">
                 <span>Version policy</span>
-                <select id="repository-version-policy">
+                <kk-picker><select id="repository-version-policy" hidden>
                   <option value="RELEASE">Release</option>
                   <option value="SNAPSHOT">Snapshot</option>
                   <option value="MIXED">Mixed</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="maven-only">
                 <span>Layout policy</span>
-                <select id="repository-layout-policy">
+                <kk-picker><select id="repository-layout-policy" hidden>
                   <option value="STRICT">Strict</option>
                   <option value="PERMISSIVE">Permissive</option>
-                </select>
+                </select></kk-picker>
               </label>
             </fieldset>
             <fieldset class="form-grid" id="repository-proxy-fields" hidden>
               <legend>Proxy settings</legend>
-              <label class="full-width"><span>Routing Rule</span><select id="repository-routing-rule"><option value="">None</option></select><span id="repository-routing-rule-status" role="status"></span></label>
+              <label class="full-width"><span>Routing Rule</span><kk-picker><select id="repository-routing-rule" hidden><option value="">None</option></select></kk-picker><span id="repository-routing-rule-status" role="status"></span></label>
               <label>
                 <span class="field-label"><span id="repository-remote-url-label">Remote URL <span class="required-mark">*</span></span>
                   <span id="repository-swift-proxy-help" class="field-help" tabindex="0" role="note" hidden
@@ -166,10 +166,10 @@
               </label>
               <label id="repository-remote-authentication-field" hidden>
                 <span>Upstream authentication</span>
-                <select id="repository-remote-authentication-type">
+                <kk-picker><select id="repository-remote-authentication-type" hidden>
                   <option value="auto">Basic / Bearer</option>
                   <option value="ntlm">NTLM</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label id="repository-remote-ntlm-domain-field" hidden>
                 <span>NTLM domain</span>
@@ -249,11 +249,11 @@
             <fieldset class="form-grid" id="repository-outbound-proxy-fields" hidden>
               <legend>Outbound network proxy</legend>
               <label class="full-width outbound-proxy-mode"><span>Proxy mode</span>
-                <select id="repository-outbound-proxy-mode">
+                <kk-picker><select id="repository-outbound-proxy-mode" hidden>
                   <option value="DIRECT">Direct connection</option>
                   <option value="INHERIT">Use system settings</option>
                   <option value="OVERRIDE">Use repository settings</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span class="field-label"><span id="repository-outbound-proxy-type-label">Proxy type</span>
@@ -263,11 +263,11 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="repository-outbound-proxy-type" aria-labelledby="repository-outbound-proxy-type-label">
+                <kk-picker><select id="repository-outbound-proxy-type" aria-labelledby="repository-outbound-proxy-type-label" hidden>
                   <option value="" disabled>Not configured</option>
                   <option value="HTTP">HTTP</option>
                   <option value="SOCKS">SOCKS</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span>Proxy host</span>
@@ -324,7 +324,7 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <input id="repository-docker-tls-bundle" list="docker-tls-bundles" placeholder="Default TLS configuration">
+                <input id="repository-docker-tls-bundle" data-suggestions="docker-tls-bundles" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Default TLS configuration">
                 <datalist id="docker-tls-bundles"></datalist>
               </label>
               <label class="full-width">
@@ -409,10 +409,10 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="repository-apt-metadata-mode" aria-labelledby="repository-apt-metadata-mode-label">
+                <kk-picker><select id="repository-apt-metadata-mode" aria-labelledby="repository-apt-metadata-mode-label" hidden>
                   <option value="PASSTHROUGH">Passthrough upstream signatures</option>
                   <option value="RESIGN">Verify cache and sign locally</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span>Valid-Until (days)</span>
@@ -476,10 +476,10 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="repository-alpine-metadata-mode" aria-labelledby="repository-alpine-metadata-mode-label">
+                <kk-picker><select id="repository-alpine-metadata-mode" aria-labelledby="repository-alpine-metadata-mode-label" hidden>
                   <option value="PASSTHROUGH">Passthrough upstream signature</option>
                   <option value="RESIGN">Verify and sign locally</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span>Public key filename</span>
@@ -487,11 +487,11 @@
               </label>
               <label>
                 <span>Signature type</span>
-                <select id="repository-alpine-signature-type">
+                <kk-picker><select id="repository-alpine-signature-type" hidden>
                   <option value="RSA">RSA / SHA-1 compatibility</option>
                   <option value="RSA256">RSA / SHA-256</option>
                   <option value="RSA512">RSA / SHA-512</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="full-width">
                 <span>Description</span>
@@ -532,6 +532,36 @@
                 <span>Write target (hosted member)</span>
                 <input id="repository-group-write-target" type="text" placeholder="Optional; defaults to the first hosted member" maxlength="200">
               </label>
+              <div class="form-field full-width" id="repository-writable-member-field" hidden>
+                <span class="field-label"><span id="writable-member-label">Writable repository</span>
+                  <span class="field-help" tabindex="0" role="note" data-tooltip-placement="top"
+                    aria-label="Put a Docker hosted repository first, then select it here to enable pushes."
+                    data-tooltip="Put a Docker hosted repository first, then select it here to enable pushes.">
+                    <span class="lucide-icon icon-info" aria-hidden="true"></span>
+                  </span>
+                </span>
+                <div class="recipe-combobox">
+                  <button class="recipe-combobox-trigger" id="repository-writable-member" type="button" role="combobox"
+                    aria-haspopup="listbox" aria-expanded="false" aria-controls="writable-member-options"
+                    aria-labelledby="writable-member-label writable-member-value" disabled>
+                    <span class="recipe-combobox-value" id="writable-member-value">
+                      <span id="writable-member-placeholder">Read-only</span>
+                      <span id="writable-member-name" data-i18n-skip hidden></span>
+                    </span>
+                    <span class="recipe-combobox-caret lucide-icon icon-chevron-down" aria-hidden="true"></span>
+                  </button>
+                  <div class="recipe-combobox-popover" id="writable-member-popover" popover="manual" hidden>
+                    <div class="recipe-combobox-options" id="writable-member-options" role="listbox" aria-labelledby="writable-member-label">
+                      <div class="recipe-combobox-option" id="writable-member-none" role="option" aria-selected="true">
+                        <span>Read-only</span><span class="lucide-icon icon-check" aria-hidden="true"></span>
+                      </div>
+                      <div class="recipe-combobox-option" id="writable-member-hosted" role="option" aria-selected="false">
+                        <span id="writable-member-candidate" data-i18n-skip></span><span class="lucide-icon icon-check" aria-hidden="true"></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <div class="full-width member-transfer" id="member-transfer">
                 <div class="member-pane" data-side="available">
                   <div class="member-pane-head">

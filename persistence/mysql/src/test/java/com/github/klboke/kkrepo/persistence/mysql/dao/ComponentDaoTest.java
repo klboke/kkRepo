@@ -280,6 +280,46 @@ class ComponentDaoTest {
   }
 
   @Test
+  void broadCoordinateRangesDriveBothSearchesOnlyForBroadKeywords() {
+    for (int probeRows : List.of(0, 1)) {
+      RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(probeRows);
+      ComponentDao dao = new JdbcComponentDao(jdbc, new JsonColumns(new ObjectMapper(), DIALECT), DIALECT);
+      var keyword = new ComponentSearchFilter.KeywordCriterion("common");
+      var group = new ComponentSearchFilter(ComponentSearchFilter.TextCriterion.exact("org.acme"), null, null, keyword);
+      var version = new ComponentSearchFilter(null, null, ComponentSearchFilter.TextCriterion.exact("1.0"), keyword);
+      for (var criterion : List.of(group, version)) {
+        dao.searchPageByRepositoryIds(List.of(1L), RepositoryFormat.MAVEN2, null, criterion, null, 20, Map.of());
+        Assertions.assertEquals(probeRows == 1,
+            jdbc.sql.contains("FROM component c STRAIGHT_JOIN component_search cs"), jdbc.sql);
+        dao.listSearchPage(1L, RepositoryFormat.MAVEN2, criterion, 42, 20, 500);
+        Assertions.assertEquals(probeRows == 1,
+            jdbc.sql.contains("FROM component c STRAIGHT_JOIN (SELECT cs.component_id"), jdbc.sql);
+      }
+      Assertions.assertEquals(1, jdbc.probeCalls);
+    }
+  }
+
+  @Test
+  void aNarrowCoordinateRangeSkipsTheFullTextProbeWithoutAffectingOtherSearches() {
+    RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
+    jdbc.coordinateRows = 1;
+    ComponentDao dao = new JdbcComponentDao(jdbc, new JsonColumns(new ObjectMapper(), DIALECT), DIALECT);
+    var keyword = new ComponentSearchFilter.KeywordCriterion("common");
+    var exact = new ComponentSearchFilter(null, ComponentSearchFilter.TextCriterion.exact("tool"), null, keyword);
+
+    dao.searchPageByRepositoryIds(List.of(1L), RepositoryFormat.MAVEN2, null, exact, null, 20, Map.of());
+    assertTrue(jdbc.sql.contains("FROM component c STRAIGHT_JOIN component_search cs"));
+    dao.listSearchPage(1L, RepositoryFormat.MAVEN2, exact, 0, 20, 500);
+    assertTrue(jdbc.sql.contains("FROM component c STRAIGHT_JOIN (SELECT cs.component_id"));
+    Assertions.assertEquals(0, jdbc.probeCalls);
+
+    var unfiltered = new ComponentSearchFilter(null, null, null, keyword);
+    dao.searchPageByRepositoryIds(List.of(1L), RepositoryFormat.MAVEN2, null, unfiltered, null, 20, Map.of());
+    Assertions.assertEquals(1, jdbc.probeCalls);
+    assertTrue(jdbc.sql.contains("FROM component_search cs"));
+  }
+
+  @Test
   void formattedFulltextSearchContainsConcretePredicateAndSingleComponentSource() {
     RecordingJdbcTemplate jdbcTemplate = new RecordingJdbcTemplate();
     ComponentDao dao = new JdbcComponentDao(
@@ -331,6 +371,7 @@ class ComponentDaoTest {
 
   private static final class RecordingJdbcTemplate extends JdbcTemplate {
     private final int probeRows;
+    private int coordinateRows = Integer.MAX_VALUE;
     private String sql;
     private String probeSql;
     private Object[] probeArgs;
@@ -348,6 +389,12 @@ class ComponentDaoTest {
     public <T> List<T> query(String sql, RowMapper<T> rowMapper, Object... args) {
       this.sql = sql;
       return List.of();
+    }
+
+    @Override
+    public <T> T queryForObject(String sql, Class<T> type, Object... args) {
+      assertTrue(sql.startsWith("SELECT COUNT(*) FROM (SELECT 1 FROM component c"), sql);
+      return type.cast(Math.min(coordinateRows, (Integer) args[args.length - 1]));
     }
 
     @Override

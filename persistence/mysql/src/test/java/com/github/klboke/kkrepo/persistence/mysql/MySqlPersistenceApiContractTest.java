@@ -13,6 +13,8 @@ import org.junit.jupiter.api.TestInfo;
 /** Runs the reusable public persistence contract against a real MySQL 8 database. */
 class MySqlPersistenceApiContractTest extends PersistenceApiContract {
   private static final Set<String> STATE_SENSITIVE_CONTRACTS = Set.of(
+      "migrationJsonBindingExtractionAndBooleanUpdateUsePublicContracts",
+      "repositoryMigrationMergesRangesAcrossRepositoriesInAssetOrder",
       "cleanupPoliciesPersistTargetsSchedulesAndBoundedRunResults",
       "securityScanPolicyDeletionRemovesOnlyUnusedFamiliesAndFencesRevisions",
       "securityScanPolicyDeletionProtectsEveryReferenceIncludingOlderRevisions",
@@ -25,7 +27,11 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningKeepsNewestScannerSnapshotWhenRematchesCompleteOutOfOrder",
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
+      "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
+      "securityScanningUsesIdlePolicyTurnsForNewUploads",
+      "securityScanningPrioritizesContentEventsDuringRecentBackfill",
+      "securityScanningRequeuesAFirstObservationFailureExactlyOnce",
       "securityScanningDefersCapacityWithoutSpendingAttempts",
       "securityScanningRecoversFinalAttemptsAndCleansUnreferencedHistory");
 

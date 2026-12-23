@@ -407,6 +407,7 @@ class ComponentSearchControllerSecurityTest {
 
     ComponentSearchController.ComponentSearchResponse filtered = controller.search(
         "demo", "apt", 10, "stable", "main", "amd64", "demo-source", "cccccccc",
+        null, null, null, null, null,
         request("GET", "/internal/search/components"));
     assertEquals(1, filtered.count());
     assertEquals("demo", filtered.items().getFirst().name());
@@ -415,6 +416,7 @@ class ComponentSearchControllerSecurityTest {
         ResponseStatusException.class,
         () -> controller.search(
             "demo", "maven2", 10, "stable", null, null, null, null,
+            null, null, null, null, null,
             request("GET", "/internal/search/components")));
     assertEquals(HttpStatus.BAD_REQUEST, wrongFormat.getStatusCode());
   }

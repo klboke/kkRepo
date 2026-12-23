@@ -54,6 +54,11 @@ public record OpenVsxQuery(
    * and 7 = ExtensionName. Batched client queries carry several name/ID criteria, so same-typed
    * values accumulate instead of overwriting the previous one; within one field they OR, across
    * fields they AND.
+   *
+   * <p>VS Code sends filter 7 as a publisher-qualified name ({@code acme.demo}) when looking up an
+   * extension without a UUID (see {@code extensionGalleryService.ts}); the name filter therefore
+   * matches both the bare extension name and the qualified {@code namespace.name} identifier, so
+   * two publishers that both publish {@code demo} can be told apart.
    */
   public OpenVsxQuery withVscodeBody(byte[] body, ObjectMapper objectMapper) {
     if (body == null || body.length == 0) return this;
@@ -124,7 +129,9 @@ public record OpenVsxQuery(
       return false;
     }
     if (!extensionNames.isEmpty()
-        && extensionNames.stream().noneMatch(candidate -> candidate.equalsIgnoreCase(name))) {
+        && extensionNames.stream().noneMatch(candidate ->
+            candidate.equalsIgnoreCase(name)
+                || candidate.equalsIgnoreCase(namespace + "." + name))) {
       return false;
     }
     return extensionVersion == null || extensionVersion.isBlank()

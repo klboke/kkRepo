@@ -225,6 +225,39 @@ class RepositoryDataMigrationWriterTest {
   }
 
   @Test
+  void mavenMigrationStreamsFourExactChecksumsAndLinksSiblingsTogether() {
+    var target = new RepositoryRecord(16L, "maven-hosted", RepositoryFormat.MAVEN2, RepositoryType.HOSTED,
+        "maven2-hosted", true, 1L, null, null, null, null, "ALLOW_ONCE", true, Map.of());
+    var repositories = mock(RepositoryDao.class);
+    when(repositories.findById(16L)).thenReturn(Optional.of(target));
+    var components = mock(ComponentDao.class);
+    when(components.upsertReturningId(any())).thenReturn(501L);
+    var storage = new MemoryBlobStorage();
+    var browse = mock(BrowseNodeDao.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    var writer = new RepositoryDataMigrationWriter(repositories, components, new RecordingAssetDao(), browse,
+        new FixedBlobStorageRegistry(storage), mock(RepositoryIndexRebuildDao.class),
+        mock(DockerRegistryDao.class), new DockerManifestParser(new ObjectMapper()), null,
+        new TransientTransactionRetry(new RecordingTransactionManager(), 1, 0));
+    String path = "com/acme/app/1.0/app-1.0.jar";
+    var source = new RepositoryDataMigrationAssetRecord(
+        1L, 2L, "source", "component", path, PersistenceHashes.pathHash(path),
+        RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT", "application/java-archive",
+        (long) SAMPLE.length, "source-blob-ref", Instant.EPOCH, null, Instant.EPOCH, Instant.EPOCH,
+        "nexus", "127.0.0.1", "PENDING", 0, null, null, null, null, null, null, Map.of(), Instant.EPOCH);
+    writer.write(16L, source, new ByteArrayInputStream(SAMPLE), "application/java-archive", true);
+    assertEquals(1, storage.fileUploads);
+    assertEquals(4, storage.streams.size());
+    Map<String, Long> expected = new java.util.LinkedHashMap<>();
+    for (var checksum : RepositoryDataMigrationWriter.generatedMavenChecksums(
+        MAVEN_PATH_PARSER.parsePath(path), digest(HashType.MD5), digest(HashType.SHA1),
+        digest(HashType.SHA256), digest(HashType.SHA512))) {
+      assertArrayEquals(checksum.payload(), storage.streams.get(checksum.path().path()));
+      expected.put(checksum.path().path(), 200L);
+    }
+    verify(browse).upsertSiblingAssets(16L, expected, 501L);
+  }
+
+  @Test
   void generatedMavenChecksumPayloadsMatchNexusUploadHandlerSemantics() {
     String md5 = "d66cfec994ca50e0a9830dd6c6be982a";
     String sha1 = "49e74bffd0f0c03a549168345d62e1ace42d39bd";
@@ -1169,14 +1202,23 @@ class RepositoryDataMigrationWriterTest {
   }
 
   private static final class MemoryBlobStorage implements BlobStorage {
+    private final Map<String, byte[]> streams = new java.util.LinkedHashMap<>();
+    private int fileUploads;
+
     @Override
     public BlobReference put(String repository, String logicalPath, InputStream content, long size, String sha256) {
+      try {
+        streams.put(logicalPath, content.readAllBytes());
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
       return new BlobReference("test", repository + "/" + logicalPath, sha256, size);
     }
 
     @Override
     public BlobReference putFile(String repository, String logicalPath, Path file, String sha256) {
       try {
+        fileUploads++;
         return new BlobReference("test", repository + "/" + logicalPath, sha256, Files.size(file));
       } catch (java.io.IOException e) {
         throw new java.io.UncheckedIOException(e);

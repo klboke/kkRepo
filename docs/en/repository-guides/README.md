@@ -43,6 +43,21 @@ The recipes cover the normal client URL, authentication, publication, and consum
 Each repository guide adds format-specific repository creation, proxy/group behavior, operations,
 and known limitations.
 
+## Repository status
+
+Refresh **Repositories** in Admin or Browse to see the current status. Loading the list does not contact upstream servers.
+
+| Status | Effect on package clients |
+| --- | --- |
+| Online | The repository accepts requests subject to permissions and repository policies. |
+| Offline | The administrator cleared **Online**. Authorized requests directly to this repository return HTTP 503, including reads of cached packages. |
+| Online - Remote Blocked | An administrator blocked outbound connections. The proxy can still serve cached content. |
+| Online - Remote Auto Blocked | Upstream failures temporarily paused outbound requests. Cached content can still be served. Once the pause expires, the next request that needs the upstream can try again. |
+
+The switch applies to the requested endpoint. As in Nexus, an online Raw or Maven group can still
+serve content from an offline member. For maintenance, also take the affected groups offline or
+remove the member from them. Allow time for other replicas to receive the catalog update.
+
 ## Common Repository Operations
 
 - [Artifact Scanning Guide](../artifact-scanning-guide.md) explains scanning configuration, policy

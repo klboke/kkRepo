@@ -175,7 +175,7 @@ class DatabaseServerSmokeTest {
       };
       for (String bean : List.of("rawAssetWriter", "browseContentDeleteController")) {
         org.springframework.test.util.ReflectionTestUtils.setField(
-            context.getBean(bean), "browseNodeDao", new JdbcBrowseNodeDao(jdbc));
+            context.getBean(bean), "browseNodeDao", new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)));
       }
     }
     try (var executor = Executors.newFixedThreadPool(2)) {
@@ -258,7 +258,8 @@ class DatabaseServerSmokeTest {
             .execute(status -> {
               // Establish an old MySQL snapshot: only locking reads can observe the later commit.
               jdbc.queryForObject("SELECT COUNT(*) FROM browse_node", Long.class);
-              return new JdbcBrowseNodeDao(jdbc).deleteByAssetId(oldAsset.id());
+              return new JdbcBrowseNodeDao(jdbc, first.getBean(DatabaseDialect.class))
+                  .deleteByAssetId(oldAsset.id());
             }));
         try {
           assertTrue(pruning.await(10, TimeUnit.SECONDS), "pruning must reach the contested parent");
@@ -645,6 +646,7 @@ class DatabaseServerSmokeTest {
 
     verifyPagedVersionRetention(first, second);
     DockerBrowseDeleteSmokeChecks.exercise(first, second);
+    DockerWritableGroupSmokeChecks.exercise(first, second);
     com.github.klboke.kkrepo.server.migration.DockerMigrationCleanupSmokeChecks.exercise(
         first, second, dockerMigrationDatabase(first), dockerMigrationDatabase(second));
   }

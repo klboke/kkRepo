@@ -468,6 +468,34 @@ class DockerRegistryControllerTest {
   }
 
   @Test
+  void offlineRegistryReturnsDistributionErrorsAndRejectsMountSources() throws Exception {
+    var offline = new RepositoryRuntime(2L, "offline", RepositoryFormat.DOCKER, RepositoryType.HOSTED,
+        "docker-hosted", false, 1L, "ALLOW", null, null, true, null, null, null, null, null,
+        true, 5000, null, List.of());
+    var mvc = dockerWriteMvc(offline);
+    for (var request : List.of(get("/v2/offline/team/app/manifests/latest"),
+        post("/v2/offline/team/app/blobs/uploads"),
+        get("/v2/team/app/tags/list").requestAttr(
+            DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "offline"))) {
+      var response = mvc.perform(request).andReturn().getResponse();
+      assertEquals(503, response.getStatus());
+      assertEquals(DockerConstants.API_VERSION, response.getHeader(DockerConstants.API_VERSION_HEADER));
+      assertTrue(response.getContentAsString().contains("UNAVAILABLE"));
+    }
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    AccessDecisionService access = mock(AccessDecisionService.class);
+    when(access.decide(any(), any(RepositoryPermission.class))).thenReturn(AccessDecision.allow());
+    var controller = controller(List.of(hosted(1L, "target", null), offline), hosted, access);
+    var upload = new MockHttpServletRequest("POST", "/v2/target/team/app/blobs/uploads");
+    upload.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, new AuthenticatedSubject(
+        "default", "alice", null, null, new PermissionSubject("default", "alice", java.util.Set.of(), null)));
+    var ex = assertThrows(DockerProtocolException.class, () -> controller.post(upload,
+        "sha256:" + "a".repeat(64), "offline/library/base"));
+    assertEquals(503, ex.status());
+    org.mockito.Mockito.verifyNoInteractions(hosted);
+  }
+
+  @Test
   void crossRepositoryMountRequiresSourcePullPermission() {
     RepositoryRuntime runtime = hosted("docker-hosted", null);
     DockerHostedService hosted = mock(DockerHostedService.class);

@@ -1,3 +1,4 @@
+import { bindDateTime } from "#ui-shared/date-time.js";
 import { bindRequiredFieldErrors } from "../controls/fields.js";
 import { nexusMigrationRequiredFields, runNexusMigration, runNexusMigrationPreflight } from "./nexus.js";
 import {
@@ -10,6 +11,7 @@ import {
 } from "./repository-data.js";
 
 export function bindMigrationEvents() {
+  bindDateTime("repository-data-migration-metadata-since");
   document.getElementById("nexus-migration-form").addEventListener("submit", (event) => {
     event.preventDefault();
     runNexusMigrationPreflight();

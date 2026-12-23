@@ -563,10 +563,20 @@ public final class RepositoryCommands {
 
   public record GroupSettings(
       List<String> memberNames,
-      String writeRepository) {
+      String writeRepository,
+      String writableMember) {
     /** Compatibility constructor for callers that do not configure a group write target. */
     public GroupSettings(List<String> memberNames) {
-      this(memberNames, null);
+      this(memberNames, null, null);
+    }
+
+    /** Compatibility constructor for callers that configure only the Docker writable member. */
+    public GroupSettings(List<String> memberNames, String writableMember) {
+      this(memberNames, null, writableMember);
+    }
+
+    public GroupSettings {
+      writableMember = writableMember == null || writableMember.isBlank() ? null : writableMember.trim();
     }
   }
 }

@@ -22,6 +22,13 @@ public class SecurityScanTaskCoordinator {
   @Transactional
   public List<ScanTask> claim(String workerId, int availableSlots) {
     Instant now = Instant.now();
+    // A cached negative observation would spend attempts without contacting the adapter.
+    if (scans.latestScannerSnapshot()
+        .filter(snapshot -> !snapshot.ready()
+            && SecurityScannerSnapshotService.isCurrentObservation(snapshot, now))
+        .isPresent()) {
+      return List.of();
+    }
     return scans.claimTasks(
         workerId,
         now,

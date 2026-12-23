@@ -37,12 +37,12 @@
               </label>
               <label>
                 <span>Engine</span>
-                <select id="blobstore-engine" name="engine">
+                <kk-picker><select id="blobstore-engine" name="engine" hidden>
                   <option value="aws-s3">AWS S3 SDK</option>
                   <option value="oss-native">OSS Native SDK</option>
                   <option value="azure">Azure Blob Storage</option>
                   <option value="file">File</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="object-store-only">
                 <span>Endpoint <span class="required-mark">*</span></span>
@@ -74,10 +74,10 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="blobstore-credential-source" name="credentialSource">
+                <kk-picker><select id="blobstore-credential-source" name="credentialSource" hidden>
                   <option value="default">Default AWS credentials</option>
                   <option value="static">Static access key / secret key</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="s3-only static-credentials">
                 <span>Access key <span class="required-mark">*</span></span>
@@ -93,13 +93,13 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="blobstore-azure-credential-type" name="credentialType">
+                <kk-picker><select id="blobstore-azure-credential-type" name="credentialType" hidden>
                   <option value="default">Default Azure credentials</option>
                   <option value="managed-identity">Managed identity</option>
                   <option value="workload-identity">Workload identity</option>
                   <option value="account-key">Account key</option>
                   <option value="sas">SAS token</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="azure-only azure-identity-fields" hidden>
                 <span>Client ID</span>

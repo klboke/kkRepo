@@ -3,15 +3,18 @@ package com.github.klboke.kkrepo.compat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -379,6 +382,59 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         get(config.nexus.repository(config.yumHostedRepository(), path)),
         get(config.nexusPlus.repository(config.yumHostedRepository(), path)),
         rpm);
+
+    String search = "/service/rest/v1/search?format=yum&repository="
+        + URLEncoder.encode(config.yumHostedRepository(), StandardCharsets.UTF_8);
+    // Resolve the configured fixture by checksum on Nexus, independently of its filename.
+    JsonNode reference = yumComponent(config.nexus, search + "&sha256=" + sha256(rpm), path);
+    String filters = "&name=" + URLEncoder.encode(reference.get("name").asText(), StandardCharsets.UTF_8)
+        + "&version=" + URLEncoder.encode(reference.get("version").asText(), StandardCharsets.UTF_8);
+    JsonNode candidate = yumComponent(config.nexusPlus, search + filters, path);
+    for (String field : List.of("name", "version")) {
+      assertEquals(reference.path(field).asText(null), candidate.path(field).asText(null),
+          "Yum component " + field);
+    }
+    // kkRepo deliberately follows Nexus 3.70.1: architectures share one component (#694).
+    assertNull(candidate.path("group").asText(null), "kkRepo Yum component group");
+    String server = HTTP.send(config.nexus.raw("/service/rest/v1/status").GET().build(),
+        HttpResponse.BodyHandlers.discarding()).headers().firstValue("Server").orElse("");
+    String group = reference.path("group").asText(null);
+    String arch = RpmMetadataParser.parse(rpm).arch();
+    if (server.contains("Nexus/3.70.")) {
+      assertNull(group, "Nexus 3.70 Yum component group");
+    } else if (server.contains("Nexus/3.94.")) {
+      assertEquals(arch, group, "Nexus 3.94 groups Yum components by RPM architecture");
+    } else {
+      assertTrue(group == null || arch.equals(group), "Unexpected Yum group " + group + " on " + server);
+    }
+    System.out.println("Yum search: " + server + " group=" + group + ", RPM arch=" + arch + ", kkRepo group=null");
+  }
+
+  private static JsonNode yumComponent(Endpoint endpoint, String query, String path) throws Exception {
+    // Nexus updates its search index asynchronously. kkRepo commits the component with the asset.
+    boolean reference = endpoint.name().equals("nexus");
+    int attempts = reference ? 60 : 1;
+    List<String> observed = new ArrayList<>();
+    for (int i = 0; i < attempts; i++) {
+      Exchange response = get(endpoint.raw(query));
+      assertEquals(200, response.status(), endpoint.name() + " Yum component search");
+      observed.clear();
+      for (JsonNode item : MAPPER.readTree(response.body()).path("items")) {
+        for (JsonNode asset : item.path("assets")) {
+          String actual = asset.path("path").asText();
+          // As in the asset API tests, only Nexus may prefix the repository-relative path with '/'.
+          if (path.equals(actual)) return item;
+          if (reference && ("/" + path).equals(actual)) {
+            System.out.println("Nexus returned the Yum asset with a leading slash: " + actual);
+            return item;
+          }
+          if (observed.size() < 5) observed.add(actual);
+        }
+      }
+      if (i + 1 < attempts) Thread.sleep(500);
+    }
+    throw new AssertionError(endpoint.name() + " missing Yum asset " + path + " for " + query
+        + "; observed paths: " + observed);
   }
 
   @Test

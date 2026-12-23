@@ -37,10 +37,36 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class DockerAuthServiceTest {
+  @ParameterizedTest
+  @CsvSource({"900, 900", "1, 60"})
+  void tokenLifetimeStartsAtTheReportedIssueTime(long configuredTtl, long expectedTtl) {
+    DockerAuthTokenDao tokens = mock(DockerAuthTokenDao.class);
+    var authentication = mock(RepositorySessionAuthentication.class);
+    var request = new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
+    var subject = new AuthenticatedSubject("Local", "alice", "local", null,
+        new PermissionSubject("Local", "alice", Set.of(), null));
+    when(authentication.authenticate(request)).thenReturn(Optional.of(subject));
+    var service = new DockerAuthService(tokens, mock(DockerRegistryDao.class), authentication,
+        mock(AccessDecisionService.class), configuredTtl);
+
+    Instant before = Instant.now();
+    var token = service.grant(request, "registry", List.of());
+    Instant after = Instant.now();
+
+    Instant issuedAt = Instant.parse(token.issued_at());
+    assertFalse(issuedAt.isBefore(before));
+    assertFalse(issuedAt.isAfter(after));
+    assertEquals(expectedTtl, token.expires_in());
+    verify(tokens).insert(any(), any(), any(), any(), any(), any(), eq(TokenKind.USER), any(),
+        eq(issuedAt.plusSeconds(token.expires_in())));
+  }
+
   @Test
   void resetOfTheIssuingKeyRevokesItsBearerTokens() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
