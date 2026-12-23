@@ -9130,7 +9130,12 @@ public abstract class PersistenceApiContract {
     dao.observeIssue(issue2, analysis3, "src/Db.java", 41, 41, "BLOCKER", "VULNERABILITY",
         "SQL injection", now);
     dao.insertOccurrence(issue2, analysis3, 41, 41, "h2", now);
-    assertEquals(1, dao.closeUnseenIssues(projectId, mainBranch, analysis3, now));
+    // An independent analyzer's report reconciles nothing: an ESLint-only analysis says nothing
+    // about Semgrep findings, so branch-wide closure must not fire here.
+    assertEquals(0, dao.closeUnseenIssues(projectId, mainBranch, analysis3, List.of("eslint"), now));
+    assertEquals("OPEN", dao.findIssue(projectId, mainBranch, fingerprint).orElseThrow().status());
+    // Within the reported analyzer's scope the unseen issue is closed as removed.
+    assertEquals(1, dao.closeUnseenIssues(projectId, mainBranch, analysis3, List.of("semgrep"), now));
     assertEquals("CLOSED", dao.findIssue(projectId, mainBranch, fingerprint).orElseThrow().status());
     assertEquals("REMOVED",
         dao.findIssue(projectId, mainBranch, fingerprint).orElseThrow().resolution());

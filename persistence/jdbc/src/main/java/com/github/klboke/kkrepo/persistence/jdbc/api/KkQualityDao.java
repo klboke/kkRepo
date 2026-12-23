@@ -138,8 +138,14 @@ public interface KkQualityDao {
       long issueId, long analysisId, String filePath, Integer line, Integer endLine,
       String severity, String issueType, String message, Instant now);
 
-  /** Closes issues of the branch that the given analysis did not observe. */
-  long closeUnseenIssues(long projectId, long branchId, long analysisId, Instant now);
+  /**
+   * Closes issues of the branch that the given analysis did not observe, scoped to the analyzers
+   * the analysis actually reported ({@code engines}): an independent analyzer's report says nothing
+   * about another analyzer's findings, so only issues whose {@code engine} is in the reported scope
+   * may be reconciled. An empty scope closes nothing.
+   */
+  long closeUnseenIssues(
+      long projectId, long branchId, long analysisId, Collection<String> engines, Instant now);
 
   /** Issues whose first recorded occurrence is {@code analysisId}. */
   long countNewIssues(long projectId, long branchId, long analysisId);

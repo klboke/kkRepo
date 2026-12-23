@@ -382,14 +382,38 @@ public class JdbcKkQualityDao implements KkQualityDao {
   }
 
   @Override
-  public long closeUnseenIssues(long projectId, long branchId, long analysisId, Instant now) {
+  public long closeUnseenIssues(
+      long projectId, long branchId, long analysisId, Collection<String> engines, Instant now) {
+    List<String> scope =
+        engines == null ? List.of() : engines.stream().distinct().toList();
+    if (scope.isEmpty()) {
+      // No analyzer was reported, so the report reconciles nothing: closing branch-wide here
+      // would erase the findings of every other analyzer (e.g. an ESLint-only report closing
+      // Semgrep issues).
+      return 0;
+    }
+    String placeholders = String.join(", ", java.util.Collections.nCopies(scope.size(), "?"));
     return jdbc.update("""
         UPDATE kkq_issue
         SET status = 'CLOSED', resolution = 'REMOVED', closed_at = ?, update_date = ?
         WHERE project_id = ? AND branch_id = ?
           AND status IN ('OPEN', 'CONFIRMED', 'REOPENED')
+          AND engine IN (%s)
           AND (analysis_id IS NULL OR analysis_id <> ?)
-        """, Timestamp.from(now), Timestamp.from(now), projectId, branchId, analysisId);
+        """.formatted(placeholders),
+        buildArgs(scope, projectId, branchId, analysisId, now).toArray());
+  }
+
+  private static List<Object> buildArgs(
+      List<String> scope, long projectId, long branchId, long analysisId, Instant now) {
+    List<Object> args = new ArrayList<>();
+    args.add(Timestamp.from(now));
+    args.add(Timestamp.from(now));
+    args.add(projectId);
+    args.add(branchId);
+    args.addAll(scope);
+    args.add(analysisId);
+    return args;
   }
 
   @Override

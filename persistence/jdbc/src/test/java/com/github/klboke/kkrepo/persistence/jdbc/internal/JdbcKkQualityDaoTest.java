@@ -70,7 +70,9 @@ class JdbcKkQualityDaoTest {
     assertTrue(dao.updateQualityGate(1L, "name", List.of(), false, java.time.Instant.now()));
     assertTrue(dao.deleteQualityGate(1L));
     assertEquals(1, dao.clearDefaultQualityGates());
-    assertEquals(1L, dao.closeUnseenIssues(1L, 2L, 3L, java.time.Instant.now()));
+    assertEquals(1L, dao.closeUnseenIssues(1L, 2L, 3L, List.of("semgrep"), java.time.Instant.now()));
+    // An empty analyzer scope reconciles nothing and must not issue SQL at all.
+    assertEquals(0L, dao.closeUnseenIssues(1L, 2L, 3L, List.of(), java.time.Instant.now()));
     assertEquals(1L, dao.countNewIssues(1L, 2L, 3L));
   }
 

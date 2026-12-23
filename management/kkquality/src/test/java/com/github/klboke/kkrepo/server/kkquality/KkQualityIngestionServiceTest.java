@@ -63,6 +63,19 @@ class KkQualityIngestionServiceTest {
            "locations":[{"physicalLocation":{"artifactLocation":{"uri":"b.ts"}}}]}]}]}
       """;
 
+  /** The same engine, rule, file and message at two distinct lines of one report. */
+  private static final String SARIF_DUPLICATE_OCCURRENCES = """
+      {"version":"2.1.0","runs":[{
+        "tool":{"driver":{"name":"Semgrep","rules":[{"id":"dup.rule"}]}},
+        "results":[
+          {"ruleId":"dup.rule","message":{"text":"same message"},
+           "locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/Dup.java"},
+                                             "region":{"startLine":12,"endLine":14}}}]},
+          {"ruleId":"dup.rule","message":{"text":"same message"},
+           "locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/Dup.java"},
+                                             "region":{"startLine":32,"endLine":34}}}]}]}]}
+      """;
+
   private KkQualityDao dao;
   private BlobStoreDao blobStores;
   private BlobStorage storage;
@@ -125,7 +138,7 @@ class KkQualityIngestionServiceTest {
     assertEquals(1, view.issueCount());
     assertEquals(1, view.newIssueCount());
     assertEquals("main", view.branch());
-    verify(dao).closeUnseenIssues(eq(5L), eq(9L), eq(11L), any());
+    verify(dao).closeUnseenIssues(eq(5L), eq(9L), eq(11L), eq(java.util.Set.of("Semgrep")), any());
     verify(dao).insertOccurrence(eq(21L), eq(11L), eq(42), eq(45), anyString(), any());
     verify(dao).upsertRule(
         eq("Semgrep"), eq("java.lang.security.audit.xss"), eq("XSS"), eq("CRITICAL"), any(),
@@ -176,6 +189,100 @@ class KkQualityIngestionServiceTest {
   }
 
   @Test
+  void duplicateOccurrencesInOneReportStayDistinctIssues() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L);
+    when(dao.listBranchIssues(5L, 9L)).thenReturn(List.of());
+    when(dao.insertIssue(
+        anyLong(), anyLong(), anyString(), anyLong(), anyString(), any(), any(), anyString(),
+        anyString(), anyString(), anyString(), anyString(), any())).thenReturn(21L, 22L);
+    when(dao.countNewIssues(5L, 9L, 11L)).thenReturn(2L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 2, 2)));
+
+    KkQualityIngestionService.AnalysisStatusView view = ingest(request(SARIF_DUPLICATE_OCCURRENCES));
+
+    assertEquals("COMPLETE", view.status());
+    assertEquals(2, view.issueCount());
+    org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+    org.mockito.ArgumentCaptor<Integer> lines = org.mockito.ArgumentCaptor.forClass(Integer.class);
+    verify(dao, org.mockito.Mockito.times(2)).insertIssue(
+        eq(5L), eq(9L), keys.capture(), eq(11L), eq("src/Dup.java"), lines.capture(),
+        lines.capture(), eq("Semgrep"), eq("dup.rule"), any(), any(), eq("same message"), any());
+    assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(1));
+    assertEquals(List.of(12, 14, 32, 34), lines.getAllValues());
+    verify(dao).insertOccurrence(eq(21L), eq(11L), eq(12), eq(14), anyString(), any());
+    verify(dao).insertOccurrence(eq(22L), eq(11L), eq(32), eq(34), anyString(), any());
+  }
+
+  @Test
+  void resubmittingTheSameReportWithDuplicatesDoesNotMultiplyFindings() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L, 12L);
+    when(dao.listBranchIssues(5L, 9L)).thenReturn(List.of());
+    when(dao.insertIssue(
+        anyLong(), anyLong(), anyString(), anyLong(), anyString(), any(), any(), anyString(),
+        anyString(), anyString(), anyString(), anyString(), any())).thenReturn(21L, 22L);
+    when(dao.countNewIssues(5L, 9L, 11L)).thenReturn(2L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 2, 2)));
+
+    ingest(request(SARIF_DUPLICATE_OCCURRENCES));
+
+    // The same document arrives again as a fresh analysis (e.g. CI re-ran on an older branch head);
+    // both occurrences must be recognized as the issues the first pass created.
+    org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+    org.mockito.Mockito.verify(dao, org.mockito.Mockito.times(2)).insertIssue(
+        anyLong(), anyLong(), keys.capture(), anyLong(), any(), any(), any(), any(), any(),
+        any(), any(), any(), any());
+    when(dao.countNewIssues(5L, 9L, 12L)).thenReturn(0L);
+    when(dao.findAnalysis(12L)).thenReturn(Optional.of(analysis(12L, 2, 0)));
+    when(dao.listBranchIssues(5L, 9L)).thenReturn(List.of(
+        new Issue(21L, 5L, 9L, keys.getAllValues().get(0), 11L, "src/Dup.java", 12, 14, "Semgrep",
+            "dup.rule", "MAJOR", "CODE_SMELL", "same message", "OPEN", null, null, CREATED,
+            CREATED, null),
+        new Issue(22L, 5L, 9L, keys.getAllValues().get(1), 11L, "src/Dup.java", 32, 34, "Semgrep",
+            "dup.rule", "MAJOR", "CODE_SMELL", "same message", "OPEN", null, null, CREATED,
+            CREATED, null)));
+
+    KkQualityIngestionService.AnalysisStatusView second = ingest(request(SARIF_DUPLICATE_OCCURRENCES));
+
+    assertEquals(0, second.newIssueCount());
+    verify(dao).observeIssue(
+        eq(21L), eq(12L), eq("src/Dup.java"), eq(12), eq(14), any(), any(), any(), any());
+    verify(dao).observeIssue(
+        eq(22L), eq(12L), eq("src/Dup.java"), eq(32), eq(34), any(), any(), any(), any());
+    // Two issues created in the first pass, two occurrences observed in the second: never four.
+    verify(dao, org.mockito.Mockito.times(4)).insertOccurrence(
+        anyLong(), anyLong(), any(), any(), anyString(), any());
+    org.mockito.Mockito.verify(dao, org.mockito.Mockito.times(2)).insertIssue(
+        anyLong(), anyLong(), anyString(), anyLong(), anyString(), any(), any(), anyString(),
+        anyString(), anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void anIndependentAnalyzerReportDoesNotCloseOtherAnalyzersIssues() {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L);
+    when(dao.listBranchIssues(5L, 9L)).thenReturn(List.of());
+    when(dao.insertIssue(
+        anyLong(), anyLong(), anyString(), anyLong(), anyString(), any(), any(), anyString(),
+        anyString(), anyString(), anyString(), anyString(), any())).thenReturn(21L);
+    when(dao.countNewIssues(5L, 9L, 11L)).thenReturn(2L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 2, 2)));
+
+    ingest(request(SARIF_TWO_ISSUES));
+
+    // The ESLint-only report's closure scope is exactly the analyzer it reports: nothing else may
+    // be reconciled by it (the SQL-side guarantee is covered by the JDBC contract test).
+    verify(dao).closeUnseenIssues(eq(5L), eq(9L), eq(11L), eq(java.util.Set.of("eslint")), any());
+  }
+
+  @Test
   void fingerprintIsStableForWhitespaceButSensitiveToLocationAndRule() {
     String base = KkQualityIngestionService.fingerprint(
         "eslint", "no-unused-vars", "src/a.ts", "unused variable");
@@ -190,6 +297,20 @@ class KkQualityIngestionServiceTest {
     assertNotEquals(base, otherFile);
     assertNotEquals(base, otherRule);
     assertEquals(64, base.length());
+
+    // Repeated findings of one identity within a report get distinct keys per occurrence, while
+    // the first occurrence keeps the plain base key (so already-ingested keys stay valid).
+    assertEquals(base, KkQualityIngestionService.fingerprint(
+        "eslint", "no-unused-vars", "src/a.ts", "unused variable", 0));
+    assertNotEquals(base, KkQualityIngestionService.fingerprint(
+        "eslint", "no-unused-vars", "src/a.ts", "unused variable", 1));
+    assertNotEquals(
+        KkQualityIngestionService.fingerprint(
+            "eslint", "no-unused-vars", "src/a.ts", "unused variable", 1),
+        KkQualityIngestionService.fingerprint(
+            "eslint", "no-unused-vars", "src/a.ts", "unused variable", 2));
+    assertEquals(64, KkQualityIngestionService.fingerprint(
+        "eslint", "no-unused-vars", "src/a.ts", "unused variable", 1).length());
   }
 
   @Test

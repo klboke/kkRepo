@@ -24,10 +24,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -45,8 +47,14 @@ import org.springframework.web.server.ResponseStatusException;
  * <p><strong>Idempotence.</strong> Resubmitting a document whose digest equals the latest analysis
  * of the same branch returns that analysis instead of creating a new one. Re-analysis of an
  * unchanged tree is therefore a no-op, and an issue is never duplicated: issues are keyed by a
- * fingerprint that excludes the analysis identifier, and each analysis adds one
- * {@code kkq_issue_occurrence} row.
+ * fingerprint that excludes the analysis identifier (duplicates of one identity within a single
+ * report are distinguished by a per-report occurrence index), and each analysis adds one
+ * {@code kkq_issue_occurrence} row per observed issue.
+ *
+ * <p><strong>Analyzer scope.</strong> A report closes the branch's unresolved issues it used to
+ * see — but only for the analyzers the report itself covers. An ESLint-only submission therefore
+ * never closes Semgrep findings; branch-wide closure would require a snapshot that no SARIF
+ * document can promise.
  *
  * <p><strong>Multi-replica.</strong> The whole write happens in one transaction that first locks the
  * branch row ({@code SELECT ... FOR UPDATE}). Two replicas ingesting the same branch serialize;
@@ -167,7 +175,16 @@ public class KkQualityIngestionService {
           issueId, id, issue.line(), issue.endLine(), issue.messageHash(), now);
       observed++;
     }
-    dao.closeUnseenIssues(project.id(), branch.id(), id, now);
+    // Reconcile only within the analyzers this report actually covers: an independent ESLint
+    // report says nothing about Semgrep findings on the same branch.
+    Set<String> engines = new LinkedHashSet<>();
+    for (KkQualityDao.Rule rule : parsed.rules()) {
+      engines.add(rule.engine());
+    }
+    for (ParsedIssue issue : parsed.issues()) {
+      engines.add(issue.engine());
+    }
+    dao.closeUnseenIssues(project.id(), branch.id(), id, engines, now);
 
     long newIssues = dao.countNewIssues(project.id(), branch.id(), id);
     replaceMeasures(id, parsed.issues(), newIssues);
@@ -288,6 +305,11 @@ public class KkQualityIngestionService {
     List<KkQualityDao.Rule> rules = new ArrayList<>();
     List<ParsedIssue> issues = new ArrayList<>();
     Instant now = Instant.now();
+    // Per-report occurrence index: SARIF may legitimately report the same rule twice in one file
+    // (lines 12 and 32 with the same message). The index keeps every occurrence a distinct issue
+    // instead of colliding on the issue unique key, and is stable for re-submission because the
+    // parse order of a document is deterministic.
+    Map<String, Integer> occurrences = new HashMap<>();
     for (JsonNode run : root.path("runs")) {
       JsonNode driver = run.path("tool").path("driver");
       String engine = truncate(driver.path("name").asText("analyzer"), MAX_ENGINE);
@@ -315,9 +337,11 @@ public class KkQualityIngestionService {
             ? Integer.valueOf(location.path("endLine").asInt()) : line;
         String severity = severityFor(ruleNode, result.path("level").asText(null));
         String messageHash = digestText(message == null ? "" : message);
+        String baseKey = fingerprint(engine, ruleKey, filePath, message);
+        int ordinal = occurrences.merge(baseKey, 1, Integer::sum) - 1;
         issues.add(new ParsedIssue(
-            fingerprint(engine, ruleKey, filePath, message), filePath, line, endLine, engine,
-            ruleKey.isBlank() ? null : ruleKey, severity, issueType(ruleNode), message,
+            fingerprint(engine, ruleKey, filePath, message, ordinal), filePath, line, endLine,
+            engine, ruleKey.isBlank() ? null : ruleKey, severity, issueType(ruleNode), message,
             messageHash));
         if (issues.size() > properties.getMaxIssues()) {
           throw new ResponseStatusException(
@@ -412,8 +436,23 @@ public class KkQualityIngestionService {
    * excluded so the same finding is one row for the life of the branch.
    */
   static String fingerprint(String engine, String ruleKey, String filePath, String message) {
+    return fingerprint(engine, ruleKey, filePath, message, 0);
+  }
+
+  /**
+   * Identity of the {@code occurrence}-th (zero-based) finding that shares the base identity within
+   * one report. Index {@code 0} keeps the plain base key so a report with a single finding per
+   * identity is byte-for-byte compatible with earlier ingested keys; a report that lists the same
+   * rule, file and message twice gets a distinct key per occurrence instead of colliding on
+   * {@code uk_kkq_issue_fingerprint} and losing one of the two results.
+   */
+  static String fingerprint(
+      String engine, String ruleKey, String filePath, String message, int occurrence) {
     String seed = String.join("|", engine, ruleKey, filePath,
         message == null ? "" : message.trim());
+    if (occurrence > 0) {
+      seed = seed + "|" + occurrence;
+    }
     return digestText(seed);
   }
 
