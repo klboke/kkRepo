@@ -110,24 +110,46 @@ public final class ScanFingerprints {
     return sha256(advisoryIdentity, packageIdentity, installedVersion, locationIdentity);
   }
 
-  /** Older adapters can supply the same opaque key for different locations, or no key at all. */
-  public static String finding(ScannerContract.Finding finding) {
-    return sha256(
+  /** The adapter compares these fields directly. Only persistence needs their stable digest. */
+  record FindingIdentity(
+      String adapterKey, String advisory, String source, String packageUrl, String packageName,
+      String version, List<String> locations, String severity, List<String> fixes, List<String> aliases) {
+    String fingerprint() {
+      return sha256(adapterKey, advisory, source, packageUrl, packageName, version,
+          digestSet(locations), severity, digestSet(fixes), digestSet(aliases));
+    }
+  }
+
+  static FindingIdentity identity(ScannerContract.Finding finding) {
+    // Older adapters can omit or reuse keys. Match the digest's null/empty equivalence, and
+    // retain distinct policy and waiver evidence when the adapter key alone is ambiguous.
+    return new FindingIdentity(
         finding.findingKey() == null || finding.findingKey().isBlank() ? "" : finding.findingKey(),
-        finding.advisoryId(),
-        finding.dataSource(),
-        finding.packageUrl(),
-        finding.packageName(),
-        finding.installedVersion(),
+        nullToEmpty(finding.advisoryId()),
+        nullToEmpty(finding.dataSource()),
+        nullToEmpty(finding.packageUrl()),
+        nullToEmpty(finding.packageName()),
+        nullToEmpty(finding.installedVersion()),
         canonicalSet(finding.locations()),
-        // Keep distinct policy and waiver evidence even when the adapter reuses a key.
         finding.severity().name(),
         canonicalSet(finding.fixedVersions()),
         canonicalSet(finding.aliases()));
   }
 
-  private static String canonicalSet(List<String> values) {
-    return values.isEmpty() ? "" : sha256(values.stream().distinct().sorted().toArray(String[]::new));
+  public static String finding(ScannerContract.Finding finding) {
+    return identity(finding).fingerprint();
+  }
+
+  private static String nullToEmpty(String input) {
+    return input == null ? "" : input;
+  }
+
+  private static List<String> canonicalSet(List<String> values) {
+    return values.size() < 2 ? values : values.stream().distinct().sorted().toList();
+  }
+
+  private static String digestSet(List<String> values) {
+    return values.isEmpty() ? "" : sha256(values.toArray(String[]::new));
   }
 
   public static String configuration(String canonicalConfiguration) {
@@ -142,7 +164,7 @@ public final class ScanFingerprints {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }
     for (String value : values) {
-      byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+      byte[] bytes = nullToEmpty(value).getBytes(StandardCharsets.UTF_8);
       digest.update((byte) (bytes.length >>> 24));
       digest.update((byte) (bytes.length >>> 16));
       digest.update((byte) (bytes.length >>> 8));

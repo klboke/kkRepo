@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -629,9 +630,10 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public boolean insertScanFinding(
+    public OptionalInt insertScanFindings(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
-      return jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind) > 0;
+      return OptionalInt.of(
+          jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind));
     }
 
     @Override

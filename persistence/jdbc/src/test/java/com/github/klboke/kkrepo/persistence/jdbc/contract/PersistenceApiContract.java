@@ -4648,6 +4648,79 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningBatchesFindingsAtomicallyAndReplaysMixedKeys() {
+    var scans = scanReplayDao();
+    long store = stores().blobStores().insert(blobStore("batch-findings"));
+    long document = stores().assets().insertBlob(blob(store, "batch/sbom", "batch-sbom"));
+    long report = stores().assets().insertBlob(blob(store, "batch/report", "batch-report"));
+    Instant now = Instant.parse("2026-10-24T12:00:00Z");
+    var snapshot = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "contract-adapter", "v1", "grype", "1", "batch-db",
+        now, "ba01".repeat(16), "ba02".repeat(16), now, true, Map.of()));
+    var sbom = scans.insertSbomOrFindExisting(new SecurityScanDao.Sbom(
+        null, SubjectKind.ASSET_BLOB, "sha256:" + "ba03".repeat(16), null,
+        "syft", "1", "ba04".repeat(16), "ba05".repeat(16), document,
+        "ba06".repeat(16), "CycloneDX", "1.6", 1, 0, true, now));
+    int count = 259;
+    var draft = new SecurityScanDao.ScanRun(
+        null, null, sbom.id(), snapshot.id(), "ba07".repeat(16), "ba08".repeat(16),
+        ScanState.COMPLETE, ScanCompleteness.COMPLETE, report, "ba09".repeat(16),
+        count, count, 0, count, 0, 0, 0, Severity.HIGH, now, now, now);
+    List<SecurityScanDao.ScanFinding> rows = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      rows.add(new SecurityScanDao.ScanFinding(
+          null, 0, "batch-" + i, i % 2 == 0 ? null : PersistenceHashes.sha256("batch-" + i),
+          "CVE-" + i, List.of("GHSA-" + i), "fixture", null, "app-" + i, "1",
+          List.of("2"), Severity.HIGH, "fixture", null, i % 2 == 0 ? null : 8.1,
+          "title", "description", "https://example.org/" + i, List.of("app-" + i + ".jar"),
+          "active", now));
+    }
+
+    // A conflict or integrity violation in the tail must roll back earlier batches and ownership.
+    var last = rows.set(count - 1, rows.getFirst());
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> scans.publishRun(draft, rows)));
+    assertTrue(scans.findRunByMatchFingerprint(draft.matchFingerprint()).isEmpty());
+    assertFalse(stores().blobReferences().isReferenced(report));
+    rows.set(count - 1, new SecurityScanDao.ScanFinding(
+        null, 0, "invalid", null, "CVE-bad", List.of(), null, null, null, null,
+        List.of(), Severity.HIGH, null, null, null, null, null, null, List.of(), null, now));
+    assertThrows(DataIntegrityViolationException.class,
+        () -> inTransaction(() -> scans.publishRun(draft, rows)));
+    assertTrue(scans.findRunByMatchFingerprint(draft.matchFingerprint()).isEmpty());
+    assertFalse(stores().blobReferences().isReferenced(report));
+
+    rows.set(count - 1, last);
+    var run = inTransaction(() -> scans.publishRun(draft, rows));
+    var stored = scans.listFindings(null, run.id(), null, 0, count);
+    assertEquals(count, stored.size());
+    for (int i : List.of(0, 127, 128, 255, 256, count - 1)) {
+      var row = stored.get(i);
+      assertEquals(rows.get(i).findingKey(), row.findingKey());
+      assertArrayEquals(PersistenceHashes.sha256(row.findingKey()), row.findingKeyHash());
+      assertEquals(rows.get(i).aliases(), row.aliases());
+      assertEquals(rows.get(i).locations(), row.locations());
+      assertEquals(rows.get(i).cvssScore(), row.cvssScore());
+      assertEquals(rows.get(i).primaryUrl(), row.primaryUrl());
+    }
+    assertEquals(0, inTransaction(() -> scans.insertFindings(run.id(), rows.subList(0, 2))));
+
+    // Exercise the low-level replay contract separately from immutable publication.
+    var replay = inTransaction(() -> {
+      var target = scans.insertRunOrFindExisting(new SecurityScanDao.ScanRun(
+          null, null, sbom.id(), snapshot.id(), "ba07".repeat(16), "ba10".repeat(16),
+          ScanState.COMPLETE, ScanCompleteness.COMPLETE, report, "ba09".repeat(16),
+          2, 2, 0, 2, 0, 0, 0, Severity.HIGH, now, now, now));
+      var first = rows.getFirst();
+      assertEquals(1, scans.insertFindings(target.id(), List.of(first)));
+      assertEquals(1, scans.insertFindings(target.id(), List.of(first, last, last)));
+      return target;
+    });
+    assertEquals(List.of(rows.getFirst().findingKey(), last.findingKey()),
+        scans.listFindings(null, replay.id(), null, 0, 10).stream()
+            .map(SecurityScanDao.ScanFinding::findingKey).toList());
+  }
+
+  @Test
   void securityScanningFiltersCurrentFindingsBeforePaginationWithinVisibleSubjects() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("current-findings", RepositoryFormat.MAVEN2);

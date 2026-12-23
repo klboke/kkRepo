@@ -1,7 +1,9 @@
 package com.github.klboke.kkrepo.persistence.jdbc.spi;
 
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementSetter;
@@ -29,10 +31,17 @@ public interface SecurityPersistenceDialect {
     return JdbcInserts.tryInsert(jdbc, sql, bind);
   }
 
-  /** Returns false for a repeated finding in the same run. No generated key is needed. */
-  default boolean insertScanFinding(
+  /**
+   * Returns the inserted row count. On MySQL a duplicate rejects the whole statement, leaving
+   * the transaction usable for a row-wise retry. Other constraint failures must propagate.
+   */
+  default OptionalInt insertScanFindings(
       JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
-    return JdbcInserts.tryUpdate(jdbc, sql, bind);
+    try {
+      return OptionalInt.of(jdbc.update(sql, bind));
+    } catch (DuplicateKeyException conflict) {
+      return OptionalInt.empty();
+    }
   }
 
   /** Preserves the first association time when a replica repeats a run subject. */
