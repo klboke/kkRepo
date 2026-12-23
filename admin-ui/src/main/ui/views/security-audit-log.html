@@ -15,11 +15,11 @@
             </label>
             <label class="select-filter">
               <span>Outcome</span>
-              <select id="audit-log-outcome">
+              <kk-picker><select id="audit-log-outcome" hidden>
                 <option value="">All</option>
                 <option value="SUCCESS">SUCCESS</option>
                 <option value="FAILURE">FAILURE</option>
-              </select>
+              </select></kk-picker>
             </label>
             <label class="audit-field">
               <span>From</span>
@@ -57,13 +57,13 @@
             <button class="row-action" id="audit-log-next-page" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
             <label class="select-filter pagination-size">
               <span>Rows</span>
-              <select id="audit-log-size">
+              <kk-picker><select id="audit-log-size" hidden>
                 <option value="15" selected>15</option>
                 <option value="25">25</option>
                 <option value="50">50</option>
                 <option value="100">100</option>
                 <option value="200">200</option>
-              </select>
+              </select></kk-picker>
             </label>
           </div>
         </section>

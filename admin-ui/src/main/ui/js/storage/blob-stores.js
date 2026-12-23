@@ -6,7 +6,7 @@ import { closeFormModal, openFormModal } from "../controls/modal.js";
 import { updateTableSortHeaders } from "../controls/table.js";
 import { showToast } from "../controls/toast.js";
 import { refreshRepositoryBlobStoreOptions } from "../repositories/form.js";
-import { listState, setRepositoryStoreFilter } from "../repositories/list.js";
+import { listState } from "../repositories/list.js";
 import { responseErrorMessage } from "../shell/http.js";
 import { switchView } from "../shell/routes.js";
 import { fetchInventoryUsage, inventoryValue, renderInventoryMetric, renderUsageSummary } from "./usage.js";
@@ -763,7 +763,9 @@ async function deleteBlobStore(id) {
 }
 
 function showBlobStoreRepositories(name) {
-  setRepositoryStoreFilter(name);
+  const select = document.getElementById("repository-store-filter");
+  select.innerHTML = `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`;
+  select.value = name;
   document.getElementById("repository-filter").value = "";
   listState.repositorySort = { key: "totalBytes", direction: "desc" };
   switchView("repositories");

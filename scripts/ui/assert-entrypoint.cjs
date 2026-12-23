@@ -1,6 +1,15 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { readFileSync, readdirSync } = require("node:fs");
 const { resolve } = require("node:path");
+
+// Cover static markup and JS templates in the same bundles the server actually ships.
+function assertCustomPickers(source, file) {
+  const hint = file + " must use kk-picker or data-suggestions (see AGENTS.md)";
+  for (const [tag] of source.matchAll(/<select\b[^>]*>/gi)) {
+    assert.match(tag, /\shidden(?=[\s>])/, hint + " " + tag);
+  }
+  assert.doesNotMatch(source, /<input\b[^>]*\slist\s*=|\.createElement\(\s*["'`]select["'`]|\.setAttribute\(\s*["'`]list["'`]/i, hint);
+}
 
 module.exports = function assertSharedScriptOrder(page) {
   const base = resolve(__dirname, "../../", `${page}-ui/target/generated-ui/META-INF/resources/${page}`);
@@ -15,6 +24,14 @@ module.exports = function assertSharedScriptOrder(page) {
   assert.ok(safeReturnToIndex >= 0 && safeReturnToIndex < consumerIndex);
   assert.ok(confirmationIndex >= 0 && confirmationIndex < consumerIndex);
   const source = readFileSync(resolve(base, `assets/${page}.js`), "utf8");
+  assertCustomPickers(html, page + "/index.html");
+  assertCustomPickers(source, page + ".js");
+  if (page === "admin") {
+    const login = resolve(__dirname, "../../admin-ui/src/main/resources/META-INF/resources/login");
+    for (const file of readdirSync(login, { recursive: true })) {
+      if (/\.(?:js|html)$/.test(file)) assertCustomPickers(readFileSync(resolve(login, file), "utf8"), file);
+    }
+  }
   assert.ok(source.includes("function toggleUserMenu"));
   assert.ok(!source.includes("function installCsrfFetch"));
   if (page === "browse") {

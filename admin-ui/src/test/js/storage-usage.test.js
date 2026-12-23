@@ -8,12 +8,12 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(fetch) {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '', getAttribute: () => null });
+    if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '' });
     return elements.get(id);
   };
   const context = {
     document: { documentElement: { lang: 'en' }, getElementById: element, querySelectorAll: () => [] },
-    fetch, lucideIcon: () => '', responseErrorMessage: async () => 'unavailable', showToast() {},
+    fetch, responseErrorMessage: async () => 'unavailable', showToast() {},
     renderBlobStores() { context.blobRenders++; }, renderRepositories() { context.repoRenders++; },
     refreshRepositoryBlobStoreOptions() {}, refreshRepositoryMemberOptions() {}, autoCheckBlobStores() {},
     lowerOrEmpty: value => String(value || '').toLowerCase(), repositoryDisplayUrl: () => '',
@@ -26,7 +26,7 @@ function setup(fetch) {
     + declarations("blobStoreSortValue", "sortBlobStores", "toggleBlobStoreSort")
     + declarations(
       "inventoryValue", "formatInventoryBytes", "renderInventoryMetric", "renderGroupUsage",
-      "renderRepositoryMetric", "renderUsageSummary", "refreshRepositoryStoreFilter", "setRepositoryStoreFilter",
+      "renderRepositoryMetric", "renderUsageSummary", "refreshRepositoryStoreFilter",
       "showBlobStoreRepositories",
       "fetchInventoryUsage", "loadBlobStores", "loadRepositoryRecipes", "loadRepositories",
     ), context);
@@ -37,14 +37,12 @@ const response = value => ({ ok: true, json: async () => value });
 test('the store picker lists each visible store once and keeps literal store names', () => {
   const { context: c, element, run } = setup();
   run('repositories = ["z", "a", "a", "x&y", null].map(blobStoreName => ({blobStoreName}))');
-  c.setRepositoryStoreFilter('x&y');
+  const store = element('repository-store-filter');
+  store.value = 'x&y';
   c.refreshRepositoryStoreFilter();
-  const html = element('repository-store-options').innerHTML;
-  assert.deepEqual(Array.from(html.matchAll(/data-value="([^"]*)"/g), match => match[1]), ['', 'a', 'x&amp;y', 'z']);
-  assert.match(html, /aria-selected="true" data-value="x&amp;y"/);
-  assert.match(html, /data-i18n-skip>x&amp;y<\/span>/);
-  assert.equal(element('repository-store-name').textContent, 'x&y');
-  assert.equal(element('repository-store-all').hidden, true);
+  assert.deepEqual(Array.from(store.innerHTML.matchAll(/value="([^"]*)"/g), match => match[1]), ['', 'a', 'x&amp;y', 'z']);
+  assert.match(store.innerHTML, /data-i18n-skip>x&amp;y<\/option>/);
+  assert.equal(store.value, 'x&y');
   assert.equal(c.filteredRepositories().length, 1);
 });
 
@@ -57,9 +55,10 @@ test('a drill-down to an unused store survives reload and can be cleared', () =>
   c.refreshRepositoryStoreFilter();
   assert.equal(element('repository-filter').value, '');
   assert.equal(c.filteredRepositories().length, 0);
-  assert.match(element('repository-store-options').innerHTML, /aria-selected="true" data-value="empty"/);
-  c.setRepositoryStoreFilter('');
-  assert.equal(element('repository-store-all').hidden, false);
+  const store = element('repository-store-filter');
+  assert.match(store.innerHTML, /value="empty"/);
+  assert.equal(store.value, 'empty');
+  store.value = '';
   assert.equal(c.filteredRepositories().length, 1);
 });
 
