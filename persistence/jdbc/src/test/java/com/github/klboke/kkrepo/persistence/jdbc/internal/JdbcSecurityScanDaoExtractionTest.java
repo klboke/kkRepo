@@ -5,19 +5,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.RetentionResult;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanFinding;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanMetricSummary;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanSummary;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.JsonPersistenceDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
+import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.RowMapper;
 
 class JdbcSecurityScanDaoExtractionTest {
@@ -63,6 +69,27 @@ class JdbcSecurityScanDaoExtractionTest {
     assertTrue(jdbc.limits.stream().allMatch(limit -> limit == 1_000));
   }
 
+  @Test
+  void findingStatementsAreBoundedByBothRowCountAndSerializedText() {
+    var jdbc = new RecordingJdbcTemplate();
+    var scans = dao(jdbc);
+    var small = finding("test");
+    assertEquals(0, scans.insertFindings(7, List.of()));
+    assertEquals(2048, scans.insertFindings(7, Collections.nCopies(2048, small)));
+    assertEquals(Collections.nCopies(16, 128), jdbc.findingBatches);
+
+    jdbc.findingBatches.clear();
+    var large = finding("x".repeat(140_000));
+    var oversized = finding("x".repeat(270_000));
+    assertEquals(5, scans.insertFindings(7, List.of(small, large, large, oversized, small)));
+    assertEquals(List.of(2, 1, 1, 1), jdbc.findingBatches);
+  }
+
+  private static ScanFinding finding(String location) {
+    return new ScanFinding(null, 0, "key", null, "CVE", List.of(), null, null, "pkg", "1",
+        List.of(), Severity.HIGH, null, null, null, null, null, null, List.of(location), null, NOW);
+  }
+
   private static JdbcSecurityScanDao dao(JdbcTemplate jdbc) {
     JsonPersistenceDialect jsonDialect = (JsonPersistenceDialect) Proxy.newProxyInstance(
         JsonPersistenceDialect.class.getClassLoader(),
@@ -72,10 +99,18 @@ class JdbcSecurityScanDaoExtractionTest {
           case "selectLongsFromArray" -> "SELECT 1 AS " + arguments[0];
           default -> null;
         });
+    var security = Proxy.newProxyInstance(
+        SecurityPersistenceDialect.class.getClassLoader(),
+        new Class<?>[] {SecurityPersistenceDialect.class},
+        InvocationHandler::invokeDefault);
     DatabaseDialect databaseDialect = (DatabaseDialect) Proxy.newProxyInstance(
         DatabaseDialect.class.getClassLoader(),
         new Class<?>[] {DatabaseDialect.class},
-        (proxy, method, arguments) -> "json".equals(method.getName()) ? jsonDialect : null);
+        (proxy, method, arguments) -> switch (method.getName()) {
+          case "json" -> jsonDialect;
+          case "security" -> security;
+          default -> null;
+        });
     return new JdbcSecurityScanDao(
         jdbc, new JsonColumns(new ObjectMapper(), jsonDialect), databaseDialect);
   }
@@ -83,6 +118,16 @@ class JdbcSecurityScanDaoExtractionTest {
   private static final class RecordingJdbcTemplate extends JdbcTemplate {
     private final List<Integer> limits = new java.util.ArrayList<>();
     private int blobReferenceDeletes;
+    private final List<Integer> findingBatches = new java.util.ArrayList<>();
+
+    @Override
+    public int update(String sql, PreparedStatementSetter setter) {
+      assertTrue(sql.startsWith("INSERT INTO security_scan_finding"));
+      int parameters = (int) sql.chars().filter(c -> c == '?').count();
+      assertEquals(0, parameters % 20);
+      findingBatches.add(parameters / 20);
+      return parameters / 20;
+    }
 
     @Override
     @SuppressWarnings("unchecked")

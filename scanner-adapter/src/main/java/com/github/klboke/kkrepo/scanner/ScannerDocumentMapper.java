@@ -133,7 +133,7 @@ public class ScannerDocumentMapper {
       JsonNode root = mapper.readTree(report);
       JsonNode matches = root.path("matches");
       var projection =
-          FindingProjection.collect(matches.isArray() ? matches : List.of(), this::finding);
+          FindingProjection.forAdapter(matches.isArray() ? matches : List.of(), this::finding);
       List<Finding> findings = List.copyOf(projection.byKey().values());
       Map<String, Integer> counts = new LinkedHashMap<>();
       for (Severity severity : Severity.values()) counts.put(severity.name(), 0);

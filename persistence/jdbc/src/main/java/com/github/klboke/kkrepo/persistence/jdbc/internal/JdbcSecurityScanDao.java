@@ -3087,49 +3087,104 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, Long.class, sbomId);
   }
 
+  // Bound both statement size and the amount of serialized text held while binding a batch.
+  // One unusually large finding still travels alone, with its original column limits.
+  private static final int FINDING_BATCH_ROWS = 128;
+  private static final int FINDING_BATCH_CHARS = 256 * 1024;
+  private static final String FINDING_INSERT = """
+      INSERT INTO security_scan_finding
+        (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
+         data_source, package_url, package_name, installed_version, fixed_versions_json,
+         severity, severity_source, cvss_vector, cvss_score, title, description,
+         primary_url, locations_json, source_status, created_at)
+      VALUES
+      """;
+  private static final String FINDING_VALUES =
+      "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+  private record FindingRow(
+      ScanFinding finding, String aliases, String fixedVersions, String locations) {
+    long textLength() {
+      return (long) aliases.length() + fixedVersions.length() + locations.length()
+          + length(finding.findingKey()) + length(finding.advisoryId())
+          + length(finding.dataSource()) + length(finding.packageUrl())
+          + length(finding.packageName()) + length(finding.installedVersion())
+          + finding.severity().name().length() + length(finding.severitySource())
+          + length(finding.cvssVector()) + length(finding.title()) + length(finding.description())
+          + length(finding.primaryUrl()) + length(finding.sourceStatus());
+    }
+
+    private static int length(String value) {
+      return value == null ? 0 : value.length();
+    }
+  }
+
   @Override
   @Transactional
   public int insertFindings(long scanRunId, List<ScanFinding> findings) {
+    if (findings == null || findings.isEmpty()) return 0;
+    List<FindingRow> batch = new ArrayList<>(Math.min(findings.size(), FINDING_BATCH_ROWS));
     int inserted = 0;
-    for (ScanFinding finding : findings == null ? List.<ScanFinding>of() : findings) {
-      byte[] keyHash = finding.findingKeyHash() == null
-          ? PersistenceHashes.sha256(finding.findingKey()) : finding.findingKeyHash();
-      boolean added = databaseDialect.security().insertScanFinding(jdbc, """
-          INSERT INTO security_scan_finding
-            (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
-             data_source, package_url, package_name, installed_version, fixed_versions_json,
-             severity, severity_source, cvss_vector, cvss_score, title, description,
-             primary_url, locations_json, source_status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          """, ps -> {
-        ps.setLong(1, scanRunId);
-        ps.setString(2, finding.findingKey());
-        ps.setBytes(3, keyHash);
-        ps.setString(4, finding.advisoryId());
-        json.bindSerialized(ps, 5, json.writeValue(finding.aliases()));
-        ps.setString(6, finding.dataSource());
-        ps.setString(7, finding.packageUrl());
-        ps.setString(8, finding.packageName());
-        ps.setString(9, finding.installedVersion());
-        json.bindSerialized(ps, 10, json.writeValue(finding.fixedVersions()));
-        ps.setString(11, finding.severity().name());
-        ps.setString(12, finding.severitySource());
-        ps.setString(13, finding.cvssVector());
-        if (finding.cvssScore() == null) {
-          ps.setNull(14, java.sql.Types.NUMERIC);
-        } else {
-          ps.setDouble(14, finding.cvssScore());
-        }
-        ps.setString(15, truncate(finding.title(), 1024));
-        ps.setString(16, truncate(finding.description(), 65535));
-        ps.setString(17, safeUrl(finding.primaryUrl()));
-        json.bindSerialized(ps, 18, json.writeValue(finding.locations()));
-        ps.setString(19, finding.sourceStatus());
-        ps.setTimestamp(20, nullableTimestamp(finding.createdAt()));
-      });
-      if (added) inserted++;
+    long chars = 0;
+    for (ScanFinding finding : findings) {
+      FindingRow row = new FindingRow(finding, json.writeValue(finding.aliases()),
+          json.writeValue(finding.fixedVersions()), json.writeValue(finding.locations()));
+      long size = row.textLength();
+      if (!batch.isEmpty()
+          && (batch.size() == FINDING_BATCH_ROWS || chars + size > FINDING_BATCH_CHARS)) {
+        inserted += insertFindingBatch(scanRunId, batch);
+        batch.clear();
+        chars = 0;
+      }
+      batch.add(row);
+      chars += size;
     }
-    return inserted;
+    return inserted + insertFindingBatch(scanRunId, batch);
+  }
+
+  private int insertFindingBatch(long runId, List<FindingRow> batch) {
+    String sql = FINDING_INSERT + String.join(",", Collections.nCopies(batch.size(), FINDING_VALUES));
+    var inserted = databaseDialect.security().insertScanFindings(jdbc, sql, ps -> {
+      int index = 1;
+      for (FindingRow row : batch) index = bindFinding(ps, index, runId, row);
+    });
+    if (inserted.isPresent()) return inserted.getAsInt();
+    if (batch.size() == 1) return 0;
+    // MySQL rejected a mixed replay. Preserve new rows without masking non-duplicate errors.
+    int count = 0;
+    for (FindingRow row : batch) count += insertFindingBatch(runId, List.of(row));
+    return count;
+  }
+
+  private int bindFinding(PreparedStatement ps, int index, long runId, FindingRow row)
+      throws SQLException {
+    ScanFinding finding = row.finding();
+    byte[] keyHash = finding.findingKeyHash();
+    ps.setLong(index++, runId);
+    ps.setString(index++, finding.findingKey());
+    ps.setBytes(index++, keyHash == null ? PersistenceHashes.sha256(finding.findingKey()) : keyHash);
+    ps.setString(index++, finding.advisoryId());
+    json.bindSerialized(ps, index++, row.aliases());
+    ps.setString(index++, finding.dataSource());
+    ps.setString(index++, finding.packageUrl());
+    ps.setString(index++, finding.packageName());
+    ps.setString(index++, finding.installedVersion());
+    json.bindSerialized(ps, index++, row.fixedVersions());
+    ps.setString(index++, finding.severity().name());
+    ps.setString(index++, finding.severitySource());
+    ps.setString(index++, finding.cvssVector());
+    if (finding.cvssScore() == null) {
+      ps.setNull(index++, java.sql.Types.NUMERIC);
+    } else {
+      ps.setDouble(index++, finding.cvssScore());
+    }
+    ps.setString(index++, truncate(finding.title(), 1024));
+    ps.setString(index++, truncate(finding.description(), 65535));
+    ps.setString(index++, safeUrl(finding.primaryUrl()));
+    json.bindSerialized(ps, index++, row.locations());
+    ps.setString(index++, finding.sourceStatus());
+    ps.setTimestamp(index++, nullableTimestamp(finding.createdAt()));
+    return index;
   }
 
   @Override
