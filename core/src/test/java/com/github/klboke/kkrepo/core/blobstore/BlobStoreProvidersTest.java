@@ -65,6 +65,33 @@ class BlobStoreProvidersTest {
   }
 
   @Test
+  void aRowABuiltInClaimsThroughItsLegacyEngineStaysWithTheBuiltInWhenAPluginRegistersItsType() {
+    StubProvider file = new StubProvider(BlobStoreTypes.FILE);
+    StubProvider s3 = new StubProvider(BlobStoreTypes.S3);
+    StubProvider pluginArchive = new StubProvider("archive");
+    BlobStoreProviders providers =
+        new BlobStoreProviders(List.of(file, s3), List.of(pluginArchive));
+
+    // The legacy archive/oss row keeps resolving to the built-in it always did.
+    assertSame(s3, providers.require(descriptor("archive", Map.of("engine", "s3"))));
+    // A fresh row of the extension's canonical type, without a legacy engine, goes to the plugin.
+    assertSame(pluginArchive, providers.require(descriptor("archive", Map.of())));
+  }
+
+  @Test
+  void pluginProvidersNeverShadowTheFallbackRule() {
+    StubProvider file = new StubProvider(BlobStoreTypes.FILE);
+    StubProvider s3 = new StubProvider(BlobStoreTypes.S3);
+    StubProvider pluginStore = new StubProvider("plugin-store");
+    BlobStoreProviders providers =
+        new BlobStoreProviders(List.of(file, s3), List.of(pluginStore));
+
+    // An unknown row type with no legacy engine still falls back to S3, as before any plugin.
+    assertSame(s3, providers.require(descriptor("something-else", Map.of())));
+    assertSame(pluginStore, providers.require(descriptor("plugin-store", Map.of())));
+  }
+
+  @Test
   void requireFailsWithAUsefulMessageWhenNoProviderMatches() {
     BlobStoreProviders providers = new BlobStoreProviders(List.of());
 

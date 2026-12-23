@@ -88,16 +88,32 @@ public class BlobStorageRegistry {
 
   private BlobStorageRegistry(
       BlobStoreDao blobStoreDao,
-      List<BlobStoreProvider> providers,
-      List<BlobStoreProvider> mergedProviders,
+      List<BlobStoreProvider> builtins,
+      List<BlobStoreProvider> plugins,
       boolean catalogCacheEnabled,
       CatalogCacheBroadcaster broadcaster,
       KkRepoMetrics metrics) {
     this.blobStoreDao = blobStoreDao;
-    this.providers = new BlobStoreProviders(mergedProviders);
+    // Built-ins first at resolution time: a row a built-in claims through its legacy engine stays
+    // with that built-in even when a plugin registers the row's canonical type.
+    this.providers = new BlobStoreProviders(deduplicatedByType(builtins), plugins);
     this.metrics = metrics;
     this.catalogCacheEnabled = catalogCacheEnabled;
     this.broadcaster = broadcaster;
+  }
+
+  private static List<BlobStoreProvider> deduplicatedByType(List<BlobStoreProvider> providers) {
+    if (providers == null) {
+      return List.of();
+    }
+    List<BlobStoreProvider> unique = new ArrayList<>();
+    Set<String> types = new HashSet<>();
+    for (BlobStoreProvider provider : providers) {
+      if (types.add(BlobStoreDescriptor.normalize(provider.type()))) {
+        unique.add(provider);
+      }
+    }
+    return unique;
   }
 
   private static List<BlobStoreProvider> mergeProviders(
@@ -105,24 +121,36 @@ public class BlobStorageRegistry {
     // Built-in providers and plugin providers share one registry. A plugin may add a new blob store
     // type but never replace a built-in one: a duplicate type fails startup instead of silently
     // shadowing either implementation.
-    List<BlobStoreProvider> merged = new ArrayList<>();
+    List<BlobStoreProvider> builtinProviders =
+        builtins == null ? List.<BlobStoreProvider>of() : builtins;
+    List<BlobStoreProvider> pluginProviders = new ArrayList<>();
     Set<String> types = new HashSet<>();
-    for (BlobStoreProvider provider : builtins == null ? List.<BlobStoreProvider>of() : builtins) {
-      if (types.add(BlobStoreDescriptor.normalize(provider.type()))) {
-        merged.add(provider);
-      }
+    for (BlobStoreProvider provider : builtinProviders) {
+      types.add(BlobStoreDescriptor.normalize(provider.type()));
     }
     if (plugins != null) {
-      plugins.ifAvailable(runtime -> runtime.blobStoreProviders().forEach(provider -> {
-        String type = BlobStoreDescriptor.normalize(provider.type());
-        if (!types.add(type)) {
-          throw new IllegalStateException("Blob store type '" + type
-              + "' is already registered; a plugin cannot replace a built-in blob store provider");
+      plugins.ifAvailable(runtime -> {
+        for (BlobStoreProvider provider : runtime.blobStoreProviders()) {
+          String type = BlobStoreDescriptor.normalize(provider.type());
+          if (!types.add(type)) {
+            throw new IllegalStateException("Blob store type '" + type
+                + "' is already registered; a plugin cannot replace a built-in blob store provider");
+          }
+          // The find() lookup consults supports(), so a type a built-in already claims through one
+          // of its legacy aliases must stay with that built-in: registering an extension for it
+          // would silently re-own existing rows (an S3 alias row flipping from S3 to the extension).
+          BlobStoreDescriptor claimed =
+              new BlobStoreDescriptor(0, "", type, null, null, null, null, null);
+          if (builtinProviders.stream().anyMatch(builtin -> builtin.supports(claimed))) {
+            throw new IllegalStateException("Blob store type '" + type
+                + "' is owned by a built-in blob store provider; a plugin cannot take over rows "
+                + "resolved to a built-in provider");
+          }
+          pluginProviders.add(provider);
         }
-        merged.add(provider);
-      }));
+      });
     }
-    return merged;
+    return List.copyOf(pluginProviders);
   }
 
   @EventListener(ApplicationReadyEvent.class)
