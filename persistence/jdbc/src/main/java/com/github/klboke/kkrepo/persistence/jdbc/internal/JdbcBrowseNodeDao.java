@@ -6,14 +6,17 @@ import static com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRow
 import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao.BrowseChild;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -21,6 +24,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao {
   private final JdbcTemplate jdbcTemplate;
+  private final boolean guardMissingRoot;
   private final RowMapper<BrowseChild> childRowMapper = (rs, rowNum) -> new BrowseChild(
       rs.getLong("id"),
       rs.getString("path"),
@@ -35,8 +39,14 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
       rs.getBoolean("has_children"),
       rs.getBoolean("has_asset_subtree"));
 
-  public JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate) {
+  @Autowired
+  public JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, DatabaseDialect dialect) {
+    this(jdbcTemplate, dialect.migrations().requiresBrowseRootGuard());
+  }
+
+  JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, boolean guardMissingRoot) {
     this.jdbcTemplate = jdbcTemplate;
+    this.guardMissingRoot = guardMissingRoot;
   }
 
   /**
@@ -53,6 +63,47 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
    * {@code 1 select + at most 1 update}.
    */
   public void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId) {
+    List<Segment> levels = segments(fullPath);
+    if (!levels.isEmpty()) upsertPath(repositoryId, levels, assetId, componentId, batchFindIds(repositoryId, levels));
+  }
+
+  @Override
+  public void guardRootCreation(long repositoryId, String fullPath) {
+    if (!guardMissingRoot) return;
+    int start = 0;
+    while (start < fullPath.length() && fullPath.charAt(start) == '/') start++;
+    int slash = fullPath.indexOf('/', start);
+    if (slash < 0) return;
+    byte[] root = HashColumns.pathHash(fullPath.substring(start, slash));
+    if (findIdByPathHash(repositoryId, root) == null) {
+      // Serialize cold root creation before taking any asset FK locks. A competing
+      // insert on the same MySQL unique key can otherwise block the winner's
+      // children on an insert-intention gap lock. Re-read after waiting.
+      if (jdbcTemplate.queryForList("SELECT id FROM repository WHERE id = ? FOR UPDATE SKIP LOCKED",
+          Long.class, repositoryId).isEmpty()) {
+        // Waiters can resume together once the first publisher commits.
+        jdbcTemplate.queryForObject("SELECT id FROM repository WHERE id = ? FOR SHARE", Long.class, repositoryId);
+      }
+    }
+    // Read the actual path only when linking the persisted asset. A concurrent
+    // delete can remove a formerly visible leaf before the asset lock is taken.
+  }
+
+  @Override
+  public void upsertSiblingAssets(long repositoryId, Map<String, Long> paths, Long componentId) {
+    Map<Long, List<Segment>> byAsset = new LinkedHashMap<>();
+    Map<String, Segment> unique = new LinkedHashMap<>();
+    paths.forEach((path, assetId) -> {
+      var levels = segments(path);
+      byAsset.put(assetId, levels);
+      levels.forEach(segment -> unique.put(segment.path(), segment));
+    });
+    if (unique.isEmpty()) return;
+    var existing = batchFindIds(repositoryId, List.copyOf(unique.values()));
+    byAsset.forEach((id, levels) -> upsertPath(repositoryId, levels, id, componentId, existing));
+  }
+
+  private static List<Segment> segments(String fullPath) {
     String[] segments = fullPath.split("/");
     List<Segment> levels = new ArrayList<>(segments.length);
     StringBuilder running = new StringBuilder();
@@ -65,10 +116,12 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
       levels.add(new Segment(path, segment, depth, HashColumns.pathHash(path)));
       depth++;
     }
-    if (levels.isEmpty()) return;
-    boolean containsAsset = assetId != null;
+    return levels;
+  }
 
-    Map<ByteBuffer, ExistingNode> existingByHash = batchFindIds(repositoryId, levels);
+  private void upsertPath(long repositoryId, List<Segment> levels, Long assetId, Long componentId,
+      Map<ByteBuffer, ExistingNode> existingByHash) {
+    boolean containsAsset = assetId != null;
     int last = levels.size() - 1;
     Long parentId = null;
     for (int i = 0; i <= last; i++) {
@@ -132,6 +185,9 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         }
         parentId = existing.id();
       }
+      if (!leaf && containsAsset && (existing == null || !existing.hasAssetSubtree())) {
+        existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true));
+      }
     }
   }
 
@@ -157,6 +213,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   }
 
   private record Segment(String path, String displayName, int depth, byte[] pathHash) {}
+
 
   private record ExistingNode(long id, boolean hasAssetSubtree) {}
 

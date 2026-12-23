@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
@@ -64,6 +65,21 @@ class RawAssetWriter {
   }
 
   record Digests(String md5, String sha1, String sha256, String sha512, long size) {
+  }
+
+  enum OnConflict {
+    REPLACE, KEEP, REJECT;
+
+    static OnConflict internal(boolean replace) {
+      return replace ? REPLACE : KEEP;
+    }
+
+    void check(String path) {
+      if (this == REJECT) {
+        // Roll back a losing upload before its unreferenced storage object is removed.
+        throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
+      }
+    }
   }
 
   Stored write(
@@ -388,7 +404,7 @@ class RawAssetWriter {
               runtime, storage, blobStoreId, path, upload, contentTypeHint,
               extraBlobAttributes, createdBy, createdByIp,
               ComponentBinding.existing(component), assetAttributes, upload.tempFile(), browsePath,
-              false));
+              OnConflict.KEEP));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
       return stored;
     } catch (RuntimeException error) {
@@ -514,7 +530,7 @@ class RawAssetWriter {
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
             createdBy, createdByIp, ComponentBinding.explicit(component), Map.of(), null,
-            browsePath, replaceExisting));
+            browsePath, OnConflict.internal(replaceExisting)));
   }
 
   private Stored writeFileAtBrowsePath(
@@ -530,8 +546,24 @@ class RawAssetWriter {
       ComponentRecord component,
       String browsePath,
       boolean replaceExisting) {
-    DigestedUpload upload = uploadFileWithDigests(
-        runtime, storage, blobStoreId, path, file, extraBlobAttributes);
+    BufferedUpload.Digests digests;
+    try {
+      digests = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
+    }
+    return writeBuffered(runtime, storage, blobStoreId, path, new BufferedUpload(file, digests),
+        contentTypeHint, extraBlobAttributes, createdBy, createdByIp, component, browsePath,
+        OnConflict.internal(replaceExisting), Map.of());
+  }
+
+  /** The caller retains ownership of the staged file. */
+  Stored writeBuffered(RepositoryRuntime runtime, BlobStorage storage, long blobStoreId,
+      String path, BufferedUpload buffered, String contentTypeHint, Map<String, ?> extraBlobAttributes,
+      String createdBy, String createdByIp, ComponentRecord component, String browsePath,
+      OnConflict onConflict, Map<String, ?> assetAttributes) {
+    DigestedUpload upload = uploadBuffered(
+        runtime, storage, blobStoreId, path, buffered, extraBlobAttributes, null);
     cleanupAfterRollback(storage, blobStoreId, upload);
     try {
       Stored stored = executePersist(
@@ -539,7 +571,7 @@ class RawAssetWriter {
           () -> persist(runtime, storage, blobStoreId, path, upload, contentTypeHint,
               extraBlobAttributes, createdBy, createdByIp,
               component == null ? ComponentBinding.none() : ComponentBinding.explicit(component),
-              Map.of(), null, browsePath, replaceExisting));
+              assetAttributes, null, browsePath, onConflict));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
       return stored;
     } catch (RuntimeException e) {
@@ -594,7 +626,7 @@ class RawAssetWriter {
           "Persist raw asset " + runtime.name() + "/" + path,
           () -> persist(runtime, storage, blobStoreId, path, upload, contentTypeHint,
               extraBlobAttributes, createdBy, createdByIp, componentBinding,
-              assetAttributes, keepResponseFile ? upload.tempFile() : null, browsePath, true));
+              assetAttributes, keepResponseFile ? upload.tempFile() : null, browsePath, OnConflict.REPLACE));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
       if (!keepResponseFile) {
         TempBlobFiles.deleteQuietly(upload.tempFile());
@@ -668,7 +700,7 @@ class RawAssetWriter {
       Map<String, ?> extraAssetAttributes,
       Path responseFile,
       String browsePath,
-      boolean replaceExisting) {
+      OnConflict onConflict) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, path);
     Instant now = Instant.now();
     String contentType = contentTypeHint == null || contentTypeHint.isBlank()
@@ -687,7 +719,8 @@ class RawAssetWriter {
     Map<String, Object> assetAttrs = Map.copyOf(mergedAssetAttributes);
 
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path);
-    if (!replaceExisting && existing.isPresent()) {
+    if (existing.isPresent() && onConflict != OnConflict.REPLACE) {
+      onConflict.check(path);
       AssetRecord prior = existing.orElseThrow();
       if (!assetAttrs.equals(prior.attributes())) {
         assetDao.updateAssetAttributes(prior.id(), assetAttrs);
@@ -778,10 +811,11 @@ class RawAssetWriter {
             record.attributes());
         created = true;
       } else {
+        onConflict.check(path);
         AssetRecord prior = assetDao.findAssetByPath(runtime.id(), path)
             .orElseThrow(() -> new IllegalStateException(
                 "Concurrent raw asset insert won but row is not visible for " + runtime.name() + "/" + path));
-        if (!replaceExisting) {
+        if (onConflict == OnConflict.KEEP) {
           assetDao.markBlobDeletedIfUnreferenced(blobId, "immutable asset insert lost");
           if (componentId != null && !componentId.equals(prior.componentId())) {
             componentDao.deleteIfNoAssets(componentId);
@@ -946,7 +980,7 @@ class RawAssetWriter {
         }
         return persist(current, storage, blobStoreId, assetPath, upload, "application/octet-stream",
             Map.of(), actor, remoteAddress, ComponentBinding.explicit(component), Map.of(), null,
-            browsePath, replaceExisting).created();
+            browsePath, OnConflict.internal(replaceExisting)).created();
       }
 
       @Override
@@ -975,19 +1009,7 @@ class RawAssetWriter {
           UpstreamBodyReadException.wrap(body), storage, "kkrepo-raw-",
           BufferedUpload.Checksums.WITH_SHA512);
       tmp = buffered.file();
-      BufferedUpload.Digests computed = buffered.digests();
-      Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
-          computed.sha512(), computed.size());
-      String sha256Hex = digests.sha256();
-      long size = digests.size();
-      Optional<AssetBlobRecord> reusable = precheckedReusableBlob(blobStoreId, sha256Hex, size, extraBlobAttributes);
-      if (reusable.isPresent()) {
-        AssetBlobRecord blob = reusable.get();
-        BlobReference ref = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
-        return new DigestedUpload(ref, digests, tmp, false);
-      }
-      BlobReference ref = storage.putFile(runtime.name(), path, tmp, sha256Hex);
-      return new DigestedUpload(ref, digests, tmp, true);
+      return uploadBuffered(runtime, storage, blobStoreId, path, buffered, extraBlobAttributes, tmp);
     } catch (RuntimeException | IOException e) {
       TempBlobFiles.deleteQuietly(tmp);
       if (e instanceof IOException io) {
@@ -997,30 +1019,22 @@ class RawAssetWriter {
     }
   }
 
-  private DigestedUpload uploadFileWithDigests(
-      RepositoryRuntime runtime,
-      BlobStorage storage,
-      long blobStoreId,
-      String path,
-      Path file,
-      Map<String, ?> extraBlobAttributes) {
-    try {
-      BufferedUpload.Digests computed = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
-      Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
-          computed.sha512(), computed.size());
-      Optional<AssetBlobRecord> reusable =
-          precheckedReusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes);
-      if (reusable.isPresent()) {
-        AssetBlobRecord blob = reusable.get();
-        return new DigestedUpload(
-            BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()),
-            digests, null, false);
-      }
-      BlobReference ref = storage.putFile(runtime.name(), path, file, digests.sha256());
-      return new DigestedUpload(ref, digests, null, true);
-    } catch (IOException e) {
-      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
+  private DigestedUpload uploadBuffered(RepositoryRuntime runtime, BlobStorage storage,
+      long blobStoreId, String path, BufferedUpload buffered, Map<String, ?> extraBlobAttributes,
+      Path ownedTempFile) {
+    BufferedUpload.Digests computed = buffered.digests();
+    Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
+        computed.sha512(), computed.size());
+    Optional<AssetBlobRecord> reusable =
+        precheckedReusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes);
+    if (reusable.isPresent()) {
+      AssetBlobRecord blob = reusable.get();
+      return new DigestedUpload(
+          BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()),
+          digests, ownedTempFile, false);
     }
+    BlobReference ref = storage.putFile(runtime.name(), path, buffered.file(), digests.sha256());
+    return new DigestedUpload(ref, digests, ownedTempFile, true);
   }
 
   private void cleanupAfterRollback(BlobStorage storage, long blobStoreId, DigestedUpload upload) {

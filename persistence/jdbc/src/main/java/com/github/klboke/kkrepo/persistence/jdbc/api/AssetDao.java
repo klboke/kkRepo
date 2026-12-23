@@ -26,6 +26,14 @@ public interface AssetDao {
 
   Optional<AssetBlobRecord> findReusableBlobBySha256(long blobStoreId, String sha256, long size);
 
+  /** A small group of related files, keyed by SHA-256 with the expected length. */
+  default Map<String, AssetBlobRecord> findReusableBlobsBySha256(long storeId, Map<String, Long> sizes) {
+    Map<String, AssetBlobRecord> found = new java.util.LinkedHashMap<>();
+    sizes.forEach((hash, size) -> findReusableBlobBySha256(storeId, hash, size)
+        .ifPresent(blob -> found.put(hash, blob)));
+    return found;
+  }
+
   Optional<AssetBlobRecord> recoverDeletedBlobBySha256(long blobStoreId, String sha256, long size);
 
   /**
@@ -113,6 +121,9 @@ public interface AssetDao {
   }
 
   Optional<AssetRecord> findDockerBlobAssetBySha256(long repositoryId, String sha256);
+
+  /** A live blob per checksum, restricted to Docker BLOB assets of this repository. */
+  Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums);
 
   /**
    * Returns existing paths in one backend-specific batch when available. The default keeps

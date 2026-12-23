@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.securityscan;
 
-import static com.github.klboke.kkrepo.security.scan.ScanEnums.SCANNER_OBSERVATION_UNAVAILABLE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -30,6 +29,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.RepositoryS
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScannerSnapshot;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematch;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematchCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -505,41 +506,100 @@ class SecurityScanSchedulingServicesTest {
       durableCursor.set(invocation.getArgument(1));
       return 1;
     });
-    when(scans.listAssetStatesNeedingSnapshot(eq(3L), eq(2L), anyLong(), eq(1)))
+    when(scans.listSnapshotRematchCandidates(eq(3L), eq(1L), eq(2L), anyLong(), eq(1)))
         .thenAnswer(invocation -> {
-          long after = invocation.getArgument(2);
+          long after = invocation.getArgument(3);
           if (after >= 14) {
             return List.of();
           }
           long assetId = after == 0 ? 11 : after + 1;
-          return List.of(state(assetId, 3L, 1L, 100L + assetId));
+          return List.of(new SnapshotRematchCandidate(assetId, 1L, 100L + assetId, false));
         });
     for (long assetId = 11; assetId <= 14; assetId++) {
       long blobId = 200 + assetId;
       AssetWithBlob currentContent = content(assetId, 7, blobId);
-      when(assets.findAssetWithBlobById(assetId))
-          .thenReturn(Optional.of(currentContent));
-      when(scans.findCandidate(assetId))
-          .thenReturn(Optional.of(
-              new ScanCandidate(assetId, blobId, 1, 0, Instant.now(), Instant.now())));
-      when(scans.markAssetStateStale(eq(assetId), eq(3L), eq(1L), eq(100L + assetId), any()))
-          .thenReturn(true);
+      when(assets.findAssetsByIds(List.of(assetId)))
+          .thenReturn(Map.of(assetId, currentContent.asset()));
+      when(assets.findBlobsByIds(List.of(blobId))).thenReturn(Map.of(blobId, currentContent.blob()));
     }
+    when(scans.enqueueSnapshotRematches(any(), eq(snapshot))).thenReturn(1);
 
     assertEquals(2, rematches.reconcileProfile(profile, snapshot));
     assertEquals(12, durableCursor.get());
     assertEquals(2, rematches.reconcileProfile(profile, snapshot));
     assertEquals(14, durableCursor.get());
 
-    ArgumentCaptor<TaskDraft> drafts = ArgumentCaptor.forClass(TaskDraft.class);
-    verify(scans, org.mockito.Mockito.times(4)).createTask(drafts.capture());
-    assertEquals(4, drafts.getAllValues().stream()
-        .map(TaskDraft::requestUuid)
-        .distinct()
-        .count());
-    verify(scans, org.mockito.Mockito.times(4))
-        .reactivateSnapshotTask(eq(0L), eq(2L), any(), eq("security-scan-worker"));
-    verify(scans).listAssetStatesNeedingSnapshot(3L, 2L, 12L, 1);
+    ArgumentCaptor<List<SnapshotRematch>> batches = ArgumentCaptor.captor();
+    verify(scans, org.mockito.Mockito.times(4)).enqueueSnapshotRematches(batches.capture(), eq(snapshot));
+    assertEquals(4, batches.getAllValues().stream().flatMap(List::stream)
+        .map(item -> item.task().requestUuid()).distinct().count());
+    verify(scans).listSnapshotRematchCandidates(3L, 1L, 2L, 12L, 1);
+  }
+
+  @Test
+  void snapshotRematchLoadsSharedBlobsOnceAndEnqueuesOneBatchPerPage() {
+    SecurityScanDao scans = mock(SecurityScanDao.class);
+    AssetDao assets = mock(AssetDao.class);
+    MaintenanceCursorDao cursors = mock(MaintenanceCursorDao.class);
+    var service = new SecurityScannerSnapshotRematchService(
+        scans, assets, cursors, new SecurityScanningProperties());
+    var snapshot = snapshot(2L, true, "db-2", Instant.now(), "new");
+    String cursor = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
+    when(cursors.tryLockLastSeenId(cursor)).thenReturn(OptionalLong.of(0));
+    when(cursors.updateLastSeenId(cursor, 14L)).thenReturn(1);
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 0L, 200)).thenReturn(List.of(
+        new SnapshotRematchCandidate(11L, 1L, 101L, false),
+        new SnapshotRematchCandidate(12L, 1L, 102L, true),
+        new SnapshotRematchCandidate(13L, 2L, 103L, false),
+        new SnapshotRematchCandidate(14L, 1L, 104L, false)));
+    var first = content(11L, 7L, 211L);
+    var second = content(13L, 8L, 211L);
+    // Asset 14 was removed after the cursor read.
+    when(assets.findAssetsByIds(List.of(11L, 13L, 14L)))
+        .thenReturn(Map.of(11L, first.asset(), 13L, second.asset()));
+    when(assets.findBlobsByIds(List.of(211L))).thenReturn(Map.of(211L, first.blob()));
+    when(scans.enqueueSnapshotRematches(any(), eq(snapshot))).thenReturn(2);
+
+    assertEquals(2, service.reconcileProfile(profile(3L, true), snapshot));
+    ArgumentCaptor<List<SnapshotRematch>> batch = ArgumentCaptor.captor();
+    verify(scans).enqueueSnapshotRematches(batch.capture(), eq(snapshot));
+    assertEquals(List.of(11L, 13L), batch.getValue().stream().map(r -> r.task().assetId()).toList());
+    assertEquals(List.of(7L, 8L), batch.getValue().stream().map(r -> r.task().repositoryId()).toList());
+    verify(assets).findBlobsByIds(List.of(211L));
+    verify(assets, never()).findAssetWithBlobById(anyLong());
+    verify(scans, never()).findCandidate(anyLong());
+    verify(cursors).updateLastSeenId(cursor, 14L);
+  }
+
+  @Test
+  void snapshotRematchAdvancesThroughAQueuedPageWithoutTouchingItsAssets() {
+    SecurityScanDao scans = mock(SecurityScanDao.class);
+    AssetDao assets = mock(AssetDao.class);
+    MaintenanceCursorDao cursors = mock(MaintenanceCursorDao.class);
+    var properties = new SecurityScanningProperties();
+    properties.getWorker().setSnapshotRematchBatchSize(2);
+    properties.getWorker().setSnapshotRematchMaxBatches(2);
+    var rematches = new SecurityScannerSnapshotRematchService(scans, assets, cursors, properties);
+    String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
+    when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 0L, 2)).thenReturn(List.of(
+        new SnapshotRematchCandidate(11L, 1L, 101L, true),
+        new SnapshotRematchCandidate(12L, 1L, 102L, true)));
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 12L, 2)).thenReturn(List.of(
+        new SnapshotRematchCandidate(13L, 1L, null, false),
+        new SnapshotRematchCandidate(14L, 1L, 104L, true)));
+    when(scans.requeueCandidateAfterObservationFailure(eq(13L), eq(3L), eq(1L), any()))
+        .thenReturn(true);
+    when(cursors.updateLastSeenId(cursorName, 14L)).thenReturn(1);
+
+    assertEquals(1, rematches.reconcileProfile(
+        profile(3L, true), snapshot(2L, true, "db-2", Instant.now(), "new")));
+
+    verify(cursors).updateLastSeenId(cursorName, 14L);
+    verify(assets, never()).findAssetsByIds(any());
+    verify(assets, never()).findBlobsByIds(any());
+    verify(scans, never()).enqueueSnapshotRematches(any(), any());
+    verify(scans, never()).createTask(any());
   }
 
   @Test
@@ -552,18 +612,22 @@ class SecurityScanSchedulingServicesTest {
     String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
     when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
     when(cursors.updateLastSeenId(cursorName, 11L)).thenReturn(1);
-    when(scans.listAssetStatesNeedingSnapshot(eq(3L), eq(2L), eq(0L), anyInt()))
-        .thenReturn(List.of(state(11L, 3L, 4L, 111L)));
+    when(scans.listSnapshotRematchCandidates(eq(3L), eq(1L), eq(2L), eq(0L), anyInt()))
+        .thenReturn(List.of(new SnapshotRematchCandidate(11L, 4L, 111L, false)));
     AssetWithBlob currentContent = content(11L, 7, 211L);
-    when(assets.findAssetWithBlobById(11L)).thenReturn(Optional.of(currentContent));
-    when(scans.findCandidate(11L)).thenReturn(Optional.of(
-        new ScanCandidate(11L, 211L, 4, 4, Instant.now(), Instant.now())));
-    when(scans.markAssetStateStale(eq(11L), eq(3L), eq(4L), eq(111L), any())).thenReturn(false);
+    when(assets.findAssetsByIds(List.of(11L))).thenReturn(Map.of(11L, currentContent.asset()));
+    when(assets.findBlobsByIds(List.of(211L))).thenReturn(Map.of(211L, currentContent.blob()));
+    var current = snapshot(2L, true, "db-2", Instant.now(), "new");
+    when(scans.enqueueSnapshotRematches(any(), eq(current))).thenReturn(0);
 
-    assertEquals(0, rematches.reconcileProfile(
-        profile(3L, true), snapshot(2L, true, "db-2", Instant.now(), "new")));
+    assertEquals(0, rematches.reconcileProfile(profile(3L, true), current));
 
-    verify(scans).markAssetStateStale(eq(11L), eq(3L), eq(4L), eq(111L), any());
+    ArgumentCaptor<List<SnapshotRematch>> batch = ArgumentCaptor.captor();
+    verify(scans).enqueueSnapshotRematches(batch.capture(), eq(current));
+    var observed = batch.getValue().getFirst();
+    assertEquals(4L, observed.task().contentGeneration());
+    assertEquals(211L, observed.assetBlobId());
+    assertEquals(111L, observed.expectedScanRunId());
     verify(scans, never()).createTask(any());
     verify(cursors).updateLastSeenId(cursorName, 11L);
   }
@@ -580,28 +644,11 @@ class SecurityScanSchedulingServicesTest {
             scans, mock(AssetDao.class), cursors, properties);
     ScanProfile profile = profile(3L, true);
     ScannerSnapshot snapshot = snapshot(2L, true, "db-2", Instant.now(), "new");
-    AssetSecurityState failed = new AssetSecurityState(
-        11L,
-        3L,
-        1L,
-        new byte[32],
-        null,
-        ScanState.FAILED,
-        ScanCompleteness.UNKNOWN,
-        false,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.Severity.UNKNOWN,
-        Map.of(),
-        null,
-        null,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision.ALLOW,
-        SCANNER_OBSERVATION_UNAVAILABLE,
-        null,
-        Instant.now(),
-        1L);
+    var failed = new SnapshotRematchCandidate(11L, 1L, null, false);
     String cursorName = SecurityScannerSnapshotRematchService.cursorName(3L, 2L);
     when(cursors.tryLockLastSeenId(cursorName)).thenReturn(OptionalLong.of(0));
     when(cursors.updateLastSeenId(cursorName, 11L)).thenReturn(1);
-    when(scans.listAssetStatesNeedingSnapshot(3L, 2L, 0, 10))
+    when(scans.listSnapshotRematchCandidates(3L, 1L, 2L, 0, 10))
         .thenReturn(List.of(failed));
     when(scans.requeueCandidateAfterObservationFailure(eq(11L), eq(3L), eq(1L), any()))
         .thenReturn(true);
@@ -958,6 +1005,7 @@ class SecurityScanSchedulingServicesTest {
   private static AssetWithBlob content(long assetId, long repositoryId, long blobId) {
     AssetRecord asset = mock(AssetRecord.class);
     when(asset.id()).thenReturn(assetId);
+    when(asset.assetBlobId()).thenReturn(blobId);
     when(asset.repositoryId()).thenReturn(repositoryId);
     when(asset.format()).thenReturn(RepositoryFormat.MAVEN2);
     when(asset.kind()).thenReturn("artifact");
@@ -983,28 +1031,6 @@ class SecurityScanSchedulingServicesTest {
         Instant.now(),
         ready,
         Map.of());
-  }
-
-  private static AssetSecurityState state(
-      long assetId, long profileId, long generation, Long runId) {
-    return new AssetSecurityState(
-        assetId,
-        profileId,
-        generation,
-        new byte[32],
-        runId,
-        ScanState.COMPLETE,
-        ScanCompleteness.COMPLETE,
-        true,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.Severity.LOW,
-        Map.of(),
-        null,
-        null,
-        com.github.klboke.kkrepo.security.scan.ScanEnums.PolicyDecision.ALLOW,
-        "ALLOW",
-        null,
-        Instant.now(),
-        1);
   }
 
   private static MatchResponse matchResponse(Instant databaseUpdatedAt) {

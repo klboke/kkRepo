@@ -1,3 +1,4 @@
+import { invalidTime, localDateTime, wallTime } from "#ui-shared/date-time.js";
 import { escapeHtml, formatDateTime, shortText } from "../controls/display.js";
 import { validateRequiredFields } from "../controls/fields.js";
 import { showToast } from "../controls/toast.js";
@@ -21,7 +22,7 @@ const repositoryDataMigrationRequiredFields = [
   { id: "repository-data-migration-source-password", label: "Source password" }
 ];
 
-function repositoryDataMigrationPayload() {
+function repositoryDataMigrationPayload(metadataSince) {
   return {
     sourceBaseUrl: document.getElementById("repository-data-migration-source-url").value.trim(),
     sourceUsername: document.getElementById("repository-data-migration-source-username").value.trim(),
@@ -29,7 +30,7 @@ function repositoryDataMigrationPayload() {
     pageSize: numberValue("repository-data-migration-page-size"),
     concurrency: numberValue("repository-data-migration-concurrency"),
     checksumValidation: document.getElementById("repository-data-migration-checksum-validation").checked,
-    metadataSince: dateTimeInstantValue("repository-data-migration-metadata-since"),
+    metadataSince,
     backupProxyRepositories: nameListValue("repository-data-migration-backup-proxies")
   };
 }
@@ -39,11 +40,15 @@ function numberValue(id) {
   return Number.isFinite(value) ? value : null;
 }
 
-function dateTimeInstantValue(id) {
-  const value = document.getElementById(id).value;
-  if (!value) return null;
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+// Metadata sync expects an instant. Reject a local time skipped by daylight saving
+// instead of silently normalizing it or turning an invalid filter into an unbounded sync.
+function dateTimeInstantValue(value) {
+  const local = localDateTime(value);
+  if (local === "") return null;
+  if (!local) return undefined;
+  const instant = new Date(local);
+  if (!wallTime(instant).replace(" ", "T").startsWith(local)) return undefined;
+  return instant.toISOString();
 }
 
 function nameListValue(id) {
@@ -234,12 +239,15 @@ function renderRepositoryDataMigrationError(title, message) {
 
 async function startRepositoryDataMetadataMigration() {
   if (!validateRequiredFields(repositoryDataMigrationRequiredFields)) return;
+  const since = document.getElementById("repository-data-migration-metadata-since");
+  const metadataSince = dateTimeInstantValue(since.value);
+  if (metadataSince === undefined) return invalidTime(since);
   try {
     showToast("Syncing repository metadata...");
     const response = await fetch("/internal/migration/nexus/repository-data/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(repositoryDataMigrationPayload())
+      body: JSON.stringify(repositoryDataMigrationPayload(metadataSince))
     });
     if (!response.ok) throw new Error(await responseErrorMessage(response));
     const payload = await response.json();

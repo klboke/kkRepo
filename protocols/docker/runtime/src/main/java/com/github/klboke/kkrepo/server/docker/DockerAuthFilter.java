@@ -85,8 +85,10 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     }
     request.setAttribute(
         RepositoryRequestAttributes.ENTRY_REPOSITORY_ID, runtime.get().id());
-    String action = dockerAction(request.getMethod(), target.path());
-    String[] challengeActions = challengeActions(action);
+    // Cancelling a group upload belongs to the same push scope as starting or resuming it.
+    String action = runtime.get().isGroup() && runtime.get().dockerWritableMember() != null
+        && target.path().kind() == DockerPath.Kind.UPLOAD_SESSION
+        ? "push" : dockerAction(request.getMethod(), target.path());
     Optional<DockerAuthService.BearerAuthentication> bearerAuthentication;
     try {
       bearerAuthentication = bearer(request)
@@ -98,7 +100,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
               action,
               target.path()));
     } catch (DockerProtocolException e) {
-      challenge(response, request, target, challengeActions);
+      unauthorized(response, challenge(request, target, action));
       return;
     }
     Optional<AuthenticatedSubject> subject =
@@ -112,7 +114,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       subject = authenticationService.authenticateAnonymous();
     }
     if (subject.isEmpty()) {
-      challenge(response, request, target, challengeActions);
+      authenticationRequired(request, response, challenge(request, target, action));
       return;
     }
     PermissionAction permission = permissionFor(action, request.getMethod(), target.path());
@@ -124,7 +126,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
         subject.get().permissionSubject(),
         new RepositoryPermission(
             target.repository(), RepositoryFormat.DOCKER, target.path().imageName(), permission)).allowed()) {
-      challenge(response, request, target, challengeActions);
+      unauthorized(response, challenge(request, target, action));
       return;
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
@@ -149,40 +151,35 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       subject = authenticationService.authenticate(request);
     }
     if (subject.isEmpty()) {
-      challengeBase(response, request);
+      authenticationRequired(request, response, authService.challenge(tokenRealm(request), service(request)));
       return;
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
     filterChain.doFilter(request, response);
   }
 
-  private void challengeBase(HttpServletResponse response, HttpServletRequest request) throws IOException {
-    response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
-    response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
-        authService.challenge(tokenRealm(request), service(request)));
-    unauthorized(response);
-  }
-
-  private void challenge(
-      HttpServletResponse response,
-      HttpServletRequest request,
-      DockerTarget target,
-      String[] actions) throws IOException {
-    response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
+  private String challenge(HttpServletRequest request, DockerTarget target, String action) {
     if (target.path().kind() == DockerPath.Kind.CATALOG) {
-      response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
-          authService.registryCatalogChallenge(tokenRealm(request), service(request)));
-    } else {
-      String challengeRepository = target.connectorRoute() ? target.path().imageName() : target.repository();
-      String challengeImageName = target.connectorRoute() ? null : target.path().imageName();
-      response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
-          authService.challenge(
-              tokenRealm(request), service(request), challengeRepository, challengeImageName, actions));
+      return authService.registryCatalogChallenge(tokenRealm(request), service(request));
     }
-    unauthorized(response);
+    String repository = target.connectorRoute() ? target.path().imageName() : target.repository();
+    String imageName = target.connectorRoute() ? null : target.path().imageName();
+    return authService.challenge(tokenRealm(request), service(request), repository, imageName,
+        challengeActions(action));
   }
 
-  private static void unauthorized(HttpServletResponse response) throws IOException {
+  private static void authenticationRequired(
+      HttpServletRequest request, HttpServletResponse response, String challenge) throws IOException {
+    // BuildKit uses the RFC 6750 error to discard a cached bearer after authentication fails.
+    if (bearer(request).isPresent()) {
+      challenge += ",error=\"invalid_token\"";
+    }
+    unauthorized(response, challenge);
+  }
+
+  private static void unauthorized(HttpServletResponse response, String challenge) throws IOException {
+    response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
+    response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
     // Filter failures do not reach DockerErrorAdvice. Avoid container HTML error dispatches.
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     response.setContentType("application/json");

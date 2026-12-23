@@ -149,6 +149,25 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
         distinct.toArray());
   }
 
+  public Map<String, RepositoryRecord> findByNames(List<String> names) {
+    Map<String, RepositoryRecord> result = new LinkedHashMap<>();
+    for (int offset = 0; offset < names.size(); offset += 200) {
+      var batch = names.subList(offset, Math.min(names.size(), offset + 200));
+      String params = String.join(",", java.util.Collections.nCopies(batch.size(), "?"));
+      var records = jdbcTemplate.query("SELECT * FROM repository WHERE name IN (" + params + ")",
+          rowMapper, batch.toArray());
+      for (var record : records) result.put(record.name(), record);
+      // Some MySQL collations accept names that differ from the stored spelling.
+      if (!records.isEmpty()) {
+        for (String name : batch) {
+          if (!result.containsKey(name)) findByName(name).ifPresent(record -> result.put(name, record));
+        }
+      }
+    }
+    result.keySet().retainAll(new java.util.HashSet<>(names));
+    return result;
+  }
+
   public Optional<RepositoryRecord> findByName(String name) {
     return jdbcTemplate.query("SELECT * FROM repository WHERE name = ?", rowMapper, name)
         .stream()

@@ -231,6 +231,17 @@
   white-space: nowrap;
 }
 .state-badge::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.nx-shell .repository-status.offline { background: var(--surface-muted); color: var(--ink-2); }
+.nx-shell .state-badge.repository-status {
+  height: auto;
+  min-height: 22px;
+  margin-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .nx-shell .repository-status:is(.warn, .bad) { max-inline-size: 14ch; border-radius: var(--r-sm); }
+}
 .nx-shell .state-badge.ok { background: var(--success-bg); color: var(--success); }
 .nx-shell .state-badge.warn { background: var(--warning-bg); color: var(--warning); }
 .nx-shell .state-badge.bad { background: var(--danger-bg); color: var(--danger); }

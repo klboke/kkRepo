@@ -1,5 +1,6 @@
 import { showMyToken } from "../account/tokens.js";
 import { repositoryExists, showRepositoryList } from "../repositories/list.js";
+import { encodeSearchCriteria, parseSearchCriteria } from "../search/criteria.js";
 import { clearSearchFormatSelection } from "../search/formats.js";
 import { showSearch } from "../search/results.js";
 import { initialDataLoaded } from "./start.js";
@@ -24,6 +25,7 @@ const SEARCH_ROUTE_FORMAT = {
   cargo: "cargo",
   go: "go",
   helm: "helm",
+  maven: "maven2",
   maven2: "maven2",
   nuget: "nuget",
   pub: "pub",
@@ -54,7 +56,7 @@ const FORMAT_ROUTE_SEGMENT = {
   cargo: "cargo",
   go: "go",
   helm: "helm",
-  maven2: "maven2",
+  maven2: "maven",
   nuget: "nuget",
   pub: "pub",
   composer: "composer",
@@ -139,17 +141,39 @@ function searchPageTitle(format) {
   return `Search ${searchFormatLabel(normalized)}`;
 }
 
-function searchHash(format, keyword = "", customFormat = DEFAULT_SEARCH_FORMAT) {
+/** Writes the search link Nexus uses for the same criteria: #browse/search[/filter]=criteria. */
+function searchHash(format, criteria = [], customFormat = DEFAULT_SEARCH_FORMAT) {
   const normalized = normalizeSearchFormat(format);
-  const base = `#${APP_HASH_PREFIX}/search/${FORMAT_ROUTE_SEGMENT[normalized]}`;
-  const params = new URLSearchParams();
+  const base = `#${APP_HASH_PREFIX}/search`;
+  const segment = `${base}/${FORMAT_ROUTE_SEGMENT[normalized]}`;
   if (normalized === CUSTOM_SEARCH_FORMAT) {
-    params.set("format", normalizeCustomSearchFormat(customFormat));
+    const formatCriterion = { id: "format", value: normalizeCustomSearchFormat(customFormat) };
+    return `${segment}=${encodeSearchCriteria([formatCriterion, ...criteria])}`;
   }
-  const q = String(keyword || "").trim();
-  if (q) params.set("q", q);
-  const query = params.toString();
-  return query ? `${base}?${query}` : base;
+  if (!criteria.length) return segment;
+  return `${normalized === ALL_SEARCH_FORMAT ? base : segment}=${encodeSearchCriteria(criteria)}`;
+}
+
+/** Maps a Nexus search link to the view of its format, keeping what that view cannot express. */
+function parseNexusSearchRoute(filter, encodedCriteria) {
+  const entries = parseSearchCriteria(encodedCriteria);
+  const requested = entries.find(({ id }) => id === "format")?.value
+    || (filter && filter !== CUSTOM_SEARCH_FORMAT && filter !== ALL_SEARCH_FORMAT ? filter : "");
+  const format = SEARCH_ROUTE_FORMAT[requested];
+  const criteria = entries.filter(({ id }) => id !== "format" && id !== "keyword");
+  if (requested && !format) criteria.unshift({ id: "format", value: requested });
+  const route = {
+    view: "search",
+    searchFormat: format || ALL_SEARCH_FORMAT,
+    customSearchFormat: undefined,
+    keyword: entries.find(({ id }) => id === "keyword")?.value || "",
+    criteria,
+  };
+  if (format && format !== SEARCH_ROUTE_FORMAT[filter]) {
+    route.searchFormat = CUSTOM_SEARCH_FORMAT;
+    route.customSearchFormat = format;
+  }
+  return route;
 }
 
 function repositoryBrowseHash(repoName, path = "", sourceRepository = "") {
@@ -231,6 +255,8 @@ function parseBrowseHash() {
   if (hash === `${APP_HASH_PREFIX}/search`) {
     return { view: "search", searchFormat: DEFAULT_SEARCH_FORMAT, keyword: "" };
   }
+  const nexusSearch = /^browse\/search(?:\/([^=?]*))?=(.*)$/.exec(hash);
+  if (nexusSearch) return parseNexusSearchRoute(nexusSearch[1], nexusSearch[2]);
   if (hash.startsWith(`${APP_HASH_PREFIX}/search/`)) {
     const routeValue = hash.slice(`${APP_HASH_PREFIX}/search/`.length);
     const separator = routeValue.indexOf("?");
@@ -330,7 +356,7 @@ function applyHashRoute() {
     return true;
   }
   if (route.view === "search") {
-    showSearch(route.searchFormat, false, route.keyword, route.customSearchFormat);
+    showSearch(route.searchFormat, false, route.keyword, route.customSearchFormat, route.criteria);
     return true;
   }
   switchView("browse");

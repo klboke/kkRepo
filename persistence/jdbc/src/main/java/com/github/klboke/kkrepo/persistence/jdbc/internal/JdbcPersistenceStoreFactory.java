@@ -82,7 +82,7 @@ public final class JdbcPersistenceStoreFactory implements PersistenceStoreFactor
         new JdbcAuthTicketDao(jdbc),
         new JdbcBlobReferenceDao(jdbc),
         new JdbcBlobStoreDao(jdbc, json),
-        new JdbcBrowseNodeDao(jdbc),
+        new JdbcBrowseNodeDao(jdbc, dialect),
         new JdbcCacheVersionDao(jdbc, dialect),
         new JdbcComponentDao(jdbc, json, dialect),
         new JdbcCleanupPolicyDao(jdbc, json, dialect),

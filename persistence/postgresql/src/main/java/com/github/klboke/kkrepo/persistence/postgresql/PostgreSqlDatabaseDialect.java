@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -225,7 +226,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlComponentPersistenceDialect
       implements ComponentPersistenceDialect {
-    private static final Pattern COLUMN = Pattern.compile("[a-z_]+");
+    private static final Pattern COLUMN = Pattern.compile("(?:[a-z_]+\\.)?[a-z_]+");
     private static final String UPSERT_RETURNING_ID_SQL = """
         INSERT INTO component
           (repository_id, format, namespace, name, version, kind, coordinate_hash,
@@ -580,6 +581,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlSecurityPersistenceDialect
       implements SecurityPersistenceDialect {
+    @Override
+    public String insertScanTasksIfAbsent(String insertSql) {
+      return insertSql + " ON CONFLICT DO NOTHING";
+    }
+
     private final JsonPersistenceDialect json;
 
     private PostgreSqlSecurityPersistenceDialect(JsonPersistenceDialect json) {
@@ -587,7 +593,7 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
-    public String claimScanCandidatesSql() {
+    public String claimScanCandidatesSql(boolean preferEvents) {
       // Keep the parent lookup parameterized even when only a few candidates are pending.
       return """
           SELECT c.*
@@ -597,10 +603,10 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
             LIMIT 1 FOR KEY SHARE SKIP LOCKED
           ) locked_asset ON TRUE
           WHERE c.pending = TRUE
-          ORDER BY c.changed_at, c.asset_id
+          ORDER BY %sc.changed_at, c.asset_id
           LIMIT ?
           FOR UPDATE OF c SKIP LOCKED
-          """;
+          """.formatted(preferEvents ? "c.from_content_event DESC, " : "");
     }
 
     @Override
@@ -624,6 +630,13 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public OptionalInt insertScanFindings(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return OptionalInt.of(
+          jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind));
+    }
+
+    @Override
     public void insertScanRunSubject(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       jdbc.update(sql + """
@@ -636,6 +649,14 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     public OptionalLong insertCandidateTask(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       return jdbc.query(sql + " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id", bind,
+          PostgreSqlSecurityPersistenceDialect::insertedId);
+    }
+
+    @Override
+    public OptionalLong insertScanTask(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      // A replay can hit the dedupe key or the idempotency key, so no conflict target is given.
+      return jdbc.query(sql + " ON CONFLICT DO NOTHING RETURNING id", bind,
           PostgreSqlSecurityPersistenceDialect::insertedId);
     }
 
@@ -770,6 +791,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
     private PostgreSqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "CURRENT_TIMESTAMP(3) - (? * INTERVAL '1 second')";
     }
 
     @Override

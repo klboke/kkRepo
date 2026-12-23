@@ -183,10 +183,10 @@ function renderUploadFields() {
     fields.innerHTML = `
       <label>
         <span>Package kind</span>
-        <select id="upload-terraform-kind" required>
+        <kk-picker><select id="upload-terraform-kind" required hidden>
           <option value="module">Module</option>
           <option value="provider">Provider</option>
-        </select>
+        </select></kk-picker>
       </label>
       <label>
         <span>Namespace</span>
@@ -343,7 +343,7 @@ function renderUploadFields() {
       <p class="upload-help">Upload a source <code>.tar.gz</code>, Windows <code>.zip</code>, macOS <code>.tgz</code>, or Linux <code>.tar.gz</code> package. Choose a directory matching the target platform and R version.</p>
       <label class="upload-path">
         <span>Package path</span>
-        <input id="upload-r-namespace" type="text" value="src/contrib" list="upload-r-namespaces" required>
+        <input id="upload-r-namespace" type="text" value="src/contrib" data-suggestions="upload-r-namespaces" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" required>
         <datalist id="upload-r-namespaces">
           <option value="src/contrib">Source</option>
           <option value="bin/windows/contrib/4.5">Windows / R 4.5</option>
@@ -520,7 +520,7 @@ function mavenAssetRows() {
         </label>
         <label>
           <span>Extension</span>
-          <input class="upload-extension" list="upload-extension-options" type="text" value="${number === 1 ? "jar" : ""}" required>
+          <input class="upload-extension" data-suggestions="upload-extension-options" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" type="text" value="${number === 1 ? "jar" : ""}" required>
         </label>
         <label class="upload-file">
           <span>File</span>

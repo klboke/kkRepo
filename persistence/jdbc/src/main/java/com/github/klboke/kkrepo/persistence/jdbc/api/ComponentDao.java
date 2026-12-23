@@ -173,6 +173,20 @@ public interface ComponentDao {
     return searchPageByRepositoryIds(repositoryIds, format, keyword, after, limit);
   }
 
+  /**
+   * The same page narrowed by {@code filter}. Without a {@link ComponentSearchFilter#keyword()},
+   * {@code keyword} keeps matching word prefixes as in the other overloads, so adding a coordinate
+   * never changes which components the keyword accepts; with one, its words decide instead.
+   */
+  default List<ComponentSearchRow> searchPageByRepositoryIds(
+      List<Long> repositoryIds, RepositoryFormat format, String keyword, ComponentSearchFilter filter,
+      ComponentSearchCursor after, int limit, Map<Long, AssetPathFilter> filters) {
+    if (!ComponentSearchFilter.NONE.equals(filter)) {
+      throw new UnsupportedOperationException("component search filter is not supported");
+    }
+    return searchPageByRepositoryIds(repositoryIds, format, keyword, after, limit, filters);
+  }
+
   List<ComponentRecord> searchComponentsByRepositoryIds(
       List<Long> repositoryIds,
       RepositoryFormat format,

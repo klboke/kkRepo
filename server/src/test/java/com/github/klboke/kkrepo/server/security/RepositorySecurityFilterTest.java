@@ -58,6 +58,38 @@ import org.springframework.session.web.http.SessionRepositoryFilter;
 
 class RepositorySecurityFilterTest {
 
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "HEAD", "PUT", "POST", "DELETE"})
+  void offlineEntryStopsBeforeProtocolHandling(String method) throws Exception {
+    var offline = repository("raw", RepositoryFormat.RAW, RepositoryType.HOSTED, false);
+    var filter = filter(new StubAuthenticationService(Optional.of(subject("alice"))),
+        new RecordingDecisionService(AccessDecision.allow()), new FakeRepositoryDao(offline), true);
+    var request = new org.springframework.mock.web.MockHttpServletRequest(method, "/repository/raw/file.txt");
+    var response = new MockHttpServletResponse();
+    var chain = new ChainState();
+    filter.doFilter(request, response, chain);
+    assertEquals(503, response.getStatus());
+    assertEquals(0, chain.calls);
+  }
+
+  @Test
+  void offlineDoesNotReplacePermissionDenialOrBlockTheBrowseApi() throws Exception {
+    var offline = repository("raw", RepositoryFormat.RAW, RepositoryType.HOSTED, false);
+    var auth = new StubAuthenticationService(Optional.of(subject("alice")));
+    var denied = filter(auth, new RecordingDecisionService(AccessDecision.deny("missing read")),
+        new FakeRepositoryDao(offline), true);
+    var chain = new ChainState();
+    var response = new MockHttpServletResponse();
+    denied.doFilter(new org.springframework.mock.web.MockHttpServletRequest("GET", "/repository/raw/a"), response, chain);
+    assertEquals(403, response.getStatus());
+    assertEquals(0, chain.calls);
+    var allowed = filter(auth, new RecordingDecisionService(AccessDecision.allow()),
+        new FakeRepositoryDao(offline), true);
+    allowed.doFilter(new org.springframework.mock.web.MockHttpServletRequest("GET", "/service/rest/repository/browse/raw/"),
+        new MockHttpServletResponse(), chain);
+    assertEquals(1, chain.calls);
+  }
+
   @Test
   void customPrefixStillRequiresReadPermission() throws Exception {
     var authentication = new StubAuthenticationService(Optional.of(subject("alice")));
@@ -2201,13 +2233,17 @@ class RepositorySecurityFilterTest {
   }
 
   private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type) {
+    return repository(name, format, type, true);
+  }
+
+  private static RepositoryRecord repository(String name, RepositoryFormat format, RepositoryType type, boolean online) {
     return new RepositoryRecord(
         1L,
         name,
         format,
         type,
         format.name().toLowerCase() + "-" + type.name().toLowerCase(),
-        true,
+        online,
         1L,
         null,
         null,

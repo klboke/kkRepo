@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao.ProxyRemoteState;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 
 /** Test-only base class for focused ProxyStateDao fakes. */
 public class ProxyStateDaoAdapter implements ProxyStateDao {
@@ -14,6 +15,11 @@ public class ProxyStateDaoAdapter implements ProxyStateDao {
   }
 
   public ProxyStateDaoAdapter(Object firstIgnored, Object secondIgnored) {
+  }
+
+  @Override
+  public Set<Long> blockedRepositoryIds(Instant now) {
+    return Set.of();
   }
 
   @Override

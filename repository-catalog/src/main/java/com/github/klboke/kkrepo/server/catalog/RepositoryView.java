@@ -35,7 +35,8 @@ public record RepositoryView(
     PypiSettings pypi,
     YumSettings yum,
     ConanOverrides conan,
-    String routingRuleName) {
+    String routingRuleName,
+    boolean remoteAutoBlocked) {
   /** Compatibility constructor for repository clients without routing rules. */
   public RepositoryView(
       Long id,
@@ -59,7 +60,7 @@ public record RepositoryView(
       YumSettings yum,
       ConanOverrides conan) {
     this(id, name, recipe, format, type, online, blobStoreName, strictContentTypeValidation, url, hosted, proxy, raw,
-          docker, cargo, group, apt, alpine, pypi, yum, conan, null);
+          docker, cargo, group, apt, alpine, pypi, yum, conan, null, false);
   }
 
   /** Compatibility constructor for callers without Conan manifest overrides. */
