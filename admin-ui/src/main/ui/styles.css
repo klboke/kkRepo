@@ -8,6 +8,7 @@
 @import "./styles/system.css";
 @import "#ui-shared/console.css";
 @import "#ui-shared/picker.css";
+@import "#ui-shared/file-picker.css";
 @import "./styles/workspace.css";
 @import "#ui-shared/date-time.css";
 @import "./styles/docker.css";
