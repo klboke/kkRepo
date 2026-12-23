@@ -19,13 +19,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -45,7 +47,7 @@ class RepositoryDataMigrationWorker {
   private static final int MAX_CONCURRENCY = 64;
   private static final int DISCOVERY_PAGES_PER_RUN = 100;
   private static final int MAX_ATTEMPTS = 5;
-  private static final long CLAIM_RETRY_SECONDS = 300;
+  private static final int CLAIM_RETRY_SECONDS = 300;
 
   private final ObjectMapper objectMapper;
   private final MigrationJobDao migrationJobDao;
@@ -86,14 +88,34 @@ class RepositoryDataMigrationWorker {
   }
 
   void triggerPackages(long migrationJobId) {
-    trigger("packages:" + migrationJobId, () -> {
-      while (migrateAssetBatch(migrationJobId)) {
-        if (Thread.currentThread().isInterrupted()) {
-          return;
-        }
+    trigger("packages:" + migrationJobId, () -> runPackages(migrationJobId));
+  }
+
+  void runPackages(long migrationJobId) {
+    runPackages(migrationJobId, TimeUnit.SECONDS.toNanos(CLAIM_RETRY_SECONDS / 3));
+  }
+
+  void runPackages(long migrationJobId, long heartbeatNanos) {
+    int concurrency = packageConcurrency(migrationJobId);
+    List<AssetClaim> first = claim(migrationJobId, concurrency);
+    if (!first.isEmpty()) {
+      SourceAccess source = sourceAccess(first.getFirst());
+      try (NexusRestClient client = source.client()) {
+        transfer(migrationJobId, concurrency, first, client, source.checksumValidation(), heartbeatNanos);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        return;
       }
-      migrationService.refreshJobSummary(migrationJobId);
-    });
+    }
+    // A restart can fall between the last asset commit and the final progress
+    // refresh. No new claim will arrive to finish such a repository.
+    for (var repository : migrationDao.listRepositories(migrationJobId)) {
+      if (RepositoryDataMigrationDao.REPOSITORY_MIGRATING.equals(repository.status())
+          || RepositoryDataMigrationDao.REPOSITORY_READY.equals(repository.status())) {
+        migrationDao.refreshRepositoryProgress(repository.id());
+      }
+    }
+    migrationService.refreshJobSummary(migrationJobId);
   }
 
   private void trigger(String key, Runnable task) {
@@ -111,9 +133,8 @@ class RepositoryDataMigrationWorker {
   }
 
   private boolean discoverOneRepository(Long migrationJobId) {
-    Instant retryBefore = Instant.now().minusSeconds(CLAIM_RETRY_SECONDS);
     RepositoryDataMigrationRepositoryRecord repositoryJob = transactionTemplate.execute(status ->
-        migrationDao.claimRepositoryForDiscovery(migrationJobId, retryBefore).orElse(null));
+        migrationDao.claimRepositoryForDiscovery(migrationJobId, CLAIM_RETRY_SECONDS).orElse(null));
     if (repositoryJob == null) {
       return false;
     }
@@ -123,7 +144,8 @@ class RepositoryDataMigrationWorker {
     String cursor = repositoryJob.cursorPath();
     Instant metadataSince = metadataSince(repositoryJob);
     int pages = 0;
-    try (NexusRestClient.RepositoryDataScriptSession script = source.client().openRepositoryDataScript()) {
+    try (NexusRestClient client = source.client();
+         NexusRestClient.RepositoryDataScriptSession script = client.openRepositoryDataScript()) {
       boolean complete;
       do {
         RepositoryAssetPage page = script.readPage(
@@ -133,7 +155,7 @@ class RepositoryDataMigrationWorker {
             cursor,
             repositoryJob.pageSize(),
             metadataSince);
-        complete = processDiscoveryPage(repositoryJob, page, metadataSince);
+        complete = processDiscoveryPage(repositoryJob, page, metadataSince, cursor, pages + 1 == DISCOVERY_PAGES_PER_RUN);
         cursor = page.nextAfterPath();
         pages++;
       } while (!complete && pages < DISCOVERY_PAGES_PER_RUN);
@@ -141,8 +163,7 @@ class RepositoryDataMigrationWorker {
       return true;
     } catch (Exception e) {
       log.warn("repository data discovery failed for repo={}", repositoryJob.sourceRepositoryName(), e);
-      transactionTemplate.executeWithoutResult(status ->
-          migrationDao.markDiscoveryFailure(repositoryJob.id(), errorSummary(e)));
+      migrationDao.markDiscoveryFailure(repositoryJob.id(), cursor, errorSummary(e));
       migrationService.refreshJobSummary(repositoryJob.migrationJobId());
       return true;
     }
@@ -151,7 +172,9 @@ class RepositoryDataMigrationWorker {
   private boolean processDiscoveryPage(
       RepositoryDataMigrationRepositoryRecord repositoryJob,
       RepositoryAssetPage page,
-      Instant metadataSince) {
+      Instant metadataSince,
+      String expectedCursor,
+      boolean release) {
     List<RepositoryDataMigrationAssetRecord> records = page.assets().stream()
         .filter(asset -> changedSince(asset, metadataSince))
         .filter(asset -> RepositoryDataMigrationPaths.shouldDiscoverAsset(repositoryJob.format(), asset.path()))
@@ -160,7 +183,10 @@ class RepositoryDataMigrationWorker {
         .toList();
     boolean complete = page.complete();
     String nextCursor = page.nextAfterPath();
-    transactionTemplate.executeWithoutResult(status -> {
+    if (!complete && (nextCursor == null || nextCursor.isEmpty() || nextCursor.equals(expectedCursor))) {
+      throw new IllegalStateException("Incomplete Nexus asset page did not advance the cursor");
+    }
+    boolean stored = transactionTemplate.execute(status -> {
       Map<java.nio.ByteBuffer, RepositoryDataMigrationDao.TargetAssetRef> existingTargets =
           migrationDao.findTargetAssetsByPathHash(
               repositoryJob.targetRepositoryId(),
@@ -168,91 +194,85 @@ class RepositoryDataMigrationWorker {
                   .filter(record -> !RepositoryDataMigrationPaths.requiresRefresh(
                       repositoryJob.format(), record.sourcePath()))
                   .map(RepositoryDataMigrationAssetRecord::sourcePathHash).toList());
-      migrationDao.upsertDiscoveredAssets(repositoryJob.id(), records, existingTargets);
-      migrationDao.finishDiscoveryPage(repositoryJob.id(), nextCursor, complete);
+      return migrationDao.storeDiscoveryPage(repositoryJob.id(), expectedCursor, nextCursor,
+          complete, release, records, existingTargets);
     });
     if (!page.warnings().isEmpty()) {
       log.warn("repository data discovery warnings for repo={}: {}",
           repositoryJob.sourceRepositoryName(), page.warnings());
     }
-    return complete;
+    return complete || !stored;
   }
 
-  private boolean migrateAssetBatch(Long migrationJobId) {
-    Instant retryBefore = Instant.now().minusSeconds(CLAIM_RETRY_SECONDS);
-    int concurrency = packageConcurrency(migrationJobId);
-    List<AssetClaim> claims = transactionTemplate.execute(status ->
-        migrationDao.claimAssetsForMigration(migrationJobId, concurrency, MAX_ATTEMPTS, retryBefore));
-    if (claims == null || claims.isEmpty()) {
-      return false;
-    }
-    Map<Long, NexusRestClient> clients = new ConcurrentHashMap<>();
-    List<Future<?>> futures = new ArrayList<>(claims.size());
-    for (AssetClaim claim : claims) {
-      futures.add(executor.submit(() -> {
-        SourceAccess source = sourceAccess(claim);
-        NexusRestClient client = clients.computeIfAbsent(claim.migrationJobId(), ignored -> source.client());
-        migrateOne(claim, client, source.checksumValidation());
-      }));
-    }
-    boolean interrupted = false;
-    for (Future<?> future : futures) {
-      try {
-        future.get();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        interrupted = true;
-        break;
-      } catch (Exception e) {
-        log.warn("repository data migration task failed after marking row state", e);
+  private List<AssetClaim> claim(long jobId, int limit) {
+    return transactionTemplate.execute(status ->
+        migrationDao.claimAssetsForMigration(jobId, limit, MAX_ATTEMPTS, CLAIM_RETRY_SECONDS));
+  }
+
+  private void transfer(long jobId, int width, List<AssetClaim> next,
+      NexusRestClient client, boolean checksumValidation, long heartbeatNanos) throws InterruptedException {
+    var completions = new ExecutorCompletionService<Void>(executor);
+    Map<Future<Void>, AssetClaim> active = new HashMap<>();
+    Set<Long> changed = new LinkedHashSet<>();
+    int completed = 0;
+    long heartbeat = System.nanoTime() + heartbeatNanos;
+    try {
+      while (true) {
+        for (AssetClaim asset : next) {
+          Future<Void> future = completions.submit(() -> migrateOne(asset, client, checksumValidation), null);
+          active.put(future, asset);
+        }
+        next = List.of();
+        if (active.isEmpty()) break;
+
+        long wait = heartbeat - System.nanoTime();
+        if (wait <= 0) {
+          migrationDao.renewAssetClaims(active.values());
+          heartbeat = System.nanoTime() + heartbeatNanos;
+          continue;
+        }
+        Future<Void> finished = completions.poll(wait, TimeUnit.NANOSECONDS);
+        if (finished == null) continue;
+        AssetClaim asset = active.remove(finished);
+        try {
+          finished.get();
+        } catch (ExecutionException failure) {
+          log.warn("Failed to record migration result for asset {}", asset.asset().id(), failure.getCause());
+        }
+        changed.add(asset.asset().repositoryJobId());
+        if (++completed == width) {
+          changed.forEach(migrationDao::refreshRepositoryProgress);
+          changed.clear();
+          migrationService.refreshJobSummary(jobId);
+          completed = 0;
+        }
+        // Bound claimed work to available slots. Refill half a window at a time,
+        // preserving strict serial processing when the format requires width one.
+        if (active.size() == width / 2 || active.isEmpty()) {
+          next = claim(jobId, width - active.size());
+        }
       }
+      changed.forEach(migrationDao::refreshRepositoryProgress);
+    } finally {
+      active.keySet().forEach(task -> task.cancel(true));
     }
-    BatchProgressTargets progressTargets = batchProgressTargets(claims);
-    for (Long repositoryJobId : progressTargets.repositoryJobIds()) {
-      migrationDao.refreshRepositoryProgress(repositoryJobId);
-    }
-    for (Long jobId : progressTargets.jobIds()) {
-      migrationService.refreshJobSummary(jobId);
-    }
-    return !interrupted;
-  }
-
-  static BatchProgressTargets batchProgressTargets(List<AssetClaim> claims) {
-    LinkedHashSet<Long> repositoryJobIds = new LinkedHashSet<>();
-    LinkedHashSet<Long> jobIds = new LinkedHashSet<>();
-    for (AssetClaim claim : claims) {
-      repositoryJobIds.add(claim.asset().repositoryJobId());
-      jobIds.add(claim.migrationJobId());
-    }
-    return new BatchProgressTargets(List.copyOf(repositoryJobIds), List.copyOf(jobIds));
   }
 
   private void migrateOne(AssetClaim claim, NexusRestClient client, boolean checksumValidation) {
     try {
       if (!shouldMigrateSourceAsset(claim.repositoryFormat(), claim.asset().sourcePath())) {
-        migrationDao.markAssetMigrated(
-            claim.asset().id(),
-            claim.asset().repositoryJobId(),
-            null,
-            null,
-            null);
+        migrationDao.markAssetMigrated(claim, null, null, null);
         return;
       }
       RepositoryDataMigrationWriter.WriteResult result = downloadAndWrite(claim, client, checksumValidation);
-      migrationDao.markAssetMigrated(
-          claim.asset().id(),
-          claim.asset().repositoryJobId(),
+      migrationDao.markAssetMigrated(claim,
           result.componentId(),
           result.assetId(),
           result.assetBlobId());
     } catch (Exception e) {
       log.warn("repository data asset migration failed for repo={} path={}",
           claim.sourceRepositoryName(), claim.asset().sourcePath(), e);
-      migrationDao.markAssetFailed(
-          claim.asset().id(),
-          claim.asset().repositoryJobId(),
-          MAX_ATTEMPTS,
-          errorSummary(e));
+      migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e));
     }
   }
 
@@ -598,6 +618,4 @@ class RepositoryDataMigrationWorker {
   private record SourceAccess(NexusRestClient client, String metadataEngine, boolean checksumValidation) {
   }
 
-  record BatchProgressTargets(List<Long> repositoryJobIds, List<Long> jobIds) {
-  }
 }

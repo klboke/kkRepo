@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,17 +44,20 @@ class AnsibleRegistryLeaseManagerTest {
   @Test
   void detectsARejectedRenewal() throws Exception {
     AnsibleGalaxyRegistryDao registry = mock(AnsibleGalaxyRegistryDao.class);
-    CountDownLatch attempted = new CountDownLatch(1);
+    var renewalThread = new CompletableFuture<Thread>();
     when(registry.renewLease(eq("lease"), eq("owner"), eq(7L), any()))
         .thenAnswer(invocation -> {
-          attempted.countDown();
+          renewalThread.complete(Thread.currentThread());
           return false;
         });
 
     try (AnsibleRegistryLeaseManager.MonitoredLease monitored =
              new AnsibleRegistryLeaseManager(registry).monitor(
-                 lease(Instant.now().plusSeconds(1)), Duration.ofMillis(90))) {
-      assertTrue(attempted.await(1, TimeUnit.SECONDS));
+                 lease(Instant.now().plusSeconds(30)), Duration.ofMillis(90))) {
+      // The monitor records the rejection after renewLease returns. Wait for that loop to exit
+      // while the original lease is still valid so that expiry cannot satisfy the assertion.
+      assertTrue(renewalThread.get(5, TimeUnit.SECONDS).join(Duration.ofSeconds(5)),
+          "Renewal loop did not stop after the rejected renewal");
       assertThrows(AnsibleGalaxyExceptions.ServiceUnavailable.class, monitored::assertHeld);
     }
   }

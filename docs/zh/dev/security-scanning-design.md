@@ -819,11 +819,13 @@ SBOM 的有上限查询投影：
 
 ```text
 match_fingerprint =
-  hash(SBOM SHA-256,
+  hash(finding projection version,
+       SBOM SHA-256,
        inventory complete,
        matcher engine,
        matcher engine version,
        vulnerability database revision,
+       vulnerability database updated at,
        match configuration digest,
        scanned platforms,
        missing platforms)
@@ -832,6 +834,10 @@ match_fingerprint =
 平台集合排序并去重后参与 fingerprint。这样相同 fingerprint 才能直接引用已有
 immutable run，不会把平台覆盖范围不同的 OCI 结果误复用，也不复制 findings 或
 component projection。
+
+`finding-projection-v2` 将位置感知的匹配结果与旧结果隔离。升级不回写历史记录，
+下次执行漏洞匹配时仍可复用已有 SBOM。多副本并发提交相同 fingerprint 时，只有成功
+插入 run 的事务写入明细。明细条数与摘要不符时回滚，其他任务复用已提交的 run 和明细。
 
 ### `security_scan_finding`
 
@@ -862,6 +868,19 @@ component projection。
 `finding_key` 至少包含 advisory identity、package identity、installed version 和
 location/layer identity。不同数据库对同一漏洞的 alias 不在写入时武断合并；保留来源，
 展示层可以按 canonical ID/alias 聚合。
+
+Grype 的每条匹配按 `(path, layerID)` 对去重、排序后计算位置标识。服务端将适配器的键
+与来源、公告、包、版本和路径集合一起校验，兼容旧适配器的重复键。严重度、修复版本
+或 alias 集合不同的记录分别保留，避免影响拦截和豁免判断。适配器和服务端都先去重，
+再应用 2,048 条明细上限并统计。只有超出上限的不同记录才会因截断标记为 `PARTIAL`。
+原始报告及其匹配条数保留不变。
+
+适配器在单份报告内直接比较规范化后的字段，服务端沿用相同的字段顺序和摘要算法生成
+持久化键。每个新 run 的明细在发布事务内分批写入，每批最多 128 条，文本参数合计超过
+256 × 1024 个 UTF-16 代码单元时提前拆批。单条超出批次预算的明细单独写入，仍受原有
+字段长度限制。PostgreSQL 仅跳过同一 run 中重复的明细键。MySQL 遇到重复键时逐条
+重试该批次，保留实际插入条数。任一批次发生其他错误或新 run 的明细条数与摘要不符，
+整个发布事务回滚。
 
 title、description 和 URL 都来自外部数据，进入 UI 前必须转义并限制 scheme。
 

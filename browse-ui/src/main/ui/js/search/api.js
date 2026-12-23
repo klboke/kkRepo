@@ -1,4 +1,7 @@
+import { criteriaSearchParams } from "./criteria.js";
 import { ALL_SEARCH_FORMAT, COMPONENT_SEARCH_LIMIT, CUSTOM_SEARCH_FORMAT, DEFAULT_SEARCH_FORMAT, normalizeCustomSearchFormat, normalizeSearchFormat } from "../shell/routes.js";
+
+const CRITERIA_PAGE_SIZE = 50;
 
 function componentSearchParams(format, keyword, customFormat = DEFAULT_SEARCH_FORMAT) {
   const params = new URLSearchParams();
@@ -24,4 +27,17 @@ async function fetchSearchComponents(format, keyword, customFormat = DEFAULT_SEA
   return res.json();
 }
 
-export { fetchSearchComponents };
+/** The same search narrowed by coordinates, page by page. */
+async function fetchCriteriaComponents(criteria, format, continuationToken = null) {
+  const params = criteriaSearchParams(criteria, format);
+  params.set("limit", String(CRITERIA_PAGE_SIZE));
+  if (continuationToken) params.set("continuationToken", continuationToken);
+  const res = await fetch(`/internal/search/components?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+
+export { fetchCriteriaComponents, fetchSearchComponents };

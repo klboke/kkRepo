@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
 const origin = process.env.KKREPO_UI_URL || "http://127.0.0.1:18090";
@@ -54,20 +57,120 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyOhpmDirectoryPicker(page) {
+  const root = await mkdtemp(join(tmpdir(), "kkrepo-ohpm-"));
+  try {
+    const packages = join(root, "packages");
+    const nested = join(packages, "nested");
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, "ui.har"), "har");
+    await writeFile(join(nested, "ui.hsp"), "hsp");
+    const picker = page.locator("#ohpm-import-picker");
+    const input = picker.locator('input[webkitdirectory]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(packages);
+    await expect(picker.locator(".file-picker-name")).toHaveText("packages");
+    await expect(picker.locator(".file-picker-count")).toHaveText("2");
+    await expect(picker.locator(".file-picker-size")).toHaveText("6 B");
+    const paths = await input.evaluate(node => Array.from(node.files, file => file.webkitRelativePath));
+    assert.deepEqual(paths.sort(), ["packages/nested/ui.har", "packages/nested/ui.hsp"]);
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#ohpm-import-plan")).toBeDisabled();
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+}
+
+async function verifyUploadFilePicker(page) {
+  // Use the real format definitions without requiring a writable hosted repository.
+  const endpoint = "**/internal/repositories/uploadable";
+  await page.route(endpoint, route => route.fulfill({ json: [
+    { name: "a-files", format: "raw", type: "hosted", online: true },
+    { name: "b-releases", format: "maven2", type: "hosted", online: true },
+  ] }));
+  try {
+    await page.goto(origin + "/browse/#browse/upload");
+    await expect(page.locator("#upload-view")).toBeVisible();
+    const picker = page.locator(".upload-file").first();
+    const input = picker.locator('input[type="file"]');
+    const file = { name: "example.zip", mimeType: "application/zip", buffer: Buffer.from("test") };
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await input.press("Space");
+    await (await chooser).setFiles(file);
+    await expect(picker.locator(".file-picker-name")).toHaveText(file.name);
+    await expect(picker.locator(".file-picker-size")).toHaveText("4 B");
+    await expect(page.locator("#upload-path")).toHaveValue("/example.zip");
+    await page.locator('[data-upload-asset-field="filename"]').fill("custom.zip");
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#upload-path")).toHaveValue("/custom.zip");
+    assert.ok(await input.evaluate(node => node.validity.valueMissing));
+
+    await page.locator("#upload-repository-trigger").click();
+    await page.getByRole("option", { name: /b-releases/ }).click();
+    await input.setInputFiles(file);
+    await page.locator("#upload-add-asset").click();
+    await page.locator(".upload-remove-asset").last().click();
+    assert.equal(await input.evaluate(node => node.files[0].name), file.name);
+    await page.locator("#upload-form").evaluate(form => form.reset());
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+  } finally {
+    await page.unroute(endpoint);
+  }
+}
+
+async function verifyAuditDates(page) {
+  const from = page.locator("#audit-log-from");
+  const to = page.locator("#audit-log-to");
+  const calendar = page.locator(".date-time-panel");
+  await from.fill("2024-02-28 12:34");
+  await from.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(calendar.locator('[data-day="2024-02-29"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
+  await expect(from).toHaveValue("2024-02-28 12:34");
+  await to.click();
+  const query = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
+  });
+  await calendar.locator('[data-hours="24"]').click();
+  const bounds = new URL((await query).url()).searchParams;
+  await expect(from).toHaveValue(bounds.get("from").replace("T", " "));
+  await expect(to).toHaveValue(bounds.get("to").replace("T", " "));
+  await page.locator("#audit-log-reset-button").click();
+  await expect(from).toHaveValue("");
+  await expect(to).toHaveValue("");
+}
+
 async function verifyCleanupPolicyEditor(page) {
   await page.locator("#cleanup-tab-policies").click();
   await page.locator("#create-cleanup-policy-button").click();
-  const format = page.locator("#cleanup-policy-format");
-  await format.selectOption("maven2");
+  const format = page.locator("#cleanup-policy-format-trigger");
+  await format.click();
+  await page.getByRole("option", { name: "Maven", exact: true }).click();
+  await expect(page.locator("#cleanup-policy-format")).toHaveValue("maven2");
   await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
   await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
   const metadata = page.locator("#cleanup-policy-metadata-limit");
-  const mode = page.locator("#cleanup-policy-mode");
+  const mode = page.locator("#cleanup-policy-mode-trigger");
   const snapshotHelp = page.locator("#cleanup-policy-snapshot-help");
   const tooltip = page.locator("#field-help-popover");
   await expect(metadata).toBeHidden();
   await expect(snapshotHelp).toBeHidden();
-  await mode.selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await mode.click();
+  await mode.press("End");
+  await mode.press("Escape");
+  await expect(mode).toBeFocused();
+  await expect(metadata).toBeHidden();
+  await mode.press("End");
+  await mode.press("Enter");
+  await expect(page.locator("#cleanup-policy-mode")).toHaveValue("MAVEN_SNAPSHOT_BUILDS");
   await expect(metadata).toBeVisible();
   await expect(snapshotHelp).toBeVisible();
   await expect(mode).toHaveAccessibleDescription(/Keep at least one build per SNAPSHOT version/);
@@ -96,7 +199,8 @@ async function verifyCleanupPolicyEditor(page) {
     await expect(tooltip).toBeHidden();
     await expect(input).toBeVisible();
   }
-  await format.selectOption("raw");
+  await format.click();
+  await page.getByRole("option", { name: "Raw", exact: true }).click();
   await expect(snapshotHelp).toBeHidden();
   await expect(metadata).toBeHidden();
   await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
@@ -119,6 +223,14 @@ async function verifyCleanupPolicyEditor(page) {
   await expect(option.locator("input")).toBeChecked();
   await page.locator("#cleanup-policy-name").click();
   await expect(search).toBeHidden();
+  const zone = page.locator("#cleanup-policy-time-zone");
+  await page.locator("#cleanup-policy-cron-expression").fill("0 0 2 * * ?");
+  await zone.fill("utc");
+  await page.getByRole("option", { name: "UTC", exact: true }).click();
+  await expect(zone).toHaveValue("UTC");
+  await zone.fill("Asia/Tokyo");
+  await zone.press("Tab");
+  await expect(zone).toHaveValue("Asia/Tokyo");
   await picker.locator(".cleanup-repository-chip").click();
   await expect(search).toBeVisible();
   await page.locator("#cancel-cleanup-policy-button").click();
@@ -462,12 +574,15 @@ try {
   await expect(page.locator("#repository-form-modal")).toBeHidden();
 
   for (const [hash, view] of [
+    ["security/audit-log", "security-audit-log"],
     ["repository/cleanup/runs", "cleanup-policies"], ["security/artifact-scanning/tasks", "security-scanning"],
     ["repository/blobstores", "blobstores"], ["migration/repository-data", "repository-data-migration"],
     ["migration/ohpm", "ohpm-import"], ["system/ui-settings", "ui-settings"],
   ]) {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
+    if (view === "security-audit-log") await verifyAuditDates(page);
+    if (view === "ohpm-import") await verifyOhpmDirectoryPicker(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);
@@ -563,12 +678,18 @@ try {
   await preset.press("Escape");
   await expect(options).toBeHidden();
 
-  for (const view of ["search", "upload", "browse"]) {
+  await verifyUploadFilePicker(page);
+  for (const view of ["search", "browse"]) {
     await page.goto(origin + "/browse/#browse/" + view);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "search") {
-      await verifyPageAlignment(page.locator("#search-view"), [".result-note", ".nx-table-frame"],
-        [".search-form > label"]);
+      for (const search of ["", "=repository_name%3Dsmoke", "=keyword%3Dsmoke"]) {
+        await page.goto(origin + "/browse/#browse/search" + search);
+        await expect(page.locator("#component-criteria-note")).toBeVisible({ visible: search.includes("repository") });
+        await expect(page.locator("#search-view .result-note:visible")).toHaveCount(1);
+        await verifyPageAlignment(page.locator("#search-view"), [".result-note:visible", ".nx-table-frame"],
+          [".search-form > label"]);
+      }
     }
   }
 

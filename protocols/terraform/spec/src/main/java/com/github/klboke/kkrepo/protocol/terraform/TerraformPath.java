@@ -33,6 +33,12 @@ public record TerraformPath(
     return !module() && kind != Kind.UNKNOWN;
   }
 
+  /** Shared by provider discovery, Browse and REST search. */
+  public static String providerPlatformPath(
+      String namespace, String name, String version, String os, String arch) {
+    return "v1/providers/" + namespace + "/" + name + "/" + version + "/download/" + os + "/" + arch;
+  }
+
   public String coordinate() {
     return namespace + "/" + name;
   }

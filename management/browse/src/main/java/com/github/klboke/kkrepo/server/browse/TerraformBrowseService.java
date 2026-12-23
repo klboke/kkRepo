@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -223,8 +224,7 @@ final class TerraformBrowseService {
     }
 
     String publicPath() {
-      return PROVIDER_PREFIX + namespace + "/" + type + "/" + version
-          + "/download/" + os + "/" + arch;
+      return TerraformPath.providerPlatformPath(namespace, type, version, os, arch);
     }
   }
 }

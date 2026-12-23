@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.persistence.jdbc.api;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,6 +21,13 @@ public interface TerraformRegistryDao {
 
   List<ProviderPlatform> listProviderPlatformsForProvider(
       long repositoryId, String namespace, String type);
+
+  /** Current platform archives and signing paths for one page of hosted provider components. */
+  List<PublishedPlatform> publishedPlatforms(Collection<Long> componentIds);
+
+  record PublishedPlatform(
+      long componentId, long repositoryId, long archiveId, String archivePath,
+      String os, String arch, String filename, String shasumsPath, String signaturePath) {}
 
   void publishProvider(ProviderPlatform platform, ProviderState state);
 

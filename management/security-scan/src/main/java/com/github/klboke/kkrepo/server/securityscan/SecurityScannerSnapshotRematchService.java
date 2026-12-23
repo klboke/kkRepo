@@ -4,17 +4,21 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MaintenanceCursorDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.AssetSecurityState;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScanProfile;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.ScannerSnapshot;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematch;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.SnapshotRematchCandidate;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao.TaskDraft;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,20 +74,16 @@ public class SecurityScannerSnapshotRematchService {
     long cursor = locked.getAsLong();
     int scheduled = 0;
     for (int batch = 0; batch < maxBatches; batch++) {
-      List<AssetSecurityState> states = scans.listAssetStatesNeedingSnapshot(
-          profile.id(), snapshot.id(), cursor, batchSize);
+      List<SnapshotRematchCandidate> states = scans.listSnapshotRematchCandidates(
+          profile.id(), profile.revision(), snapshot.id(), cursor, batchSize);
       if (states.isEmpty()) {
         // Wrap on the following invocation. This avoids selecting the still-pending first page
         // again in the same bounded pass while ensuring newly eligible lower IDs are revisited.
         updateCursor(cursorName, 0);
         return scheduled;
       }
-      for (AssetSecurityState state : states) {
-        cursor = state.assetId();
-        if (schedule(state, profile, snapshot)) {
-          scheduled++;
-        }
-      }
+      scheduled += schedulePage(states, profile, snapshot);
+      cursor = states.getLast().assetId();
       if (states.size() < batchSize) {
         break;
       }
@@ -98,57 +98,56 @@ public class SecurityScannerSnapshotRematchService {
     }
   }
 
-  private boolean schedule(
-      AssetSecurityState state, ScanProfile profile, ScannerSnapshot snapshot) {
-    if (state.latestScanRunId() == null) {
-      return scans.requeueCandidateAfterObservationFailure(
-          state.assetId(), state.profileId(), state.contentGeneration(), Instant.now());
+  private int schedulePage(
+      List<SnapshotRematchCandidate> states, ScanProfile profile, ScannerSnapshot snapshot) {
+    int scheduled = 0;
+    List<SnapshotRematchCandidate> pending = new ArrayList<>();
+    for (SnapshotRematchCandidate state : states) {
+      if (state.alreadyScheduled()) continue;
+      if (state.latestScanRunId() == null) {
+        // A recovery also locks its candidate. Flush lower IDs first to keep asset order.
+        scheduled += enqueue(pending, profile, snapshot);
+        pending.clear();
+        if (scans.requeueCandidateAfterObservationFailure(
+            state.assetId(), profile.id(), state.contentGeneration(), Instant.now())) {
+          scheduled++;
+        }
+      } else {
+        pending.add(state);
+      }
     }
-    AssetDao.AssetWithBlob content = assets.findAssetWithBlobById(state.assetId()).orElse(null);
-    if (content == null || content.blob() == null || content.blob().sha256() == null) {
-      return false;
-    }
-    var candidate = scans.findCandidate(state.assetId()).orElse(null);
-    if (candidate == null
-        || candidate.contentGeneration() != state.contentGeneration()
-        || !java.util.Objects.equals(candidate.assetBlobId(), content.blob().id())) {
-      return false;
-    }
+    return scheduled + enqueue(pending, profile, snapshot);
+  }
+
+  private int enqueue(
+      List<SnapshotRematchCandidate> states, ScanProfile profile, ScannerSnapshot snapshot) {
+    if (states.isEmpty()) return 0;
+    var content = assets.findAssetsByIds(
+        states.stream().map(SnapshotRematchCandidate::assetId).toList());
+    var blobs = assets.findBlobsByIds(content.values().stream()
+        .map(AssetRecord::assetBlobId).filter(Objects::nonNull).distinct().toList());
+    List<SnapshotRematch> rematches = new ArrayList<>();
     Instant now = Instant.now();
-    var identity = classifier == null
-        ? new SecurityScanCandidateClassifier.SubjectIdentity(
-            "sha256:" + content.blob().sha256(), java.util.Map.of(), true)
-        : classifier.subjectIdentity(content.asset(), content.blob());
-    if (!identity.complete()) return false;
-    if (!scans.markAssetStateStale(
-        state.assetId(), state.profileId(), state.contentGeneration(), state.latestScanRunId(), now)) {
-      return false;
+    for (var state : states) {
+      var asset = content.get(state.assetId());
+      if (asset == null || asset.assetBlobId() == null) continue;
+      var blob = blobs.get(asset.assetBlobId());
+      if (blob == null || blob.sha256() == null) continue;
+      var identity = classifier == null
+          ? new SecurityScanCandidateClassifier.SubjectIdentity(
+              "sha256:" + blob.sha256(), java.util.Map.of(), true)
+          : classifier.subjectIdentity(asset, blob);
+      if (!identity.complete()) continue;
+      String requestUuid = snapshotRequestUuid(state, profile, snapshot);
+      TaskDraft task = new TaskDraft(
+          asset.repositoryId(), state.assetId(), subjectKind(asset.format(), asset.kind()),
+          identity.key(), state.contentGeneration(), profile.id(), profile.revision(),
+          snapshot.id(), ScanStage.MATCH_ONLY, RequestReason.VULNERABILITY_DB_CHANGED,
+          ScanTaskPriorities.VULNERABILITY_DATABASE, properties.getWorker().getMaxAttempts(),
+          "security-scan-worker", requestUuid, "snapshot:" + requestUuid, now);
+      rematches.add(new SnapshotRematch(task, blob.id(), state.latestScanRunId()));
     }
-    String requestUuid = snapshotRequestUuid(state, profile, snapshot);
-    long taskId = scans.createTask(new TaskDraft(
-        content.asset().repositoryId(),
-        state.assetId(),
-        subjectKind(content.asset().format(), content.asset().kind()),
-        identity.key(),
-        state.contentGeneration(),
-        profile.id(),
-        profile.revision(),
-        snapshot.id(),
-        ScanStage.MATCH_ONLY,
-        RequestReason.VULNERABILITY_DB_CHANGED,
-        ScanTaskPriorities.VULNERABILITY_DATABASE,
-        properties.getWorker().getMaxAttempts(),
-        "security-scan-worker",
-        requestUuid,
-        "snapshot:" + requestUuid,
-        now));
-    // A task can have terminalized while no matching scanner replica was available, or an older
-    // build can have succeeded it with another revision. The deterministic dedupe key must not
-    // make that terminal row a permanent barrier when this snapshot is still required.
-    scans.reactivateSnapshotTask(
-        taskId, snapshot.id(), now, "security-scan-worker");
-    scans.cancelQueuedRematchesBefore(taskId, snapshot, now);
-    return true;
+    return rematches.isEmpty() ? 0 : scans.enqueueSnapshotRematches(rematches, snapshot);
   }
 
   static String cursorName(long profileId, long snapshotId) {
@@ -156,7 +155,7 @@ public class SecurityScannerSnapshotRematchService {
   }
 
   private static String snapshotRequestUuid(
-      AssetSecurityState state, ScanProfile profile, ScannerSnapshot snapshot) {
+      SnapshotRematchCandidate state, ScanProfile profile, ScannerSnapshot snapshot) {
     String identity = String.join(
         "\0",
         "snapshot",

@@ -13,6 +13,11 @@ public interface ComponentPersistenceDialect {
   /** Returns a deterministic case-sensitive expression suitable for cleanup keyset ordering. */
   String caseSensitiveText(String expression);
 
+  /** Exact name and namespace matches also need LEFT(column, 191) for expression indexes. */
+  default boolean requiresCoordinatePrefixEquality() {
+    return false;
+  }
+
   /**
    * Indexed expressions used to keep every release in one cleanup family contiguous.
    *

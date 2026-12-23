@@ -405,6 +405,27 @@ class SecurityScanInfrastructureTest {
   }
 
   @Test
+  void negativeObservationPausesClaimsOnlyUntilRecoveryOrExpiry() {
+    SecurityScanDao scans = mock(SecurityScanDao.class);
+    var tasks = new SecurityScanTaskCoordinator(scans, new SecurityScanningProperties());
+    ScannerSnapshot observation = mock(ScannerSnapshot.class);
+    when(scans.latestScannerSnapshot()).thenReturn(Optional.of(observation));
+    when(observation.observedAt()).thenReturn(Instant.now());
+
+    assertTrue(tasks.claim("worker", 2).isEmpty());
+    verify(scans, org.mockito.Mockito.never()).claimTasks(eq("worker"), any(), any(), eq(2));
+
+    when(observation.ready()).thenReturn(true);
+    tasks.claim("worker", 2);
+    verify(scans).claimTasks(eq("worker"), any(), any(), eq(2));
+
+    when(observation.ready()).thenReturn(false);
+    when(observation.observedAt()).thenReturn(Instant.now().minusSeconds(31));
+    tasks.claim("worker", 2);
+    verify(scans, org.mockito.Mockito.times(2)).claimTasks(eq("worker"), any(), any(), eq(2));
+  }
+
+  @Test
   void coordinatorsClaimBoundedLeasesFromSharedStorage() {
     SecurityScanDao scans = mock(SecurityScanDao.class);
     SecurityScanningProperties properties = new SecurityScanningProperties();

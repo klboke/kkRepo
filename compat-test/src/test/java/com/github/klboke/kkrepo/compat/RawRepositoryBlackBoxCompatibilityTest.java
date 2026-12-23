@@ -27,6 +27,71 @@ class RawRepositoryBlackBoxCompatibilityTest {
       .build();
 
   @Test
+  void offlineAppliesToTheRequestedRepositoryAndPreservesGroupReads() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured() && config.setupEnabled(), "Requires disposable repository setup");
+    checkOffline(config.nexus(), true);
+    checkOffline(config.nexusPlus(), false);
+  }
+
+  private static void checkOffline(Endpoint server, boolean nexus) throws Exception {
+    String name = "offline-" + UUID.randomUUID();
+    Endpoint hosted = server.withRepository(name);
+    Endpoint group = server.withRepository(name + "-group");
+    String api = nexus ? "/service/rest/v1/repositories" : "/internal/repositories";
+    String hostedApi = api + (nexus ? "/raw/hosted" : "");
+    String groupApi = api + (nexus ? "/raw/group" : "");
+    String hostedJson = nexus
+        ? """
+          {"name":"%s","online":%b,"storage":{"blobStoreName":"default","strictContentTypeValidation":false,
+           "writePolicy":"ALLOW"},"raw":{"contentDisposition":"ATTACHMENT"}}
+          """
+        : """
+          {"name":"%s","online":%b,"recipe":"raw-hosted","blobStoreName":"default","hosted":{"writePolicy":"ALLOW"}}
+          """;
+    String groupJson = nexus
+        ? """
+          {"name":"%s","online":%b,"storage":{"blobStoreName":"default","strictContentTypeValidation":false},
+           "group":{"memberNames":["%s"]},"raw":{"contentDisposition":"ATTACHMENT"}}
+          """
+        : """
+          {"name":"%s","online":%b,"recipe":"raw-group","blobStoreName":"default","group":{"memberNames":["%s"]}}
+          """;
+    String hostedBody = hostedJson.formatted(name, true);
+    byte[] original = "original".getBytes(StandardCharsets.UTF_8);
+    configure(server, "POST", hostedApi, hostedBody);
+    try {
+      assert2xx("seed hosted", put(hosted, "a.txt", original, "text/plain"));
+      configure(server, "POST", groupApi, groupJson.formatted(group.repository(), true, name));
+      try {
+        configure(server, "PUT", hostedApi + "/" + name, hostedJson.formatted(name, false));
+        assertEquals(503, get(hosted, "a.txt").status(), server.name());
+        assertEquals(503, head(hosted, "a.txt").status(), server.name());
+        assertEquals(503, put(hosted, "a.txt", new byte[] {42}, "text/plain").status(), server.name());
+        assertEquals(503, delete(hosted, "a.txt").status(), server.name());
+        assertArrayEquals(original, get(group, "a.txt").body(), server.name());
+        configure(server, "PUT", groupApi + "/" + group.repository(),
+            groupJson.formatted(group.repository(), false, name));
+        assertEquals(503, get(group, "a.txt").status(), server.name());
+      } finally {
+        assert2xx("remove group", send(server.raw(api + "/" + group.repository()).DELETE()));
+      }
+      configure(server, "PUT", hostedApi + "/" + name, hostedBody);
+      assertArrayEquals(original, get(hosted, "a.txt").body(), server.name());
+    } finally {
+      // A failed assertion may leave this temporary repository offline.
+      configure(server, "PUT", hostedApi + "/" + name, hostedBody);
+      delete(hosted, "a.txt");
+      assert2xx("remove hosted", send(server.raw(api + "/" + name).DELETE()));
+    }
+  }
+
+  private static void configure(Endpoint server, String method, String path, String json) throws Exception {
+    assert2xx(method + " " + path, send(server.raw(path).header("Content-Type", "application/json")
+        .method(method, HttpRequest.BodyPublishers.ofString(json))));
+  }
+
+  @Test
   void hostedProxyAndGroupRoundTripMatchNexusWhenConfigured() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured(),

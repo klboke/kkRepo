@@ -27,7 +27,7 @@ async function loadRepository(apt = { distribution: "focal", component: "univers
   });
   context.renderDetailPane = (detail) => { context.rendered = detail; };
   vm.runInContext([
-    "fetchRepositories", "normalizeRepository", "currentRepository", "repositoryBaseUrl",
+    "fetchRepositories", "repositoryStatus", "normalizeRepository", "currentRepository", "repositoryBaseUrl",
     "aptUsageDetail", "usageDetailForEntry", "showComponentDetail",
   ].map(extractFunction).join("\n"), context);
   context.usageProviders = new Map([["apt", context.aptUsageDetail]]);

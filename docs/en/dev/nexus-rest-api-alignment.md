@@ -336,9 +336,14 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
     `acme_widget`; PostgreSQL splits documents on `.`, `-`, `@`, `/` and `_` and finds it. Words
     matched on the stored document are split on `_` too, so `q=go` finds `my_go` on both. On MySQL a
     prefix does not find words longer than 84 characters.
-  - Except for that MySQL walk, each page reads one repository's full-text matches and keeps the
-    `(repository, component id)` keyset order, so a sparse keyword over every repository returns
-    its matches on the first pages.
+  - Indexed queries apply the continuation position to both the component and its search document.
+    This lets PostgreSQL resume a merge join without reading the earlier matches again.
+  - On MySQL, a frequent indexed keyword without coordinate filters, or a `group` without a
+    `name` or keyword, can fill the page from the next 256 components in ID order within that repository.
+    The keyword plan uses the same short-lived local frequency estimate as UI search.
+    If the window cannot fill a page, the regular query starts at the original cursor. A stale
+    estimate or switching replicas only affects the query plan. The predicates, result order
+    and tokens stay the same. A version-only miss can still read the whole repository.
 - `group` and `name` prefixes use `(repository_id, name)` and `(repository_id, namespace)`
   indexes: MySQL's existing prefix indexes, and on PostgreSQL the `"C"` collation indexes added by
   V76. The search migrations (V75 to V77) use the same version numbers as #455; whichever change
@@ -367,6 +372,11 @@ Nexus exposes `GET /v1/search` (components), `/v1/search/assets` (present), `/v1
   opaque and are not accepted by `/v1/assets/{id}`; `GET /v1/components/{id}` is still absent.
 - Results come from kkRepo's component table and its `component_search` documents. Content whose
   format runtime does not record components (for example Docker images) is not returned.
+- Both component search and component-filtered asset search check the current publication records
+  for Ansible collections and hosted Terraform providers. They return the published collection
+  archive and the provider's platform downloads. The current checksum list and signature each
+  appear once, under the first browsable platform in OS and architecture order. Browse permissions
+  apply to each public download path. Staging files and superseded signing revisions stay hidden.
 - Query execution sits behind `NexusComponentSearchBackend` (match components of authorized
   repositories after a cursor and load their assets); request parsing, permissions and response
   shaping stay in `NexusComponentSearchService`, so another search backend can replace it.
@@ -401,6 +411,38 @@ Paging, permissions and group expansion have not been compared against a running
 Recommendation: implement `/v1/search/repositories` next (the UI and automation use it for
 discovery), then `/v1/search/assets/download` (redirect to the asset `downloadUrl`).
 `suggest`/`versions` are optional.
+
+### Shareable search links
+
+The Browse search page reads and writes the links of the Nexus UI, so a bookmark keeps working when
+only its host changes: `/#browse/search[/<filter>]=<criteria>`. `<criteria>` is the URL-encoded list
+`id=value AND id=value`, and `<filter>` is a Nexus filter such as `maven`, `npm` or `custom`.
+Former `#browse/search/<format>?q=` links still open.
+
+| Nexus criterion | `/internal/search/components` parameter |
+| --- | --- |
+| `keyword` | `q` |
+| `format` | `format` |
+| `repository_name` | `repository` |
+| `group`, `group.raw`, `attributes.maven2.groupId` | `group` |
+| `name.raw`, `attributes.maven2.artifactId`, `attributes.nuget.id` | `name` |
+| `version` | `version` |
+
+- Every search uses `/internal/search/components`, so adding a criterion never changes which
+  components a keyword matches, and the newest components come first. `repository`, `group`, `name`
+  and `version` follow the rules of `/v1/search`: case-sensitive values, one trailing `*`, and a
+  group repository searches its members. These searches return pages of 50 components with a
+  `continuationToken`, and leave out Docker images.
+- Every word of a keyword must match. Unlike Nexus, an unquoted keyword also matches the beginning
+  of longer words; a quoted one matches whole words, in any order. Docker tags contain the keyword
+  as typed, without its quotes.
+- MySQL's full-text index holds neither words of fewer than three characters nor stopwords. A quoted
+  keyword made only of such words is compared with the 50,000 newest components the caller can
+  browse, unless a `group` or `name` narrows the search.
+- Any other criterion (checksums, tags, base version, classifier, extension, Docker attributes...)
+  and the filters of formats kkRepo does not have (`p2`, `bower`, `cocoapods`) are shown as not
+  supported. The search does not run until they are removed, so a link never returns more than it
+  asked for.
 
 ## Staging and lifecycle
 

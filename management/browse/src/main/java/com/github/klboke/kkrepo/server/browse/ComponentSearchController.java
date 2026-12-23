@@ -11,6 +11,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.ComponentSearchRow;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
@@ -42,6 +45,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -61,6 +65,9 @@ public class ComponentSearchController {
   private static final int DEFAULT_LIMIT = 300;
   private static final int SELECTOR_PAGE_SIZE = 200;
   private static final int MAX_SELECTOR_CANDIDATES = 1_000;
+  private static final Comparator<ComponentSearchCursor> NEWEST_FIRST = Comparator
+      .comparing(ComponentSearchCursor::lastUpdatedAt, Comparator.nullsLast(Comparator.<Instant>reverseOrder()))
+      .thenComparing(ComponentSearchCursor::id, Comparator.reverseOrder());
 
   private final ComponentDao componentDao;
   private final AssetDao assetDao;
@@ -131,6 +138,11 @@ public class ComponentSearchController {
       @RequestParam(value = "architecture", required = false) String architecture,
       @RequestParam(value = "sourcePackage", required = false) String sourcePackage,
       @RequestParam(value = "checksum", required = false) String checksum,
+      @RequestParam(value = "repository", required = false) String repository,
+      @RequestParam(value = "group", required = false) String group,
+      @RequestParam(value = "name", required = false) String name,
+      @RequestParam(value = "version", required = false) String version,
+      @RequestParam(value = "continuationToken", required = false) String continuationToken,
       HttpServletRequest request) {
     return searchInternal(
         keyword,
@@ -138,6 +150,8 @@ public class ComponentSearchController {
         limit,
         new AptSearchFilters(
             distribution, component, architecture, sourcePackage, checksum),
+        new Coordinates(repository, group, name, version),
+        continuationToken,
         request);
   }
 
@@ -146,7 +160,7 @@ public class ComponentSearchController {
       String format,
       Integer limit,
       HttpServletRequest request) {
-    return searchInternal(keyword, format, limit, AptSearchFilters.EMPTY, request);
+    return searchInternal(keyword, format, limit, AptSearchFilters.EMPTY, Coordinates.NONE, null, request);
   }
 
   private ComponentSearchResponse searchInternal(
@@ -154,6 +168,8 @@ public class ComponentSearchController {
       String format,
       Integer limit,
       AptSearchFilters aptFilters,
+      Coordinates coordinates,
+      String continuationToken,
       HttpServletRequest request) {
     AuthenticatedSubject subject = currentOrAnonymous(request).orElseThrow(() ->
         new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
@@ -173,13 +189,97 @@ public class ComponentSearchController {
       }
       repositoryFormat = RepositoryFormat.DOCKER;
     }
-    return searchAuthorized(
-        subject, keyword, repositoryFormat, effectiveLimit, normalizedFilters, dockerCursor);
+    ComponentSearchCursor start = decodeCursor(continuationToken, "Invalid search continuation token");
+    if (!coordinates.present()) {
+      if (start != null) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "A continuation token requires a repository, group, name or version");
+      }
+      return searchAuthorized(
+          subject, Keyword.parse(keyword), repositoryFormat, effectiveLimit, normalizedFilters, dockerCursor);
+    }
+    if (repositoryFormat == RepositoryFormat.DOCKER) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Docker images can only be searched by keyword");
+    }
+    return searchByCoordinates(
+        subject, Keyword.parse(keyword), repositoryFormat, coordinates, effectiveLimit, normalizedFilters, start);
+  }
+
+  /**
+   * The newest components accepted by the keyword, as in a search without coordinates, and by every
+   * coordinate. Each page continues after the last position both access paths have read.
+   */
+  private ComponentSearchResponse searchByCoordinates(
+      AuthenticatedSubject subject,
+      Keyword keyword,
+      RepositoryFormat repositoryFormat,
+      Coordinates coordinates,
+      int requestedLimit,
+      AptSearchFilters aptFilters,
+      ComponentSearchCursor start) {
+    ComponentSearchFilter filter = coordinates.filter(keyword.wholeWords());
+    RepositoryCatalogCache.RepositoryCatalog catalog = repositoryCatalogCache.snapshot();
+    List<RepositoryRecord> repositories = coordinates.repositories(catalog).stream()
+        .filter(record -> record.id() != null && record.name() != null && record.format() != null)
+        .filter(record -> record.format() != RepositoryFormat.DOCKER)
+        .filter(record -> repositoryFormat == null || record.format() == repositoryFormat)
+        .toList();
+    SearchAccessScope scope = buildSearchAccessScope(
+        repositories, catalog, repositoryAccessModes(subject, repositories));
+    // One more row tells whether another page exists; the store returns DEFAULT_LIMIT rows at most.
+    int limit = Math.min(requestedLimit, DEFAULT_LIMIT - 1);
+    List<ComponentSearchRow> found = new ArrayList<>();
+    ComponentSearchCursor end = null;
+    if (!scope.fullRepositoryIds().isEmpty()) {
+      List<ComponentSearchRow> rows = componentDao.searchPageByRepositoryIds(
+          scope.fullRepositoryIds(), repositoryFormat, keyword.prefixes(), filter, start, limit + 1, Map.of());
+      rows.stream()
+          .filter(ComponentSearchController::searchVisible)
+          .map(row -> withBrowseContext(row, scope.fullContext(row.repositoryId()), row.storagePath()))
+          .forEach(found::add);
+      end = rows.size() > limit ? ComponentSearchCursor.after(rows.getLast()) : null;
+    }
+    if (!scope.selectorRepositoryIds().isEmpty()) {
+      SelectorSearchResult selected = searchSelectorRows(
+          subject, scope, keyword.prefixes(), filter, repositoryFormat, start, limit + 1, false);
+      found.addAll(selected.rows());
+      if (selected.resumeAfter() != null
+          && (end == null || NEWEST_FIRST.compare(selected.resumeAfter(), end) < 0)) {
+        end = selected.resumeAfter();
+      }
+    }
+    ComponentSearchCursor readUntil = end;
+    List<ComponentSearchRow> page = found.stream()
+        .filter(row -> readUntil == null
+            || NEWEST_FIRST.compare(ComponentSearchCursor.after(row), readUntil) <= 0)
+        .sorted(Comparator.comparing(ComponentSearchCursor::after, NEWEST_FIRST))
+        .limit(limit + 1L)
+        .toList();
+    ComponentSearchCursor next = readUntil;
+    if (page.size() > limit) {
+      page = page.subList(0, limit);
+      next = ComponentSearchCursor.after(page.getLast());
+    }
+    var huggingFace = huggingFaceDetails(page);
+    List<ComponentSearchItem> items = page.stream()
+        .map(row -> toItem(row, huggingFace))
+        .filter(aptFilters::matches)
+        .toList();
+    return new ComponentSearchResponse(limit, items.size(), items, false, null, encodeCursor(next));
+  }
+
+  private Map<RepositoryPermission, RepositoryAccessMode> repositoryAccessModes(
+      AuthenticatedSubject subject, List<RepositoryRecord> repositories) {
+    return securityService.repositoryAccessModes(subject.permissionSubject(), repositories.stream()
+        .map(ComponentSearchController::repositoryPermission)
+        .distinct()
+        .toList());
   }
 
   private ComponentSearchResponse searchAuthorized(
       AuthenticatedSubject subject,
-      String keyword,
+      Keyword keyword,
       RepositoryFormat repositoryFormat,
       int effectiveLimit,
       AptSearchFilters filters,
@@ -189,13 +289,8 @@ public class ComponentSearchController {
         .filter(record -> record.id() != null && record.name() != null && record.format() != null)
         .filter(record -> repositoryFormat == null || record.format() == repositoryFormat)
         .toList();
-    List<RepositoryPermission> requestedScopes = searchableRepositories.stream()
-        .map(record -> new RepositoryPermission(
-            record.name(), record.format(), "", PermissionAction.BROWSE))
-        .distinct()
-        .toList();
     Map<RepositoryPermission, RepositoryAccessMode> accessModes =
-        securityService.repositoryAccessModes(subject.permissionSubject(), requestedScopes);
+        repositoryAccessModes(subject, searchableRepositories);
     SearchAccessScope scope = buildSearchAccessScope(
         searchableRepositories.stream().filter(record -> record.format() != RepositoryFormat.DOCKER).toList(),
         catalog, accessModes);
@@ -206,12 +301,14 @@ public class ComponentSearchController {
       return new ComponentSearchResponse(effectiveLimit, 0, List.of());
     }
 
+    ComponentSearchFilter filter = Coordinates.NONE.filter(keyword.wholeWords());
     int candidateLimit = filters.present() ? DEFAULT_LIMIT : effectiveLimit;
     List<ComponentSearchRow> visible = new ArrayList<>();
     boolean truncated = false;
     if (!scope.fullRepositoryIds().isEmpty()) {
       componentDao.searchPageByRepositoryIds(
-              scope.fullRepositoryIds(), repositoryFormat, keyword, null, candidateLimit).stream()
+              scope.fullRepositoryIds(), repositoryFormat, keyword.prefixes(), filter, null, candidateLimit,
+              Map.of()).stream()
           .filter(ComponentSearchController::searchVisible)
           .map(row -> withBrowseContext(
               row, scope.fullContext(row.repositoryId()), row.storagePath()))
@@ -220,23 +317,20 @@ public class ComponentSearchController {
     }
     if (!scope.selectorRepositoryIds().isEmpty()) {
       SelectorSearchResult selectorResult = searchSelectorRows(
-          subject, scope, keyword, repositoryFormat, candidateLimit, filters.present());
+          subject, scope, keyword.prefixes(), filter, repositoryFormat, null, candidateLimit,
+          filters.present());
       visible.addAll(selectorResult.rows());
       truncated = selectorResult.truncated();
     }
 
-    DockerSearchResult dockerResults = searchDockerRows(subject, dockerScope, keyword, candidateLimit, dockerCursor);
+    DockerSearchResult dockerResults = searchDockerRows(
+        subject, dockerScope, keyword.text(), candidateLimit, dockerCursor);
     visible.addAll(dockerResults.rows());
     truncated |= dockerResults.truncated();
 
-    Comparator<ComponentSearchRow> newestFirst = Comparator
-        .comparing(
-            ComponentSearchRow::lastUpdatedAt,
-            Comparator.nullsLast(Comparator.reverseOrder()))
-        .thenComparing(ComponentSearchRow::id, Comparator.reverseOrder());
     // Only APT filters can remove rows after enrichment. Keep their full candidate window.
     List<ComponentSearchRow> page = visible.stream()
-        .sorted(newestFirst)
+        .sorted(Comparator.comparing(ComponentSearchCursor::after, NEWEST_FIRST))
         .limit(filters.present() ? visible.size() : effectiveLimit)
         .toList();
     var huggingFace = huggingFaceDetails(page);
@@ -246,7 +340,7 @@ public class ComponentSearchController {
         .limit(effectiveLimit)
         .toList();
     return new ComponentSearchResponse(effectiveLimit, items.size(), items, truncated,
-        encodeDockerCursor(dockerResults.continuation()));
+        encodeCursor(dockerResults.continuation()), null);
   }
 
   private DockerSearchResult searchDockerRows(
@@ -300,13 +394,21 @@ public class ComponentSearchController {
     return new DockerSearchResult(List.copyOf(visible), truncated, truncated ? cursor : null);
   }
 
-  private static String encodeDockerCursor(ComponentSearchCursor cursor) {
+  private static String encodeCursor(ComponentSearchCursor cursor) {
     if (cursor == null) return null;
-    String value = cursor.id() + "|" + cursor.lastUpdatedAt();
+    String value = cursor.id() + "|" + (cursor.lastUpdatedAt() == null ? "" : cursor.lastUpdatedAt());
     return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
   }
 
   private static ComponentSearchCursor decodeDockerCursor(String token) {
+    ComponentSearchCursor cursor = decodeCursor(token, "Invalid Docker search cursor");
+    if (cursor != null && cursor.lastUpdatedAt() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Docker search cursor");
+    }
+    return cursor;
+  }
+
+  private static ComponentSearchCursor decodeCursor(String token, String error) {
     if (token == null || token.isBlank()) return null;
     try {
       if (token.length() > 128) throw new IllegalArgumentException();
@@ -314,9 +416,9 @@ public class ComponentSearchController {
       if (parts.length != 2) throw new IllegalArgumentException();
       long id = Long.parseLong(parts[0]);
       if (id < 0) throw new IllegalArgumentException();
-      return new ComponentSearchCursor(Instant.parse(parts[1]), id);
+      return new ComponentSearchCursor(parts[1].isEmpty() ? null : Instant.parse(parts[1]), id);
     } catch (RuntimeException invalid) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Docker search cursor");
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
     }
   }
 
@@ -327,7 +429,9 @@ public class ComponentSearchController {
       AuthenticatedSubject subject,
       SearchAccessScope scope,
       String keyword,
+      ComponentSearchFilter criteria,
       RepositoryFormat repositoryFormat,
+      ComponentSearchCursor start,
       int candidateLimit,
       boolean scanForCoordinateFilters) {
     Map<Long, AssetPathFilter> candidateFilters = new LinkedHashMap<>();
@@ -344,14 +448,15 @@ public class ComponentSearchController {
       candidateFilters.put(repositoryId, filter);
     }
     List<ComponentSearchRow> visible = new ArrayList<>();
-    ComponentSearchCursor cursor = null;
+    ComponentSearchCursor cursor = start;
     int scanned = 0;
     boolean reachedEnd = false;
     while (scanned < MAX_SELECTOR_CANDIDATES
         && (scanForCoordinateFilters || visible.size() < candidateLimit)) {
       int pageLimit = Math.min(SELECTOR_PAGE_SIZE, MAX_SELECTOR_CANDIDATES - scanned);
       List<ComponentSearchRow> page = componentDao.searchPageByRepositoryIds(
-          scope.selectorRepositoryIds(), repositoryFormat, keyword, cursor, pageLimit, candidateFilters);
+          scope.selectorRepositoryIds(), repositoryFormat, keyword, criteria, cursor, pageLimit,
+          candidateFilters);
       if (page.isEmpty()) {
         reachedEnd = true;
         break;
@@ -370,7 +475,7 @@ public class ComponentSearchController {
     boolean truncated = !reachedEnd
         && scanned >= MAX_SELECTOR_CANDIDATES
         && (scanForCoordinateFilters || visible.size() < candidateLimit);
-    return new SelectorSearchResult(List.copyOf(visible), truncated);
+    return new SelectorSearchResult(List.copyOf(visible), truncated, reachedEnd ? null : cursor);
   }
 
   private List<ComponentSearchRow> authorizeSelectorPage(
@@ -879,7 +984,81 @@ public class ComponentSearchController {
   private record BrowseContext(String repositoryName) {
   }
 
-  private record SelectorSearchResult(List<ComponentSearchRow> rows, boolean truncated) {
+  /** {@code resumeAfter} is the last position read, or null when nothing follows it. */
+  private record SelectorSearchResult(
+      List<ComponentSearchRow> rows, boolean truncated, ComponentSearchCursor resumeAfter) {
+  }
+
+  /**
+   * A keyword in double quotes matches whole words; otherwise each word also matches the longer
+   * ones it starts. Docker tags are matched by the text itself.
+   */
+  private record Keyword(String text, boolean quoted) {
+    static Keyword parse(String value) {
+      String text = value == null ? "" : value.trim();
+      boolean quoted = text.length() > 1 && text.startsWith("\"") && text.endsWith("\"");
+      text = quoted ? text.substring(1, text.length() - 1).trim() : text;
+      return new Keyword(text.isEmpty() ? null : text, quoted);
+    }
+
+    String prefixes() {
+      return quoted ? null : text;
+    }
+
+    KeywordCriterion wholeWords() {
+      return quoted && text != null ? new KeywordCriterion(text) : null;
+    }
+  }
+
+  /** Case-sensitive coordinates; a single {@code *} at the end of a value makes it a prefix. */
+  private record Coordinates(String repository, String group, String name, String version) {
+    private static final Coordinates NONE = new Coordinates(null, null, null, null);
+
+    boolean present() {
+      return Stream.of(repository, group, name, version).anyMatch(value -> value != null && !value.isBlank());
+    }
+
+    ComponentSearchFilter filter(KeywordCriterion wholeWords) {
+      return new ComponentSearchFilter(
+          criterion("group", group), criterion("name", name), criterion("version", version), wholeWords);
+    }
+
+    /** Every repository, or the named one with the members that a group reads. */
+    List<RepositoryRecord> repositories(RepositoryCatalogCache.RepositoryCatalog catalog) {
+      if (repository == null || repository.isBlank()) {
+        return catalog.records();
+      }
+      RepositoryRecord named = catalog.records().stream()
+          .filter(record -> repository.equals(record.name())).findFirst().orElse(null);
+      if (named == null) {
+        return List.of();
+      }
+      if (named.format() == RepositoryFormat.DOCKER) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "Docker images can only be searched by keyword");
+      }
+      if (named.type() != RepositoryType.GROUP) {
+        return List.of(named);
+      }
+      Map<String, RepositoryRecord> byName = new LinkedHashMap<>();
+      catalog.records().forEach(record -> byName.put(record.name(), record));
+      Set<Long> members = groupMemberRepositoryIds(named, catalog, byName);
+      return catalog.records().stream()
+          .filter(record -> record == named || members.contains(record.id())).toList();
+    }
+
+    private static TextCriterion criterion(String parameter, String value) {
+      if (value == null || value.isBlank() || value.equals("*")) {
+        return null;
+      }
+      int wildcard = value.indexOf('*');
+      if (value.indexOf('?') >= 0 || (wildcard >= 0 && wildcard != value.length() - 1)) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "Only a single trailing * wildcard is supported in " + parameter);
+      }
+      return wildcard < 0
+          ? new TextCriterion(value, false) : new TextCriterion(value.substring(0, wildcard), true);
+    }
   }
 
   private record AptSearchFilters(
@@ -944,9 +1123,10 @@ public class ComponentSearchController {
       int count,
       List<ComponentSearchItem> items,
       boolean truncated,
-      String dockerCursor) {
+      String dockerCursor,
+      String continuationToken) {
     public ComponentSearchResponse(int limit, int count, List<ComponentSearchItem> items) {
-      this(limit, count, items, false, null);
+      this(limit, count, items, false, null, null);
     }
   }
 

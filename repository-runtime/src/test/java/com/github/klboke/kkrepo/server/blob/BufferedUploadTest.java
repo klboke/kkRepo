@@ -82,6 +82,28 @@ class BufferedUploadTest {
   }
 
   @Test
+  void smallUploadsAvoidTheFullTransferBufferAndLargeUploadsStillGrow() throws Exception {
+    int maximum = TempBlobFiles.responseBufferSize();
+    int initial = Math.min(16 * 1024, maximum);
+    for (int size : new int[] {1, initial - 1, initial + 1, maximum + 1}) {
+      byte[] bytes = new byte[size];
+      new java.util.Random(42).nextBytes(bytes);
+      var buffers = new java.util.HashSet<Integer>();
+      var input = new ByteArrayInputStream(bytes) {
+        @Override public synchronized int read(byte[] buffer, int off, int len) {
+          buffers.add(buffer.length);
+          return super.read(buffer, off, Math.min(len, 2048));
+        }
+      };
+      var upload = BufferedUpload.create(input, storage(), "grow-", BufferedUpload.Checksums.WITH_SHA512);
+      assertTrue(buffers.contains(initial));
+      if (maximum > initial) assertEquals(size > initial, buffers.contains(maximum));
+      assertArrayEquals(bytes, Files.readAllBytes(upload.file()));
+      assertEquals(upload.digests(), BufferedUpload.inspect(upload.file(), BufferedUpload.Checksums.WITH_SHA512));
+    }
+  }
+
+  @Test
   void continuesAfterEmptyReadsAndUsesABoundedBuffer() throws Exception {
     byte[] content = new byte[TempBlobFiles.responseBufferSize() + 13];
     InputStream input = new ByteArrayInputStream(content) {

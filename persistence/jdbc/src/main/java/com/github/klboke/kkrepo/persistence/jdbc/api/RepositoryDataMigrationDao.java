@@ -34,13 +34,15 @@ public interface RepositoryDataMigrationDao {
 
   List<RepositoryDataMigrationRepositoryRecord> listRepositories(long migrationJobId);
 
+  List<RepositoryDataMigrationRepositoryRecord> listRepositoriesForJobs(List<Long> jobIds);
+
   Optional<RepositoryDataMigrationRepositoryRecord> findRepositoryJob(long repositoryJobId);
 
-  Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(Instant retryBefore);
+  Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(int leaseSeconds);
 
   Optional<RepositoryDataMigrationRepositoryRecord> claimRepositoryForDiscovery(
       Long migrationJobId,
-      Instant retryBefore);
+      int leaseSeconds);
 
   Map<ByteBuffer, TargetAssetRef> findTargetAssetsByPathHash(
       long targetRepositoryId,
@@ -53,13 +55,20 @@ public interface RepositoryDataMigrationDao {
 
   void finishDiscoveryPage(long repositoryJobId, String nextCursor, boolean complete);
 
-  void markDiscoveryFailure(long repositoryJobId, String error);
+  /** Returns false if another replica has advanced the cursor or finished the scan. */
+  boolean storeDiscoveryPage(long repositoryJobId, String expectedCursor, String nextCursor,
+      boolean complete, boolean release, List<RepositoryDataMigrationAssetRecord> assets,
+      Map<ByteBuffer, TargetAssetRef> existingTargets);
 
-  List<AssetClaim> claimAssetsForMigration(int limit, int maxAttempts, Instant retryBefore);
+  void markDiscoveryFailure(long repositoryJobId, String expectedCursor, String error);
 
-  List<AssetClaim> claimAssetsForMigration(Long migrationJobId, int limit, int maxAttempts, Instant retryBefore);
+  List<AssetClaim> claimAssetsForMigration(int limit, int maxAttempts, int leaseSeconds);
 
-  void markAssetMigrated(long assetId, long repositoryJobId,
+  List<AssetClaim> claimAssetsForMigration(Long migrationJobId, int limit, int maxAttempts, int leaseSeconds);
+
+  void renewAssetClaims(Collection<AssetClaim> claims);
+
+  void markAssetMigrated(AssetClaim claim,
       Long targetComponentId, Long targetAssetId, Long targetAssetBlobId);
 
   /** Repairs staged Conan migration rows to their final manifest-committed asset identities. */
@@ -70,13 +79,37 @@ public interface RepositoryDataMigrationDao {
       long targetAssetId,
       long targetAssetBlobId);
 
-  void markAssetFailed(long assetId, long repositoryJobId, int maxAttempts, String error);
+  void markAssetFailed(AssetClaim claim, int maxAttempts, String error);
 
   int retryFailedAssets(long migrationJobId);
 
   void refreshRepositoryProgress(long repositoryJobId);
 
-  MigrationJobProgress jobProgress(long migrationJobId);
+  default MigrationJobProgress jobProgress(long migrationJobId) {
+    return progress(listRepositories(migrationJobId));
+  }
+
+  static MigrationJobProgress progress(List<RepositoryDataMigrationRepositoryRecord> repositories) {
+    long discovered = 0;
+    long total = 0;
+    long migrated = 0;
+    long failed = 0;
+    boolean active = false;
+    boolean failedRepos = false;
+    for (RepositoryDataMigrationRepositoryRecord repository : repositories) {
+      discovered += repository.discoveredAssets();
+      total += repository.totalAssets();
+      migrated += repository.migratedAssets();
+      failed += repository.failedAssets();
+      active = active
+          || REPOSITORY_DISCOVERING.equals(repository.status())
+          || REPOSITORY_READY.equals(repository.status())
+          || REPOSITORY_MIGRATING.equals(repository.status());
+      failedRepos = failedRepos || REPOSITORY_FINISHED_WITH_FAILURES.equals(repository.status());
+    }
+    long pending = Math.max(0, total - migrated - failed);
+    return new MigrationJobProgress(repositories.size(), discovered, total, migrated, failed, pending, active, failedRepos);
+  }
 
   void updateMigrationJobSummary(long migrationJobId, String status, Map<String, Object> summary);
 
@@ -98,7 +131,8 @@ public interface RepositoryDataMigrationDao {
       long targetRepositoryId,
       RepositoryFormat repositoryFormat,
       String sourceBaseUrl,
-      Map<String, Object> jobOptions) {
+      Map<String, Object> jobOptions,
+      Instant claimedAt) {
   }
 
   record MigrationJobProgress(

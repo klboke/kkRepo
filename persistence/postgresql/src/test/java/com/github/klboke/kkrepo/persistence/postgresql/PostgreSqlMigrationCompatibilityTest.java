@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
   private static final int LATEST_MIGRATION = 78;
-
+=======
   @Test
   void completionIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
     String path = "db/migration/postgresql/V55__security_scan_completion_indexes.sql";
