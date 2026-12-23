@@ -181,11 +181,20 @@ public class JdbcKkGuardDao implements KkGuardDao {
 
   @Override
   public boolean updateApplicationDependencyTrackProject(
-      long id, String dtProjectUuid, String dtProjectName, Instant now) {
+      long id, String dtProjectUuid, String dtProjectName, String autoVersion, Instant now) {
     return jdbc.update("""
-        UPDATE kkg_application SET dt_project_uuid = ?, dt_project_name = ?, updated_at = ?
+        UPDATE kkg_application SET dt_project_uuid = ?, dt_project_name = ?,
+          dt_project_auto_version = ?, updated_at = ?
         WHERE id = ?
-        """, dtProjectUuid, dtProjectName, Timestamp.from(now), id) > 0;
+        """, dtProjectUuid, dtProjectName, autoVersion, Timestamp.from(now), id) > 0;
+  }
+
+  @Override
+  public Optional<String> findApplicationDtProjectAutoVersion(long id) {
+    return jdbc.query(
+            "SELECT dt_project_auto_version FROM kkg_application WHERE id = ?",
+            (rs, n) -> trimmed(rs, "dt_project_auto_version"), id)
+        .stream().findFirst();
   }
 
   @Override

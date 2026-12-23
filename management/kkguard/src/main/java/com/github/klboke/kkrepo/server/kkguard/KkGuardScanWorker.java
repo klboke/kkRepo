@@ -115,19 +115,31 @@ public class KkGuardScanWorker {
     }
     Application application = dao.findApplication(scan.applicationId())
         .orElseThrow(() -> new DependencyTrackException("Application not found"));
+    byte[] sbom;
     try {
-      byte[] sbom = readSbom(scan);
-      Project project = ensureProject(application, scan.sourceId(), now);
+      sbom = readSbom(scan);
+    } catch (DependencyTrackException | IOException e) {
+      // The stored SBOM is unusable: retrying the same scan cannot fix it, so fail it now.
+      finish(scan, "FAILED", sanitize(e), 0, 0);
+      return;
+    }
+    // ensureProject failures are deterministic (missing project with auto-creation disabled)
+    // or surfaced through the pass failure path, never retried against remaining attempts.
+    Project project = ensureProject(application, scan.sourceId(), now);
+    try {
       String token = dependencyTrack.uploadBom(project.uuid(), sbom);
       dao.markScanSubmitted(scan.id(), owner, project.uuid(), token, Instant.now());
-    } catch (DependencyTrackException | IOException e) {
+    } catch (DependencyTrackException e) {
       if (scan.attempts() + 1 >= MAX_SUBMIT_ATTEMPTS) {
         finish(scan, "FAILED", sanitize(e), 0, 0);
         return;
       }
+      // Transient failure: record the attempt and leave the scan PENDING so a later pass can
+      // retry. Rethrowing would hit the runOnce failure path and finish the scan as FAILED,
+      // permanently forfeiting the remaining attempts.
+      log.warn("kkGuard scan {} submission failed (attempt {}/{}): {}", scan.id(),
+          scan.attempts() + 1, MAX_SUBMIT_ATTEMPTS, sanitize(e));
       dao.markScanPolled(scan.id(), owner, scan.attempts() + 1, Instant.now());
-      throw e instanceof RuntimeException runtime
-          ? runtime : new DependencyTrackException("Scan submission failed", e);
     }
   }
 
@@ -171,11 +183,10 @@ public class KkGuardScanWorker {
   }
 
   private Project ensureProject(Application application, String sourceId, Instant now) {
-    if (application.dtProjectUuid() != null && !application.dtProjectUuid().isBlank()) {
-      return new Project(application.dtProjectUuid(), application.publicId(),
-          projectVersion(application, sourceId));
-    }
     String version = projectVersion(application, sourceId);
+    if (boundToResolvedVersion(application, version)) {
+      return new Project(application.dtProjectUuid(), application.publicId(), version);
+    }
     Optional<Project> existing =
         dependencyTrack.findProject(application.publicId(), version);
     Project project = existing.orElseGet(() -> {
@@ -186,9 +197,25 @@ public class KkGuardScanWorker {
       }
       return dependencyTrack.createProject(application.publicId(), version);
     });
+    // Record the version the project was resolved for: a later scan for another source must not
+    // reuse an auto-resolution whose project version no longer matches the template. A binding
+    // without the marker is explicit and application-wide, so every source reuses it.
     dao.updateApplicationDependencyTrackProject(
-        application.id(), project.uuid(), project.name(), now);
+        application.id(), project.uuid(), project.name(), version, now);
     return project;
+  }
+
+  /**
+   * True when the stored application binding may serve {@code version}: either it was bound
+   * explicitly (no auto-resolution marker) or it was auto-resolved for exactly this version.
+   */
+  private boolean boundToResolvedVersion(Application application, String version) {
+    if (application.dtProjectUuid() == null || application.dtProjectUuid().isBlank()) {
+      return false;
+    }
+    return dao.findApplicationDtProjectAutoVersion(application.id())
+        .map(auto -> auto.equals(version))
+        .orElse(true);
   }
 
   private String projectVersion(Application application, String sourceId) {

@@ -9070,8 +9070,10 @@ public abstract class PersistenceApiContract {
             applicationId, "payments", "payment services")));
     assertEquals(1, dao.listApplicationTags(applicationId).size());
     assertTrue(dao.updateApplicationDependencyTrackProject(
-        applicationId, java.util.UUID.randomUUID().toString(), "app-dt", now));
+        applicationId, java.util.UUID.randomUUID().toString(), "app-dt", "build", now));
     assertNotNull(dao.findApplication(applicationId).orElseThrow().dtProjectUuid());
+    assertEquals("build",
+        dao.findApplicationDtProjectAutoVersion(applicationId).orElseThrow());
     String scanKey = "scan-" + suffix;
     long scanId = dao.insertScan(new com.github.klboke.kkrepo.persistence.jdbc.api.KkGuardDao.Scan(
         0L, applicationId, scanKey, "PENDING", "build", "cli", "a".repeat(64),

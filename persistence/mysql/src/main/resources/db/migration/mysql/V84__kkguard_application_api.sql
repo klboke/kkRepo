@@ -5,7 +5,8 @@
 ALTER TABLE kkg_application
   ADD COLUMN contact_user_name VARCHAR(255) NULL AFTER repository_id,
   ADD COLUMN dt_project_uuid CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER contact_user_name,
-  ADD COLUMN dt_project_name VARCHAR(255) NULL AFTER dt_project_uuid;
+  ADD COLUMN dt_project_name VARCHAR(255) NULL AFTER dt_project_uuid,
+  ADD COLUMN dt_project_auto_version VARCHAR(255) NULL AFTER dt_project_name;
 
 CREATE INDEX idx_kkg_application_dt_project ON kkg_application(dt_project_uuid);
 

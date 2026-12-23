@@ -5,7 +5,8 @@
 ALTER TABLE kkg_application
   ADD COLUMN contact_user_name VARCHAR(255) NULL,
   ADD COLUMN dt_project_uuid CHAR(36) NULL,
-  ADD COLUMN dt_project_name VARCHAR(255) NULL;
+  ADD COLUMN dt_project_name VARCHAR(255) NULL,
+  ADD COLUMN dt_project_auto_version VARCHAR(255) NULL;
 
 CREATE INDEX idx_kkg_application_dt_project ON kkg_application(dt_project_uuid);
 

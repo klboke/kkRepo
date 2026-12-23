@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -90,7 +91,7 @@ class KkGuardScanWorkerTest {
     worker.runOnce(NOW);
 
     verify(dao).updateApplicationDependencyTrackProject(
-        eq(5L), eq("dt-uuid"), eq("orders-api"), any());
+        eq(5L), eq("dt-uuid"), eq("orders-api"), eq("build"), any());
     verify(dao).markScanSubmitted(eq(10L), eq(worker.owner()), eq("dt-uuid"), eq("dt-token"),
         any());
     verify(dao).releaseScan(10L, worker.owner());
@@ -113,6 +114,57 @@ class KkGuardScanWorkerTest {
     verify(dependencyTrack, never()).findProject(anyString(), anyString());
     verify(dao).markScanSubmitted(
         eq(10L), eq(worker.owner()), eq("dt-existing"), eq("dt-token"), any());
+  }
+
+  @Test
+  void autoResolvedProjectsAreReusedWhileTheSourceVersionMatches() {
+    // The application was auto-resolved for the "build" source in an earlier scan.
+    when(dao.findApplicationDtProjectAutoVersion(5L)).thenReturn(Optional.of("build"));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application("dt-build-uuid")));
+    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.uploadBom(eq("dt-build-uuid"), any())).thenReturn("dt-token");
+
+    worker.runOnce(NOW);
+
+    verify(dependencyTrack, never()).findProject(anyString(), anyString());
+    verify(dependencyTrack, never()).createProject(anyString(), anyString());
+    verify(dao, never()).updateApplicationDependencyTrackProject(
+        anyLong(), anyString(), anyString(), any(), any());
+    verify(dao).markScanSubmitted(
+        eq(10L), eq(worker.owner()), eq("dt-build-uuid"), eq("dt-token"), any());
+  }
+
+  @Test
+  void autoResolvedProjectsAreReResolvedForAnotherSource() {
+    // The application was auto-resolved for the "build" source; the default project version
+    // template is {sourceId}, so a scan from the "docker" source must get its own project.
+    when(dao.findApplicationDtProjectAutoVersion(5L)).thenReturn(Optional.of("build"));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application("dt-build-uuid")));
+    when(dao.findScan(10L)).thenReturn(
+        Optional.of(scan("PENDING", "docker", null, null, null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject("orders-api", "docker")).thenReturn(Optional.empty());
+    when(dependencyTrack.createProject("orders-api", "docker"))
+        .thenReturn(new Project("dt-docker-uuid", "orders-api", "docker"));
+    when(dependencyTrack.uploadBom(eq("dt-docker-uuid"), any())).thenReturn("dt-token");
+
+    worker.runOnce(NOW);
+
+    verify(dependencyTrack).createProject("orders-api", "docker");
+    verify(dependencyTrack, never()).uploadBom(eq("dt-build-uuid"), any());
+    verify(dao).updateApplicationDependencyTrackProject(
+        eq(5L), eq("dt-docker-uuid"), eq("orders-api"), eq("docker"), any());
+    verify(dao).markScanSubmitted(
+        eq(10L), eq(worker.owner()), eq("dt-docker-uuid"), eq("dt-token"), any());
   }
 
   @Test
@@ -268,25 +320,38 @@ class KkGuardScanWorkerTest {
   }
 
   @Test
-  void retryableSubmissionFailuresIncrementTheAttemptCount() {
-    when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
+  void retryableSubmissionFailuresStayPendingAndSucceedOnTheNextPass() {
+    Scan firstPass = scan("PENDING", null, null, null);
+    Scan secondPass = new Scan(
+        10L, 5L, "scan-1", "PENDING", "build", "build", SHA, null, 0, 0, null, null, null, 1,
+        null, null, null, null, NOW.minusSeconds(30), null, null);
+    when(dao.findScan(10L)).thenReturn(Optional.of(firstPass), Optional.of(secondPass));
     when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
     when(dao.findScanSbom(10L)).thenReturn(Optional.of(
         new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
-    when(storage.get(any())).thenReturn(Optional.of(
-        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(storage.get(any())).thenAnswer(
+        inv -> Optional.of(new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
     when(dependencyTrack.isConfigured()).thenReturn(true);
     when(dependencyTrack.findProject(anyString(), anyString())).thenReturn(Optional.empty());
     when(dependencyTrack.createProject(anyString(), anyString()))
         .thenReturn(new Project("dt-uuid", "orders-api", "build"));
+    // First pass: Dependency-Track answers 503. Second pass: the same submission succeeds.
     when(dependencyTrack.uploadBom(anyString(), any()))
-        .thenThrow(new DependencyTrackException("temporary outage"));
+        .thenThrow(new DependencyTrackException("503 Service Unavailable"))
+        .thenReturn("dt-token");
 
     worker.runOnce(NOW);
 
     verify(dao).markScanPolled(eq(10L), eq(worker.owner()), eq(1), any());
-    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"),
-        eq("temporary outage"), eq(0), eq(0), any());
+    // The transient failure must not finish the scan: it stays claimable for the next pass.
+    verify(dao, never()).finishScan(
+        eq(10L), anyString(), anyString(), any(), anyInt(), anyInt(), any());
+
+    worker.runOnce(NOW.plusSeconds(5));
+
+    verify(dependencyTrack, times(2)).uploadBom(anyString(), any());
+    verify(dao).markScanSubmitted(
+        eq(10L), eq(worker.owner()), eq("dt-uuid"), eq("dt-token"), any());
   }
 
   @Test
@@ -399,8 +464,14 @@ class KkGuardScanWorkerTest {
 
   private static Scan scan(
       String status, String dtProjectUuid, String dtBomToken, Instant submittedAt) {
+    return scan(status, "build", dtProjectUuid, dtBomToken, submittedAt);
+  }
+
+  private static Scan scan(
+      String status, String sourceId, String dtProjectUuid, String dtBomToken,
+      Instant submittedAt) {
     return new Scan(
-        10L, 5L, "scan-1", status, "build", "build", SHA, null, 0, 0, null, dtProjectUuid,
+        10L, 5L, "scan-1", status, "build", sourceId, SHA, null, 0, 0, null, dtProjectUuid,
         dtBomToken, 0, null, null, submittedAt, null, NOW.minusSeconds(30), null, null);
   }
 

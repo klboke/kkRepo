@@ -77,9 +77,19 @@ public interface KkGuardDao {
 
   boolean deleteApplication(long id);
 
-  /** Records the Dependency-Track project bound to an application. */
+  /**
+   * Records the Dependency-Track project bound to an application. {@code autoVersion} is the
+   * source version template value the project was automatically resolved for; {@code null} marks
+   * an explicit application-wide binding that every source reuses.
+   */
   boolean updateApplicationDependencyTrackProject(
-      long id, String dtProjectUuid, String dtProjectName, Instant now);
+      long id, String dtProjectUuid, String dtProjectName, String autoVersion, Instant now);
+
+  /**
+   * The version template value the stored Dependency-Track project was automatically resolved
+   * for, or empty for an explicit application-wide binding (or no binding at all).
+   */
+  Optional<String> findApplicationDtProjectAutoVersion(long id);
 
   List<ApplicationTag> listApplicationTags(long applicationId);
 
