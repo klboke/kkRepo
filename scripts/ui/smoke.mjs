@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
 const origin = process.env.KKREPO_UI_URL || "http://127.0.0.1:18090";
@@ -51,6 +54,32 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
       assert.ok(Math.abs(box.x + box.width - heading.x - heading.width) <= 1,
         selector + " aligns with the heading's right edge");
     }
+  }
+}
+
+async function verifyOhpmDirectoryPicker(page) {
+  const root = await mkdtemp(join(tmpdir(), "kkrepo-ohpm-"));
+  try {
+    const packages = join(root, "packages");
+    const nested = join(packages, "nested");
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, "ui.har"), "har");
+    await writeFile(join(nested, "ui.hsp"), "hsp");
+    const picker = page.locator("#ohpm-import-picker");
+    const input = picker.locator('input[webkitdirectory]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(packages);
+    await expect(picker.locator(".file-picker-name")).toHaveText("packages");
+    await expect(picker.locator(".file-picker-count")).toHaveText("2");
+    await expect(picker.locator(".file-picker-size")).toHaveText("6 B");
+    const paths = await input.evaluate(node => Array.from(node.files, file => file.webkitRelativePath));
+    assert.deepEqual(paths.sort(), ["packages/nested/ui.har", "packages/nested/ui.hsp"]);
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#ohpm-import-plan")).toBeDisabled();
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 }
 
@@ -553,6 +582,7 @@ try {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "security-audit-log") await verifyAuditDates(page);
+    if (view === "ohpm-import") await verifyOhpmDirectoryPicker(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);

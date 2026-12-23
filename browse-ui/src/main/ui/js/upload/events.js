@@ -1,5 +1,5 @@
 import { fieldsState, renderUploadFields } from "./fields.js";
-import { bindUploadFilePickers } from "./file-picker.js";
+import { bindUploadFilePickers } from "#ui-shared/file-picker.js";
 import { updateUploadPath } from "./paths.js";
 import { uploadSelectedAsset } from "./submit.js";
 

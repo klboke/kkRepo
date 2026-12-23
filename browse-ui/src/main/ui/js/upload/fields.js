@@ -7,7 +7,7 @@ import {
   uploadEmptyStateMessage,
   uploadableRepositories,
 } from "./catalog.js";
-import { uploadFileField } from "./file-picker.js";
+import { uploadFileField } from "#ui-shared/file-picker.js";
 import { updateUploadPath } from "./paths.js";
 import { setUploadStatus } from "./submit.js";
 
