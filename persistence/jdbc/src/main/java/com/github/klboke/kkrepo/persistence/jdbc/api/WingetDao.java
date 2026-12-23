@@ -14,8 +14,16 @@ public interface WingetDao {
   /** Loads search rows without the potentially large manifest JSON. */
   List<ManifestRecord> listSummaries(long repositoryId, List<String> packageIdentifiers);
 
+  /**
+   * Lists candidate package identifiers for a search prefilter.
+   *
+   * <p>{@code termGroups} is OR-ed: each group is a conjunction of LIKE terms against the
+   * normalized search text, and a candidate qualifies when it satisfies every term of at least one
+   * group. An empty list means no narrowing. This mirrors the union of {@code Query} and
+   * {@code Inclusions} the in-memory predicate applies.
+   */
   List<String> searchPackageIdentifiers(
-      long repositoryId, List<String> terms, int limit, int offset);
+      long repositoryId, List<List<String>> termGroups, int limit, int offset);
 
   void insert(ManifestRecord record);
 

@@ -15,10 +15,15 @@ CREATE TABLE winget_manifest (
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_winget_manifest_repository
-    FOREIGN KEY (repository_id) REFERENCES repository(id) ON DELETE CASCADE,
-  CONSTRAINT uk_winget_manifest_version
-    UNIQUE (repository_id, package_identifier, package_version, channel)
+    FOREIGN KEY (repository_id) REFERENCES repository(id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_winget_manifest_package ON winget_manifest (repository_id, package_identifier);
+-- Package identifiers are matched case-insensitively: WinGet identifiers do not distinguish
+-- casing between the published form and a client's spelling. PostgreSQL unique indexes and
+-- string comparison are case-sensitive by default, so the uniqueness and the lookup indexes
+-- key on LOWER(package_identifier). MySQL gets the same semantics from its default collation.
+CREATE UNIQUE INDEX uk_winget_manifest_version ON winget_manifest
+  (repository_id, LOWER(package_identifier), package_version, channel);
+CREATE INDEX idx_winget_manifest_package ON winget_manifest
+  (repository_id, LOWER(package_identifier));
 CREATE INDEX idx_winget_manifest_updated ON winget_manifest (repository_id, updated_at);

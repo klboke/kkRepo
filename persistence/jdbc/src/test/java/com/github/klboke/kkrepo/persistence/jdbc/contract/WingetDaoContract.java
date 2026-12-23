@@ -31,6 +31,7 @@ public final class WingetDaoContract {
     dao.insert(row(repository, "Contoso.Tool", "1.2.3", "Contoso Tool"));
     dao.insert(row(repository, "Contoso.Tool", "2.0.0", "Contoso Tool"));
     dao.insert(row(repository, "Fabrikam.Other", "1.0.0", "Other Tool"));
+    dao.insert(row(repository, "MiXeD.Case", "1.0.0", "Mixed Case"));
 
     assertEquals(1, dao.listByPackage(repository, "Contoso.Tool").stream()
         .filter(row -> row.packageVersion().equals("2.0.0")).count());
@@ -38,14 +39,30 @@ public final class WingetDaoContract {
     assertTrue(dao.find(repository, "Contoso.Tool", "1.2.3", "beta").isEmpty());
     assertEquals(2, dao.listSummaries(repository, List.of("Contoso.Tool")).size());
     assertEquals(List.of("Contoso.Tool"),
-        dao.searchPackageIdentifiers(repository, List.of("contoso"), 10, 0));
+        dao.searchPackageIdentifiers(repository, List.of(List.of("contoso")), 10, 0));
     assertEquals(List.of("Fabrikam.Other"),
-        dao.searchPackageIdentifiers(repository, List.of("fabrikam"), 10, 0));
-    assertEquals(3, dao.countVersions(repository));
+        dao.searchPackageIdentifiers(repository, List.of(List.of("fabrikam")), 10, 0));
+    // Term groups are OR-ed, terms inside a group are AND-ed.
+    assertEquals(2, dao.searchPackageIdentifiers(
+        repository, List.of(List.of("contoso"), List.of("fabrikam")), 10, 0).size());
+    assertEquals(0, dao.searchPackageIdentifiers(
+        repository, List.of(List.of("contoso", "fabrikam")), 10, 0).size());
+    // Package identifier lookups ignore casing on every backend.
+    assertTrue(dao.find(repository, "mixed.case", "1.0.0", "").isPresent());
+    assertTrue(dao.find(repository, "MIXED.CASE", "1.0.0", "").isPresent());
+    assertEquals(1, dao.listByPackage(repository, "mixed.case").size());
+    assertEquals(1, dao.listSummaries(repository, List.of("mixed.CASE")).size());
+    assertEquals(List.of("MiXeD.Case"),
+        dao.searchPackageIdentifiers(repository, List.of(List.of("mixed")), 10, 0));
+    assertEquals(4, dao.countVersions(repository));
 
+    // Uniqueness ignores identifier casing too.
     assertThrows(DataIntegrityViolationException.class,
         () -> dao.insert(row(repository, "Contoso.Tool", "1.2.3", "Contoso Tool")));
+    assertThrows(DataIntegrityViolationException.class,
+        () -> dao.insert(row(repository, "MIXED.case", "1.0.0", "Mixed Case")));
     assertEquals(1, dao.deleteVersion(repository, "Contoso.Tool", "1.2.3", ""));
+    assertEquals(1, dao.deleteVersion(repository, "mixed.CASE", "1.0.0", ""));
     assertEquals(1, dao.deletePackage(repository, "Contoso.Tool"));
     assertEquals(1, dao.countVersions(repository));
     assertEquals(1, dao.deleteByRepository(repository));

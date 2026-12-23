@@ -36,7 +36,8 @@ public class JdbcWingetDao implements WingetDao {
       long repositoryId, String packageIdentifier, String packageVersion, String channel) {
     return jdbc.query("""
         SELECT %s FROM winget_manifest
-        WHERE repository_id = ? AND package_identifier = ? AND package_version = ? AND channel = ?
+        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?)
+          AND package_version = ? AND channel = ?
         """.formatted(COLUMNS), this::map, repositoryId, packageIdentifier, packageVersion,
         channel == null ? "" : channel).stream().findFirst();
   }
@@ -45,7 +46,7 @@ public class JdbcWingetDao implements WingetDao {
   public List<ManifestRecord> listByPackage(long repositoryId, String packageIdentifier) {
     return jdbc.query("""
         SELECT %s FROM winget_manifest
-        WHERE repository_id = ? AND package_identifier = ?
+        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?)
         ORDER BY package_version, channel
         """.formatted(COLUMNS), this::map, repositoryId, packageIdentifier);
   }
@@ -56,35 +57,77 @@ public class JdbcWingetDao implements WingetDao {
     if (packageIdentifiers == null || packageIdentifiers.isEmpty()) {
       return List.of();
     }
+    // Package identifiers are matched case-insensitively on every backend; WinGet identifiers
+    // do not distinguish casing between the published form and a client's spelling.
     String placeholders = String.join(",", java.util.Collections.nCopies(packageIdentifiers.size(), "?"));
     List<Object> args = new ArrayList<>(packageIdentifiers.size() + 1);
     args.add(repositoryId);
-    args.addAll(packageIdentifiers);
+    for (String identifier : packageIdentifiers) {
+      args.add(identifier == null ? null : identifier.toLowerCase(java.util.Locale.ROOT));
+    }
     return jdbc.query("""
         SELECT %s FROM winget_manifest
-        WHERE repository_id = ? AND package_identifier IN (%s)
+        WHERE repository_id = ? AND LOWER(package_identifier) IN (%s)
         ORDER BY package_identifier, package_version, channel
         """.formatted(SUMMARY_COLUMNS, placeholders), this::map, args.toArray());
   }
 
   @Override
   public List<String> searchPackageIdentifiers(
-      long repositoryId, List<String> terms, int limit, int offset) {
+      long repositoryId, List<List<String>> termGroups, int limit, int offset) {
     StringBuilder sql = new StringBuilder("""
         SELECT package_identifier FROM winget_manifest WHERE repository_id = ?
         """);
     List<Object> args = new ArrayList<>();
     args.add(repositoryId);
-    for (String term : terms == null ? List.<String>of() : terms) {
-      if (term == null || term.isBlank()) continue;
-      sql.append(" AND LOWER(search_text) LIKE ?");
-      args.add("%" + escapeLike(term.toLowerCase(java.util.Locale.ROOT)) + "%");
+    List<List<String>> groups = normalizedGroups(termGroups);
+    if (!groups.isEmpty()) {
+      sql.append(" AND (");
+      for (int group = 0; group < groups.size(); group++) {
+        if (group > 0) {
+          sql.append(" OR ");
+        }
+        sql.append("(");
+        List<String> terms = groups.get(group);
+        for (int term = 0; term < terms.size(); term++) {
+          if (term > 0) {
+            sql.append(" AND ");
+          }
+          sql.append("LOWER(search_text) LIKE ?");
+          args.add("%" + escapeLike(terms.get(term)) + "%");
+        }
+        sql.append(")");
+      }
+      sql.append(")");
     }
     sql.append(" GROUP BY package_identifier ORDER BY MAX(updated_at) DESC, package_identifier ASC"
         + " LIMIT ? OFFSET ?");
     args.add(Math.max(1, Math.min(limit, 1000)));
     args.add(Math.max(0, offset));
     return jdbc.queryForList(sql.toString(), String.class, args.toArray());
+  }
+
+  /** Lowercases the LIKE terms and drops blank terms and empty groups. */
+  private static List<List<String>> normalizedGroups(List<List<String>> termGroups) {
+    if (termGroups == null || termGroups.isEmpty()) {
+      return List.of();
+    }
+    List<List<String>> groups = new ArrayList<>();
+    for (List<String> terms : termGroups) {
+      if (terms == null || terms.isEmpty()) {
+        continue;
+      }
+      List<String> normalized = new ArrayList<>();
+      for (String term : terms) {
+        if (term != null && !term.isBlank()) {
+          normalized.add(term.toLowerCase(java.util.Locale.ROOT));
+        }
+      }
+      if (!normalized.isEmpty()) {
+        groups.add(normalized);
+      }
+    }
+    return groups;
   }
 
   @Override
@@ -107,19 +150,20 @@ public class JdbcWingetDao implements WingetDao {
     if (channel == null || channel.isBlank()) {
       return jdbc.update("""
           DELETE FROM winget_manifest
-          WHERE repository_id = ? AND package_identifier = ? AND package_version = ?
+          WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?) AND package_version = ?
           """, repositoryId, packageIdentifier, packageVersion);
     }
     return jdbc.update("""
         DELETE FROM winget_manifest
-        WHERE repository_id = ? AND package_identifier = ? AND package_version = ? AND channel = ?
+        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?) AND package_version = ?
+          AND channel = ?
         """, repositoryId, packageIdentifier, packageVersion, channel);
   }
 
   @Override
   public int deletePackage(long repositoryId, String packageIdentifier) {
     return jdbc.update("""
-        DELETE FROM winget_manifest WHERE repository_id = ? AND package_identifier = ?
+        DELETE FROM winget_manifest WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?)
         """, repositoryId, packageIdentifier);
   }
 
