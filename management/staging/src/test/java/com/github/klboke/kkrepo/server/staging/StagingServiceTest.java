@@ -12,9 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -2817,6 +2820,27 @@ class StagingServiceTest {
     verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 5L);
     verify(fixture.staging).deleteItems(1L);
     verify(credentials).revoke(any());
+  }
+
+  /**
+   * An abandoned failed promotion must not strand its staged blob references forever: the sweep
+   * lists FAILED sessions past their deadline and expire() releases every item's blob owner.
+   */
+  @Test
+  void sweepExpiresAnAbandonedFailedPromotionAndReleasesItsBlobReferences() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(sessionWithExpiry(
+        StagingDao.SESSION_FAILED, Instant.now().minusSeconds(3600)));
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item(5L, "docs/a.bin")));
+
+    assertTrue(fixture.service.expire(1L));
+
+    verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, 5L);
+    verify(fixture.staging).deleteItems(1L);
+    verify(fixture.staging).transitionSession(
+        eq(1L), eq(0L), anySet(), eq(StagingDao.SESSION_CANCELLED), isNull(), any(), isNull());
+    assertFalse(fixture.service.expire(1L));
+    verify(fixture.staging, times(1)).deleteItems(1L);
   }
 
   @Test

@@ -182,7 +182,7 @@ class JdbcStagingDaoTest {
     dao.listExpiredActive(NOW, 1_000);
 
     assertArrayEquals(
-        new Object[]{"OPEN", "FROZEN", "PREFLIGHTED", Timestamp.from(NOW), 500},
+        new Object[]{"OPEN", "FROZEN", "PREFLIGHTED", "FAILED", Timestamp.from(NOW), 500},
         lastQueryArguments());
   }
 
