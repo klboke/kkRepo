@@ -154,10 +154,6 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         flyway().info().current().getVersion().getVersion());
-    assertEquals(1, jdbc().queryForObject("""
-        SELECT COUNT(*) FROM security_privilege
-        WHERE privilege_id = 'nx-metrics-all' AND type = 'application' AND read_only = TRUE
-        """, Integer.class));
   }
 
   @Test

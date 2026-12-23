@@ -13,6 +13,13 @@ class MySqlScanningPrivilegeMigrationTest extends MySqlIntegrationTestSupport {
     Flyway current = migration(null);
     current.clean();
     current.migrate();
+    assertEquals(1, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM security_privilege
+        WHERE privilege_id = 'nx-metrics-all' AND type = 'application' AND read_only = TRUE
+        """, Integer.class));
+    assertEquals(0, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM security_role_privilege WHERE privilege_id = 'nx-metrics-all'
+        """, Integer.class));
     assertEquals(4, jdbc().queryForObject("""
         SELECT COUNT(*) FROM security_privilege
         WHERE privilege_id LIKE 'nx-security-scanning-%' AND read_only = TRUE
