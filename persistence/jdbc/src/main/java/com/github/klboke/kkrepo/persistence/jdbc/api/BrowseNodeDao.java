@@ -22,6 +22,9 @@ public interface BrowseNodeDao {
    */
   void lockPrunableAncestors(long nodeId);
 
+  /** Delete only locked direct leaves and prune once. False means no changes, use per-asset pruning. */
+  boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> assetIds);
+
   int deleteByAssetId(long assetId);
 
   int deleteAllForRepository(long repositoryId);

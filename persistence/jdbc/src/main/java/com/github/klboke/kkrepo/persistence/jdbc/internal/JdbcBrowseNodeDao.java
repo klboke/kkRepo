@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao.BrowseChild;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao {
   private final JdbcTemplate jdbcTemplate;
   private final boolean guardMissingRoot;
+  private final DirectoryDeletionSql deletion;
   private final RowMapper<BrowseChild> childRowMapper = (rs, rowNum) -> new BrowseChild(
       rs.getLong("id"),
       rs.getString("path"),
@@ -43,12 +45,15 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
 
   @Autowired
   public JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, DatabaseDialect dialect) {
-    this(jdbcTemplate, dialect.migrations().requiresBrowseRootGuard());
+    this.jdbcTemplate = jdbcTemplate;
+    this.guardMissingRoot = dialect.migrations().requiresBrowseRootGuard();
+    this.deletion = dialect.directoryDeletion();
   }
 
   JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, boolean guardMissingRoot) {
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = guardMissingRoot;
+    this.deletion = null;
   }
 
   /**
@@ -224,6 +229,27 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         "SELECT id FROM browse_node WHERE repository_id = ? AND path_hash = ?",
         Long.class, repositoryId, pathHash);
     return ids.isEmpty() ? null : ids.get(0);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> assetIds) {
+    if (assetIds.isEmpty() || jdbcTemplate.queryForList(
+        "SELECT id FROM browse_node WHERE repository_id = ? AND id = ? AND asset_id IS NULL FOR UPDATE",
+        Long.class, repositoryId, directoryId).isEmpty()) return false;
+    List<Long> leaves = jdbcTemplate.queryForList(deletion.lockLeaves(), Long.class,
+        DirectoryDeletionSql.ids(assetIds), repositoryId, directoryId);
+    // The asset index is unique. Only remove the exact bindings we locked, never new siblings.
+    if (leaves.size() != assetIds.size()) return false;
+    String ids = DirectoryDeletionSql.ids(leaves);
+    // A previously flat file can acquire children during a lock wait. Probe after locking all
+    // parents (including children with no asset) so the self-FK cascade cannot remove them.
+    if (!jdbcTemplate.queryForList(deletion.findChild(), Long.class, ids).isEmpty()) return false;
+    if (jdbcTemplate.update(deletion.deleteLeaves(), ids, repositoryId, directoryId) != leaves.size()) {
+      throw new IllegalStateException("Locked Browse leaf count changed during directory deletion");
+    }
+    refreshAndPruneAncestors(directoryId);
+    return true;
   }
 
   @Transactional

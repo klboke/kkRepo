@@ -26,6 +26,11 @@ public class BrowseNodeDaoAdapter implements BrowseNodeDao {
   }
 
   @Override
+  public boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> assetIds) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public int deleteByAssetId(long arg0) {
     throw new UnsupportedOperationException();
   }

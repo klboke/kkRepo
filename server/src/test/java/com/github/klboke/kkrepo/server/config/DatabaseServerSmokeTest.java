@@ -156,6 +156,7 @@ class DatabaseServerSmokeTest {
         first.getBean(BrowseNodeDao.class).findNode(runtime.id(), rightBranch).orElseThrow().id())
         : java.util.Set.<Long>of();
     var branchesLocked = new CountDownLatch(2);
+    var batches = new java.util.concurrent.atomic.AtomicInteger();
     var attempts = new java.util.concurrent.atomic.AtomicInteger();
     var deadlocks = new java.util.concurrent.atomic.AtomicInteger();
     var failOnce = new java.util.concurrent.atomic.AtomicBoolean(!batch);
@@ -164,6 +165,7 @@ class DatabaseServerSmokeTest {
       JdbcTemplate jdbc = new JdbcTemplate(context.getBean(JdbcTemplate.class).getDataSource()) {
         @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
           List<T> result = super.queryForList(sql, type, args);
+          if (batch && sql.contains("AND asset_id IS NULL FOR UPDATE")) synchronizeBranches();
           if (sql.contains("WHERE asset_id = ? FOR UPDATE")) {
             attempts.incrementAndGet();
             if (branchNodes.isEmpty()) synchronizeBranches();
@@ -190,6 +192,17 @@ class DatabaseServerSmokeTest {
         org.springframework.test.util.ReflectionTestUtils.setField(
             context.getBean(bean), "browseNodeDao",
             new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)) {
+              @Override public boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> ids) {
+                batches.incrementAndGet();
+                assertTrue(branchNodes.contains(directoryId));
+                assertEquals(paths.size() / 2, ids.size());
+                try {
+                  return super.deleteFlatLeaves(repositoryId, directoryId, ids);
+                } catch (PessimisticLockingFailureException e) {
+                  deadlocks.incrementAndGet();
+                  throw e;
+                }
+              }
               @Override public int deleteByAssetId(long assetId) {
                 int deleted;
                 try {
@@ -237,7 +250,8 @@ class DatabaseServerSmokeTest {
     }
     assertEquals(0, deadlocks.get(), mode + ": sibling deletions must serialize on their common ancestor");
     if (batch) {
-      assertEquals(paths.size(), attempts.get(), "each file must be pruned exactly once without retries");
+      assertEquals(2, batches.get(), "each directory must be pruned in one batch without retries");
+      assertEquals(0, attempts.get(), "flat sibling directories should not trigger per-file pruning");
     } else {
       assertTrue(attempts.get() >= 3, mode + ": a transient failure must retry the entire deletion");
     }

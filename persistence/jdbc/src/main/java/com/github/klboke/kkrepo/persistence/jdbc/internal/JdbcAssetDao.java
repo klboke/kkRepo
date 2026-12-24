@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JsonColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -98,30 +99,17 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
   private final String materializedCteModifier;
   private final String unboundAssetRepositoryExpression;
   private final String caseSensitiveComponentName;
+  private final DirectoryDeletionSql deletion;
   private final RowMapper<AssetBlobRecord> blobRowMapper;
   private final RowMapper<AssetRecord> assetRowMapper;
 
   public JdbcAssetDao(JdbcTemplate jdbcTemplate, JsonColumns jsonColumns) {
-    this(
-        jdbcTemplate,
-        jsonColumns,
-        new JdbcArtifactChangeDao(jdbcTemplate),
-        true,
-        "",
-        "repository_id",
-        "c.name");
+    this(jdbcTemplate, jsonColumns, new JdbcArtifactChangeDao(jdbcTemplate), true);
   }
 
   public JdbcAssetDao(
       JdbcTemplate jdbcTemplate, JsonColumns jsonColumns, DatabaseDialect databaseDialect) {
-    this(
-        jdbcTemplate,
-        jsonColumns,
-        new JdbcArtifactChangeDao(jdbcTemplate),
-        true,
-        databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression(),
-        databaseDialect.components().caseSensitiveText("c.name"));
+    this(jdbcTemplate, jsonColumns, new JdbcArtifactChangeDao(jdbcTemplate), true, databaseDialect);
   }
 
   @Autowired
@@ -131,14 +119,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
       ArtifactChangeDao artifactChanges,
       ArtifactChangeEventMode artifactChangeEventMode,
       DatabaseDialect databaseDialect) {
-    this(
-        jdbcTemplate,
-        jsonColumns,
-        artifactChanges,
-        artifactChangeEventMode.enabled(),
-        databaseDialect.materializedCteModifier(),
-        databaseDialect.unboundAssetRepositoryExpression(),
-        databaseDialect.components().caseSensitiveText("c.name"));
+    this(jdbcTemplate, jsonColumns, artifactChanges, artifactChangeEventMode.enabled(), databaseDialect);
   }
 
   JdbcAssetDao(
@@ -146,14 +127,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
       JsonColumns jsonColumns,
       ArtifactChangeDao artifactChanges,
       boolean artifactChangeEventsEnabled) {
-    this(
-        jdbcTemplate,
-        jsonColumns,
-        artifactChanges,
-        artifactChangeEventsEnabled,
-        "",
-        "repository_id",
-        "c.name");
+    this(jdbcTemplate, jsonColumns, artifactChanges, artifactChangeEventsEnabled, null);
   }
 
   private JdbcAssetDao(
@@ -161,16 +135,15 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
       JsonColumns jsonColumns,
       ArtifactChangeDao artifactChanges,
       boolean artifactChangeEventsEnabled,
-      String materializedCteModifier,
-      String unboundAssetRepositoryExpression,
-      String caseSensitiveComponentName) {
+      DatabaseDialect dialect) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonColumns = jsonColumns;
     this.artifactChanges = artifactChanges;
     this.artifactChangeEventsEnabled = artifactChangeEventsEnabled;
-    this.materializedCteModifier = materializedCteModifier;
-    this.unboundAssetRepositoryExpression = unboundAssetRepositoryExpression;
-    this.caseSensitiveComponentName = caseSensitiveComponentName;
+    this.materializedCteModifier = dialect == null ? "" : dialect.materializedCteModifier();
+    this.unboundAssetRepositoryExpression = dialect == null ? "repository_id" : dialect.unboundAssetRepositoryExpression();
+    this.caseSensitiveComponentName = dialect == null ? "c.name" : dialect.components().caseSensitiveText("c.name");
+    this.deletion = dialect == null ? null : dialect.directoryDeletion();
     this.blobRowMapper = (rs, rowNum) -> new AssetBlobRecord(
         rs.getLong("id"),
         rs.getLong("blob_store_id"),
@@ -947,6 +920,33 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
             .filter(id -> id > 0)
             .distinct()
             .toList();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean lockAssetsForDeletion(long repositoryId, List<Long> assetIds) {
+    return jdbcTemplate.queryForList(deletion.lockAssets(), Long.class,
+        DirectoryDeletionSql.ids(assetIds), repositoryId).equals(assetIds);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void deleteLockedRawAssets(long repositoryId, List<AssetRecord> assets) {
+    if (assets.stream().anyMatch(asset ->
+        asset.repositoryId() != repositoryId || asset.format() != RepositoryFormat.RAW)) {
+      throw new IllegalArgumentException("Expected locked Raw assets from the same repository");
+    }
+    for (AssetRecord asset : assets) {
+      beforeMutation(asset).forEach(observer -> observer.deleted(asset));
+    }
+    String ids = DirectoryDeletionSql.ids(assets.stream().map(AssetRecord::id).toList());
+    if (jdbcTemplate.update(deletion.deleteAssets(), ids, repositoryId) != assets.size()) {
+      throw new IllegalStateException("Locked asset count changed during directory deletion");
+    }
+    List<Long> blobs = assets.stream().map(AssetRecord::assetBlobId)
+        .filter(Objects::nonNull).distinct().sorted().toList();
+    List<Long> locked = lockBlobIds(blobs);
+    markBlobIdsDeleted(findUnreferencedBlobIds(locked, locked.size()), "asset unlinked");
   }
 
   @Transactional
