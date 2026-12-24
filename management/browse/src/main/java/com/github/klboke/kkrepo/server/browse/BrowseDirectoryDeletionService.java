@@ -68,24 +68,17 @@ public class BrowseDirectoryDeletionService {
     }
     Plan expected = plan(repository, path);
     requireToken(expected, command.selectionToken());
-    // npm publication locks its shared packument before any version components/assets.
-    boolean npm = expected.repository().format() == RepositoryFormat.NPM;
-    if (npm) lockAssets(expected.lockAssets());
-    // Component locks precede their assets. Whole-component adapters may only operate
-    // when ALL of their assets were included in the preview.
-    for (long componentId : expected.directAssets().stream().map(AssetRecord::componentId)
-        .filter(Objects::nonNull).distinct().sorted().toList()) {
-      components.findByIdForUpdate(componentId)
-          .filter(component -> component.repositoryId() == expected.repository().id())
-          .orElseThrow(BrowseDirectoryDeletionService::stale);
+    List<Long> componentIds = expected.directAssets().stream().map(AssetRecord::componentId)
+        .filter(Objects::nonNull).distinct().sorted().toList();
+    if (expected.flatRaw()) {
+      // The locked IDs must still match. The fresh plan below re-reads their full fingerprints.
+      long repositoryId = expected.repository().id();
+      List<Long> assetIds = expected.directAssets().stream().map(AssetRecord::id).toList();
+      if (!components.lockComponentsForDeletion(repositoryId, componentIds)
+          || !assets.lockAssetsForDeletion(repositoryId, assetIds)) throw stale();
+    } else {
+      lockSubjects(expected, componentIds);
     }
-    for (Subject subject : expected.subjects()) {
-      Subject current = subjects.resolveLocked(
-          expected.repository(), subject.kind(), subject.identityId(), subject.deletePath())
-          .orElseThrow(BrowseDirectoryDeletionService::stale);
-      if (!Objects.equals(subject.contentToken(), current.contentToken())) throw stale();
-    }
-    if (!npm) lockAssets(expected.lockAssets());
     // READ_COMMITTED avoids a stale repeatable-read snapshot following a lock wait. New members
     // added after this final check are retained: execution never issues a prefix DELETE.
     Plan current = plan(repository, path);
@@ -94,6 +87,10 @@ public class BrowseDirectoryDeletionService {
     // the ancestors the last file may reach before any branch locks survive to commit.
     if (current.preview().items().size() > 1) {
       nodes.lockPrunableAncestors(current.directoryNodeId());
+    }
+    if (expected.flatRaw() && current.flatRaw() && deletion.deleteFlatRawDirectory(
+        current.repository(), current.directoryNodeId(), current.directAssets(), componentIds)) {
+      return new Result(repository, path, current.directAssets().size());
     }
     Map<String, List<CleanupDeleteSubject>> families = new LinkedHashMap<>();
     for (Subject subject : current.subjects()) {
@@ -113,6 +110,26 @@ public class BrowseDirectoryDeletionService {
       deleted += counts.stream().mapToInt(Integer::intValue).sum();
     }
     return new Result(repository, path, deleted);
+  }
+
+  private void lockSubjects(Plan expected, List<Long> componentIds) {
+    // npm publication locks its shared packument before any version components/assets.
+    boolean npm = expected.repository().format() == RepositoryFormat.NPM;
+    if (npm) lockAssets(expected.lockAssets());
+    // Component locks precede their assets. Whole-component adapters may only operate
+    // when ALL of their assets were included in the preview.
+    for (long componentId : componentIds) {
+      components.findByIdForUpdate(componentId)
+          .filter(component -> component.repositoryId() == expected.repository().id())
+          .orElseThrow(BrowseDirectoryDeletionService::stale);
+    }
+    for (Subject subject : expected.subjects()) {
+      Subject current = subjects.resolveLocked(
+          expected.repository(), subject.kind(), subject.identityId(), subject.deletePath())
+          .orElseThrow(BrowseDirectoryDeletionService::stale);
+      if (!Objects.equals(subject.contentToken(), current.contentToken())) throw stale();
+    }
+    if (!npm) lockAssets(expected.lockAssets());
   }
 
   private void lockAssets(List<AssetRecord> selected) {
@@ -139,9 +156,11 @@ public class BrowseDirectoryDeletionService {
     List<Long> parents = List.of(root.id());
     Set<Long> visited = new HashSet<>(parents);
     int nodeCount = 1;
+    int directChildren = 0;
     while (!parents.isEmpty()) {
       List<DeletionNode> children = nodes.listDeletionChildren(
           repository.id(), parents, MAX_NODES - nodeCount + 1);
+      if (nodeCount == 1) directChildren = children.size();
       nodeCount += children.size();
       if (nodeCount > MAX_NODES) throw tooLarge();
       List<Long> next = new ArrayList<>();
@@ -227,7 +246,10 @@ public class BrowseDirectoryDeletionService {
     Set<Long> subjectIds = new HashSet<>();
     packages.forEach(subject -> subjectIds.addAll(subject.assetIds()));
     List<AssetRecord> lockAssets = rows.stream().filter(row -> !subjectIds.contains(row.id())).toList();
-    return new Plan(repository, root.id(), List.copyOf(direct), List.copyOf(packages), lockAssets,
+    boolean flatRaw = repository.format() == RepositoryFormat.RAW && root.assetId() == null
+        && directChildren > 1 && nodeCount == directChildren + 1 && direct.size() == directChildren
+        && direct.stream().allMatch(asset -> asset.format() == RepositoryFormat.RAW);
+    return new Plan(repository, root.id(), flatRaw, List.copyOf(direct), List.copyOf(packages), lockAssets,
         new Preview(repositoryName, path, componentCount, deletingIds.size(), bytes,
             rows.size() - deletingIds.size(), MAX_ASSETS, token, items));
   }
@@ -290,8 +312,9 @@ public class BrowseDirectoryDeletionService {
     return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
   }
 
-  private record Plan(RepositoryRecord repository, long directoryNodeId, List<AssetRecord> directAssets,
-                      List<Subject> subjects, List<AssetRecord> lockAssets, Preview preview) {}
+  private record Plan(RepositoryRecord repository, long directoryNodeId, boolean flatRaw,
+                      List<AssetRecord> directAssets, List<Subject> subjects,
+                      List<AssetRecord> lockAssets, Preview preview) {}
   public record Command(String path, String confirmationPath, String selectionToken) {}
   public record Item(String path, long size, String action) {}
   public record Preview(String repository, String path, long componentCount, int assetCount,
