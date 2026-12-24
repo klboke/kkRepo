@@ -4,6 +4,36 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.8.0 - 2026-12-24
+
+### Security
+
+- Fix a Docker Registry V2 authorization bypass that could allow unauthorized reads, writes or deletions in private repositories. All 27 releases from **0.2.0 through 1.7.1**, inclusive, are affected when path-based Docker routing is accessible. Upgrade every replica serving these routes to **1.8.0**. Version 0.1.0 predates Docker support. Dedicated Docker connector ports are unaffected.
+
+### Added
+
+- Push and pull through the same Docker group. Groups remain read-only by default. Administrators can select the first direct hosted member as the write target. Pushes require permission on both the group and the target and follow the target's write policy. (#710)
+- Manage repositories, blob stores, users and roles through Nexus-compatible REST endpoints. The tested Terraform workflows cover the `sonatype-nexus-community/sonatyperepo` provider versions 1.23.0 and 1.24.0. See the [tested operations and limitations](https://github.com/klboke/kkRepo/blob/v1.8.0/compat-test/nexus-management-mapping.md). (#717)
+
+### Fixed
+
+- Return HTTP 503 for authorized package requests to offline repositories, including cached reads. Admin and Browse distinguish offline repositories from proxies whose remote access is blocked manually or automatically. (#712)
+- Preserve distinct file and layer locations in scan findings. Concurrent workers now publish a scan run once and reuse the committed results, keeping the summary and finding counts consistent. (#713)
+- Prevent deadlocks during concurrent deletions in sibling directories and npm group cache invalidation by locking shared ancestors in a consistent order. (#718, #719)
+
+### Changed
+
+- Batch deletion of flat Raw hosted directories with 2–500 files. Nested directories retain the existing deletion path. (#720)
+- Batch scan finding inserts and avoid repeatedly hashing the same data in the scanner adapter. (#714)
+- Use consistent selection and date controls in Admin and Browse. Browse uploads and OHPM Import now share file and directory pickers. (#711, #715)
+- Update the AWS SDK, XZ and zstd-jni dependencies. (#695, #696, #697)
+
+### Upgrade Notes
+
+- Back up the database before upgrading. Flyway V79 adds the `nx-metrics-all` privilege on MySQL and PostgreSQL without changing existing role assignments. Review grants for clients that read detailed system status. (#717)
+- Complete the rollout across all replicas before enabling Docker group pushes. If you change the write target, restart uploads that were in progress. (#710)
+- Back up Terraform state and review a plan before pointing the provider at kkRepo. Changing cleanup policy assignments pauses scheduled cleanup until an administrator reviews the targets and re-enables the schedule. (#717)
+
 ## 1.7.1 - 2026-12-22
 
 ### Fixed
