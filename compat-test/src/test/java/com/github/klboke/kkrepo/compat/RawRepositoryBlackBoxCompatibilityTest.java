@@ -27,7 +27,7 @@ class RawRepositoryBlackBoxCompatibilityTest {
       .build();
 
   @Test
-  void offlineAppliesToTheRequestedRepositoryAndPreservesGroupReads() throws Exception {
+  void offlineRejectsDirectRequestsAndChecksGroupMemberPolicy() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured() && config.setupEnabled(), "Requires disposable repository setup");
     checkOffline(config.nexus(), true);
@@ -64,12 +64,22 @@ class RawRepositoryBlackBoxCompatibilityTest {
       assert2xx("seed hosted", put(hosted, "a.txt", original, "text/plain"));
       configure(server, "POST", groupApi, groupJson.formatted(group.repository(), true, name));
       try {
+        Exchange online = get(group, "a.txt");
+        assertEquals(200, online.status(), server.name());
+        assertArrayEquals(original, online.body(), server.name());
         configure(server, "PUT", hostedApi + "/" + name, hostedJson.formatted(name, false));
         assertEquals(503, get(hosted, "a.txt").status(), server.name());
         assertEquals(503, head(hosted, "a.txt").status(), server.name());
         assertEquals(503, put(hosted, "a.txt", new byte[] {42}, "text/plain").status(), server.name());
         assertEquals(503, delete(hosted, "a.txt").status(), server.name());
-        assertArrayEquals(original, get(group, "a.txt").body(), server.name());
+        Exchange viaGroup = get(group, "a.txt");
+        // Nexus 3.94 skips offline members. kkRepo follows Nexus 3.70.1 for group reads.
+        if (nexus && viaGroup.server().orElse("").contains("Nexus/3.94.")) {
+          assertEquals(404, viaGroup.status(), "Nexus 3.94 group with only an offline member");
+        } else {
+          assertEquals(200, viaGroup.status(), server.name());
+          assertArrayEquals(original, viaGroup.body(), server.name());
+        }
         configure(server, "PUT", groupApi + "/" + group.repository(),
             groupJson.formatted(group.repository(), false, name));
         assertEquals(503, get(group, "a.txt").status(), server.name());
@@ -77,7 +87,9 @@ class RawRepositoryBlackBoxCompatibilityTest {
         assert2xx("remove group", send(server.raw(api + "/" + group.repository()).DELETE()));
       }
       configure(server, "PUT", hostedApi + "/" + name, hostedBody);
-      assertArrayEquals(original, get(hosted, "a.txt").body(), server.name());
+      Exchange restored = get(hosted, "a.txt");
+      assertEquals(200, restored.status(), server.name());
+      assertArrayEquals(original, restored.body(), server.name());
     } finally {
       // A failed assertion may leave this temporary repository offline.
       configure(server, "PUT", hostedApi + "/" + name, hostedBody);
@@ -526,7 +538,8 @@ class RawRepositoryBlackBoxCompatibilityTest {
         response.body(),
         response.headers().firstValue("content-type"),
         response.headers().firstValue("content-length"),
-        response.headers().firstValue("content-disposition"));
+        response.headers().firstValue("content-disposition"),
+        response.headers().firstValue("server"));
   }
 
   private static void assertBodyMatches(String label, Exchange reference, Exchange candidate, byte[] expected) {
@@ -623,7 +636,8 @@ class RawRepositoryBlackBoxCompatibilityTest {
       byte[] body,
       Optional<String> contentType,
       Optional<String> contentLength,
-      Optional<String> contentDisposition) {
+      Optional<String> contentDisposition,
+      Optional<String> server) {
     String bodyAsString() {
       return new String(body, StandardCharsets.UTF_8);
     }

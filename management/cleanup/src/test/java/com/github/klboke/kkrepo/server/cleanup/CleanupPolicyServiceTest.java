@@ -350,6 +350,40 @@ class CleanupPolicyServiceTest {
   }
 
   @Test
+  void namedRepositoryAssignmentsUseTheSameRevisionAndPauseRulesAsManualEdits() {
+    var dao = mock(CleanupPolicyDao.class);
+    var repositories = mock(RepositoryDao.class);
+    Instant now = Instant.parse("2026-08-01T00:00:00Z");
+    var service = new CleanupPolicyService(dao, repositories, new CleanupPolicyCapabilities(),
+        Clock.fixed(now, ZoneOffset.UTC));
+    var policy = new CleanupPolicyDao.CleanupPolicy(7L, "shared", RepositoryFormat.MAVEN2, "original",
+        Map.of("publishedOlderThanDays", 30), 4, "ACTIVE", 100, 10, now, now);
+    when(dao.listPolicies()).thenReturn(List.of(policy));
+    when(dao.findPolicy(7)).thenReturn(Optional.of(policy));
+    when(dao.listTargets(7)).thenReturn(List.of(new CleanupPolicyDao.TargetRepository(
+        1L, "first", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, true)));
+    when(dao.findSchedule(7)).thenReturn(Optional.of(
+        new CleanupPolicyDao.CleanupSchedule(7, "0 0 2 * * ?", "UTC", true, null, now, now)));
+    when(repositories.findById(1)).thenReturn(Optional.of(repository(1, "first", RepositoryFormat.MAVEN2)));
+    when(repositories.findById(2)).thenReturn(Optional.of(repository(2, "second", RepositoryFormat.MAVEN2)));
+    when(dao.updatePolicy(any(), eq(4L))).thenReturn(true, false);
+    var invalid = com.github.klboke.kkrepo.server.runtime.RepositoryValidationException.class;
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("unknown")));
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.RAW, List.of("shared")));
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared", "shared")));
+    service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared"));
+    verify(dao).replaceTargets(7L, List.of(1L, 2L));
+    verify(dao).upsertSchedule(org.mockito.ArgumentMatchers.argThat(s -> !s.enabled()));
+    when(dao.repositoryPolicyNames(2L)).thenReturn(Map.of(2L, List.of("shared")));
+    service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared"));
+    verify(dao, times(1)).updatePolicy(any(), eq(4L));
+    assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of()));
+    when(dao.repositoryPolicyNames(1L)).thenReturn(Map.of(1L, List.of("shared")));
+    assertThrows(invalid, () -> service.replacePolicies(1, RepositoryFormat.MAVEN2, List.of()));
+  }
+
+  @Test
   void updateEnablesUnchangedScheduleAndDeleteUsesRevisionFence() {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);

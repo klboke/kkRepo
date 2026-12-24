@@ -136,22 +136,14 @@
   align-content: start;
 }
 
-.security-provider-section-grid input:not([type="checkbox"]),
-.security-provider-section-grid select {
-  height: 42px;
-  border-radius: 8px;
-}
-
 .security-provider-section-grid textarea {
   min-height: 104px;
   border-radius: 8px;
 }
 
 .form-grid .security-provider-toggle-field {
-  min-height: 42px;
+  min-height: 36px;
   align-self: end;
-  align-items: center;
-  padding: 0 0 11px;
 }
 
 .security-provider-source {
@@ -165,13 +157,13 @@
 
 .security-provider-source-value {
   display: flex;
-  height: 42px;
+  height: 36px;
   min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   border: 1px solid #d8e1de;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: #f1f4f2;
   color: var(--ink-2);
   padding: 0 11px;

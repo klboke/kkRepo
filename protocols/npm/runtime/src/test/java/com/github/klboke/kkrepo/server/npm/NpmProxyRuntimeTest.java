@@ -91,7 +91,7 @@ class NpmProxyRuntimeTest {
     assertEquals(200, fixture.service.getPackage(runtime, PACKAGE, "base", true).status());
     assertThrows(NpmExceptions.NpmNotFoundException.class,
         () -> fixture.service.getPackage(runtime, PACKAGE, "base", true));
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "demo");
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq("demo"), any());
   }
 
   @Test
@@ -478,7 +478,7 @@ class NpmProxyRuntimeTest {
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
     assertThrows(NpmExceptions.NpmNotFoundException.class,
         () -> missing.service.getPackage(runtime, PACKAGE, "base", false));
-    verify(missing.negativeCache).rememberNotFound(runtime, "demo");
+    verify(missing.negativeCache).rememberNotFound(eq(runtime), eq("demo"), any());
 
     Fixture failed = fixture();
     when(failed.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(stale));
