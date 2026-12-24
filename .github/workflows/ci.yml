@@ -45,15 +45,12 @@ jobs:
       - name: Run server tests
         # The smoke, persistence contract and V29 jobs run these suites with coverage.
         run: >-
-          mvn -B -ntp -T 4 -pl server,scanner-adapter -am
+          mvn -B -ntp -T 4 -pl server,scanner-adapter,protocols/ohpm/spec -am
           '-Dsurefire.excludes=**/DatabaseServerSmokeTest.java,**/MySqlPersistenceApiContractTest.java,**/PostgreSqlPersistenceApiContractTest.java,**/MySqlV29MigrationCompatibilityTest.java'
           -Dsurefire.failIfNoSpecifiedTests=false verify
 
       - name: Run non-live compatibility tests
         run: mvn -B -ntp -pl compat-test -am -Dtest=MavenMetadataMergeCompatibilityTest,MavenWritePolicyCompatibilityTest,NpmProtocolCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false verify
-
-      - name: Run OHPM protocol tests
-        run: mvn -B -ntp -pl protocols/ohpm/spec -am verify
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
