@@ -90,6 +90,11 @@ public class BrowseDirectoryDeletionService {
     // added after this final check are retained: execution never issues a prefix DELETE.
     Plan current = plan(repository, path);
     requireToken(current, command.selectionToken());
+    // The first file can leave siblings behind and only lock its own branch. Acquire
+    // the ancestors the last file may reach before any branch locks survive to commit.
+    if (current.preview().items().size() > 1) {
+      nodes.lockPrunableAncestors(current.directoryNodeId());
+    }
     Map<String, List<CleanupDeleteSubject>> families = new LinkedHashMap<>();
     for (Subject subject : current.subjects()) {
       families.computeIfAbsent(subject.kind() + ":" + subject.familyKey(), ignored -> new ArrayList<>())
@@ -222,7 +227,7 @@ public class BrowseDirectoryDeletionService {
     Set<Long> subjectIds = new HashSet<>();
     packages.forEach(subject -> subjectIds.addAll(subject.assetIds()));
     List<AssetRecord> lockAssets = rows.stream().filter(row -> !subjectIds.contains(row.id())).toList();
-    return new Plan(repository, List.copyOf(direct), List.copyOf(packages), lockAssets,
+    return new Plan(repository, root.id(), List.copyOf(direct), List.copyOf(packages), lockAssets,
         new Preview(repositoryName, path, componentCount, deletingIds.size(), bytes,
             rows.size() - deletingIds.size(), MAX_ASSETS, token, items));
   }
@@ -285,7 +290,7 @@ public class BrowseDirectoryDeletionService {
     return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
   }
 
-  private record Plan(RepositoryRecord repository, List<AssetRecord> directAssets,
+  private record Plan(RepositoryRecord repository, long directoryNodeId, List<AssetRecord> directAssets,
                       List<Subject> subjects, List<AssetRecord> lockAssets, Preview preview) {}
   public record Command(String path, String confirmationPath, String selectionToken) {}
   public record Item(String path, long size, String action) {}

@@ -135,21 +135,30 @@ class DatabaseServerSmokeTest {
   private static void concurrentSiblingDeletion(ConfigurableApplicationContext first,
       ConfigurableApplicationContext second, String mode) throws Exception {
     String directory = "sibling-delete-" + mode;
-    String firstPath = directory + (mode.equals("directory") ? "/first/a.txt" : "/first.txt");
-    String secondPath = directory + (mode.equals("directory") ? "/second/a.txt" : "/second.txt");
+    boolean batch = mode.equals("directory-batch");
+    boolean deleteDirectory = batch || mode.equals("directory");
+    // Each first file leaves a sibling, keeping its branch locked until the last file
+    // reaches the shared parent. Both branches must take that parent lock up front.
+    String leftBranch = directory + "/first";
+    String rightBranch = directory + "/second";
+    String firstPath = leftBranch + (deleteDirectory ? "/a.txt" : ".txt");
+    String secondPath = rightBranch + (deleteDirectory ? "/a.txt" : ".txt");
+    List<String> paths = batch
+        ? List.of(firstPath, secondPath, leftBranch + "/b.txt", rightBranch + "/b.txt")
+        : List.of(firstPath, secondPath);
     var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
     var otherRuntime = second.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
-    put(first, runtime, firstPath);
-    put(first, runtime, secondPath);
+    // Distinct batch payloads keep shared blob locks out of the concurrency test.
+    for (String path : paths) put(first, runtime, path, batch ? path : "retained");
     var secondAsset = second.getBean(AssetDao.class).findAssetByPath(runtime.id(), secondPath).orElseThrow();
-    var branchNodes = mode.equals("directory") ? java.util.Set.of(
-        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory + "/first").orElseThrow().id(),
-        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory + "/second").orElseThrow().id())
+    var branchNodes = deleteDirectory ? java.util.Set.of(
+        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), leftBranch).orElseThrow().id(),
+        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), rightBranch).orElseThrow().id())
         : java.util.Set.<Long>of();
     var branchesLocked = new CountDownLatch(2);
     var attempts = new java.util.concurrent.atomic.AtomicInteger();
     var deadlocks = new java.util.concurrent.atomic.AtomicInteger();
-    var failOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var failOnce = new java.util.concurrent.atomic.AtomicBoolean(!batch);
     for (ConfigurableApplicationContext context : List.of(first, second)) {
       var initial = new java.util.concurrent.atomic.AtomicBoolean(true);
       JdbcTemplate jdbc = new JdbcTemplate(context.getBean(JdbcTemplate.class).getDataSource()) {
@@ -198,12 +207,12 @@ class DatabaseServerSmokeTest {
     try (var executor = Executors.newFixedThreadPool(2)) {
       java.util.concurrent.Callable<Integer> deleteLeft;
       java.util.concurrent.Callable<Integer> deleteRight;
-      if (mode.equals("directory")) {
+      if (deleteDirectory) {
         String route = "/internal/browse/directory-raw/directory-deletion";
         String leftCommand = BrowseDirectoryDeletionSmokeChecks.command(
-            BrowseDirectoryDeletionSmokeChecks.preview(first, route, directory + "/first"));
+            BrowseDirectoryDeletionSmokeChecks.preview(first, route, leftBranch));
         String rightCommand = BrowseDirectoryDeletionSmokeChecks.command(
-            BrowseDirectoryDeletionSmokeChecks.preview(second, route, directory + "/second"));
+            BrowseDirectoryDeletionSmokeChecks.preview(second, route, rightBranch));
         deleteLeft = () -> BrowseDirectoryDeletionSmokeChecks.request(first, "POST", route, leftCommand, true).statusCode();
         deleteRight = () -> BrowseDirectoryDeletionSmokeChecks.request(second, "POST", route, rightCommand, true).statusCode();
       } else if (mode.equals("browse")) {
@@ -227,10 +236,15 @@ class DatabaseServerSmokeTest {
       }
     }
     assertEquals(0, deadlocks.get(), mode + ": sibling deletions must serialize on their common ancestor");
-    assertTrue(attempts.get() >= 3, mode + ": a transient failure must retry the entire deletion");
+    if (batch) {
+      assertEquals(paths.size(), attempts.get(), "each file must be pruned exactly once without retries");
+    } else {
+      assertTrue(attempts.get() >= 3, mode + ": a transient failure must retry the entire deletion");
+    }
     assertTrue(first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory).isEmpty());
-    assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), firstPath).isEmpty());
-    assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), secondPath).isEmpty());
+    for (String path : paths) {
+      assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), path).isEmpty(), path);
+    }
   }
 
   private static void concurrentBrowseInsertion(ConfigurableApplicationContext first,
@@ -240,7 +254,7 @@ class DatabaseServerSmokeTest {
     String newPath = directory + "/new.txt";
     var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
     var otherRuntime = second.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
-    put(first, runtime, oldPath);
+    put(first, runtime, oldPath, "retained");
     var oldAsset = first.getBean(AssetDao.class).findAssetByPath(runtime.id(), oldPath).orElseThrow();
     var parent = first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory).orElseThrow();
     var uploaded = new CountDownLatch(1);
@@ -265,7 +279,7 @@ class DatabaseServerSmokeTest {
     try (var executor = Executors.newFixedThreadPool(2)) {
       var upload = executor.submit(() -> transaction(second, TransactionDefinition.ISOLATION_DEFAULT)
           .execute(status -> {
-            put(second, otherRuntime, newPath);
+            put(second, otherRuntime, newPath, "retained");
             uploaded.countDown();
             await(commitUpload);
             return null;
@@ -297,9 +311,9 @@ class DatabaseServerSmokeTest {
         "/repository/directory-raw/" + newPath, null, true).body());
   }
 
-  private static void put(ConfigurableApplicationContext context, RepositoryRuntime runtime, String path) {
+  private static void put(ConfigurableApplicationContext context, RepositoryRuntime runtime, String path, String body) {
     context.getBean(RawHostedService.class).put(runtime, path,
-        new ByteArrayInputStream("retained".getBytes(StandardCharsets.UTF_8)), "text/plain", "admin", null);
+        new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), "text/plain", "admin", null);
   }
 
   private static void await(CountDownLatch latch) {
@@ -446,7 +460,7 @@ class DatabaseServerSmokeTest {
       com.github.klboke.kkrepo.server.pypi.PypiCacheInvalidationSmokeChecks.verify(first, second);
       com.github.klboke.kkrepo.server.composer.ComposerRouteCacheSmokeChecks.verify(first, second);
       BrowseDirectoryDeletionSmokeChecks.exercise(first, second);
-      for (String mode : List.of("raw", "browse", "directory")) {
+      for (String mode : List.of("raw", "browse", "directory", "directory-batch")) {
         concurrentSiblingDeletion(first, second, mode);
       }
       concurrentBrowseInsertion(first, second, false);

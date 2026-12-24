@@ -21,6 +21,11 @@ public class BrowseNodeDaoAdapter implements BrowseNodeDao {
   }
 
   @Override
+  public void lockPrunableAncestors(long nodeId) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public int deleteByAssetId(long arg0) {
     throw new UnsupportedOperationException();
   }
