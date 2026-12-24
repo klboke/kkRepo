@@ -354,6 +354,10 @@ public class AptService implements PackageRepository {
     AptRepositorySettings.Settings settings = repositorySettings.get(runtime);
     String suite = distribution == null || distribution.isBlank()
         ? settings.distribution() : distribution.trim();
+    if (!AptPathParser.isSafeName(suite)) {
+      throw new RepositoryExceptions.BadRequestException(
+          "A concrete APT distribution is required to rebuild metadata");
+    }
     registry.markSuiteDirty(runtime.id(), suite, Instant.now());
     publishPending(runtime, settings, suite);
   }

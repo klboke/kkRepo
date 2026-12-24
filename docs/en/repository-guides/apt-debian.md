@@ -28,7 +28,12 @@ semantics:
 | Valid Until days | Optional, `0`-`3650` | Applies to locally re-signed Release metadata |
 | Origin / Label | Defaults to `kkRepo` | Applies to locally re-signed Release metadata |
 
-Distribution, component, and architecture values are validated path segments. A hosted upload whose
+APT proxies preserve a standalone `*` in the Distribution field during Nexus migration and REST
+updates. Leave **Enforce distribution** off to serve multiple distributions. With enforcement on,
+the configured value is matched literally, so `*` blocks requests for named distributions.
+Specify a concrete distribution such as `bookworm` when rebuilding metadata.
+
+Distribution names, components, and architectures must be safe path segments. A hosted upload whose
 control archive architecture is neither `all` nor one of the configured architectures is rejected.
 
 ## Signing Keys

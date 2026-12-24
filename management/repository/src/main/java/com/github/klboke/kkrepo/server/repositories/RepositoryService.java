@@ -457,7 +457,7 @@ public class RepositoryService implements RepositoryQueries {
     long id = repositoryDao.insert(toInsert);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
-        && apt != null && apt.distribution() != null && !apt.distribution().isBlank()) {
+        && apt != null && hasConcreteAptDistribution(apt.distribution())) {
       aptRegistry.ensureSuite(id, apt.distribution(), java.time.Instant.now());
     }
     ensureConfiguredAlpineNamespaces(id, alpine);
@@ -641,7 +641,7 @@ public class RepositoryService implements RepositoryQueries {
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
       AptSettings settings = readAptAttributes(toUpdate);
-      if (settings.distribution() != null && !settings.distribution().isBlank()) {
+      if (hasConcreteAptDistribution(settings.distribution())) {
         aptRegistry.ensureSuite(existing.id(), settings.distribution(), java.time.Instant.now());
         if (existing.type() == RepositoryType.HOSTED
             || "RESIGN".equals(settings.metadataMode())) {
@@ -1596,6 +1596,11 @@ public class RepositoryService implements RepositoryQueries {
     return normalizePypi(new PypiSettings(indexPath == null ? null : indexPath.toString()));
   }
 
+  // Nexus proxies can store "*" for multiple distributions. Only named suites have metadata.
+  private static boolean hasConcreteAptDistribution(String distribution) {
+    return distribution != null && !distribution.isBlank() && !"*".equals(distribution);
+  }
+
   private static AptSettings normalizeApt(AptSettings input, RepositoryType type) {
     boolean hosted = type == RepositoryType.HOSTED;
     AptSettings source = input == null
@@ -1636,7 +1641,9 @@ public class RepositoryService implements RepositoryQueries {
       throw new RepositoryValidationException(
           "apt.distribution is required when apt.enforceDistribution is enabled");
     }
-    if (!distribution.isBlank()) requireAptSegment("distribution", distribution, 128);
+    if (type != RepositoryType.PROXY || hasConcreteAptDistribution(distribution)) {
+      requireAptSegment("distribution", distribution, 128);
+    }
     requireAptSegment("component", component, 128);
     if (hosted && flat) {
       throw new RepositoryValidationException("apt.flat is only supported for proxy repositories");
