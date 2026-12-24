@@ -136,6 +136,26 @@ When anonymous access is enabled, a repository request that carries no credentia
 
 Prefer named, least-privilege CI credentials for publishing. Use anonymous write privileges only where unauthenticated deploys are intentional, for example while migrating clients that relied on the same Nexus configuration.
 
+### Restrict anonymous access by source
+
+Under **Security > Anonymous**, enter up to 256 entries in **Allowed IPs and CIDRs**, one IPv4 or IPv6 address or CIDR per line. For example, the following list allows one build host and two networks to use the anonymous account.
+
+```text
+192.0.2.10
+198.51.100.0/24
+2001:db8:42::/48
+```
+
+An empty list allows all sources when anonymous access is enabled. Upgrades keep this default. Disabling anonymous access retains the list. Clients outside the list can still use valid credentials. Matching clients inherit only the anonymous account’s permissions, including any granted write access. To expose only `docker-proxy`, assign a role scoped to the required privileges on that repository and remove broader grants. Docker checks the source both when issuing an anonymous token and when accepting it on subsequent requests.
+
+Direct connections use the peer address. Behind a reverse proxy, set `KKREPO_TRUSTED_PROXIES` on each replica to the actual proxy addresses or networks and ensure the proxies set `X-Forwarded-For` correctly. kkRepo walks the chain from right to left and uses the first untrusted address. With a nonempty list, a trusted proxy must supply a verifiable client address for anonymous access. Clients behind NAT may share one source address.
+
+`GET /internal/security/anonymous` returns the `allowedSources` array. When saving with `PUT /internal/security/anonymous/account`, omit the field or send `null` to preserve the list. Send `[]` to clear it. The Nexus-compatible `/service/rest/v1/security/anonymous` endpoint keeps its original fields and preserves the list on updates.
+
+The shared database stores the source list with the anonymous account settings. By default, each replica compiles the list in memory when it loads the security catalog. Anonymous requests and Docker anonymous tokens use the same source rules. Token checks still verify the current account status, identity and roles.
+
+The writer refreshes its catalog after commit. Existing catalog notifications and periodic refresh propagate changes to other replicas, which can briefly use the previous policy. If you disable the security catalog cache, each request reads and parses the configuration from the database. Upgrade every replica before enabling a restriction because older versions do not enforce it.
+
 ## API Keys And Tokens
 
 kkrepo stores API-key compatibility data in the shared database. Raw user-facing tokens are protected as encrypted payloads, and lookup uses hashed material rather than plaintext tokens.
