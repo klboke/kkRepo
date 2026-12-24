@@ -96,7 +96,7 @@ public interface SecurityDao {
 
   void upsertAnonymousConfig(SecurityAnonymousConfigRecord record);
 
-  /** Update activation and user ID only. Source and realm are defaults for a missing row. */
+  /** Update activation, user ID and optional networks. Preserve the existing source and realm. */
   void upsertAnonymousAccount(SecurityAnonymousConfigRecord record);
 
   List<SecurityRepositoryTargetRecord> listRepositoryTargets();

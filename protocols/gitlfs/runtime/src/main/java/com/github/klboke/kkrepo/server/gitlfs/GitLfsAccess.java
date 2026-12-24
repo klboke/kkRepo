@@ -76,7 +76,7 @@ public class GitLfsAccess implements GitLfsAuthorization {
       if (!read && !explicit) throw new GitLfsException(401, "Authentication required");
       Optional<AuthenticatedSubject> subject = authenticate(request);
       if (subject.isEmpty() && read && !explicit) {
-        subject = authentication.authenticateAnonymousFresh();
+        subject = authentication.authenticateAnonymousFresh(request);
         request.setAttribute(ANONYMOUS_ATTRIBUTE, true);
       }
       if (subject.isEmpty()) throw new GitLfsException(401, "Authentication required");

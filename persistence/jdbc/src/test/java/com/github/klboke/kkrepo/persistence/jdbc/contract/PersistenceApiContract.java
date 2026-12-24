@@ -48,6 +48,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationCheckpointRe
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRoleRecord;
@@ -123,6 +124,23 @@ public abstract class PersistenceApiContract {
     assertEquals(Optional.of(refreshed), times.find(id, hash));
     assertEquals(1, repository.deleteById(id));
     assertTrue(times.find(id, hash).isEmpty());
+  }
+
+  @Test
+  void anonymousSourceRestrictionsSurviveLegacyEditsUntilExplicitlyCleared() {
+    var dao = stores().security();
+    var sources = List.of("192.0.2.0/24", "2001:db8::1");
+    var restricted = new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", sources);
+    dao.upsertAnonymousConfig(restricted);
+    assertEquals(restricted, dao.findAnonymousConfig().orElseThrow());
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(false, "Local", "guest", "ImportedRealm"));
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "reader", "local"));
+    assertEquals(new SecurityAnonymousConfigRecord(true, "Local", "reader", "ImportedRealm", sources),
+        dao.findAnonymousConfig().orElseThrow());
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "guest", "local", List.of()));
+    assertEquals(List.of(), dao.findAnonymousConfig().orElseThrow().allowedSources());
+    dao.upsertAnonymousAccount(restricted);
+    assertEquals(sources, dao.findAnonymousConfig().orElseThrow().allowedSources());
   }
 
   @Test

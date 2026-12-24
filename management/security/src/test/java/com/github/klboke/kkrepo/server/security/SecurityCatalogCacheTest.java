@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class SecurityCatalogCacheTest {
@@ -147,8 +148,8 @@ class SecurityCatalogCacheTest {
     SecurityCatalogCache catalogCache = new SecurityCatalogCache(dao, true);
     SecurityAuthenticationService service = authenticationService(dao, catalogCache);
 
-    Optional<AuthenticatedSubject> first = service.authenticateAnonymous();
-    Optional<AuthenticatedSubject> second = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> first = service.authenticateAnonymous(new MockHttpServletRequest());
+    Optional<AuthenticatedSubject> second = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(first.isPresent());
     assertTrue(second.isPresent());
@@ -168,7 +169,7 @@ class SecurityCatalogCacheTest {
     SecurityCatalogCache catalogCache = new SecurityCatalogCache(dao, false);
     SecurityAuthenticationService service = authenticationService(dao, catalogCache);
 
-    assertTrue(service.authenticateAnonymous().isPresent());
+    assertTrue(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
     assertEquals(1, dao.findAnonymousConfigCalls);
     assertEquals(1, dao.findUserCalls);
     assertEquals(1, dao.listUserRoleIdsCalls);
@@ -190,7 +191,7 @@ class SecurityCatalogCacheTest {
 
     writerCatalog.warmUp();
     siblingCatalog.warmUp();
-    assertFalse(siblingAuthentication.authenticateAnonymous().isPresent());
+    assertFalse(siblingAuthentication.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
 
     writerService.saveAnonymousSettings(new AnonymousSettingsCommand(
         true,
@@ -198,8 +199,48 @@ class SecurityCatalogCacheTest {
         "anonymous",
         "NexusAuthorizingRealm"));
 
-    assertTrue(siblingAuthentication.authenticateAnonymous().isPresent());
+    assertTrue(siblingAuthentication.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
     assertEquals(1, broadcaster.publishCalls);
+  }
+
+  @Test
+  void anonymousRequestsRecheckSourceAcrossReplicaChangesAndFreshRestoration() throws Exception {
+    FakeSecurityDao dao = new FakeSecurityDao();
+    dao.anonymous(true);
+    dao.user(1L, "Local", "anonymous", List.of("mirror-reader"));
+    var broadcaster = new InMemoryBroadcaster();
+    var writer = new SecurityCatalogCache(dao, true, broadcaster);
+    var sibling = new SecurityCatalogCache(dao, true, broadcaster);
+    var settings = new SecurityManagementService(dao, null, null, writer);
+    var auth = authenticationService(dao, sibling);
+    writer.warmUp();
+    sibling.warmUp();
+    var inside = AnonymousSourcesTest.request("192.0.2.7", "");
+    var outside = AnonymousSourcesTest.request("198.51.100.1", "");
+    assertTrue(auth.authenticateAnonymous(outside).isPresent());
+
+    var saved = settings.saveAnonymousSettings(new AnonymousSettingsCommand(
+        true, "Local", "anonymous", "NexusAuthorizingRealm", List.of("192.0.2.0/24")));
+    assertEquals(List.of("192.0.2.0/24"), saved.allowedSources());
+    int reads = dao.findAnonymousConfigCalls;
+    assertEquals(Set.of("mirror-reader"),
+        auth.authenticateAnonymous(inside).orElseThrow().permissionSubject().groupIds());
+    assertTrue(auth.authenticateAnonymous(outside).isEmpty());
+    assertEquals(reads, dao.findAnonymousConfigCalls);
+    assertTrue(auth.authenticateAnonymousFresh(inside).isPresent());
+    assertTrue(auth.authenticateAnonymousFresh(outside).isEmpty());
+
+    // A fresh operation must use the updated database rule even before the sibling refreshes.
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
+        true, "Local", "anonymous", "NexusAuthorizingRealm", List.of("198.51.100.1")));
+    assertTrue(auth.authenticateAnonymousFresh(inside).isEmpty());
+    assertTrue(auth.authenticateAnonymousFresh(outside).isPresent());
+    sibling.syncDatabaseToMemory();
+    assertTrue(auth.authenticateAnonymous(inside).isEmpty());
+    assertTrue(auth.authenticateAnonymous(outside).isPresent());
+    settings.saveAnonymousSettings(new AnonymousSettingsCommand(
+        true, "Local", "anonymous", "NexusAuthorizingRealm", List.of()));
+    assertTrue(auth.authenticateAnonymous(inside).isPresent());
   }
 
   private static SecurityAuthenticationService authenticationService(

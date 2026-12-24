@@ -810,7 +810,8 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
     }
     String userId = requireText(command.userId(), "userId");
     securityDao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(
-        command.enabled(), DEFAULT_SOURCE, userId, DEFAULT_ANONYMOUS_REALM_NAME));
+        command.enabled(), DEFAULT_SOURCE, userId, DEFAULT_ANONYMOUS_REALM_NAME,
+        AnonymousSources.validate(command.allowedSources())));
     invalidateAuthorizationCacheAfterCommit();
     return toAnonymousSettingsView(securityDao.findAnonymousConfig().orElseThrow());
   }
@@ -828,9 +829,10 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
         Boolean.TRUE.equals(command.enabled()),
         userSource,
         userId,
-        realmName));
+        realmName,
+        AnonymousSources.validate(command.allowedSources())));
     invalidateAuthorizationCacheAfterCommit();
-    return anonymousSettings();
+    return toAnonymousSettingsView(securityDao.findAnonymousConfig().orElseThrow());
   }
 
   @Transactional(readOnly = true)
@@ -1589,7 +1591,8 @@ public class SecurityManagementService implements AccessDecisionService, FreshPe
         record.enabled(),
         DEFAULT_SOURCE,
         defaultString(record.userId(), DEFAULT_ANONYMOUS_USER_ID),
-        realmName);
+        realmName,
+        record.allowedSources() == null ? List.of() : record.allowedSources());
   }
 
   private boolean isAnonymousUser(String userId) {

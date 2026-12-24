@@ -458,26 +458,26 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   }
 
   @Override
-  public Optional<AuthenticatedSubject> authenticateAnonymous() {
+  public Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request) {
     if (securityCatalogCache != null) {
       Optional<SecurityCatalogCache.SecurityCatalog> catalog = securityCatalogCache.current();
       if (catalog.isPresent()) {
-        return authenticateAnonymous(catalog.get());
+        return authenticateAnonymous(catalog.get(), request);
       }
     }
-    return authenticateAnonymousFromDatabase();
+    return authenticateAnonymousFromDatabase(request);
   }
 
   /** Public actions must observe disabled anonymous access and revoked memberships on any replica. */
   @Override
-  public Optional<AuthenticatedSubject> authenticateAnonymousFresh() {
-    return inAuthenticationTransaction(this::authenticateAnonymousFromDatabase);
+  public Optional<AuthenticatedSubject> authenticateAnonymousFresh(HttpServletRequest request) {
+    return inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request));
   }
 
   private Optional<AuthenticatedSubject> authenticateAnonymous(
-      SecurityCatalogCache.SecurityCatalog catalog) {
+      SecurityCatalogCache.SecurityCatalog catalog, HttpServletRequest request) {
     SecurityAnonymousConfigRecord config = catalog.anonymousConfig();
-    if (config == null || !config.enabled()) {
+    if (config == null || !config.enabled() || !catalog.anonymousSources().allows(request)) {
       return Optional.empty();
     }
     String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
@@ -495,9 +495,11 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
         catalog.userRoleIds(DEFAULT_SOURCE, userId)));
   }
 
-  private Optional<AuthenticatedSubject> authenticateAnonymousFromDatabase() {
+  private Optional<AuthenticatedSubject> authenticateAnonymousFromDatabase(HttpServletRequest request) {
     return securityDao.findAnonymousConfig()
         .filter(SecurityAnonymousConfigRecord::enabled)
+        .filter(config -> (securityCatalogCache == null
+            ? AnonymousSources.compile(config) : securityCatalogCache.sourcesFor(config)).allows(request))
         .flatMap(config -> {
           String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
           String userId = defaultString(config.userId(), DEFAULT_ANONYMOUS_USER_ID);

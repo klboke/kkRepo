@@ -782,6 +782,24 @@ class NexusSecurityRestControllerTest {
   }
 
   @Test
+  void consoleValidatesAnonymousSourcesAndRequiresAnExplicitListToClearThem() {
+    var dao = new FakeSecurityDao();
+    var controller = new SecurityManagementController(new SecurityManagementService(dao));
+    var sources = List.of("192.0.2.0/24", "2001:db8::1");
+    var restricted = controller.updateAnonymousAccount(new SecurityPayloads.AnonymousAccountCommand(
+        true, "anonymous", List.of(" 192.0.2.0/24 ", "2001:db8::1", "192.0.2.0/24")));
+    assertEquals(sources, restricted.allowedSources());
+    assertThrows(SecurityValidationException.class, () -> controller.updateAnonymousAccount(
+        new SecurityPayloads.AnonymousAccountCommand(true, "anonymous", List.of("192.0.2.0/33"))));
+    assertEquals(sources, dao.findAnonymousConfig().orElseThrow().allowedSources());
+    var legacy = controller.updateAnonymousAccount(new SecurityPayloads.AnonymousAccountCommand(false, "reader"));
+    assertEquals(sources, legacy.allowedSources());
+    var cleared = controller.updateAnonymousAccount(
+        new SecurityPayloads.AnonymousAccountCommand(true, "reader", List.of()));
+    assertEquals(List.of(), cleared.allowedSources());
+  }
+
+  @Test
   void nexusAnonymousSettingsUpdateKeepsAnonymousSourceLocal() {
     FakeSecurityDao dao = new FakeSecurityDao();
     NexusSecurityRestController controller = controller(dao);
@@ -3161,7 +3179,8 @@ class NexusSecurityRestControllerTest {
     @Override
     public void upsertAnonymousAccount(SecurityAnonymousConfigRecord record) {
       anonymousConfig = anonymousConfig == null ? record : new SecurityAnonymousConfigRecord(
-          record.enabled(), anonymousConfig.userSource(), record.userId(), anonymousConfig.realmName());
+          record.enabled(), anonymousConfig.userSource(), record.userId(), anonymousConfig.realmName(),
+          record.allowedSources() == null ? anonymousConfig.allowedSources() : record.allowedSources());
     }
 
     @Override
