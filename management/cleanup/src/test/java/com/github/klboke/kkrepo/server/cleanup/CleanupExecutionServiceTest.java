@@ -96,6 +96,21 @@ class CleanupExecutionServiceTest {
   }
 
   @Test
+  void aLateDownloadReplacesTheFallbackEvenWithoutAUsageRevisionChange() {
+    var missing = new Subject(9, "ASSET", "asset:9", new byte[32], "asset:file.zip",
+        "file.zip", "file.zip", null, "file.zip", null, now.minusSeconds(172_800),
+        1, 100, List.of(9L), "token-a", 3);
+    when(scanner.resolveLocked(repository(), "ASSET", 9, "file.zip")).thenReturn(Optional.of(expected));
+
+    var result = service.apply(claim, run(Map.of("lastDownloadedOlderThanDays", 1,
+        "useLastUpdatedForMissingDownloads", true)), new Candidate(missing, Map.of()), "cleanup");
+
+    assertEquals("SKIPPED_STALE", result.decision());
+    assertEquals("download activity changed", result.reason().get("staleReason"));
+    verify(deletion).deleteBatchForCleanup("raw-releases", List.of(), "cleanup");
+  }
+
+  @Test
   void republishingTheSameIdentityMakesTheContentTokenStale() {
     when(scanner.resolveLocked(repository(), "ASSET", 9, "file.zip"))
         .thenReturn(Optional.of(subject("token-b", 3)));
@@ -244,6 +259,10 @@ class CleanupExecutionServiceTest {
   }
 
   private CleanupRun run() {
+    return run(Map.of("publishedOlderThanDays", 1));
+  }
+
+  private CleanupRun run(Map<String, Object> criteria) {
     return new CleanupRun(
         10L,
         7,
@@ -255,7 +274,7 @@ class CleanupExecutionServiceTest {
         null,
         100,
         10,
-        Map.of("publishedOlderThanDays", 1),
+        criteria,
         List.of(),
         0,
         0,

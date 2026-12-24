@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.cleanup;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.server.cleanup.CleanupSubjectScanner.Subject;
 import com.google.re2j.Pattern;
 import com.google.re2j.PatternSyntaxException;
 import java.time.Instant;
@@ -17,11 +18,14 @@ final class CleanupCriteria {
   private static final int MAX_METADATA_SCAN_LIMIT = 512;
   private static final String METADATA_LIMIT = "metadataScanLimitPerRepository";
 
+  static final String DOWNLOAD_FALLBACK = "useLastUpdatedForMissingDownloads";
+
   private final String patternText;
   private final String patternType;
   private final Pattern pattern;
   private final Integer publishedOlderThanDays;
   private final Integer lastDownloadedOlderThanDays;
+  private final boolean useLastUpdatedForMissingDownloads;
   private final Integer retainCount;
   private final int metadataScanLimit;
 
@@ -37,6 +41,7 @@ final class CleanupCriteria {
       Pattern pattern,
       Integer publishedOlderThanDays,
       Integer lastDownloadedOlderThanDays,
+      boolean useLastUpdatedForMissingDownloads,
       Integer retainCount, int metadataScanLimit, String releaseType, String tagGlob, String protectedTagGlob) {
     this.releaseType = releaseType;
     this.tagGlob = tagGlob;
@@ -48,6 +53,7 @@ final class CleanupCriteria {
     this.pattern = pattern;
     this.publishedOlderThanDays = publishedOlderThanDays;
     this.lastDownloadedOlderThanDays = lastDownloadedOlderThanDays;
+    this.useLastUpdatedForMissingDownloads = useLastUpdatedForMissingDownloads;
     this.retainCount = retainCount;
     this.metadataScanLimit = metadataScanLimit;
   }
@@ -84,7 +90,8 @@ final class CleanupCriteria {
         case "pattern", "patternType", "publishedOlderThanDays", "lastDownloadedOlderThanDays",
             "retainCount" -> true;
         case METADATA_LIMIT -> snapshot;
-        case "mode", "releaseType", "tagPattern", "protectedTagPattern", "includeNeverDownloaded" -> !snapshot;
+        case "mode", "releaseType", "tagPattern", "protectedTagPattern", "includeNeverDownloaded",
+            DOWNLOAD_FALLBACK -> !snapshot;
         default -> false;
       };
       if (!supported) throw new CleanupValidationException("unsupported cleanup criterion: " + key);
@@ -110,6 +117,11 @@ final class CleanupCriteria {
     Pattern pattern = compilePattern(patternText, patternType);
     Integer publishedDays = integer(value, "publishedOlderThanDays");
     Integer downloadedDays = integer(value, "lastDownloadedOlderThanDays");
+    if (value.containsKey(DOWNLOAD_FALLBACK)
+        && (!(value.get(DOWNLOAD_FALLBACK) instanceof Boolean) || downloadedDays == null)) {
+      throw new CleanupValidationException(DOWNLOAD_FALLBACK
+          + " must be a boolean with lastDownloadedOlderThanDays");
+    }
     Integer retainCount = integer(value, "retainCount");
     int metadataScanLimit = value.containsKey(METADATA_LIMIT)
         ? executionLimit(value.get(METADATA_LIMIT), MAX_METADATA_SCAN_LIMIT, METADATA_LIMIT)
@@ -130,6 +142,7 @@ final class CleanupCriteria {
         pattern,
         publishedDays,
         downloadedDays,
+        snapshot || Boolean.TRUE.equals(value.get(DOWNLOAD_FALLBACK)),
         retainCount, metadataScanLimit, releaseType, tagGlob, protectedTagGlob);
   }
 
@@ -210,14 +223,18 @@ final class CleanupCriteria {
         && publishedAt.isBefore(cutoff.minus(publishedOlderThanDays, ChronoUnit.DAYS));
   }
 
-  boolean matchesLastDownloadedAt(Instant lastDownloadedAt, Instant cutoff) {
-    if (lastDownloadedOlderThanDays == null) {
-      return true;
-    }
-    if (lastDownloadedAt == null) {
-      return false;
-    }
-    return lastDownloadedAt.isBefore(cutoff.minus(lastDownloadedOlderThanDays, ChronoUnit.DAYS));
+  private Instant downloadAgeAt(Subject subject) {
+    return useLastUpdatedForMissingDownloads ? subject.downloadAgeAt() : subject.lastDownloadedAt();
+  }
+
+  boolean matchesDownloadAge(Subject subject, Instant cutoff) {
+    return matchesDownloadAge(subject.lastDownloadedAt(), subject.downloadAgeAt(), cutoff);
+  }
+
+  boolean matchesDownloadAge(Instant downloaded, Instant withFallback, Instant cutoff) {
+    if (lastDownloadedOlderThanDays == null) return true;
+    Instant ageAt = useLastUpdatedForMissingDownloads ? withFallback : downloaded;
+    return ageAt != null && ageAt.isBefore(cutoff.minus(lastDownloadedOlderThanDays, ChronoUnit.DAYS));
   }
 
   Integer publishedOlderThanDays() {
@@ -236,7 +253,7 @@ final class CleanupCriteria {
     return metadataScanLimit;
   }
 
-  Map<String, Object> matchReason(Integer versionRank) {
+  Map<String, Object> matchReason(Subject subject, Integer versionRank) {
     Map<String, Object> reason = new LinkedHashMap<>();
     if (releaseType != null) reason.put("releaseType", releaseType);
     if (tagGlob != null) reason.put("tagPattern", tagGlob);
@@ -250,6 +267,10 @@ final class CleanupCriteria {
     }
     if (lastDownloadedOlderThanDays != null) {
       reason.put("lastDownloadedOlderThanDays", lastDownloadedOlderThanDays);
+      Instant ageAt = downloadAgeAt(subject);
+      reason.put("downloadAgeAt", ageAt.toString());
+      reason.put("downloadAgeSource", ageAt.equals(subject.lastDownloadedAt())
+          ? "LAST_DOWNLOADED" : "LAST_UPDATED");
     }
     if (retainCount != null) {
       reason.put("retainCount", retainCount);
