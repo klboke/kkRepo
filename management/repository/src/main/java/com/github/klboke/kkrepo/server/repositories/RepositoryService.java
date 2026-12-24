@@ -396,7 +396,7 @@ public class RepositoryService implements RepositoryQueries {
       }
       case GROUP -> {
         validateGroupWriteTarget(name, recipe.format(), command.group());
-        attributes.put("group", groupAttributes(command.group()));
+        attributes.put("group", groupAttributes(command.group(), attributes.get("group")));
       }
     }
 
@@ -586,16 +586,14 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
-      GroupSettings currentGroup = new GroupSettings(
-          List.of(), readGroupWriteRepository(existing), null);
       GroupSettings mergedGroup = new GroupSettings(
           command.group().memberNames(),
           command.group().writeRepository() == null
-              ? currentGroup.writeRepository() : command.group().writeRepository(),
+              ? readGroupWriteRepository(existing) : command.group().writeRepository(),
           command.group().writableMember());
       List<Long> memberIds = resolveMemberIds(name, recipe.format(), mergedGroup);
       validateGroupWriteTarget(name, recipe.format(), mergedGroup);
-      attributes.put("group", groupAttributes(mergedGroup));
+      attributes.put("group", groupAttributes(mergedGroup, attributes.get("group")));
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -705,8 +703,8 @@ public class RepositoryService implements RepositoryQueries {
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    GroupSettings settings = new GroupSettings(
-        memberNames, readGroupWriteRepository(existing), readGroupWritableMember(existing));
+    GroupSettings settings = new GroupSettings(memberNames, readGroupWriteRepository(existing),
+        RepositoryAttributes.dockerWritableMember(existing.attributes()));
     validateGroupWriteTarget(name, existing.format(), settings);
     List<Long> memberIds = resolveMemberIds(name, existing.format(), settings);
     repositoryDao.replaceMembers(existing.id(), memberIds);
@@ -1346,7 +1344,8 @@ public class RepositoryService implements RepositoryQueries {
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
       case GROUP -> group = new GroupSettings(
           groupMemberNames == null ? List.of() : groupMemberNames,
-          readGroupWriteRepository(record), readGroupWritableMember(record));
+          readGroupWriteRepository(record),
+          RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
     return new RepositoryView(
@@ -1853,8 +1852,13 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
-  private static Map<String, Object> groupAttributes(GroupSettings group) {
+  private static Map<String, Object> groupAttributes(GroupSettings group, Object dockerGroup) {
     Map<String, Object> attributes = new LinkedHashMap<>();
+    if (dockerGroup instanceof Map<?, ?> docker && !docker.isEmpty()) {
+      for (Map.Entry<?, ?> entry : docker.entrySet()) {
+        attributes.put(String.valueOf(entry.getKey()), entry.getValue());
+      }
+    }
     if (group != null && group.writeRepository() != null
         && !group.writeRepository().isBlank()) {
       attributes.put("writeRepository", group.writeRepository().trim());

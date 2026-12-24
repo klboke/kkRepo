@@ -156,8 +156,15 @@ class RawAssetWriter {
       Map<String, ?> extraBlobAttributes,
       String createdBy,
       String createdByIp) {
-    DigestedUpload upload = uploadFileWithDigests(
-        runtime, storage, blobStoreId, path, file, extraBlobAttributes);
+    BufferedUpload.Digests computed;
+    try {
+      computed = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
+    }
+    DigestedUpload upload = uploadBuffered(
+        runtime, storage, blobStoreId, path, new BufferedUpload(file, computed),
+        extraBlobAttributes, null);
     try {
       return executePersist(
           "Store staged file blob " + runtime.name() + "/" + path,
@@ -1001,32 +1008,6 @@ class RawAssetWriter {
     }
     BlobReference ref = storage.putFile(runtime.name(), path, buffered.file(), digests.sha256());
     return new DigestedUpload(ref, digests, ownedTempFile, true);
-  }
-
-  private DigestedUpload uploadFileWithDigests(
-      RepositoryRuntime runtime,
-      BlobStorage storage,
-      long blobStoreId,
-      String path,
-      Path file,
-      Map<String, ?> extraBlobAttributes) {
-    try {
-      BufferedUpload.Digests computed = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
-      Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
-          computed.sha512(), computed.size());
-      Optional<AssetBlobRecord> reusable =
-          precheckedReusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes);
-      if (reusable.isPresent()) {
-        AssetBlobRecord blob = reusable.get();
-        return new DigestedUpload(
-            BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()),
-            digests, null, false);
-      }
-      BlobReference ref = storage.putFile(runtime.name(), path, file, digests.sha256());
-      return new DigestedUpload(ref, digests, null, true);
-    } catch (IOException e) {
-      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
-    }
   }
 
   private void cleanupAfterRollback(BlobStorage storage, long blobStoreId, DigestedUpload upload) {

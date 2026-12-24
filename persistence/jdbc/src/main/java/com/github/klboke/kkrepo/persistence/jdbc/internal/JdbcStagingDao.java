@@ -169,7 +169,7 @@ public class JdbcStagingDao implements StagingDao {
   public List<StagingSessionRecord> listExpiredActive(Instant now, int limit) {
     return jdbcTemplate.query("""
         SELECT * FROM staging_session
-        WHERE state IN (?, ?, ?)
+        WHERE state IN (?, ?, ?, ?)
           AND expires_at IS NOT NULL
           AND expires_at < ?
         ORDER BY expires_at, id
@@ -179,6 +179,7 @@ public class JdbcStagingDao implements StagingDao {
         StagingDao.SESSION_OPEN,
         StagingDao.SESSION_FROZEN,
         StagingDao.SESSION_PREFLIGHTED,
+        StagingDao.SESSION_FAILED,
         nullableTimestamp(now),
         Math.max(1, Math.min(limit, 500)));
   }

@@ -110,7 +110,6 @@ class DockerAuthServiceTest {
         eq(null),
         eq(TokenKind.USER),
         scopes.capture(),
-        eq((String) null),
         any(Instant.class));
     assertEquals(List.of(Map.of(
         "repository", "docker-hosted",
@@ -145,7 +144,6 @@ class DockerAuthServiceTest {
         eq(null),
         eq(TokenKind.USER),
         scopes.capture(),
-        eq((String) null),
         any(Instant.class));
     org.mockito.Mockito.verifyNoInteractions(access);
     assertEquals(List.of(Map.of(
@@ -183,7 +181,7 @@ class DockerAuthServiceTest {
         "registry", List.of("registry:catalog:*"));
 
     verify(tokenDao).insert(any(), eq(DockerAuthService.ANONYMOUS_SUBJECT_SOURCE), eq("anonymous"), eq("local"), eq(null), eq(null), eq(TokenKind.USER),
-        eq(List.of(Map.of("repository", "", "imageName", "", "actions", List.of("catalog")))), eq((String) null), any());
+        eq(List.of(Map.of("repository", "", "imageName", "", "actions", List.of("catalog")))), any());
     org.mockito.Mockito.verifyNoInteractions(access);
   }
 
@@ -242,7 +240,6 @@ class DockerAuthServiceTest {
         eq(null),
         eq(TokenKind.USER),
         scopes.capture(),
-        eq((String) null),
         any(Instant.class));
     assertEquals(List.of(Map.of(
         "repository", "docker-hosted",

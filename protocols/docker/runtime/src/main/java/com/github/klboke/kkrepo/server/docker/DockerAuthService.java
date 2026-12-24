@@ -113,13 +113,13 @@ public class DockerAuthService {
     }
     String token = randomToken();
     Instant issuedAt = Instant.now();
-    Instant expiresAt = issuedAt.plusSeconds(tokenTtlSeconds);
     // Freeze the staging restriction in the bearer itself. The API key may be deleted by a
     // cancel/rotation before this bearer expires; the bearer must keep targeting the session (or
     // fail) instead of becoming a live credential of the owner.
     String stagingSession = authenticated.isEmpty() || stagingSessions == null
         ? null
         : stagingSessions.stagingSessionOf(subject).orElse(null);
+    Instant expiresAt = issuedAt.plusSeconds(tokenTtlSeconds);
     tokenDao.insert(
         sha256(token),
         authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),

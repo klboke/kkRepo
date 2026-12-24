@@ -576,6 +576,7 @@ public final class RepositoryCommands {
     }
 
     public GroupSettings {
+      writeRepository = writeRepository == null || writeRepository.isBlank() ? null : writeRepository.trim();
       writableMember = writableMember == null || writableMember.isBlank() ? null : writableMember.trim();
     }
   }
