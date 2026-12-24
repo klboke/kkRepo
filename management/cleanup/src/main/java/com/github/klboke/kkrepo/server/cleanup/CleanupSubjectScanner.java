@@ -1009,10 +1009,12 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       String key = "docker-manifest:" + displayName;
       AssetRecord asset = assets.get(manifest.assetId());
       var storedManifest = manifests.get(manifest.assetId());
-      if (asset == null || storedManifest == null || manifest.liveReferenced()) continue;
+      if (storedManifest == null || manifest.liveReferenced()) continue;
       var manifestTags = tags.getOrDefault(storedManifest.id(), List.of());
       Instant downloaded = effectiveLastDownloaded(asset, usage.get(manifest.assetId()));
-      Instant ageAt = manifestDownloadAge(downloaded, manifest.updatedAt(), manifestTags);
+      // A missing asset row cannot supply a download fallback. Count and publication rules
+      // still evaluate the manifest independently, as they did before download fallback.
+      Instant ageAt = asset == null ? null : manifestDownloadAge(downloaded, manifest.updatedAt(), manifestTags);
       if (!criteria.matchesDownloadAge(downloaded, ageAt, usageCutoff)) continue;
       if (manifestTags.stream().anyMatch(tag -> criteria.protectsTag(tag.tag()))
           || dockerHoldReason(repository.id(), criteria, storedManifest, !manifestTags.isEmpty(), boundaries) != null) continue;
@@ -1038,7 +1040,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
               asset,
               storedManifest,
               manifestTags),
-          usageRevision(List.of(asset), usage),
+          usageRevision(asset == null ? List.of() : List.of(asset), usage),
           new ManifestAliases(storedManifest.id(), null), ageAt);
       matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(subject, null)));
     }
