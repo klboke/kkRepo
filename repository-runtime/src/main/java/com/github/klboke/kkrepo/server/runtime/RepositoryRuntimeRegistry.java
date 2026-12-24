@@ -429,6 +429,7 @@ public class RepositoryRuntimeRegistry {
     var conan = record.format() == com.github.klboke.kkrepo.core.RepositoryFormat.CONAN
         && record.type() != RepositoryType.GROUP
         ? RepositoryAttributes.conanOverrides(record.attributes()) : null;
+    Map<?, ?> nexus = attrs.get("nexus") instanceof Map<?, ?> settings ? settings : Map.of();
     return new RepositoryRuntime(
         record.id(),
         record.name(),
@@ -464,7 +465,8 @@ public class RepositoryRuntimeRegistry {
         conan == null ? null : conan.manifestMaxEntries(),
         conan == null ? null : conan.manifestMaxBytes(),
         proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))),
-        RepositoryAttributes.dockerWritableMember(attrs));
+        RepositoryAttributes.dockerWritableMember(attrs),
+        asInt(nexus.get("negativeCacheMinutes")), asInt(nexus.get("timeout")));
   }
 
   private static Integer asInt(Object value) {

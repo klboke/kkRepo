@@ -402,6 +402,12 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlCoordinationPersistenceDialect
       implements CoordinationPersistenceDialect {
+    @Override
+    public boolean writable(JdbcOperations jdbc) {
+      return Boolean.TRUE.equals(jdbc.queryForObject(
+          "SELECT NOT (@@global.read_only OR @@session.transaction_read_only)", Boolean.class));
+    }
+
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z0-9_.]+");
 
     @Override

@@ -56,7 +56,7 @@ class GoProxyServiceReleaseAgeTest {
     when(fixture.fetcher.fetchWithBodyRetry(any(), eq(LIST), any())).thenThrow(new IOException("timeout"));
     assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime(0), LIST, false));
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime(0), LIST);
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime(0)), eq(LIST), any());
   }
 
   @Test
@@ -174,7 +174,7 @@ class GoProxyServiceReleaseAgeTest {
     verify(fixture.cache, never()).find(eq(10L), eq(zip), any());
     verify(fixture.cache, never()).find(eq(10L), eq(mod), any());
     // A denial must never be remembered as "not found": the version matures later.
-    verify(fixture.negativeCache, never()).rememberNotFound(any(), anyString());
+    verify(fixture.negativeCache, never()).rememberNotFound(any(), anyString(), any());
   }
 
   @Test
