@@ -177,6 +177,24 @@ class SecurityCatalogCacheTest {
   }
 
   @Test
+  void uncachedCatalogStillRechecksEveryAnonymousRequestAgainstCurrentRules() throws Exception {
+    var dao = new FakeSecurityDao();
+    dao.user(1L, "Local", "anonymous", List.of("mirror-reader"));
+    var service = authenticationService(dao, new SecurityCatalogCache(dao, false));
+    var client = AnonymousSourcesTest.request("192.0.2.7", "");
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
+        true, "Local", "anonymous", "local", List.of("192.0.2.0/24")));
+    assertTrue(service.authenticateAnonymous(client).isPresent());
+    assertTrue(service.authenticateAnonymousFresh(client).isPresent());
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
+        true, "Local", "anonymous", "local", List.of("192.0.3.0/24")));
+    assertTrue(service.authenticateAnonymous(client).isEmpty());
+    assertTrue(service.authenticateAnonymousFresh(client).isEmpty());
+    assertEquals(4, dao.findAnonymousConfigCalls);
+    assertEquals(2, dao.findUserCalls);
+  }
+
+  @Test
   void anonymousSettingMutationRefreshesSiblingAuthenticationCatalog() {
     FakeSecurityDao dao = new FakeSecurityDao();
     dao.anonymous(false);
@@ -230,14 +248,18 @@ class SecurityCatalogCacheTest {
     assertTrue(auth.authenticateAnonymousFresh(inside).isPresent());
     assertTrue(auth.authenticateAnonymousFresh(outside).isEmpty());
 
-    // A fresh operation must use the updated database rule even before the sibling refreshes.
+    // A network-only edit takes effect for regular requests and tokens on the same refresh.
     dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
         true, "Local", "anonymous", "NexusAuthorizingRealm", List.of("198.51.100.1")));
-    assertTrue(auth.authenticateAnonymousFresh(inside).isEmpty());
-    assertTrue(auth.authenticateAnonymousFresh(outside).isPresent());
+    assertTrue(auth.authenticateAnonymousFresh(inside).isPresent());
+    assertTrue(auth.authenticateAnonymousFresh(outside).isEmpty());
+    assertEquals(reads, dao.findAnonymousConfigCalls);
     sibling.syncDatabaseToMemory();
     assertTrue(auth.authenticateAnonymous(inside).isEmpty());
     assertTrue(auth.authenticateAnonymous(outside).isPresent());
+    assertTrue(auth.authenticateAnonymousFresh(inside).isEmpty());
+    assertTrue(auth.authenticateAnonymousFresh(outside).isPresent());
+    assertEquals(reads + 1, dao.findAnonymousConfigCalls);
     settings.saveAnonymousSettings(new AnonymousSettingsCommand(
         true, "Local", "anonymous", "NexusAuthorizingRealm", List.of()));
     assertTrue(auth.authenticateAnonymous(inside).isPresent());
@@ -337,6 +359,16 @@ class SecurityCatalogCacheTest {
     public List<String> listUserRoleIds(long userNumericId) {
       listUserRoleIdsCalls++;
       return userRoles.getOrDefault(userNumericId, List.of());
+    }
+
+    @Override
+    public Optional<SecurityUserRecord> findUserForAnonymousAccount(
+        String source, String userId, SecurityAnonymousConfigRecord expected) {
+      if (anonymousConfig == null || !anonymousConfig.enabled() || !expected.matchesEnabledAccount(
+          anonymousConfig.userSource(), anonymousConfig.userId(), anonymousConfig.realmName())) {
+        return Optional.empty();
+      }
+      return findUser(source, userId);
     }
 
     @Override

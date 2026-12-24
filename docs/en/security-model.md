@@ -152,7 +152,9 @@ Direct connections use the peer address. Behind a reverse proxy, set `KKREPO_TRU
 
 `GET /internal/security/anonymous` returns the `allowedSources` array. When saving with `PUT /internal/security/anonymous/account`, omit the field or send `null` to preserve the list. Send `[]` to clear it. The Nexus-compatible `/service/rest/v1/security/anonymous` endpoint keeps its original fields and preserves the list on updates.
 
-Replicas share the database setting. Existing security catalog invalidation and periodic refresh propagate changes. Other replicas can briefly use the previous policy until refresh. Upgrade every replica before enabling a restriction because older versions do not enforce it.
+The shared database stores the source list with the anonymous account settings. By default, each replica compiles the list in memory when it loads the security catalog. Anonymous requests and Docker anonymous tokens use the same source rules. Token checks still verify the current account status, identity and roles.
+
+The writer refreshes its catalog after commit. Existing catalog notifications and periodic refresh propagate changes to other replicas, which can briefly use the previous policy. If you disable the security catalog cache, each request reads and parses the configuration from the database. Upgrade every replica before enabling a restriction because older versions do not enforce it.
 
 ## API Keys And Tokens
 

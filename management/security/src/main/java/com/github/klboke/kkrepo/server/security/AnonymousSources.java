@@ -10,10 +10,10 @@ import java.util.List;
 /** Immutable part of the shared security catalog snapshot. A decision is always request-local. */
 final class AnonymousSources {
   private static final int MAX_ENTRIES = 256;
-  private static final AnonymousSources UNRESTRICTED = new AnonymousSources(List.of());
-  private final List<IpNetwork> networks;
+  private static final AnonymousSources UNRESTRICTED = new AnonymousSources(new IpNetwork[0]);
+  private final IpNetwork[] networks;
 
-  private AnonymousSources(List<IpNetwork> networks) {
+  private AnonymousSources(IpNetwork[] networks) {
     this.networks = networks;
   }
 
@@ -39,21 +39,33 @@ final class AnonymousSources {
     if (config == null || config.allowedSources() == null || config.allowedSources().isEmpty()) {
       return UNRESTRICTED;
     }
-    return new AnonymousSources(config.allowedSources().stream().map(IpNetwork::parse).toList());
+    return new AnonymousSources(IpNetwork.disjoint(config.allowedSources()));
   }
 
   boolean allows(HttpServletRequest request) {
-    if (networks.isEmpty()) return true;
-    String source = ClientAddress.forAccess(request);
-    if (source == null) return false;
+    if (networks.length == 0) return true;
+    ClientAddress client = ClientAddress.forAccess(request);
+    if (client == null || client.address() == null) return false;
     try {
-      byte[] address = IpNetwork.literal(source).getAddress();
-      for (IpNetwork network : networks) {
-        if (network.matches(address)) return true;
+      // Trusted forwarded hops were already parsed and verified by the address filter.
+      byte[] address = (client.parsed() != null ? client.parsed() : IpNetwork.literal(client.address())).getAddress();
+      if (networks.length <= 8) {
+        for (IpNetwork network : networks) {
+          if (network.matches(address)) return true;
+        }
+        return false;
       }
+      // The last range starting at or before the client is the only possible match.
+      int low = 0;
+      int high = networks.length;
+      while (low < high) {
+        int mid = (low + high) >>> 1;
+        if (networks[mid].compareStart(address) <= 0) low = mid + 1;
+        else high = mid;
+      }
+      return low > 0 && networks[low - 1].matches(address);
     } catch (IllegalArgumentException invalid) {
       return false;
     }
-    return false;
   }
 }

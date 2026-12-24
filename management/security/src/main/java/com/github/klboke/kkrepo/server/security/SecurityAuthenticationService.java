@@ -459,29 +459,32 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
 
   @Override
   public Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request) {
-    if (securityCatalogCache != null) {
-      Optional<SecurityCatalogCache.SecurityCatalog> catalog = securityCatalogCache.current();
-      if (catalog.isPresent()) {
-        return authenticateAnonymous(catalog.get(), request);
-      }
-    }
-    return authenticateAnonymousFromDatabase(request);
+    return authenticateAnonymous(request, false);
   }
 
-  /** Public actions must observe disabled anonymous access and revoked memberships on any replica. */
+  /** Source rules follow catalog refresh. Public actions still recheck account and role revocation. */
   @Override
   public Optional<AuthenticatedSubject> authenticateAnonymousFresh(HttpServletRequest request) {
-    return inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request));
+    return authenticateAnonymous(request, true);
   }
 
-  private Optional<AuthenticatedSubject> authenticateAnonymous(
-      SecurityCatalogCache.SecurityCatalog catalog, HttpServletRequest request) {
+  private Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request, boolean fresh) {
+    var catalog = securityCatalogCache == null ? null : securityCatalogCache.current().orElse(null);
+    if (catalog == null) {
+      return fresh ? inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request))
+          : authenticateAnonymousFromDatabase(request);
+    }
     SecurityAnonymousConfigRecord config = catalog.anonymousConfig();
     if (config == null || !config.enabled() || !catalog.anonymousSources().allows(request)) {
       return Optional.empty();
     }
     String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
     String userId = defaultString(config.userId(), DEFAULT_ANONYMOUS_USER_ID);
+    if (fresh) {
+      return inAuthenticationTransaction(() -> securityDao.findUserForAnonymousAccount(DEFAULT_SOURCE, userId, config)
+          .filter(this::activeUser)
+          .map(user -> toSubject(user, realmName, null, null, false)));
+    }
     SecurityUserRecord user = catalog.anonymousUser();
     if (user == null || !userId.equals(user.userId()) || !activeUser(user)) {
       return Optional.empty();
@@ -498,8 +501,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   private Optional<AuthenticatedSubject> authenticateAnonymousFromDatabase(HttpServletRequest request) {
     return securityDao.findAnonymousConfig()
         .filter(SecurityAnonymousConfigRecord::enabled)
-        .filter(config -> (securityCatalogCache == null
-            ? AnonymousSources.compile(config) : securityCatalogCache.sourcesFor(config)).allows(request))
+        .filter(config -> AnonymousSources.compile(config).allows(request))
         .flatMap(config -> {
           String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
           String userId = defaultString(config.userId(), DEFAULT_ANONYMOUS_USER_ID);

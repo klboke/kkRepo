@@ -94,6 +94,15 @@ public interface SecurityDao {
 
   Optional<SecurityAnonymousConfigRecord> findAnonymousConfig();
 
+  /** Recheck the live anonymous identity and user without reloading the catalog's source rules. */
+  default Optional<SecurityUserRecord> findUserForAnonymousAccount(
+      String source, String userId, SecurityAnonymousConfigRecord expected) {
+    return findAnonymousConfig()
+        .filter(SecurityAnonymousConfigRecord::enabled)
+        .filter(row -> expected.matchesEnabledAccount(row.userSource(), row.userId(), row.realmName()))
+        .flatMap(ignored -> findUser(source, userId));
+  }
+
   void upsertAnonymousConfig(SecurityAnonymousConfigRecord record);
 
   /** Update activation, user ID and optional networks. Preserve the existing source and realm. */

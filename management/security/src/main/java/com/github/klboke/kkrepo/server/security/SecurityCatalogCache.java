@@ -82,13 +82,6 @@ public class SecurityCatalogCache {
     return Optional.ofNullable(refreshBlocking());
   }
 
-  /** Reuse parsed networks only when they match the fresh row read for this request. */
-  AnonymousSources sourcesFor(SecurityAnonymousConfigRecord config) {
-    SecurityCatalog snapshot = catalog.get();
-    return snapshot != null && config.equals(snapshot.anonymousConfig())
-        ? snapshot.anonymousSources() : AnonymousSources.compile(config);
-  }
-
   @EventListener(ApplicationReadyEvent.class)
   public void warmUp() {
     if (!enabled) {

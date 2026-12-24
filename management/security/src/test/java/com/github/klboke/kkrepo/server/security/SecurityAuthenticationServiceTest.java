@@ -1126,7 +1126,6 @@ class SecurityAuthenticationServiceTest {
     org.mockito.Mockito.when(catalog.anonymousUser()).thenReturn(user);
     org.mockito.Mockito.when(catalog.userRoleIds("Local", "anonymous")).thenReturn(List.of("nx-anonymous"));
     var cache = mock(SecurityCatalogCache.class);
-    org.mockito.Mockito.when(cache.sourcesFor(enabled)).thenReturn(AnonymousSources.compile(enabled));
     org.mockito.Mockito.when(cache.current()).thenReturn(Optional.of(catalog));
     var service = new SecurityAuthenticationService(dao, OBJECT_MAPPER,
         "X-Nexus-Plus-Token", "nx-anonymous", cache);

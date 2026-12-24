@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -60,9 +61,13 @@ public class ForwardedHeaderPolicy {
   }
 
   private boolean trusted(InetAddress address) {
-    if (trustedProxies.contains(address.getHostAddress())) return true;
+    if (!trustedProxies.isEmpty() && trustedProxies.contains(address.getHostAddress())) return true;
+    if (trustedNetworks.isEmpty()) return false;
     byte[] bytes = address.getAddress();
-    return trustedNetworks.stream().anyMatch(network -> network.matches(bytes));
+    for (IpNetwork network : trustedNetworks) {
+      if (network.matches(bytes)) return true;
+    }
+    return false;
   }
 
   /** Walk from the trusted peer to the first untrusted hop, ignoring client-supplied prefixes. */
@@ -75,21 +80,22 @@ public class ForwardedHeaderPolicy {
     if (!trusted(request)) return new ClientAddress(remote, true);
     var headers = request.getHeaders("X-Forwarded-For");
     if (headers == null) return new ClientAddress(remote, false);
-    List<String> chain = new ArrayList<>();
-    while (headers.hasMoreElements()) {
-      // Multiple field lines form one ordered chain. Preserve empty elements to reject broken hops.
-      chain.addAll(List.of(headers.nextElement().split(",", -1)));
-    }
+    // Read repeated fields from the right. Stop before splitting any untrusted prefix.
+    List<String> lines = Collections.list(headers);
     String client = remote;
-    for (int i = chain.size() - 1; i >= 0; i--) {
-      String hop = chain.get(i).trim();
-      try {
-        // Validate literals without DNS. Stop before parsing any untrusted prefix.
-        InetAddress address = IpNetwork.literal(hop);
-        client = hop;
-        if (!trusted(address)) return new ClientAddress(client, true);
-      } catch (IllegalArgumentException invalid) {
-        return new ClientAddress(remote, false);
+    for (int i = lines.size() - 1; i >= 0; i--) {
+      String line = lines.get(i);
+      int end = line.length();
+      while (end >= 0) {
+        int comma = line.lastIndexOf(',', end - 1);
+        client = line.substring(comma + 1, end).trim();
+        try {
+          InetAddress address = IpNetwork.literal(client);
+          if (!trusted(address)) return new ClientAddress(client, true, address);
+        } catch (IllegalArgumentException invalid) {
+          return new ClientAddress(remote, false);
+        }
+        end = comma;
       }
     }
     // Preserve the audit address, but a missing or proxy-only chain cannot identify a client.

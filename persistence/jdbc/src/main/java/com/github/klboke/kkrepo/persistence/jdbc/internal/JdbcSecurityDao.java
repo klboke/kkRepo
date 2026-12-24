@@ -513,6 +513,25 @@ public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdb
         .findFirst();
   }
 
+  @Override
+  public Optional<SecurityUserRecord> findUserForAnonymousAccount(
+      String source, String userId, SecurityAnonymousConfigRecord expected) {
+    // Fetch only the identity columns next to the live user. Compare in Java so a case-insensitive
+    // database collation cannot mix a previous catalog policy with a different account.
+    return jdbcTemplate.query("""
+        SELECT u.*, a.user_source AS anonymous_source, a.user_id AS anonymous_id, a.realm_name AS anonymous_realm
+        FROM security_user u
+        JOIN security_anonymous_config a ON a.id = 1 AND a.enabled = TRUE
+        WHERE u.source = ? AND u.user_id = ?
+        """, rs -> {
+          if (!rs.next() || !expected.matchesEnabledAccount(
+              rs.getString("anonymous_source"), rs.getString("anonymous_id"), rs.getString("anonymous_realm"))) {
+            return Optional.empty();
+          }
+          return Optional.ofNullable(userRowMapper.mapRow(rs, 0));
+        }, source, userId);
+  }
+
   public void upsertAnonymousConfig(SecurityAnonymousConfigRecord record) {
     upsertAnonymous(record, false);
   }

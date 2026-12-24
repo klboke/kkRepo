@@ -127,6 +127,27 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void anonymousAccountProjectionRechecksIdentityAndActivationIndependentlyOfSourceChanges() {
+    var dao = stores().security();
+    dao.insertUser(new SecurityUserRecord(null, "Local", "reader", "Guest", "Reader",
+        "reader@example.com", "hash", "active", null, Map.of()));
+    var expected = new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", List.of("192.0.2.1"));
+    assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isEmpty());
+    dao.upsertAnonymousConfig(expected);
+    assertEquals("reader", dao.findUserForAnonymousAccount("Local", "reader", expected).orElseThrow().userId());
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", List.of("::1")));
+    assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isPresent());
+    for (var changed : List.of(
+        new SecurityAnonymousConfigRecord(false, "Local", "reader", "local"),
+        new SecurityAnonymousConfigRecord(true, "Local", "READER", "local"),
+        new SecurityAnonymousConfigRecord(true, "Local", "reader", "other"),
+        new SecurityAnonymousConfigRecord(true, "LDAP", "reader", "local"))) {
+      dao.upsertAnonymousConfig(changed);
+      assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isEmpty());
+    }
+  }
+
+  @Test
   void anonymousSourceRestrictionsSurviveLegacyEditsUntilExplicitlyCleared() {
     var dao = stores().security();
     var sources = List.of("192.0.2.0/24", "2001:db8::1");
