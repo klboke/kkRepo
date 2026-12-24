@@ -195,6 +195,27 @@ class SecurityCatalogCacheTest {
   }
 
   @Test
+  void freshAnonymousReadsObserveRemoteEnablementWithItsSourceRestrictionsBeforeRefresh() throws Exception {
+    var dao = new FakeSecurityDao();
+    dao.anonymous(false);
+    dao.user(1L, "Local", "anonymous", List.of("mirror-reader"));
+    var stale = new SecurityCatalogCache(dao, true);
+    stale.warmUp();
+    var auth = authenticationService(dao, stale);
+    var inside = AnonymousSourcesTest.request("192.0.2.7", "");
+    var outside = AnonymousSourcesTest.request("198.51.100.1", "");
+    assertTrue(auth.authenticateAnonymousFresh(inside).isEmpty());
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(
+        true, "Local", "anonymous", "local", List.of("192.0.2.0/24")));
+    assertTrue(auth.authenticateAnonymous(inside).isEmpty());
+    assertTrue(auth.authenticateAnonymousFresh(inside).isPresent());
+    assertTrue(auth.authenticateAnonymousFresh(outside).isEmpty());
+    stale.syncDatabaseToMemory();
+    assertTrue(auth.authenticateAnonymous(inside).isPresent());
+    assertTrue(auth.authenticateAnonymous(outside).isEmpty());
+  }
+
+  @Test
   void anonymousSettingMutationRefreshesSiblingAuthenticationCatalog() {
     FakeSecurityDao dao = new FakeSecurityDao();
     dao.anonymous(false);

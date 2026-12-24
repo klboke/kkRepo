@@ -470,11 +470,13 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
 
   private Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request, boolean fresh) {
     var catalog = securityCatalogCache == null ? null : securityCatalogCache.current().orElse(null);
-    if (catalog == null) {
-      return fresh ? inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request))
-          : authenticateAnonymousFromDatabase(request);
+    SecurityAnonymousConfigRecord config = catalog == null ? null : catalog.anonymousConfig();
+    // A sibling can enable anonymous access before our next refresh. Fresh operations must
+    // read the enabled account together with its source restrictions in that case.
+    if (fresh && (config == null || !config.enabled())) {
+      return inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request));
     }
-    SecurityAnonymousConfigRecord config = catalog.anonymousConfig();
+    if (catalog == null) return authenticateAnonymousFromDatabase(request);
     if (config == null || !config.enabled() || !catalog.anonymousSources().allows(request)) {
       return Optional.empty();
     }
