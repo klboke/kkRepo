@@ -600,6 +600,7 @@ class DockerRegistryControllerTest {
     controller.setStagingService(staging);
     MockHttpServletRequest request =
         new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
     request.setParameter("stagingSession", "7");
     request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
@@ -622,6 +623,7 @@ class DockerRegistryControllerTest {
     controller.setStagingService(staging);
     MockHttpServletRequest request =
         new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
     request.setAttribute(
         com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE, "7");
     request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -644,6 +646,7 @@ class DockerRegistryControllerTest {
     controller.setStagingService(mock(StagingService.class));
     MockHttpServletRequest request =
         new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
     request.addHeader("X-KkRepo-Staging", "7");
     request.setParameter("stagingSession", "8");
     request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -665,6 +668,7 @@ class DockerRegistryControllerTest {
     controller.setStagingService(staging);
     var request = new MockHttpServletRequest(
         "PUT", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    bindTarget(request, runtime);
     request.addHeader("X-KkRepo-Staging", "7");
     request.setContentType("application/vnd.oci.image.manifest.v1+json");
     request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -684,6 +688,7 @@ class DockerRegistryControllerTest {
     DockerRegistryController controller = controller(runtime, mock(DockerHostedService.class));
     var request = new MockHttpServletRequest(
         "PUT", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    bindTarget(request, runtime);
     request.addHeader("X-KkRepo-Staging", "7");
     request.setContentType("application/vnd.oci.image.manifest.v1+json");
 
@@ -706,11 +711,13 @@ class DockerRegistryControllerTest {
     var present = new MockHttpServletRequest(
         "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
     present.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(present, runtime);
     assertEquals(HttpStatus.ACCEPTED, controller.delete(present).getStatusCode());
 
     var missing = new MockHttpServletRequest(
         "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
     missing.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(missing, runtime);
     assertEquals(HttpStatus.NOT_FOUND, controller.delete(missing).getStatusCode());
     verifyNoInteractions(hosted);
   }
@@ -730,6 +737,7 @@ class DockerRegistryControllerTest {
     var request = new MockHttpServletRequest(
         "GET", "/v2/docker-hosted/library/alpine/tags/list");
     request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
     ResponseEntity<?> response = controller.get(request, 100, null, null);
     String body = String.valueOf(response.getBody());
 
@@ -737,6 +745,7 @@ class DockerRegistryControllerTest {
         && body.contains("2.0") && body.contains("3.0"), body);
     // Tags stay sorted and the live page is still served when the request is not staged.
     var live = new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/tags/list");
+    bindTarget(live, runtime);
     String liveBody = String.valueOf(controller.get(live, 100, null, null).getBody());
     assertTrue(!liveBody.contains("1.5"), liveBody);
   }
@@ -756,6 +765,7 @@ class DockerRegistryControllerTest {
     var request = new MockHttpServletRequest(
         "GET", "/v2/docker-hosted/library/alpine/tags/list");
     request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
     ResponseEntity<?> response = controller.get(request, 2, null, null);
 
     String page = String.valueOf(response.getBody());
@@ -782,6 +792,7 @@ class DockerRegistryControllerTest {
     var get = new MockHttpServletRequest(
         "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
     get.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(get, runtime);
     ResponseEntity<?> response = controller.get(get, 100, null, null);
 
     assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -796,6 +807,7 @@ class DockerRegistryControllerTest {
     var head = new MockHttpServletRequest(
         "HEAD", "/v2/docker-hosted/library/alpine/manifests/1.0");
     head.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(head, runtime);
     ResponseEntity<?> headResponse = controller.head(head, List.of());
 
     assertEquals(HttpStatus.OK, headResponse.getStatusCode());
@@ -821,6 +833,7 @@ class DockerRegistryControllerTest {
     var request = new MockHttpServletRequest(
         "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
     request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
     ResponseEntity<?> response = controller.get(request, 100, null, null);
 
     assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
@@ -837,6 +850,7 @@ class DockerRegistryControllerTest {
         "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
     request.addHeader("X-KkRepo-Staging", "7");
     request.setParameter("stagingSession", "8");
+    bindTarget(request, runtime);
 
     DockerProtocolException error = assertThrows(DockerProtocolException.class,
         () -> controller.get(request, 100, null, null));
