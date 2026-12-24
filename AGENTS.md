@@ -26,11 +26,12 @@
 
 `CHANGELOG.md` 仅在发版时统一更新。多个并行 PR 向同一个 `## Unreleased` 段落追加内容，即使代码逻辑互不相关，也容易产生合并冲突，增加重复解决冲突和重新验证的成本。因此，普通功能、修复和文档 PR 不新增或维护该段落；变更说明写入各自的 PR 描述，发版时根据已合并 PR 统一整理到对应版本。
 
-### 界面下拉和日期时间选择规范
+### 界面选择器规范
 
 - Admin、Browse 和共享登录界面禁止直接展示浏览器原生下拉框，包括静态页面、弹窗及 JavaScript 动态生成的表单。单选统一复用 `admin-ui/src/main/ui/shared/picker.js` 和 `picker.css`，例如 `<kk-picker><select id="example" hidden><option value="a">A</option></select></kk-picker>`。已有专用选择器可继续使用。原生 `select` 仅限隐藏在组件内部承载选项、表单值及校验。
 - 允许自由输入的建议列表使用 `<input data-suggestions="options-id" role="combobox" aria-autocomplete="list" aria-expanded="false">`，以同名 `datalist` 提供数据。禁止使用原生 `input[list]`。新场景优先扩展共享组件。
 - 日期时间字段统一复用 `admin-ui/src/main/ui/shared/date-time.js` 和 `date-time.css`，使用 `.date-time-field` 包裹带标签的文本输入框并调用 `bindDateTime`。禁止使用浏览器原生日期、时间、月份或周选择器。保留手动输入、清空和键盘操作，明确区分本地日期时间与 UTC 时间点，验证时区和范围边界。
+- Admin、Browse 的文件和目录选择统一复用 `admin-ui/src/main/ui/shared/file-picker.js` 的 `uploadFileField` 和 `bindUploadFilePickers`。保留底层文件输入框的 `accept`、`required` 和键盘操作。目录选择使用 `webkitdirectory` 并保留相对路径。增删文件行时保留其余行的输入节点，避免丢失已选文件。
 - 修改选择器后验证键盘选择、Esc 取消、焦点、禁用和必填状态、动态选项、表单重置、国际化和窄屏布局。运行 `mvn -pl admin-ui,browse-ui -am test` 检查两个界面的构建产物。
 
 ## 兼容性工作流

@@ -919,6 +919,34 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void invalidatingAGroupReachesNestedAndSharedProxiesOnceWithoutFlushingUnrelatedMembers() {
+    var repositories = new StubRepositoryDao(
+        helmRepository(61L, "local", RepositoryType.HOSTED),
+        helmRepository(62L, "shared", RepositoryType.PROXY),
+        helmRepository(63L, "nested", RepositoryType.GROUP),
+        helmRepository(64L, "all", RepositoryType.GROUP),
+        helmRepository(65L, "other", RepositoryType.GROUP),
+        helmRepository(66L, "unrelated", RepositoryType.PROXY),
+        helmRepository(67L, "nested-only", RepositoryType.PROXY));
+    repositories.replaceMembers(63L, List.of(61L, 62L, 67L));
+    repositories.replaceMembers(64L, List.of(63L, 62L));
+    repositories.replaceMembers(65L, List.of(62L, 66L));
+    var watermark = new InMemoryVersionWatermark();
+    var service = new RepositoryService(repositories, new StubBlobStoreDao(), null,
+        new RepositoryRuntimeRegistry(repositories, 0), new NexusLikeCacheController(watermark, 60), "/repository");
+
+    service.invalidateCache(service.get("all"));
+
+    for (String type : List.of("CONTENT", "METADATA")) {
+      for (long id : List.of(62L, 63L, 64L, 65L, 67L)) {
+        assertEquals(1, watermark.current("repo:" + id + ":" + type), "repository " + id);
+      }
+      assertEquals(0, watermark.current("repo:61:" + type));
+      assertEquals(0, watermark.current("repo:66:" + type));
+    }
+  }
+
+  @Test
   void updateBumpsRepositoryCacheTokens() {
     StubRepositoryDao repositories = new StubRepositoryDao(repository(1L));
     InMemoryVersionWatermark watermark = new InMemoryVersionWatermark();
@@ -2772,6 +2800,10 @@ class RepositoryServiceTest {
         attributes);
   }
 
+  static RepositoryService emptyService() {
+    return service(new StubRepositoryDao());
+  }
+
   private static RepositoryService service(StubRepositoryDao repositories) {
     return new RepositoryService(
         repositories,
@@ -3296,6 +3328,11 @@ class RepositoryServiceTest {
             .toList());
       }
       return result;
+    }
+
+    @Override
+    public void clearMembers(long groupRepositoryId) {
+      membersByGroupId.remove(groupRepositoryId);
     }
 
     @Override

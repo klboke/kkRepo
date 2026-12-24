@@ -197,6 +197,7 @@ public class ComposerProxyService {
         url, etag, lastModified, null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.METADATA)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(request, cachePath, result -> {
         if (result.status() == 304 && cached.isPresent()) {
@@ -222,7 +223,7 @@ public class ComposerProxyService {
         if (result.status() == 404 || result.status() == 410 || result.status() == 451) {
           proxyStateDao.recordSuccess(runtime.id(), now);
           if (cached.isPresent()) return Optional.of(parseCached(runtime, cachePath, cached.get()));
-          negativeCache.rememberNotFound(runtime, cachePath);
+          negativeCache.rememberNotFound(runtime, cachePath, negativeToken);
           return Optional.empty();
         }
         return upstreamFailure(runtime, cachePath, cached, "Upstream returned " + result.status(), now);

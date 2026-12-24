@@ -60,6 +60,8 @@ class BrowseDirectoryDeletionServiceTest {
       return selected;
     });
     when(assets.findAssetByIdForUpdate(anyLong())).thenAnswer(call -> Optional.ofNullable(content.get(call.getArgument(0))));
+    when(components.lockComponentsForDeletion(eq(1L), anyList())).thenReturn(true);
+    when(assets.lockAssetsForDeletion(eq(1L), anyList())).thenReturn(true);
     when(deletion.deleteBatchForCleanup(eq("hosted"), anyList(), eq("admin"))).thenAnswer(call ->
         ((List<?>) call.getArgument(1)).stream().map(x -> 1).toList());
   }
@@ -83,20 +85,75 @@ class BrowseDirectoryDeletionServiceTest {
 
   @Test void rawPreviewDeletesOnlyConfirmedIdsAndLocksBeforeDeleting() {
     setup(RepositoryFormat.RAW, "releases/1.0");
-    content.put(10L, asset(10, "releases/1.0/a.txt", null));
-    content.put(11L, asset(11, "releases/1.0/b.txt", null));
+    content.put(11L, asset(11, "releases/1.0/b.txt", 40L));
+    content.put(10L, asset(10, "releases/1.0/a.txt", 50L));
+    var files = List.of(content.get(10L), content.get(11L));
+    var ids = List.of(40L, 50L);
+    when(deletion.deleteFlatRawDirectory(repository, 1, files, ids)).thenReturn(true);
     Preview preview = service.preview("hosted", "releases/1.0");
     assertEquals(2, preview.assetCount());
     assertEquals(34, preview.estimatedBytes());
     assertEquals(0, preview.metadataAssetCount());
     assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
-    var order = inOrder(assets, deletion);
-    order.verify(assets).findAssetByIdForUpdate(10);
-    order.verify(assets).findAssetByIdForUpdate(11);
-    order.verify(deletion).deleteBatchForCleanup("hosted", List.of(
-        new CleanupDeleteSubject("ASSET", 10, "releases/1.0/a.txt"),
-        new CleanupDeleteSubject("ASSET", 11, "releases/1.0/b.txt")), "admin");
+    var order = inOrder(components, assets, nodes, deletion);
+    order.verify(components).lockComponentsForDeletion(1, ids);
+    order.verify(assets).lockAssetsForDeletion(1, List.of(10L, 11L));
+    order.verify(assets).findAssetsByIds(Set.of(10L, 11L));
+    order.verify(nodes).lockPrunableAncestors(1);
+    order.verify(deletion).deleteFlatRawDirectory(repository, 1, files, ids);
+    verify(deletion, never()).deleteBatchForCleanup(anyString(), anyList(), anyString());
+    verify(assets, never()).findAssetByIdForUpdate(anyLong());
     verify(assets, never()).listAssetsByPrefix(anyLong(), anyString());
+  }
+
+  @Test void batchLockMissOrReplacementInvalidatesTheEntireSelection() {
+    setup(RepositoryFormat.RAW, "release");
+    content.put(10L, asset(10, "release/a", 50L));
+    content.put(11L, asset(11, "release/b", 50L));
+    var command = command(service.preview("hosted", "release"));
+    when(components.lockComponentsForDeletion(1, List.of(50L))).thenReturn(false, true);
+    assertStatus(409, () -> service.delete("hosted", command, "admin"));
+    verify(assets, never()).lockAssetsForDeletion(anyLong(), anyList());
+    when(assets.lockAssetsForDeletion(1, List.of(10L, 11L))).thenReturn(false).thenAnswer(call -> {
+      content.put(10L, asset(10, "release/a", 55L));
+      return true;
+    });
+    assertStatus(409, () -> service.delete("hosted", command, "admin"));
+    assertStatus(409, () -> service.delete("hosted", command, "admin"));
+    verify(nodes, never()).lockPrunableAncestors(anyLong());
+    verifyNoInteractions(deletion);
+  }
+
+  @Test void changedLeafShapeFallsBackToTheConfirmedIds() {
+    setup(RepositoryFormat.RAW, "release");
+    content.put(10L, asset(10, "release/a", null));
+    content.put(11L, asset(11, "release/b", null));
+    var preview = service.preview("hosted", "release");
+    assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
+    var order = inOrder(deletion);
+    order.verify(deletion).deleteFlatRawDirectory(eq(repository), eq(1L), anyList(), eq(List.of()));
+    order.verify(deletion).deleteBatchForCleanup("hosted", List.of(
+        new CleanupDeleteSubject("ASSET", 10, "release/a"),
+        new CleanupDeleteSubject("ASSET", 11, "release/b")), "admin");
+  }
+
+  @Test void rootWithAnAssetNeverUsesTheBatchPath() {
+    setup(RepositoryFormat.RAW, "release");
+    content.put(9L, asset(9, "release", null));
+    content.put(10L, asset(10, "release/a", null));
+    content.put(11L, asset(11, "release/b", null));
+    var preview = service.preview("hosted", "release");
+    assertEquals(3, service.delete("hosted", command(preview), "admin").deletedAssets());
+    verify(assets, times(3)).findAssetByIdForUpdate(anyLong());
+    verify(deletion, never()).deleteFlatRawDirectory(any(), anyLong(), anyList(), anyList());
+  }
+
+  @Test void singleFileDirectoryReliesOnTheAssetPruningWalk() {
+    setup(RepositoryFormat.RAW, "release");
+    content.put(10L, asset(10, "release/a", null));
+    var preview = service.preview("hosted", "release");
+    assertEquals(1, service.delete("hosted", command(preview), "admin").deletedAssets());
+    verify(nodes, never()).lockPrunableAncestors(anyLong());
   }
 
   @Test void changedBlobBindingInvalidatesThePreview() {
@@ -128,6 +185,7 @@ class BrowseDirectoryDeletionServiceTest {
       return Optional.of(content.get(10L));
     });
     assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
+    verify(nodes, never()).lockPrunableAncestors(anyLong());
     verifyNoInteractions(deletion);
   }
 
@@ -249,6 +307,7 @@ class BrowseDirectoryDeletionServiceTest {
     }
     var preview = service.preview("hosted", "scope");
     assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
+    verify(nodes).lockPrunableAncestors(1);
     verify(deletion, times(2)).deleteBatchForCleanup(eq("hosted"), argThat(batch -> batch.size() == 1), eq("admin"));
   }
 

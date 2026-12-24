@@ -473,6 +473,7 @@ public class MavenProxyService {
         url, etag, lastModified, null, headOnly)
         .withTimeoutProfile(mavenTimeoutProfile(path))
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache == null ? null : negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path.path(), runtime,
@@ -510,7 +511,7 @@ public class MavenProxyService {
             return serveCached(cached.get(), headOnly, path);
           }
           if (status == 404 && negativeCache != null) {
-            negativeCache.rememberNotFound(runtime, LiteralPercentPaths.upstreamKey(path.path()));
+            negativeCache.rememberNotFound(runtime, LiteralPercentPaths.upstreamKey(path.path()), negativeToken);
           }
           throw new RepositoryExceptions.NotFoundException(path.path());
         }

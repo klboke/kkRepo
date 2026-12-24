@@ -384,6 +384,7 @@ public class GoProxyService {
         url, etag, lastModified, null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path.path(), runtime,
@@ -406,7 +407,7 @@ public class GoProxyService {
           if (cached.isPresent()) {
             return serveCached(cached.get(), headOnly, path);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, path.path());
+          if (status == 404) negativeCache.rememberNotFound(runtime, path.path(), negativeToken);
           throw new RepositoryExceptions.NotFoundException(path.path());
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,

@@ -49,7 +49,54 @@ public record RepositoryRuntime(
     Integer conanManifestMaxEntries,
     Integer conanManifestMaxBytes,
     boolean streamingEnabled,
-    String dockerWritableMember) {
+    String dockerWritableMember,
+    Integer negativeCacheMinutes,
+    Integer proxyTimeoutSeconds) {
+  /** Legacy snapshots inherit the server-wide proxy negative cache settings. */
+  public RepositoryRuntime(
+      long id,
+      String name,
+      RepositoryFormat format,
+      RepositoryType type,
+      String recipeName,
+      boolean online,
+      Long blobStoreId,
+      String writePolicy,
+      String versionPolicy,
+      String layoutPolicy,
+      boolean strictContentTypeValidation,
+      String proxyRemoteUrl,
+      Integer contentMaxAgeMinutes,
+      Integer metadataMaxAgeMinutes,
+      Boolean autoBlock,
+      String proxyRemoteUsername,
+      String proxyRemotePassword,
+      String proxyRemoteBearerToken,
+      String rawContentDisposition,
+      Boolean dockerConnectorEnabled,
+      Integer dockerConnectorPort,
+      String dockerConnectorPublicUrl,
+      Boolean cargoRequireAuthentication,
+      List<RepositoryRuntime> members,
+      OutboundProxyConfig outboundProxy,
+      Integer minimumReleaseAgeMinutes,
+      Set<String> allowedRedirectHosts,
+      NtlmCredentials ntlmCredentials,
+      int yumRepodataDepth,
+      Integer conanManifestMaxEntries,
+      Integer conanManifestMaxBytes,
+      boolean streamingEnabled,
+      String dockerWritableMember) {
+    this(id, name, format, type, recipeName, online, blobStoreId, writePolicy, versionPolicy, layoutPolicy,
+        strictContentTypeValidation, proxyRemoteUrl, contentMaxAgeMinutes, metadataMaxAgeMinutes, autoBlock,
+        proxyRemoteUsername, proxyRemotePassword, proxyRemoteBearerToken, rawContentDisposition,
+        dockerConnectorEnabled, dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication,
+        members, outboundProxy, minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials,
+        yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled,
+        dockerWritableMember, null, null);
+  }
+
+
   /** Compatibility constructor for callers without progressive proxy delivery. */
   public RepositoryRuntime(
     long id,
@@ -640,7 +687,7 @@ public record RepositoryRuntime(
         proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort,
         dockerConnectorPublicUrl, cargoRequireAuthentication, replacement, outboundProxy,
         minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth,
-        conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember);
+        conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember, negativeCacheMinutes, proxyTimeoutSeconds);
   }
 
   /** Authentication and discovery never inherit the content-only standalone star. */
@@ -652,7 +699,9 @@ public record RepositoryRuntime(
         contentMaxAgeMinutes, metadataMaxAgeMinutes, autoBlock, proxyRemoteUsername,
         proxyRemotePassword, proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled,
         dockerConnectorPort, dockerConnectorPublicUrl, cargoRequireAuthentication, members,
-        outboundProxy, minimumReleaseAgeMinutes, strictRedirectHosts(), ntlmCredentials);
+        outboundProxy, minimumReleaseAgeMinutes, strictRedirectHosts(), ntlmCredentials,
+        yumRepodataDepth, conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember,
+        negativeCacheMinutes, proxyTimeoutSeconds);
   }
 
   /** Combines operator-configured hosts with protocol-owned redirect destinations. */

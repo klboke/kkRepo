@@ -5,8 +5,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.server.browse.BrowseDirectoryDeletionService;
+import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
@@ -62,12 +66,7 @@ final class BrowseDirectoryDeletionSmokeChecks {
     assertEquals(2, JSON.readTree(deleted.body()).get("deletedAssets").asInt());
     long repositoryId = second.getBean(RepositoryDao.class).findByName("directory-raw").orElseThrow().id();
     assertTrue(second.getBean(AssetDao.class).findAssetByPath(repositoryId, "releases/nested/a.txt").isEmpty());
-    // Download snapshots observe the shared watermark on the existing two-second polling cadence.
-    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-    while (request(first, "GET", content("releases/nested/a.txt"), null, true).statusCode() != 404) {
-      assertTrue(System.nanoTime() < deadline, "deletion must become visible on the sibling replica");
-      Thread.sleep(50);
-    }
+    awaitDeleted(first, "releases/nested/a.txt");
     for (String directory : List.of("Releases", "releases-old", "literalXX")) {
       assertEquals("original", request(first, "GET", content(directory + "/nested/a.txt"), null, true).body());
     }
@@ -92,9 +91,95 @@ final class BrowseDirectoryDeletionSmokeChecks {
     assertEquals(Boolean.TRUE, transaction.execute(status -> dao.lockLiveBlobById(asset.assetBlobId()).isPresent()));
     assertEquals(1, service.preview("directory-raw", "Releases").assetCount());
     assertEquals("original", request(first, "GET", content("Releases/nested/a.txt"), null, true).body());
+    verifyRawBatch(first, second, repositoryId, endpoint);
+    verifyLateRawUpload(first, second, repositoryId, "new");
+    verifyLateRawUpload(first, second, repositoryId, "a/new");
     exerciseNpm(first, second);
     verifyMavenLockOrder(first, second);
     BrowseDirectoryConcurrencySmokeChecks.exercise(first, second);
+  }
+
+  private static void awaitDeleted(ConfigurableApplicationContext first, String path) throws Exception {
+    // Download snapshots observe the shared watermark on the existing two-second polling cadence.
+    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (request(first, "GET", content(path), null, true).statusCode() != 404) {
+      assertTrue(System.nanoTime() < deadline, "deletion must become visible on the sibling replica");
+      Thread.sleep(50);
+    }
+  }
+
+  private static void verifyRawBatch(ConfigurableApplicationContext first,
+      ConfigurableApplicationContext second, long repositoryId, String endpoint) throws Exception {
+    var assets = second.getBean(AssetDao.class);
+    var components = second.getBean(ComponentDao.class);
+    var references = second.getBean(BlobReferenceDao.class);
+    var transaction = new TransactionTemplate(second.getBean(PlatformTransactionManager.class));
+    for (String path : List.of("keep/shared", "flat/shared", "flat/copy", "flat/owned", "flat/orphan")) {
+      String body = path.endsWith("shared") || path.endsWith("copy") ? "shared-batch-body" : path;
+      assertEquals(201, request(first, "PUT", content(path), body, true).statusCode());
+    }
+    var shared = assets.findAssetByPath(repositoryId, "keep/shared").orElseThrow().assetBlobId();
+    var owned = assets.findAssetByPath(repositoryId, "flat/owned").orElseThrow().assetBlobId();
+    var orphan = assets.findAssetByPath(repositoryId, "flat/orphan").orElseThrow();
+    assertEquals(shared, assets.findAssetByPath(repositoryId, "flat/copy").orElseThrow().assetBlobId());
+    assertTrue(references.retain("BATCH_TEST", 1, owned));
+    var service = second.getBean(BrowseDirectoryDeletionService.class);
+    var preview = service.preview("directory-raw", "flat");
+    assertEquals(4, preview.assetCount());
+    transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+    transaction.executeWithoutResult(status -> {
+      assertEquals(4, service.delete("directory-raw", new BrowseDirectoryDeletionService.Command(
+          "flat", "flat", preview.selectionToken()), "admin").deletedAssets());
+      assertTrue(components.findById(orphan.componentId()).isEmpty());
+      assertTrue(assets.lockDeletedBlobById(orphan.assetBlobId()).isPresent());
+      status.setRollbackOnly();
+    });
+    assertEquals(preview, service.preview("directory-raw", "flat"));
+    assertTrue(components.findById(orphan.componentId()).isPresent());
+    assertEquals(Boolean.TRUE, transaction.execute(status -> assets.lockLiveBlobById(orphan.assetBlobId()).isPresent()));
+    // Warm the download cache on the replica that will not run the deletion.
+    assertEquals("flat/orphan", request(first, "GET", content("flat/orphan"), null, true).body());
+    var response = request(second, "POST", endpoint, command(preview(first, endpoint, "flat")), true);
+    assertEquals(200, response.statusCode(), response.body());
+    assertEquals(4, JSON.readTree(response.body()).get("deletedAssets").asInt());
+    assertTrue(first.getBean(BrowseNodeDao.class).findNode(repositoryId, "flat").isEmpty());
+    assertTrue(components.findById(orphan.componentId()).isEmpty());
+    transaction.executeWithoutResult(status -> {
+      assertTrue(assets.lockLiveBlobById(shared).isPresent());
+      assertTrue(assets.lockLiveBlobById(owned).isPresent());
+      assertTrue(assets.lockDeletedBlobById(orphan.assetBlobId()).isPresent());
+    });
+    assertEquals(1, references.release("BATCH_TEST", 1, owned));
+    assertEquals("shared-batch-body", request(first, "GET", content("keep/shared"), null, true).body());
+    awaitDeleted(first, "flat/orphan");
+  }
+
+  private static void verifyLateRawUpload(ConfigurableApplicationContext first,
+      ConfigurableApplicationContext second, long repositoryId, String child) throws Exception {
+    String directory = child.contains("/") ? "late-child" : "late-sibling";
+    String path = directory + "/" + child;
+    var assets = first.getBean(AssetDao.class);
+    for (String file : List.of("a", "b")) {
+      assertEquals(201, request(first, "PUT", content(directory + "/" + file), file, true).statusCode());
+    }
+    var delegate = first.getBean(RepositoryContentDeletionService.class);
+    var guarded = org.mockito.Mockito.mock(RepositoryContentDeletionService.class,
+        org.mockito.AdditionalAnswers.delegatesTo(delegate));
+    org.mockito.Mockito.doAnswer(call -> {
+      // A new sibling may stay alongside the batch. A child makes its parent a non-leaf.
+      assertEquals(201, request(second, "PUT", content(path), "late", true).statusCode());
+      boolean deleted = delegate.deleteFlatRawDirectory(
+          call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3));
+      assertEquals(!child.contains("/"), deleted);
+      return deleted;
+    }).when(guarded).deleteFlatRawDirectory(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong(),
+        org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyList());
+    var service = directoryService(first, assets, guarded);
+    deleteInTransaction(first, service, "directory-raw", service.preview("directory-raw", directory));
+    assertTrue(assets.findAssetByPath(repositoryId, directory + "/a").isEmpty());
+    assertTrue(assets.findAssetByPath(repositoryId, directory + "/b").isEmpty());
+    assertEquals(1, service.preview("directory-raw", directory).assetCount());
+    assertEquals("late", request(second, "GET", content(path), null, true).body());
   }
 
   private static void exerciseNpm(ConfigurableApplicationContext first, ConfigurableApplicationContext second) throws Exception {

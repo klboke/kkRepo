@@ -4,6 +4,15 @@
 
 kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行为和权限认证模型。迁移完成后，只需要把原 Nexus 域名指向 kkrepo，Maven、npm、PyPI、Go、Helm、Cargo/Rust、Dart/Pub、Composer/PHP、Terraform、Swift Package Registry、Ansible Galaxy、Conda、APT/Debian、Alpine/APK、R/CRAN、NuGet、RubyGems、Yum 等已被迁移流程覆盖的非 Docker 客户端配置不需要修改。Docker / OCI 使用 Registry HTTP API V2 的 `/v2/...` 路由；切换 Docker 客户端时需要保持仓库名和 connector/path-based routing 入口一致。
 
+## 复用 Nexus 的 Terraform 配置
+
+使用 `sonatype-nexus-community/sonatyperepo` 管理 Nexus 时，可以保留 Provider 和资源地址。
+[已验证的范围和示例](../../compat-test/nexus-management-mapping.md)基于 1.23.0 和 1.24.0。Terraform 负责管理配置，制品数据仍需单独迁移。
+
+1. 暂停自动执行 apply，安全备份状态文件。核对目标资源名称、存储类型、角色授权以及反向代理保留的响应头。按仓库格式预先建立对应的清理策略。修改策略绑定后，定时清理会暂停，需由管理员核对目标仓库后重新启用。
+2. 使用独立工作目录和本地状态，复制源端状态或导入目标端已有资源。将 Provider 指向 kkRepo，单独提供只写凭据。本地用户在 Nexus 接口中的来源为 `default`。
+3. 执行 `terraform plan -detailed-exitcode`。如果出现意外新增、替换或删除，先核对权限和配置差异。确认计划符合预期后再切换自动化任务。配置一致时退出码应为 0。
+
 ## 仓库数据范围与格式边界
 
 - **默认范围：** 仓库数据迁移默认扫描 hosted 仓库。如需迁移源端作为历史备份或回源缓存使用的 proxy 仓库，必须在迁移页面的 `Optional proxy repositories` 中显式填写仓库名。

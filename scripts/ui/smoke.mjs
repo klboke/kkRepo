@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
 const origin = process.env.KKREPO_UI_URL || "http://127.0.0.1:18090";
@@ -51,6 +54,72 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
       assert.ok(Math.abs(box.x + box.width - heading.x - heading.width) <= 1,
         selector + " aligns with the heading's right edge");
     }
+  }
+}
+
+async function verifyOhpmDirectoryPicker(page) {
+  const root = await mkdtemp(join(tmpdir(), "kkrepo-ohpm-"));
+  try {
+    const packages = join(root, "packages");
+    const nested = join(packages, "nested");
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, "ui.har"), "har");
+    await writeFile(join(nested, "ui.hsp"), "hsp");
+    const picker = page.locator("#ohpm-import-picker");
+    const input = picker.locator('input[webkitdirectory]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(packages);
+    await expect(picker.locator(".file-picker-name")).toHaveText("packages");
+    await expect(picker.locator(".file-picker-count")).toHaveText("2");
+    await expect(picker.locator(".file-picker-size")).toHaveText("6 B");
+    const paths = await input.evaluate(node => Array.from(node.files, file => file.webkitRelativePath));
+    assert.deepEqual(paths.sort(), ["packages/nested/ui.har", "packages/nested/ui.hsp"]);
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#ohpm-import-plan")).toBeDisabled();
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+}
+
+async function verifyUploadFilePicker(page) {
+  // Use the real format definitions without requiring a writable hosted repository.
+  const endpoint = "**/internal/repositories/uploadable";
+  await page.route(endpoint, route => route.fulfill({ json: [
+    { name: "a-files", format: "raw", type: "hosted", online: true },
+    { name: "b-releases", format: "maven2", type: "hosted", online: true },
+  ] }));
+  try {
+    await page.goto(origin + "/browse/#browse/upload");
+    await expect(page.locator("#upload-view")).toBeVisible();
+    const picker = page.locator(".upload-file").first();
+    const input = picker.locator('input[type="file"]');
+    const file = { name: "example.zip", mimeType: "application/zip", buffer: Buffer.from("test") };
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await input.press("Space");
+    await (await chooser).setFiles(file);
+    await expect(picker.locator(".file-picker-name")).toHaveText(file.name);
+    await expect(picker.locator(".file-picker-size")).toHaveText("4 B");
+    await expect(page.locator("#upload-path")).toHaveValue("/example.zip");
+    await page.locator('[data-upload-asset-field="filename"]').fill("custom.zip");
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#upload-path")).toHaveValue("/custom.zip");
+    assert.ok(await input.evaluate(node => node.validity.valueMissing));
+
+    await page.locator("#upload-repository-trigger").click();
+    await page.getByRole("option", { name: /b-releases/ }).click();
+    await input.setInputFiles(file);
+    await page.locator("#upload-add-asset").click();
+    await page.locator(".upload-remove-asset").last().click();
+    assert.equal(await input.evaluate(node => node.files[0].name), file.name);
+    await page.locator("#upload-form").evaluate(form => form.reset());
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+  } finally {
+    await page.unroute(endpoint);
   }
 }
 
@@ -513,6 +582,7 @@ try {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "security-audit-log") await verifyAuditDates(page);
+    if (view === "ohpm-import") await verifyOhpmDirectoryPicker(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);
@@ -565,6 +635,7 @@ try {
     await page.unroute(cacheEndpoint);
   }
   await page.setViewportSize({ width: 1024, height: 620 });
+  const providerFields = [];
   for (const realm of ["ldap", "oidc"]) {
     await page.goto(origin + "/admin/#admin/security/" + realm);
     const form = page.locator("#security-" + realm + "-form");
@@ -572,6 +643,11 @@ try {
     const requiredField = form.locator(realm === "ldap" ? "#security-ldap-url" : "#security-oidc-issuer");
     await expect(enabled).toBeEnabled();
     await expect(page.locator("#security-" + realm + "-json-editor")).toHaveValue(/"enabled"\s*:/);
+    await form.locator(".security-provider-advanced summary").click();
+    const fields = form.locator('input:not([type="checkbox"]):visible, .picker-trigger:visible, .security-provider-source-value:visible');
+    providerFields.push(...await fields.evaluateAll(nodes => nodes.map(node => ({
+      name: node.id || node.className, height: node.getBoundingClientRect().height
+    }))));
     const savedEnabled = await enabled.isChecked();
     await enabled.check();
     await expect(requiredField).toHaveAttribute("aria-required", "true");
@@ -583,6 +659,10 @@ try {
   await page.goto(origin + "/admin/#admin/system/proxy-settings");
   const systemProxy = page.getByRole("switch", { name: "Enable system proxy" });
   await expect(systemProxy).toBeEnabled();
+  const proxyHost = await page.locator("#system-proxy-host").boundingBox();
+  for (const { name, height } of providerFields) {
+    assert.equal(height, proxyHost.height, name + " matches the standard form field height");
+  }
   const savedProxyEnabled = await systemProxy.isChecked();
   await systemProxy.press("Space");
   await expect(page.locator("#system-proxy-pending")).toBeVisible();
@@ -608,7 +688,8 @@ try {
   await preset.press("Escape");
   await expect(options).toBeHidden();
 
-  for (const view of ["search", "upload", "browse"]) {
+  await verifyUploadFilePicker(page);
+  for (const view of ["search", "browse"]) {
     await page.goto(origin + "/browse/#browse/" + view);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "search") {
