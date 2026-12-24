@@ -164,6 +164,11 @@ class AptRepositoryBlackBoxCompatibilityTest {
         Exchange list = send(config.candidateAdmin().request("/internal/repositories").GET());
         assertEquals(200, list.status());
         assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name));
+        Exchange rebuild = send(config.candidateAdmin()
+            .request("/internal/repositories/" + name + "/apt/rebuild")
+            .POST(HttpRequest.BodyPublishers.noBody()));
+        assertEquals(400, rebuild.status(), rebuild::text);
+        assertTrue(JSON.readTree(rebuild.body()).path("message").asText().contains("distribution"));
       }
     } finally {
       if (!config.keepRepositories()) {

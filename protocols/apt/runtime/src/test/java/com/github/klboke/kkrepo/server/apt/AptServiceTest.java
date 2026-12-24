@@ -26,6 +26,7 @@ import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -479,9 +480,9 @@ class AptServiceTest {
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, "ALLOW", 60);
     when(fixture.repositorySettings.get(runtime)).thenReturn(new AptRepositorySettings.Settings(
         "*", "main", List.of("amd64"), false, false, true, null, "kkRepo", "kkRepo"));
-    assertThrows(RepositoryExceptions.BadRequestException.class,
+    assertThrows(RepositoryValidationException.class,
         () -> fixture.service.rebuild(runtime, null));
-    assertThrows(RepositoryExceptions.BadRequestException.class,
+    assertThrows(RepositoryValidationException.class,
         () -> fixture.service.rebuild(runtime, " * "));
     verify(fixture.registry, never()).markSuiteDirty(anyLong(), anyString(), any());
   }
