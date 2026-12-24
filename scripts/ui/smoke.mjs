@@ -635,6 +635,7 @@ try {
     await page.unroute(cacheEndpoint);
   }
   await page.setViewportSize({ width: 1024, height: 620 });
+  const providerFields = [];
   for (const realm of ["ldap", "oidc"]) {
     await page.goto(origin + "/admin/#admin/security/" + realm);
     const form = page.locator("#security-" + realm + "-form");
@@ -642,6 +643,11 @@ try {
     const requiredField = form.locator(realm === "ldap" ? "#security-ldap-url" : "#security-oidc-issuer");
     await expect(enabled).toBeEnabled();
     await expect(page.locator("#security-" + realm + "-json-editor")).toHaveValue(/"enabled"\s*:/);
+    await form.locator(".security-provider-advanced summary").click();
+    const fields = form.locator('input:not([type="checkbox"]):visible, .picker-trigger:visible, .security-provider-source-value:visible');
+    providerFields.push(...await fields.evaluateAll(nodes => nodes.map(node => ({
+      name: node.id || node.className, height: node.getBoundingClientRect().height
+    }))));
     const savedEnabled = await enabled.isChecked();
     await enabled.check();
     await expect(requiredField).toHaveAttribute("aria-required", "true");
@@ -653,6 +659,10 @@ try {
   await page.goto(origin + "/admin/#admin/system/proxy-settings");
   const systemProxy = page.getByRole("switch", { name: "Enable system proxy" });
   await expect(systemProxy).toBeEnabled();
+  const proxyHost = await page.locator("#system-proxy-host").boundingBox();
+  for (const { name, height } of providerFields) {
+    assert.equal(height, proxyHost.height, name + " matches the standard form field height");
+  }
   const savedProxyEnabled = await systemProxy.isChecked();
   await systemProxy.press("Space");
   await expect(page.locator("#system-proxy-pending")).toBeVisible();
