@@ -253,6 +253,12 @@ public interface AssetDao {
     return listAssetsByComponent(componentId);
   }
 
+  /** Lock a sorted, distinct selection for subsequent revalidation in the same transaction. */
+  boolean lockAssetsForDeletion(long repositoryId, List<Long> assetIds);
+
+  /** Delete verified, locked Raw assets and mark only unreferenced blobs for collection. */
+  void deleteLockedRawAssets(long repositoryId, List<AssetRecord> assets);
+
   int deleteAssetById(long assetId);
 
   int deleteBlobById(long assetBlobId);

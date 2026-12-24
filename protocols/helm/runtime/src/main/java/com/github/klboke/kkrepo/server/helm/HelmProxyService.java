@@ -222,6 +222,7 @@ public class HelmProxyService {
         false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.METADATA)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, HelmHostedService.INDEX_PATH, result -> {
         int status = result.status();
@@ -264,7 +265,7 @@ public class HelmProxyService {
             return staleIndexResponse(
                 reader.serveSnapshot(cached.get(), headOnly, HelmHostedService.INDEX_PATH));
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, HelmHostedService.INDEX_PATH);
+          if (status == 404) negativeCache.rememberNotFound(runtime, HelmHostedService.INDEX_PATH, negativeToken);
           throw new RepositoryExceptions.NotFoundException(HelmHostedService.INDEX_PATH);
         }
         return handleIndexUpstreamFailure(runtime, cached, headOnly,
@@ -330,6 +331,7 @@ public class HelmProxyService {
         remoteUrl, etag, lastModified, null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
@@ -384,7 +386,7 @@ public class HelmProxyService {
           if (cached.isPresent()) {
             return reader.serveSnapshot(cached.get(), headOnly, path);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, path);
+          if (status == 404) negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new RepositoryExceptions.NotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,

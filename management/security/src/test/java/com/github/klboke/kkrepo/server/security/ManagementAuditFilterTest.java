@@ -45,6 +45,18 @@ class ManagementAuditFilterTest {
     assertEquals(expected, record.getValue().remoteAddr());
   }
 
+  @ParameterizedTest
+  @CsvSource({"POST, /service/rest/v1/repositories/npm/hosted", "DELETE, /service/rest/v1/blobstores/test"})
+  void auditsNexusManagementWrites(String method, String path) throws Exception {
+    var dao = mock(SecurityAuditDao.class);
+    var request = new MockHttpServletRequest(method, path);
+    filter(dao, "", false).doFilter(request, new MockHttpServletResponse(), (req, resp) -> {});
+    var record = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(dao).insert(record.capture());
+    assertEquals(path, record.getValue().path());
+    assertEquals(method, record.getValue().method());
+  }
+
   @Test
   void successfulMutationRecordsActorPermissionContextPathAndTrustedClientAddress() throws Exception {
     SecurityAuditDao auditDao = mock(SecurityAuditDao.class);

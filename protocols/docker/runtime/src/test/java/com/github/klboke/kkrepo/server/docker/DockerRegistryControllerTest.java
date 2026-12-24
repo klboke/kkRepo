@@ -34,6 +34,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.time.Instant;
@@ -68,7 +69,7 @@ class DockerRegistryControllerTest {
     when(hosted.getBlob(runtime, "team/app", digest, false)).thenReturn(DockerResponse.body(
         200, () -> new ByteArrayInputStream(new byte[] {1, 2, 3, 4}), 4, "application/octet-stream",
         Instant.EPOCH).withHeader(DockerConstants.CONTENT_DIGEST_HEADER, digest.value()));
-    var request = new MockHttpServletRequest("GET", "/v2/docker-hosted/team/app/blobs/" + digest.value());
+    var request = boundRequest(runtime, "GET", "/v2/docker-hosted/team/app/blobs/" + digest.value());
     request.addHeader(HttpHeaders.RANGE, "bytes=1-2");
     var supplied = new AtomicReference<InputStream>();
     controller.setDownloadOffload((current, status, headers, stream) -> {
@@ -93,23 +94,36 @@ class DockerRegistryControllerTest {
 
   @Test
   void malformedRepositoryNameReturnsDockerProtocolError() {
-    DockerRegistryController controller = controller(null, null);
+    var registry = mock(RepositoryRuntimeRegistry.class);
     for (String name : List.of("repo%", "repo%FF", "repo%2Fchild")) {
       MockHttpServletRequest request = new MockHttpServletRequest(
           "GET", "/v2/" + name + "/library/alpine/manifests/latest");
 
       DockerProtocolException error = assertThrows(DockerProtocolException.class,
-          () -> controller.get(request, 100, null, null));
+          () -> DockerTarget.resolve(request, registry));
 
+      assertEquals(400, error.status());
       assertEquals(DockerErrorCode.NAME_INVALID, error.code());
       assertEquals("Invalid repository URI path", error.getMessage());
     }
   }
 
   @Test
+  void refusesToDispatchWithoutTheTargetBoundByTheFilter() {
+    var hosted = mock(DockerHostedService.class);
+    var controller = controller(hosted("docker-hosted", null), hosted);
+    var request = new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/manifests/latest");
+
+    var error = assertThrows(DockerProtocolException.class, () -> controller.get(request, 100, null, null));
+
+    assertEquals(DockerErrorCode.NAME_UNKNOWN, error.code());
+    org.mockito.Mockito.verifyNoInteractions(hosted);
+  }
+
+  @Test
   void baseEndpointReturnsRegistryApiHeader() {
     DockerRegistryController controller = controller(null, null);
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/");
+    MockHttpServletRequest request = boundRequest(null, "GET", "/v2/");
 
     ResponseEntity<?> response = controller.get(request, 100, null, null);
 
@@ -125,7 +139,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerUploadService.UploadStatus("upload-1", 0, 0, false, null));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("POST", "/v2/docker-hosted/library/alpine/blobs/uploads");
+        boundRequest(runtime, "POST", "/v2/docker-hosted/library/alpine/blobs/uploads");
     request.setScheme("http");
     request.setServerName("repo.example.com");
     request.setServerPort(8081);
@@ -149,7 +163,7 @@ class DockerRegistryControllerTest {
     DockerRegistryController controller = controllerWithForwardedHeaders(
         runtime, hosted, new ForwardedHeaderPolicy("10.0.0.1"));
     MockHttpServletRequest request =
-        new MockHttpServletRequest("POST", "/v2/docker-hosted/library/alpine/blobs/uploads");
+        boundRequest(runtime, "POST", "/v2/docker-hosted/library/alpine/blobs/uploads");
     request.setScheme("http");
     request.setServerName("kkrepo.internal");
     request.setServerPort(8080);
@@ -174,8 +188,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerUploadService.UploadStatus("upload-2", 0, 0, false, null));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("POST", "/v2/library/alpine/blobs/uploads");
-    request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-hosted");
+        connectorRequest(runtime, "POST", "/v2/library/alpine/blobs/uploads");
 
     ResponseEntity<?> response = controller.post(request, null, null);
 
@@ -193,7 +206,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerUploadService.UploadStatus("upload-1", 0, 42, false, null));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
+        boundRequest(runtime, "GET", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
     request.setScheme("https");
     request.setServerName("repo.example.com");
     request.setServerPort(443);
@@ -218,7 +231,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerTagList("library/alpine", List.of("3.19"), true));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/tags/list");
+        boundRequest(runtime, "GET", "/v2/docker-hosted/library/alpine/tags/list");
 
     ResponseEntity<?> response = controller.get(request, 1, null, null);
 
@@ -235,7 +248,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerCatalogList(List.of("library/alpine"), true));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("GET", "/v2/docker-hosted/_catalog");
+        boundRequest(runtime, "GET", "/v2/docker-hosted/_catalog");
 
     ResponseEntity<?> response = controller.get(request, 1, null, null);
 
@@ -252,8 +265,7 @@ class DockerRegistryControllerTest {
     when(hosted.catalog(runtime, "library/alpine", 10))
         .thenReturn(new DockerCatalogList(List.of("team/app"), false));
     DockerRegistryController controller = controller(runtime, hosted);
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/_catalog");
-    request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-hosted");
+    MockHttpServletRequest request = connectorRequest(runtime, "GET", "/v2/_catalog");
 
     ResponseEntity<?> response = controller.get(request, 10, "library/alpine", null);
 
@@ -273,7 +285,7 @@ class DockerRegistryControllerTest {
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("HEAD", "/v2/docker-hosted/library/alpine/manifests/latest");
+        boundRequest(runtime, "HEAD", "/v2/docker-hosted/library/alpine/manifests/latest");
 
     ResponseEntity<?> response = controller.head(request);
 
@@ -295,7 +307,7 @@ class DockerRegistryControllerTest {
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/manifests/latest");
+        boundRequest(runtime, "GET", "/v2/docker-hosted/library/alpine/manifests/latest");
 
     ResponseEntity<?> response = controller.get(request, 100, null, null, accept);
 
@@ -317,10 +329,7 @@ class DockerRegistryControllerTest {
                 java.time.Instant.EPOCH)
             .withHeader(DockerConstants.CONTENT_DIGEST_HEADER,
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-    MockMvc mvc = MockMvcBuilders
-        .standaloneSetup(controller(runtime, hosted))
-        .setControllerAdvice(new DockerErrorAdvice())
-        .build();
+    MockMvc mvc = dockerMvc(runtime, hosted);
 
     var result = mvc.perform(get("/v2/docker-hosted/library/alpine/manifests/latest"))
         .andReturn();
@@ -350,7 +359,7 @@ class DockerRegistryControllerTest {
         .thenReturn(stored);
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/sig");
+        boundRequest(runtime, "PUT", "/v2/docker-hosted/library/alpine/manifests/sig");
     request.setContentType(DockerConstants.MEDIA_TYPE_OCI_MANIFEST);
     request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
@@ -375,7 +384,7 @@ class DockerRegistryControllerTest {
             "manifests", List.of()));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/referrers/" + digest.value());
+        boundRequest(runtime, "GET", "/v2/docker-hosted/library/alpine/referrers/" + digest.value());
 
     ResponseEntity<?> response = controller.get(request, 100, null, "application/vnd.example.signature");
 
@@ -416,10 +425,7 @@ class DockerRegistryControllerTest {
         mock(DockerBlobStore.class),
         manifestStore,
         mock(DockerUploadService.class));
-    MockMvc mvc = MockMvcBuilders
-        .standaloneSetup(controller(runtime, hosted))
-        .setControllerAdvice(new DockerErrorAdvice())
-        .build();
+    MockMvc mvc = dockerMvc(runtime, hosted);
 
     var result = mvc.perform(delete("/v2/docker-hosted/library/alpine/manifests/missing"))
         .andReturn();
@@ -433,10 +439,7 @@ class DockerRegistryControllerTest {
   @Test
   void uploadCompleteWithoutDigestReturnsDockerErrorJson() throws Exception {
     RepositoryRuntime runtime = hosted("docker-hosted", null);
-    MockMvc mvc = MockMvcBuilders
-        .standaloneSetup(controller(runtime, mock(DockerHostedService.class)))
-        .setControllerAdvice(new DockerErrorAdvice())
-        .build();
+    MockMvc mvc = dockerMvc(runtime, mock(DockerHostedService.class));
 
     var result = mvc.perform(put("/v2/docker-hosted/library/alpine/blobs/uploads/upload-1")
         .content("abc"))
@@ -481,8 +484,9 @@ class DockerRegistryControllerTest {
     DockerHostedService hosted = mock(DockerHostedService.class);
     AccessDecisionService access = mock(AccessDecisionService.class);
     when(access.decide(any(), any(RepositoryPermission.class))).thenReturn(AccessDecision.allow());
-    var controller = controller(List.of(hosted(1L, "target", null), offline), hosted, access);
-    var upload = new MockHttpServletRequest("POST", "/v2/target/team/app/blobs/uploads");
+    var target = hosted(1L, "target", null);
+    var controller = controller(List.of(target, offline), hosted, access);
+    var upload = boundRequest(target, "POST", "/v2/target/team/app/blobs/uploads");
     upload.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, new AuthenticatedSubject(
         "default", "alice", null, null, new PermissionSubject("default", "alice", java.util.Set.of(), null)));
     var ex = assertThrows(DockerProtocolException.class, () -> controller.post(upload,
@@ -499,7 +503,7 @@ class DockerRegistryControllerTest {
     when(access.decide(any(), any(RepositoryPermission.class))).thenReturn(AccessDecision.deny("missing pull"));
     DockerRegistryController controller = controller(runtime, hosted, access);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("POST", "/v2/docker-hosted/team/app/blobs/uploads");
+        boundRequest(runtime, "POST", "/v2/docker-hosted/team/app/blobs/uploads");
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, new AuthenticatedSubject(
         "default",
         "alice",
@@ -537,7 +541,7 @@ class DockerRegistryControllerTest {
         .thenReturn(new DockerUploadService.UploadStatus(null, 0, 0, true, DockerDigest.parse(digest)));
     DockerRegistryController controller = controller(List.of(target, source), hosted, access);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("POST", "/v2/docker-target/team/app/blobs/uploads");
+        boundRequest(target, "POST", "/v2/docker-target/team/app/blobs/uploads");
     request.setScheme("https");
     request.setServerName("repo.example.com");
     request.setServerPort(443);
@@ -575,7 +579,7 @@ class DockerRegistryControllerTest {
     when(hosted.deleteBlob(runtime, digest)).thenReturn(DockerResponse.noBody(202));
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
-        new MockHttpServletRequest("DELETE", "/v2/docker-hosted/library/alpine/blobs/" + digest.value());
+        boundRequest(runtime, "DELETE", "/v2/docker-hosted/library/alpine/blobs/" + digest.value());
 
     ResponseEntity<?> response = controller.delete(request);
 
@@ -663,9 +667,38 @@ class DockerRegistryControllerTest {
         mock(DockerBlobStore.class),
         mock(DockerManifestStore.class),
         mock(DockerUploadService.class));
+    return dockerMvc(runtime, hosted);
+  }
+
+  private static MockHttpServletRequest boundRequest(RepositoryRuntime runtime, String method, String uri) {
+    var request = new MockHttpServletRequest(method, uri);
+    bindTarget(request, runtime);
+    return request;
+  }
+
+  private static MockHttpServletRequest connectorRequest(RepositoryRuntime runtime, String method, String uri) {
+    var request = new MockHttpServletRequest(method, uri);
+    request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, runtime.name());
+    bindTarget(request, runtime);
+    return request;
+  }
+
+  private static void bindTarget(HttpServletRequest request, RepositoryRuntime runtime) {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    if (runtime != null) {
+      when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    }
+    DockerTarget.resolve(request, registry).bind(request);
+  }
+
+  private static MockMvc dockerMvc(RepositoryRuntime runtime, DockerHostedService hosted) {
     return MockMvcBuilders
         .standaloneSetup(controller(runtime, hosted))
         .setControllerAdvice(new DockerErrorAdvice())
+        .addFilters((request, response, chain) -> {
+          bindTarget((HttpServletRequest) request, runtime);
+          chain.doFilter(request, response);
+        })
         .build();
   }
 

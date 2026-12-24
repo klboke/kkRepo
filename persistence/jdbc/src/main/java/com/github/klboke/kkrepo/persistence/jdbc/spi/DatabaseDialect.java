@@ -50,6 +50,8 @@ public interface DatabaseDialect {
     return "repository_id";
   }
 
+  DirectoryDeletionSql directoryDeletion();
+
   ComponentPersistenceDialect components();
 
   AlpinePersistenceDialect alpine();

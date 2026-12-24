@@ -90,6 +90,16 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
       // The controller enforces the selector create OR update permission for preview.
       return Optional.of(AUTHENTICATED_ONLY);
     }
+    if (SecurityRequestPath.repositories(uri)) {
+      // Repository-level checks and list filtering use the same permissions as the admin UI.
+      return Optional.of(AUTHENTICATED_ONLY);
+    }
+    if (SecurityRequestPath.blobStores(uri)) {
+      return internalBlobStorePermission(method, uri);
+    }
+    if (uri.equals("/service/rest/v1/status/check") || uri.startsWith("/service/rest/beta/status/check/")) {
+      return Optional.of("nexus:metrics:read");
+    }
     if (uri.equals("/service/rest/v1/routing-rules")
         || uri.startsWith("/service/rest/v1/routing-rules/")
         || uri.startsWith("/internal/routing-rules/")) {
