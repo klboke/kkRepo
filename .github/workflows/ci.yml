@@ -95,19 +95,14 @@ jobs:
           java-version: "25"
           cache: maven
       - name: Run ${{ matrix.test }} with coverage
-        run: |
-          mvn -B -ntp -pl ${{ matrix.module }} -am -Dtest=${{ matrix.test }} -Dsurefire.failIfNoSpecifiedTests=false verify
-          report=${{ matrix.module }}/target/surefire-reports/TEST-com.github.klboke.kkrepo.persistence.${{ matrix.database }}.${{ matrix.test }}.xml
-          grep -Eq '<testsuite .*tests="[1-9][0-9]*"' "$report"
-          grep -q '<testsuite .*skipped="0"' "$report"
-          test -s ${{ matrix.module }}/target/site/jacoco/jacoco.xml
+        run: python3 scripts/ci/run-persistence-suite.py ${{ matrix.module }} ${{ matrix.test }}
       - name: Test Docker catalog and tag pagination on PostgreSQL 16
         if: matrix.database == 'postgresql'
         run: mvn -B -ntp -pl persistence/postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination+tagsSupportCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
       - name: Upload ${{ matrix.test }} coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
-          directory: ${{ matrix.module }}/target/site/jacoco
+          directory: .
           flags: persistence-contract-${{ matrix.database }}
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -150,16 +145,11 @@ jobs:
           java-version: "25"
           cache: maven
       - name: Run MySqlV29MigrationCompatibilityTest with coverage
-        run: |
-          mvn -B -ntp -pl persistence/mysql -am -Dtest=MySqlV29MigrationCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false verify
-          report=persistence/mysql/target/surefire-reports/TEST-com.github.klboke.kkrepo.persistence.mysql.MySqlV29MigrationCompatibilityTest.xml
-          grep -Eq '<testsuite .*tests="[1-9][0-9]*"' "$report"
-          grep -q '<testsuite .*skipped="0"' "$report"
-          test -s persistence/mysql/target/site/jacoco/jacoco.xml
+        run: python3 scripts/ci/run-persistence-suite.py persistence/mysql MySqlV29MigrationCompatibilityTest
       - name: Upload MySqlV29MigrationCompatibilityTest coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
-          directory: persistence/mysql/target/site/jacoco
+          directory: .
           flags: mysql-v29-upgrade-compatibility
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
