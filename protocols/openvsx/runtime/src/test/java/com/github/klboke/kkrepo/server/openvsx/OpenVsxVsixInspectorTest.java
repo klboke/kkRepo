@@ -54,6 +54,32 @@ class OpenVsxVsixInspectorTest {
   }
 
   @Test
+  void readsTargetPlatformFromTheVsixManifestIdentity() throws Exception {
+    Map<String, byte[]> entries = new java.util.LinkedHashMap<>();
+    entries.put("extension/package.json", """
+        {"publisher":"acme","name":"platform","version":"1.0.0"}
+        """.getBytes(StandardCharsets.UTF_8));
+    entries.put("extension.vsixmanifest", """
+        <?xml version="1.0" encoding="utf-8"?>
+        <PackageManifest Version="2.0.0"
+            xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+          <Metadata>
+            <Identity Language="en-US" Id="platform" Version="1.0.0" Publisher="acme"
+                TargetPlatform="win32-x64" />
+          </Metadata>
+        </PackageManifest>
+        """.getBytes(StandardCharsets.UTF_8));
+    Path archive = tempDir.resolve("platform.vsix");
+    Files.write(archive, zip(entries));
+
+    OpenVsxVsixInspector.Inspected inspected =
+        new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null);
+
+    assertEquals("win32-x64", inspected.targetPlatform());
+    assertEquals("acme.platform-1.0.0-win32-x64.vsix", inspected.fileName());
+  }
+
+  @Test
   void acceptsLegitimateNamesContainingDotDot() throws Exception {
     Path archive = tempDir.resolve("dots-archive.vsix");
     Map<String, byte[]> entries = new java.util.LinkedHashMap<>();

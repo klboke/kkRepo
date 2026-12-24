@@ -124,8 +124,7 @@ final class OpenVsxMetadata {
     int to = Math.max(from, Math.min(ordered.size(), from + Math.max(0, size)));
     Map<String, Object> versions = new LinkedHashMap<>();
     for (OpenVsxExtensionView view : ordered.subList(from, to)) {
-      versions.put(view.version(), baseUrl + "/" + repository + "/api/" + view.namespace() + "/"
-          + view.name() + "/" + view.version());
+      versions.put(view.version(), versionUrl(baseUrl, repository, view));
     }
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("offset", from);
@@ -177,9 +176,16 @@ final class OpenVsxMetadata {
       List<OpenVsxExtensionView> allVersions) {
     int from = Math.max(0, Math.min(offset, views.size()));
     int to = Math.max(from, Math.min(views.size(), from + Math.max(0, size)));
+    Map<String, List<OpenVsxExtensionView>> versionsByExtension = new LinkedHashMap<>();
+    for (OpenVsxExtensionView version : allVersions) {
+      versionsByExtension.computeIfAbsent(extensionKey(version), ignored -> new ArrayList<>())
+          .add(version);
+    }
     List<Map<String, Object>> extensions = new ArrayList<>();
     for (OpenVsxExtensionView view : views.subList(from, to)) {
-      Map<String, Object> json = extensionJson(baseUrl, repository, allVersions, view, null);
+      List<OpenVsxExtensionView> scoped = versionsByExtension.getOrDefault(
+          extensionKey(view), List.of(view));
+      Map<String, Object> json = extensionJson(baseUrl, repository, scoped, view, null);
       if (json != null) extensions.add(json);
     }
     Map<String, Object> body = new LinkedHashMap<>();
@@ -187,6 +193,11 @@ final class OpenVsxMetadata {
     body.put("totalSize", views.size());
     body.put("extensions", extensions);
     return body;
+  }
+
+  private static String extensionKey(OpenVsxExtensionView view) {
+    return view.namespace().toLowerCase(java.util.Locale.ROOT) + "\u0000"
+        + view.name().toLowerCase(java.util.Locale.ROOT);
   }
 
   Map<String, Object> versionReferencesJson(
@@ -200,8 +211,7 @@ final class OpenVsxMetadata {
       references.add(Map.of(
           "version", view.version(),
           "targetPlatform", view.targetPlatform() == null ? "" : view.targetPlatform(),
-          "url", baseUrl + "/" + repository + "/api/" + view.namespace() + "/" + view.name()
-              + "/" + view.version(),
+          "url", versionUrl(baseUrl, repository, view),
           "timestamp", view.timestamp().toString()));
     }
     Map<String, Object> body = new LinkedHashMap<>();
@@ -223,15 +233,21 @@ final class OpenVsxMetadata {
       version.put("targetPlatform", view.targetPlatform() == null ? "universal"
           : view.targetPlatform());
       version.put("lastUpdated", view.timestamp().toString());
-      version.put("assetUri", baseUrl + "/" + repository + "/vscode/asset/" + view.namespace()
-          + "/" + view.name() + "/" + view.version());
-      version.put("fallbackAssetUri", baseUrl + "/" + repository + "/vscode/asset/"
-          + view.namespace() + "/" + view.name() + "/" + view.version());
-      version.put("files", List.of(
-          Map.of("assetType", "Microsoft.VisualStudio.Services.VSIXPackage",
-              "source", baseUrl + "/" + repository + "/vscode/gallery/publishers/"
-                  + view.namespace() + "/vsextensions/" + view.name() + "/" + view.version()
-                  + "/vspackage")));
+      String assetUri = baseUrl + "/" + repository + "/vscode/asset/" + view.namespace()
+          + "/" + view.name() + "/" + view.version();
+      version.put("assetUri", assetUri);
+      version.put("fallbackAssetUri", assetUri);
+      List<Map<String, Object>> assets = new ArrayList<>();
+      assets.add(Map.of("assetType", "Microsoft.VisualStudio.Services.VSIXPackage",
+          "source", assetUri + "/Microsoft.VisualStudio.Services.VSIXPackage"));
+      assets.add(Map.of("assetType", "Microsoft.VisualStudio.Code.Manifest",
+          "source", assetUri + "/Microsoft.VisualStudio.Code.Manifest"));
+      version.put("files", assets);
+      String engine = engine(view);
+      if (engine != null) {
+        version.put("properties", List.of(Map.of(
+            "key", "Microsoft.VisualStudio.Code.Engine", "value", engine)));
+      }
       Map<String, Object> extension = new LinkedHashMap<>();
       extension.put("publisherName", view.namespace());
       // The VS Code client dereferences rawGalleryExtension.publisher.publisherName and treats
@@ -332,31 +348,64 @@ final class OpenVsxMetadata {
     return latest;
   }
 
+  private static String engine(OpenVsxExtensionView view) {
+    Object engines = view.packageJson().get("engines");
+    if (engines instanceof Map<?, ?> map) {
+      Object vscode = map.get("vscode");
+      if (vscode != null && !vscode.toString().isBlank()) return vscode.toString();
+    }
+    return null;
+  }
+
+  private static String platformSegment(String targetPlatform) {
+    return targetPlatform == null || targetPlatform.isBlank()
+        || "universal".equals(targetPlatform) ? "" : targetPlatform + "/";
+  }
+
+  private static String versionUrl(
+      String baseUrl, String repository, OpenVsxExtensionView view) {
+    return baseUrl + "/" + repository + "/api/" + view.namespace() + "/" + view.name() + "/"
+        + platformSegment(view.targetPlatform()) + view.version();
+  }
+
   private Map<String, String> files(
       String baseUrl, String repository, OpenVsxExtensionView view) {
-    String root = baseUrl + "/" + repository + "/api/" + view.namespace() + "/" + view.name()
-        + "/" + view.version() + "/file/";
+    String root = versionUrl(baseUrl, repository, view) + "/file/";
     Map<String, String> files = new LinkedHashMap<>();
     files.put("download", root + view.fileName());
-    // Open VSX `files.manifest` is the JSON package manifest, not the XML vsixmanifest, and the
-    // remaining resource URLs must name the exact ZIP members, which live under `extension/`.
-    files.put("manifest", root + "package.json");
-    Object icon = view.packageJson().get("icon");
-    if (icon != null && !icon.toString().isBlank()) {
-      files.put("icon", root + "extension/" + icon);
+    Map<String, String> recorded = view.files();
+    if (recorded != null && !recorded.isEmpty()) {
+      // Use the exact archive members recorded at publication time and omit missing resources.
+      putIfPresent(files, root, "manifest", recorded.get("manifest"));
+      putIfPresent(files, root, "icon", recorded.get("icon"));
+      putIfPresent(files, root, "readme", recorded.get("readme"));
+      putIfPresent(files, root, "license", recorded.get("license"));
+      putIfPresent(files, root, "changelog", recorded.get("changelog"));
+      if (!files.containsKey("manifest")) files.put("manifest", root + "package.json");
+    } else {
+      // Legacy projections without recorded archive members keep the historical layout.
+      files.put("manifest", root + "package.json");
+      Object icon = view.packageJson().get("icon");
+      if (icon != null && !icon.toString().isBlank()) {
+        files.put("icon", root + "extension/" + icon);
+      }
+      files.put("readme", root + "extension/README.md");
+      files.put("license", root + "extension/LICENSE");
+      files.put("changelog", root + "extension/CHANGELOG.md");
     }
-    files.put("readme", root + "extension/README.md");
-    files.put("license", root + "extension/LICENSE");
-    files.put("changelog", root + "extension/CHANGELOG.md");
     return files;
+  }
+
+  private static void putIfPresent(
+      Map<String, String> files, String root, String key, String member) {
+    if (member != null && !member.isBlank()) files.put(key, root + member);
   }
 
   private Map<String, String> allVersionsMap(
       String baseUrl, String repository, List<OpenVsxExtensionView> allVersions) {
     Map<String, String> versions = new LinkedHashMap<>();
     for (OpenVsxExtensionView view : ordered(allVersions)) {
-      versions.put(view.version(), baseUrl + "/" + repository + "/api/" + view.namespace() + "/"
-          + view.name() + "/" + view.version());
+      versions.put(view.version(), versionUrl(baseUrl, repository, view));
     }
     return versions;
   }

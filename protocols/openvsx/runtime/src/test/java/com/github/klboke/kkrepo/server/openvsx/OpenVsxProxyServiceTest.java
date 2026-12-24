@@ -348,6 +348,135 @@ class OpenVsxProxyServiceTest {
         offline, path(OpenVsxPath.Kind.ROOT), query(), BASE, REPOSITORY, false));
   }
 
+  @Test
+  void vsixPackageAssetIsServedThroughTheArchiveProxy() {
+    OpenVsxExtensionView view = OpenVsxExtensionView.fromComponent(
+        componentWithRemote("https://cdn.example.test/demo.vsix"));
+    stubRefreshFor(proxy, view);
+    when(components.findByCoordinateHash(eq(1L), any()))
+        .thenReturn(Optional.of(componentWithRemote("https://cdn.example.test/demo.vsix")));
+    when(rawProxy.getPinnedAssetFromUrlWithComponent(
+        eq(proxy), eq(view.storagePath()), eq("https://cdn.example.test/demo.vsix"), any(),
+        eq(false))).thenReturn(RepositoryResponse.noBody(200));
+
+    service.get(proxy,
+        path(OpenVsxPath.Kind.VSCODE_ASSET, "acme", "demo", "1.2.3", null, null,
+            "Microsoft.VisualStudio.Services.VSIXPackage"), query(), BASE, REPOSITORY, false);
+
+    verify(rawProxy).getPinnedAssetFromUrlWithComponent(
+        eq(proxy), eq(view.storagePath()), eq("https://cdn.example.test/demo.vsix"), any(),
+        eq(false));
+  }
+
+  @Test
+  void warmMetadataReadDoesNotRewriteAJdbcNormalizedProjection() throws Exception {
+    String simple = "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.2.3\","
+        + "\"timestamp\":\"2026-01-01T00:00:00Z\"}";
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo", simple);
+    java.util.Map<String, ComponentRecord> stored = new java.util.LinkedHashMap<>();
+    when(components.findByCoordinateHash(eq(1L), any())).thenAnswer(invocation -> {
+      Object key = invocation.getArgument(1);
+      for (ComponentRecord record : stored.values()) {
+        if (java.util.Arrays.equals(record.coordinateHash(), (byte[]) key)) {
+          return Optional.of(jdbcCopy(record));
+        }
+      }
+      return Optional.empty();
+    });
+    when(components.upsertReturningId(any())).thenAnswer(invocation -> {
+      ComponentRecord record = invocation.getArgument(0);
+      stored.put(record.version(), record);
+      return 1L;
+    });
+    when(components.listByName(1L, "demo")).thenReturn(List.of());
+
+    service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
+        false);
+    service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
+        false);
+
+    verify(components, times(1)).upsertReturningId(any());
+  }
+
+  @Test
+  void explicitHistoricalVersionFetchesAuthoritativeMetadataAndRefreshKeepsIt() throws Exception {
+    String latest = "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.2.3\","
+        + "\"description\":\"latest description\","
+        + "\"engines\":{\"vscode\":\"^1.80.0\"},\"timestamp\":\"2026-01-01T00:00:00Z\","
+        + "\"files\":{\"download\":\"https://open-vsx.org/api/acme/demo/1.2.3/file/custom.vsix\"},"
+        + "\"allVersions\":{\"1.0.0\":{}}}";
+    String older = "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.0.0\","
+        + "\"description\":\"older description\","
+        + "\"engines\":{\"vscode\":\"^1.60.0\"},\"timestamp\":\"2025-01-01T00:00:00Z\"}";
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo", latest);
+    metadataResponse(".openvsx/meta/acme/demo/1.0.0", REMOTE + "api/acme/demo/1.0.0", older);
+    java.util.Map<String, ComponentRecord> stored = new java.util.LinkedHashMap<>();
+    when(components.findByCoordinateHash(eq(1L), any())).thenAnswer(invocation -> {
+      Object key = invocation.getArgument(1);
+      for (ComponentRecord record : stored.values()) {
+        if (java.util.Arrays.equals(record.coordinateHash(), (byte[]) key)) {
+          return Optional.of(jdbcCopy(record));
+        }
+      }
+      return Optional.empty();
+    });
+    when(components.upsertReturningId(any())).thenAnswer(invocation -> {
+      ComponentRecord record = invocation.getArgument(0);
+      stored.put(record.version(), record);
+      return 1L;
+    });
+    when(components.listByName(1L, "demo")).thenAnswer(invocation ->
+        stored.values().stream().map(OpenVsxProxyServiceTest::withId).toList());
+
+    RepositoryResponse version = service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "1.0.0", null, null, null),
+        query(), BASE, REPOSITORY, false);
+    Map<?, ?> json = objectMapper.readValue(version.body(), Map.class);
+    assertEquals("older description", json.get("description"));
+    assertEquals(Map.of("vscode", "^1.60.0"), json.get("engines"));
+
+    service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
+        false);
+    Map<?, ?> engines = (Map<?, ?>) stored.get("1.0.0").attributes()
+        .get("openvsxPackageJson");
+    assertEquals("older description",
+        stored.get("1.0.0").attributes().get("openvsxDescription"));
+    assertEquals(Map.of("vscode", "^1.60.0"), engines.get("engines"));
+  }
+
+  @Test
+  void searchAppliesTheCategoryFilterAgainstCachedProxyViews() throws Exception {
+    sharedCache.putString("openvsx-refresh-all", "1", "1", Duration.ofSeconds(30));
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component("acme", "demo", "1.0.0", null, Map.of("categories", List.of("Other"))),
+        component("acme", "other", "2.0.0", null, Map.of("categories", List.of("Other")))));
+
+    RepositoryResponse response = service.get(proxy, path(OpenVsxPath.Kind.SEARCH),
+        query(null, "Programming Languages", null), BASE, REPOSITORY, false);
+
+    assertEquals(0, ((List<?>) objectMapper.readValue(response.body(), Map.class)
+        .get("extensions")).size());
+  }
+
+  private static ComponentRecord jdbcCopy(ComponentRecord record) {
+    Map<String, Object> attributes = new LinkedHashMap<>(record.attributes());
+    if (attributes.get("openvsxSize") instanceof Number size) {
+      attributes.put("openvsxSize", size.intValue());
+    }
+    return new ComponentRecord(1L, record.repositoryId(), record.format(), record.namespace(),
+        record.name(), record.version(), record.kind(), record.coordinateHash(),
+        java.util.Collections.unmodifiableMap(attributes), record.lastUpdatedAt());
+  }
+
+  private static ComponentRecord withId(ComponentRecord record) {
+    return new ComponentRecord(1L, record.repositoryId(), record.format(), record.namespace(),
+        record.name(), record.version(), record.kind(), record.coordinateHash(),
+        record.attributes(), record.lastUpdatedAt());
+  }
+
   private void stubRefreshFor(RepositoryRuntime runtime, OpenVsxExtensionView view) {
     when(components.listByName(runtime.id(), view.name())).thenReturn(List.of(
         componentFor(view)));

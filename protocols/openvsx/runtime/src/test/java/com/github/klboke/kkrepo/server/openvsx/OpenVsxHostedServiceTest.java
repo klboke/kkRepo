@@ -7,6 +7,7 @@ import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.proxy;
 import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.query;
 import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.runtime;
 import static com.github.klboke.kkrepo.server.openvsx.OpenVsxTestFixtures.vsix;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,6 +16,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,17 +27,26 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxPath;
+import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
+import com.github.klboke.kkrepo.server.routing.openvsx.OpenVsxProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class OpenVsxHostedServiceTest {
   private static final String BASE = "https://repo.test";
@@ -260,7 +272,8 @@ class OpenVsxHostedServiceTest {
         .thenReturn(Optional.of(asset("acme/demo/1.0.0/demo-1.0.0.vsix")));
 
     assertEquals(204,
-        service.deleteExtension(hosted, "acme", "demo", "1.0.0", null, true).status());
+        service.deleteExtension(hosted, "acme", "demo", "1.0.0", null, "demo-1.0.0.vsix", true)
+            .status());
   }
 
   @Test
@@ -387,6 +400,105 @@ class OpenVsxHostedServiceTest {
 
     assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.stagedGet(hosted,
         path(OpenVsxPath.Kind.REVIEWS), query(), BASE, REPOSITORY, staged, false));
+  }
+
+  @Test
+  void vsixPackageAssetAndExplicitVspackageServeTheSamePublishedBytes() throws Exception {
+    ComponentRecord component = component("acme", "demo", "1.2.3");
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component));
+    byte[] published = vsix(PACKAGE_JSON);
+    when(assets.serve(eq(hosted), eq("acme/demo/1.2.3/demo-1.2.3.vsix"), eq(false)))
+        .thenAnswer(invocation -> RepositoryResponse.ok(
+            new ByteArrayInputStream(published), published.length, "application/octet-stream",
+            null, null));
+
+    RepositoryResponse packageAsset = service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_ASSET, "acme", "demo", "1.2.3", null, null,
+            "Microsoft.VisualStudio.Services.VSIXPackage"), query(), BASE, REPOSITORY, false);
+    RepositoryResponse vspackage = service.get(hosted,
+        path(OpenVsxPath.Kind.VSCODE_VSPACKAGE, "acme", "demo", "1.2.3", null, null, null),
+        query(), BASE, REPOSITORY, false);
+
+    assertArrayEquals(published, packageAsset.body().readAllBytes());
+    assertArrayEquals(published, vspackage.body().readAllBytes());
+    verify(assets, times(2)).serve(eq(hosted), eq("acme/demo/1.2.3/demo-1.2.3.vsix"), eq(false));
+    verify(assets, never()).extract(eq(hosted), any(), any(), eq(false));
+  }
+
+  @Test
+  void deletingAMissingFileOrEmbeddedMemberLeavesThePackage() throws Exception {
+    ComponentRecord component = component("acme", "demo", "1.0.0");
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component));
+    when(assets.find(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix"))
+        .thenReturn(Optional.of(asset("acme/demo/1.0.0/demo-1.0.0.vsix")));
+    OpenVsxProtocolHandler handler = new OpenVsxProtocolHandler(
+        service, mock(OpenVsxProxyService.class), mock(OpenVsxGroupService.class),
+        new ForwardedHeaderPolicy(""), objectMapper);
+
+    for (String file : List.of("not-a-real-file.txt", "extension/package.json")) {
+      assertThrows(RepositoryExceptions.NotFoundException.class,
+          () -> handler.handle(deleteRequest(
+              hosted, "api/acme/demo/1.0.0/file/" + file)));
+    }
+    verify(assets, never()).delete(any(), any());
+
+    org.springframework.http.ResponseEntity<?> deleted = handler.handle(deleteRequest(
+        hosted, "api/acme/demo/1.0.0/file/demo-1.0.0.vsix"));
+    assertEquals(204, deleted.getStatusCode().value());
+    verify(assets).delete(hosted, "acme/demo/1.0.0/demo-1.0.0.vsix");
+  }
+
+  @Test
+  void vsceTargetPlatformsFromTheManifestPublishAsDistinctStoragePaths() throws Exception {
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(components.listByName(1L, "platform")).thenReturn(List.of());
+    when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(),
+        any())).thenReturn(true);
+
+    byte[] linux = vsixWithManifest("linux-x64");
+    byte[] windows = vsixWithManifest("win32-x64");
+    service.publish(hosted, new ByteArrayInputStream(linux), "alice", "127.0.0.1", BASE,
+        REPOSITORY);
+    service.publish(hosted, new ByteArrayInputStream(windows), "alice", "127.0.0.1", BASE,
+        REPOSITORY);
+
+    ArgumentCaptor<String> paths = ArgumentCaptor.forClass(String.class);
+    verify(assets, times(2)).storeHosted(eq(hosted), any(), any(), paths.capture(), any(), any(),
+        anyLong(), any(), any());
+    assertEquals(List.of(
+        "acme/platform/1.0.0/acme.platform-1.0.0-linux-x64.vsix",
+        "acme/platform/1.0.0/acme.platform-1.0.0-win32-x64.vsix"), paths.getAllValues());
+  }
+
+  private static RepositoryProtocolRequest deleteRequest(
+      RepositoryRuntime runtime, String path) {
+    MockHttpServletRequest servlet = new MockHttpServletRequest(
+        "DELETE", "/repository/demo/" + path);
+    return new RepositoryProtocolRequest(
+        runtime, runtime.name(), path, HttpMethod.DELETE, servlet, null, null);
+  }
+
+  private static byte[] vsixWithManifest(String targetPlatform) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+      zip.putNextEntry(new ZipEntry("extension/package.json"));
+      zip.write(("{\"publisher\":\"acme\",\"name\":\"platform\",\"version\":\"1.0.0\"}")
+          .getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+      zip.putNextEntry(new ZipEntry("extension.vsixmanifest"));
+      zip.write(("""
+          <?xml version="1.0" encoding="utf-8"?>
+          <PackageManifest Version="2.0.0"
+              xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+            <Metadata>
+              <Identity Language="en-US" Id="platform" Version="1.0.0" Publisher="acme"
+                  TargetPlatform="%s" />
+            </Metadata>
+          </PackageManifest>
+          """).formatted(targetPlatform).getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+    }
+    return bytes.toByteArray();
   }
 
   private static AssetRecord asset(String path) {

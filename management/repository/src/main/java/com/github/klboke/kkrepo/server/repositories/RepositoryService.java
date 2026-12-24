@@ -1993,14 +1993,6 @@ public class RepositoryService implements RepositoryQueries {
     return value == null || value.toString().isBlank() ? null : value.toString().trim();
   }
 
-  private static String readGroupWritableMember(RepositoryRecord record) {
-    if (record.attributes() == null) return null;
-    Object raw = record.attributes().get("group");
-    if (!(raw instanceof Map<?, ?> group)) return null;
-    Object value = group.get("writableMember");
-    return value == null || value.toString().isBlank() ? null : value.toString().trim();
-  }
-
   private void validateGroupWriteTarget(
       String groupName, RepositoryFormat format, GroupSettings group) {
     String target = group == null ? null : group.writeRepository();

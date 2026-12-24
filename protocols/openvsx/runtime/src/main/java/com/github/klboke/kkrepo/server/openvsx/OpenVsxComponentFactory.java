@@ -32,6 +32,9 @@ final class OpenVsxComponentFactory {
     attributes.put("openvsxFileName", inspected.fileName());
     attributes.put("openvsxPath", path);
     attributes.put("openvsxPackageJson", inspected.packageJson());
+    if (!inspected.files().isEmpty()) {
+      attributes.put("openvsxFiles", inspected.files());
+    }
     attributes.put("openvsxSha1", sha1);
     attributes.put("openvsxSha256", sha256);
     attributes.put("openvsxSize", size);

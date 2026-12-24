@@ -21,7 +21,31 @@ record OpenVsxExtensionView(
     String storagePath,
     long size,
     String sha1,
-    String sha256) {
+    String sha256,
+    Map<String, String> files) {
+
+  OpenVsxExtensionView {
+    files = files == null ? Map.of() : files;
+  }
+
+  OpenVsxExtensionView(
+      String namespace,
+      String name,
+      String version,
+      String targetPlatform,
+      boolean prerelease,
+      String fileName,
+      String displayName,
+      String description,
+      Map<String, Object> packageJson,
+      Instant timestamp,
+      String storagePath,
+      long size,
+      String sha1,
+      String sha256) {
+    this(namespace, name, version, targetPlatform, prerelease, fileName, displayName, description,
+        packageJson, timestamp, storagePath, size, sha1, sha256, Map.of());
+  }
 
   @SuppressWarnings("unchecked")
   static OpenVsxExtensionView fromComponent(ComponentRecord component) {
@@ -37,6 +61,14 @@ record OpenVsxExtensionView(
       timestamp = Instant.parse(string(attributes.get("openvsxTimestamp"), Instant.EPOCH.toString()));
     } catch (RuntimeException ignored) {
       timestamp = component.lastUpdatedAt() == null ? Instant.EPOCH : component.lastUpdatedAt();
+    }
+    Map<String, String> files = Map.of();
+    if (attributes.get("openvsxFiles") instanceof Map<?, ?> recorded) {
+      Map<String, String> copy = new LinkedHashMap<>();
+      recorded.forEach((key, value) -> {
+        if (key != null && value != null) copy.put(key.toString(), value.toString());
+      });
+      files = Map.copyOf(copy);
     }
     return new OpenVsxExtensionView(
         component.namespace(),
@@ -56,7 +88,8 @@ record OpenVsxExtensionView(
         string(attributes.get("openvsxPath"), null),
         longValue(attributes.get("openvsxSize")),
         string(attributes.get("openvsxSha1"), null),
-        string(attributes.get("openvsxSha256"), null));
+        string(attributes.get("openvsxSha256"), null),
+        files);
   }
 
   static String defaultFileName(

@@ -4,15 +4,19 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.openvsx.OpenVsxCoordinates;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -20,11 +24,14 @@ import org.springframework.stereotype.Component;
  *
  * <p>Only the canonical {@code extension/package.json} (or a single root {@code package.json}) is
  * read. Symlinks, absolute entries, traversal and oversized members are rejected before a
- * publication becomes visible.
+ * publication becomes visible. The optional {@code extension.vsixmanifest} identity supplies the
+ * target platform that vsce records outside package.json, and the actual archive member names of
+ * the manifest and documentation resources are retained for metadata links.
  */
 @Component
 final class OpenVsxVsixInspector {
   private static final int MAX_PACKAGE_JSON_BYTES = 4 * 1024 * 1024;
+  private static final int MAX_VSIX_MANIFEST_BYTES = 1024 * 1024;
   private static final int MAX_ENTRIES = 100_000;
   private static final long MAX_TOTAL_ENTRY_BYTES = 2L * 1024 * 1024 * 1024;
 
@@ -37,8 +44,9 @@ final class OpenVsxVsixInspector {
   Inspected inspect(Path file, String submittedFileName) {
     try (ZipInputStream zip = new BoundedZipInputStream(
         Files.newInputStream(file), MAX_TOTAL_ENTRY_BYTES)) {
-      ZipEntry selected = null;
       Map<String, byte[]> candidates = new LinkedHashMap<>();
+      List<String> resourceEntries = new ArrayList<>();
+      byte[] vsixManifest = null;
       ZipEntry entry;
       int entries = 0;
       long totalEntryBytes = 0;
@@ -57,18 +65,28 @@ final class OpenVsxVsixInspector {
         String name = entry.getName();
         validateEntryName(name);
         if (entry.isDirectory()) continue;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("extension/") || lower.equals("extension.vsixmanifest")
+            || lower.equals("extension/extension.vsixmanifest")) {
+          resourceEntries.add(name);
+        }
         if (name.equals("extension/package.json") || name.equals("package.json")) {
           candidates.put(name, readBounded(zip, MAX_PACKAGE_JSON_BYTES));
-          selected = entry;
+        } else if (lower.equals("extension.vsixmanifest")
+            || lower.equals("extension/extension.vsixmanifest")) {
+          if (vsixManifest == null) {
+            vsixManifest = readBounded(zip, MAX_VSIX_MANIFEST_BYTES);
+          }
         }
       }
       if (candidates.isEmpty()) {
         throw new RepositoryExceptions.BadRequestException(
             "VSIX does not contain extension/package.json");
       }
-      byte[] packageJson = candidates.containsKey("extension/package.json")
-          ? candidates.get("extension/package.json")
-          : candidates.get("package.json");
+      String manifestPath = candidates.containsKey("extension/package.json")
+          ? "extension/package.json"
+          : "package.json";
+      byte[] packageJson = candidates.get(manifestPath);
       Map<String, Object> parsed = objectMapper.readValue(
           packageJson, new TypeReference<LinkedHashMap<String, Object>>() {});
       String publisher = string(parsed.get("publisher"));
@@ -84,9 +102,13 @@ final class OpenVsxVsixInspector {
       }
       String targetPlatform = firstNonBlank(
           string(parsed.get("targetPlatform")), string(parsed.get("targetPlatformName")));
+      if (targetPlatform == null || targetPlatform.isBlank()) {
+        targetPlatform = manifestPlatform(vsixManifest);
+      }
       if (!OpenVsxCoordinates.validTargetPlatform(targetPlatform)) {
         targetPlatform = null;
       }
+      Map<String, String> files = resourceFiles(manifestPath, parsed, resourceEntries);
       boolean prerelease = Boolean.TRUE.equals(parsed.get("preview"))
           || version.contains("-");
       String platformSuffix = targetPlatform == null || targetPlatform.isBlank()
@@ -95,10 +117,70 @@ final class OpenVsxVsixInspector {
           ? publisher + "." + name + "-" + version + platformSuffix + ".vsix"
           : safeFileName(submittedFileName);
       return new Inspected(publisher, name, version, targetPlatform, prerelease, fileName,
-          string(parsed.get("displayName")), string(parsed.get("description")), parsed);
+          string(parsed.get("displayName")), string(parsed.get("description")), parsed, files);
     } catch (IOException error) {
       throw new RepositoryExceptions.BadRequestException("Invalid VSIX archive", error);
     }
+  }
+
+  private static Map<String, String> resourceFiles(
+      String manifestPath, Map<String, Object> packageJson, List<String> entries) {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("manifest", manifestPath);
+    String icon = string(packageJson.get("icon"));
+    if (icon != null && !icon.isBlank()) {
+      String normalized = icon.trim().replace('\\', '/');
+      while (normalized.startsWith("./")) normalized = normalized.substring(2);
+      while (normalized.startsWith("/")) normalized = normalized.substring(1);
+      if (!normalized.startsWith("extension/")) normalized = "extension/" + normalized;
+      String actual = matchEntry(entries, normalized);
+      if (actual != null) files.put("icon", actual);
+    }
+    putIfPresent(files, "readme", matchEntry(entries,
+        "extension/readme.md", "extension/readme.markdown", "extension/readme.txt",
+        "extension/readme"));
+    putIfPresent(files, "license", matchEntry(entries,
+        "extension/license.txt", "extension/license.md", "extension/license"));
+    putIfPresent(files, "changelog", matchEntry(entries,
+        "extension/changelog.md", "extension/changelog.txt", "extension/changelog"));
+    return files;
+  }
+
+  private static void putIfPresent(Map<String, String> files, String key, String value) {
+    if (value != null) files.put(key, value);
+  }
+
+  private static String matchEntry(List<String> entries, String... candidates) {
+    for (String candidate : candidates) {
+      for (String entry : entries) {
+        if (entry.equalsIgnoreCase(candidate)) return entry;
+      }
+    }
+    return null;
+  }
+
+  private static String manifestPlatform(byte[] xml) {
+    if (xml == null || xml.length == 0) return null;
+    try {
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+      factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+      factory.setXIncludeAware(false);
+      factory.setExpandEntityReferences(false);
+      org.w3c.dom.Document document = factory.newDocumentBuilder()
+          .parse(new ByteArrayInputStream(xml));
+      org.w3c.dom.NodeList identities = document.getElementsByTagName("Identity");
+      if (identities.getLength() == 0) return null;
+      org.w3c.dom.Node item = identities.item(0);
+      if (item instanceof org.w3c.dom.Element element) {
+        String value = element.getAttribute("TargetPlatform");
+        return value == null || value.isBlank() ? null : value.trim();
+      }
+    } catch (Exception ignored) {
+      // A malformed optional manifest must not reject an otherwise valid package.
+    }
+    return null;
   }
 
   private static void validateEntryName(String name) {
@@ -158,6 +240,25 @@ final class OpenVsxVsixInspector {
       String fileName,
       String displayName,
       String description,
-      Map<String, Object> packageJson) {
+      Map<String, Object> packageJson,
+      Map<String, String> files) {
+
+    Inspected {
+      files = files == null ? Map.of() : Map.copyOf(files);
+    }
+
+    Inspected(
+        String namespace,
+        String name,
+        String version,
+        String targetPlatform,
+        boolean prerelease,
+        String fileName,
+        String displayName,
+        String description,
+        Map<String, Object> packageJson) {
+      this(namespace, name, version, targetPlatform, prerelease, fileName, displayName,
+          description, packageJson, Map.of());
+    }
   }
 }

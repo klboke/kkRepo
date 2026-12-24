@@ -214,22 +214,7 @@ public class OpenVsxGroupService {
 
   private static List<OpenVsxExtensionView> filter(
       List<OpenVsxExtensionView> views, OpenVsxQuery query) {
-    List<OpenVsxExtensionView> filtered = new ArrayList<>();
-    for (OpenVsxExtensionView view : views) {
-      if (!query.matches(view.namespace(), view.name(), view.version())) continue;
-      if (query.hasTextQuery() && !matchesText(view, query.query())) continue;
-      filtered.add(view);
-    }
-    return filtered;
-  }
-
-  private static boolean matchesText(OpenVsxExtensionView view, String query) {
-    String needle = query.toLowerCase(java.util.Locale.ROOT);
-    return view.name().toLowerCase(java.util.Locale.ROOT).contains(needle)
-        || (view.displayName() != null
-            && view.displayName().toLowerCase(java.util.Locale.ROOT).contains(needle))
-        || (view.description() != null
-            && view.description().toLowerCase(java.util.Locale.ROOT).contains(needle));
+    return OpenVsxFilters.apply(views, query);
   }
 
   private MemberService memberService(RepositoryRuntime member) {

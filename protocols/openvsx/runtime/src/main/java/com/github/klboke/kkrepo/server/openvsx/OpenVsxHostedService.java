@@ -152,14 +152,6 @@ public class OpenVsxHostedService {
             metadata.extensionJson(baseUrl, repository, views, selected,
                 path.targetPlatform()), headOnly);
       }
-      case PLATFORM_EXTENSION -> {
-        List<OpenVsxExtensionView> views = views(runtime, path.namespace(), path.extension());
-        OpenVsxExtensionView selected = metadata.latest(views, path.targetPlatform());
-        if (selected == null) throw notFound(path.rawPath());
-        yield metadata.json(
-            metadata.extensionJson(baseUrl, repository, views, selected,
-                path.targetPlatform()), headOnly);
-      }
       case EXTENSION_VERSIONS, PLATFORM_VERSIONS -> metadata.json(
           metadata.versionsJson(baseUrl, repository,
               views(runtime, path.namespace(), path.extension()), query.offset(), query.size()),
@@ -198,20 +190,31 @@ public class OpenVsxHostedService {
         }
         yield assets.extract(runtime, view.storagePath(), member, headOnly);
       }
+      case PLATFORM_EXTENSION -> {
+        List<OpenVsxExtensionView> views = views(runtime, path.namespace(), path.extension());
+        OpenVsxExtensionView selected = metadata.latest(views, path.targetPlatform());
+        if (selected == null) throw notFound(path.rawPath());
+        yield metadata.json(
+            metadata.extensionJson(baseUrl, repository, views, selected,
+                path.targetPlatform()), headOnly);
+      }
       case VSCODE_VSPACKAGE -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
-            path.version(), null);
+            path.version(), query.targetPlatform());
         yield assets.serve(runtime, view.storagePath(), headOnly);
       }
       case VSCODE_ASSET -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
-            path.version(), null);
+            path.version(), query.targetPlatform());
+        if (isVsixPackageAsset(path.assetType())) {
+          yield assets.serve(runtime, view.storagePath(), headOnly);
+        }
         yield assets.extract(runtime, view.storagePath(), assetMember(path.assetType(), view),
             headOnly);
       }
       case VSCODE_UNPKG -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
-            path.version(), null);
+            path.version(), query.targetPlatform());
         yield assets.extract(runtime, view.storagePath(), path.filePath(), headOnly);
       }
       default -> throw notFound(path.rawPath());
@@ -240,9 +243,24 @@ public class OpenVsxHostedService {
 
   public RepositoryResponse deleteExtension(
       RepositoryRuntime runtime, String namespace, String extension, String version,
-      String targetPlatform, boolean enforcePolicy) {
+      String targetPlatform, String fileName, boolean enforcePolicy) {
     OpenVsxExtensionView view = requireView(runtime, namespace, extension, version, targetPlatform);
+    String storedPlatform = normalizePlatform(view.targetPlatform());
+    String requestedPlatform = normalizePlatform(targetPlatform);
+    if (!storedPlatform.equals(requestedPlatform)) {
+      throw new RepositoryExceptions.NotFoundException(
+          namespace + "/" + extension + "/" + version);
+    }
+    if (fileName == null || !fileName.equals(view.fileName())) {
+      throw new RepositoryExceptions.NotFoundException(
+          fileName == null ? namespace + "/" + extension + "/" + version : fileName);
+    }
     return delete(runtime, view.storagePath(), enforcePolicy);
+  }
+
+  private static String normalizePlatform(String targetPlatform) {
+    return targetPlatform == null || targetPlatform.isBlank()
+        || "universal".equals(targetPlatform) ? "universal" : targetPlatform;
   }
 
   public RepositoryResponse delete(RepositoryRuntime runtime, String path, boolean enforcePolicy) {
@@ -338,36 +356,7 @@ public class OpenVsxHostedService {
   }
 
   private List<OpenVsxExtensionView> filter(RepositoryRuntime runtime, OpenVsxQuery query) {
-    List<OpenVsxExtensionView> all = views(runtime);
-    List<OpenVsxExtensionView> filtered = new ArrayList<>();
-    for (OpenVsxExtensionView view : all) {
-      if (!query.matches(view.namespace(), view.name(), view.version())) continue;
-      if (query.hasTextQuery() && !matchesText(view, query.query())) continue;
-      if (query.category() != null && !query.category().isBlank()
-          && !categories(view).contains(query.category())) {
-        continue;
-      }
-      filtered.add(view);
-    }
-    return filtered;
-  }
-
-  private static boolean matchesText(OpenVsxExtensionView view, String query) {
-    String needle = query.toLowerCase(java.util.Locale.ROOT);
-    return view.name().toLowerCase(java.util.Locale.ROOT).contains(needle)
-        || (view.displayName() != null
-            && view.displayName().toLowerCase(java.util.Locale.ROOT).contains(needle))
-        || (view.description() != null
-            && view.description().toLowerCase(java.util.Locale.ROOT).contains(needle))
-        || view.namespace().toLowerCase(java.util.Locale.ROOT).contains(needle);
-  }
-
-  private static List<String> categories(OpenVsxExtensionView view) {
-    Object value = view.packageJson().get("categories");
-    if (value instanceof List<?> list) {
-      return list.stream().map(Object::toString).toList();
-    }
-    return List.of();
+    return OpenVsxFilters.apply(views(runtime), query);
   }
 
   private OpenVsxExtensionView requireView(
@@ -384,15 +373,28 @@ public class OpenVsxHostedService {
     return view;
   }
 
+  private static boolean isVsixPackageAsset(String assetType) {
+    return "Microsoft.VisualStudio.Services.VSIXPackage".equals(assetType);
+  }
+
+  private static String memberOr(OpenVsxExtensionView view, String key, String fallback) {
+    String member = view.files() == null ? null : view.files().get(key);
+    return member != null && !member.isBlank() ? member : fallback;
+  }
+
   private static String assetMember(String assetType, OpenVsxExtensionView view) {
     if (assetType == null) return "";
     return switch (assetType) {
-      case "Microsoft.VisualStudio.Services.Icons.Default" -> stringOr(view.packageJson().get("icon"),
-          "extension/icon.png");
-      case "Microsoft.VisualStudio.Services.Content.Details" -> "extension/README.md";
-      case "Microsoft.VisualStudio.Services.Content.Changelog" -> "extension/CHANGELOG.md";
-      case "Microsoft.VisualStudio.Code.Manifest" -> "extension/package.json";
-      case "Microsoft.VisualStudio.Services.Content.License" -> "extension/LICENSE";
+      case "Microsoft.VisualStudio.Services.Icons.Default" -> memberOr(view, "icon",
+          stringOr(view.packageJson().get("icon"), "extension/icon.png"));
+      case "Microsoft.VisualStudio.Services.Content.Details" -> memberOr(
+          view, "readme", "extension/README.md");
+      case "Microsoft.VisualStudio.Services.Content.Changelog" -> memberOr(
+          view, "changelog", "extension/CHANGELOG.md");
+      case "Microsoft.VisualStudio.Code.Manifest" -> memberOr(
+          view, "manifest", "extension/package.json");
+      case "Microsoft.VisualStudio.Services.Content.License" -> memberOr(
+          view, "license", "extension/LICENSE");
       case "Microsoft.VisualStudio.Services.VsixManifest" -> "extension.vsixmanifest";
       case "Microsoft.VisualStudio.Services.VsixSignature" -> "extension.vsixsignature";
       default -> "";

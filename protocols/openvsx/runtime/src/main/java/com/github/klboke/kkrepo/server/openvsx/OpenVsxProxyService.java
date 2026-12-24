@@ -86,6 +86,14 @@ public class OpenVsxProxyService {
         List<OpenVsxExtensionView> views = refresh(runtime, path.namespace(), path.extension());
         OpenVsxExtensionView selected = metadata.findVersion(views, path.version(),
             path.targetPlatform());
+        if (selected != null && !isAuthoritative(runtime, selected)) {
+          String platform = path.targetPlatform() == null
+              ? selected.targetPlatform() : path.targetPlatform();
+          fetchVersionMetadata(runtime, selected.namespace(), selected.name(),
+              selected.version(), platform);
+          views = views(runtime, path.namespace(), path.extension());
+          selected = metadata.findVersion(views, path.version(), path.targetPlatform());
+        }
         if (selected == null) throw notFound(path.rawPath());
         yield metadata.json(
             metadata.extensionJson(baseUrl, repository, views, selected,
@@ -138,15 +146,19 @@ public class OpenVsxProxyService {
         yield fetchMember(runtime, view, member, headOnly);
       }
       case VSCODE_VSPACKAGE -> fetchVsix(runtime,
-          requireView(runtime, path.namespace(), path.extension(), path.version(), null), headOnly);
+          requireView(runtime, path.namespace(), path.extension(), path.version(),
+              query.targetPlatform()), headOnly);
       case VSCODE_ASSET -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
-            path.version(), null);
+            path.version(), query.targetPlatform());
+        if (isVsixPackageAsset(path.assetType())) {
+          yield fetchVsix(runtime, view, headOnly);
+        }
         yield fetchMember(runtime, view, assetMember(path.assetType(), view), headOnly);
       }
       case VSCODE_UNPKG -> {
         OpenVsxExtensionView view = requireView(runtime, path.namespace(), path.extension(),
-            path.version(), null);
+            path.version(), query.targetPlatform());
         yield fetchMember(runtime, view, path.filePath(), headOnly);
       }
       default -> throw notFound(path.rawPath());
@@ -303,14 +315,21 @@ public class OpenVsxProxyService {
     attributes.put("openvsxDisplayName", string(metadata.get("displayName"), null));
     attributes.put("openvsxDescription", string(metadata.get("description"), null));
     attributes.put("cacheSource", "proxy");
+    if (authoritative) attributes.put("openvsxAuthoritative", true);
+    Map<String, String> recordedFiles = proxyFiles(metadata);
+    if (!recordedFiles.isEmpty()) attributes.put("openvsxFiles", recordedFiles);
     if (remoteFile != null) attributes.put("openvsxRemoteFile", remoteFile);
     byte[] coordinateHash = PersistenceHashes.componentCoordinateHash(namespace,
         OpenVsxCoordinates.normalizeName(extension), versionKey);
     Optional<ComponentRecord> existing = components.findByCoordinateHash(
         runtime.id(), coordinateHash);
-    if (existing.isPresent()
-        && java.util.Objects.equals(existing.get().attributes(), attributes)) {
-      return;
+    if (existing.isPresent()) {
+      Map<String, Object> previous = existing.get().attributes() == null
+          ? Map.of() : existing.get().attributes();
+      if (!authoritative && Boolean.TRUE.equals(previous.get("openvsxAuthoritative"))) {
+        return;
+      }
+      if (sameAttributes(previous, attributes)) return;
     }
     ComponentRecord component = new ComponentRecord(
         null, runtime.id(), RepositoryFormat.OPENVSX, namespace,
@@ -318,6 +337,44 @@ public class OpenVsxProxyService {
         OpenVsxComponentFactory.KIND, coordinateHash,
         java.util.Collections.unmodifiableMap(attributes), Instant.now());
     components.upsertReturningId(component);
+  }
+
+  private static Map<String, String> proxyFiles(Map<String, Object> metadata) {
+    Object raw = metadata.get("files");
+    if (!(raw instanceof Map<?, ?> files)) return Map.of();
+    Map<String, String> recorded = new LinkedHashMap<>();
+    for (String key : List.of("manifest", "icon", "readme", "license", "changelog")) {
+      Object value = files.get(key);
+      if (!(value instanceof String url)) continue;
+      int marker = url.indexOf("/file/");
+      if (marker < 0) continue;
+      String member = url.substring(marker + "/file/".length());
+      if (!member.isBlank()) recorded.put(key, member);
+    }
+    return recorded.isEmpty() ? Map.of() : Map.copyOf(recorded);
+  }
+
+  private boolean sameAttributes(Map<String, Object> left, Map<String, Object> right) {
+    try {
+      return objectMapper.writeValueAsString(canonical(left))
+          .equals(objectMapper.writeValueAsString(canonical(right)));
+    } catch (IOException error) {
+      return false;
+    }
+  }
+
+  private static Object canonical(Object value) {
+    if (value instanceof Map<?, ?> map) {
+      java.util.TreeMap<String, Object> sorted = new java.util.TreeMap<>();
+      map.forEach((key, item) -> sorted.put(String.valueOf(key), canonical(item)));
+      return sorted;
+    }
+    if (value instanceof List<?> list) {
+      List<Object> copy = new ArrayList<>(list.size());
+      for (Object item : list) copy.add(canonical(item));
+      return copy;
+    }
+    return value;
   }
 
   private RepositoryResponse fetchVsix(
@@ -348,17 +405,32 @@ public class OpenVsxProxyService {
 
   private OpenVsxExtensionView ensureVersionProjected(
       RepositoryRuntime runtime, OpenVsxExtensionView view) {
-    Map<String, Object> attributes = attributes(runtime, view);
-    if (attributes.get("openvsxRemoteFile") != null) return view;
-    Map<String, Object> versionMetadata = fetchJson(runtime,
-        metadataCachePath(view.namespace(), view.name()) + "/" + view.version(),
-        remoteBase(runtime) + "api/" + view.namespace() + "/" + view.name() + "/"
-            + view.version());
-    project(runtime, view.namespace(), view.name(), versionMetadata, view.version());
+    if (isAuthoritative(runtime, view)) return view;
+    fetchVersionMetadata(runtime, view.namespace(), view.name(), view.version(),
+        view.targetPlatform());
     return views(runtime, view.namespace(), view.name()).stream()
         .filter(candidate -> candidate.versionKey().equals(view.versionKey()))
         .findFirst()
         .orElse(view);
+  }
+
+  private boolean isAuthoritative(RepositoryRuntime runtime, OpenVsxExtensionView view) {
+    Map<String, Object> attributes = attributes(runtime, view);
+    return attributes.get("openvsxRemoteFile") != null
+        || Boolean.TRUE.equals(attributes.get("openvsxAuthoritative"));
+  }
+
+  private void fetchVersionMetadata(
+      RepositoryRuntime runtime, String namespace, String name, String version,
+      String targetPlatform) {
+    String platform = targetPlatform == null || targetPlatform.isBlank()
+        || "universal".equals(targetPlatform) ? null : targetPlatform;
+    String cachePath = metadataCachePath(namespace, name)
+        + (platform == null ? "" : "/" + platform) + "/" + version;
+    String remoteUrl = remoteBase(runtime) + "api/" + namespace + "/" + name + "/"
+        + (platform == null ? "" : platform + "/") + version;
+    Map<String, Object> metadata = fetchJson(runtime, cachePath, remoteUrl);
+    project(runtime, namespace, name, metadata, version, true);
   }
 
   private Map<String, Object> attributes(
@@ -413,22 +485,7 @@ public class OpenVsxProxyService {
 
   private List<OpenVsxExtensionView> filter(
       List<OpenVsxExtensionView> views, OpenVsxQuery query) {
-    List<OpenVsxExtensionView> filtered = new ArrayList<>();
-    for (OpenVsxExtensionView view : views) {
-      if (!query.matches(view.namespace(), view.name(), view.version())) continue;
-      if (query.hasTextQuery() && !matchesText(view, query.query())) continue;
-      filtered.add(view);
-    }
-    return filtered;
-  }
-
-  private static boolean matchesText(OpenVsxExtensionView view, String query) {
-    String needle = query.toLowerCase(java.util.Locale.ROOT);
-    return view.name().toLowerCase(java.util.Locale.ROOT).contains(needle)
-        || (view.displayName() != null
-            && view.displayName().toLowerCase(java.util.Locale.ROOT).contains(needle))
-        || (view.description() != null
-            && view.description().toLowerCase(java.util.Locale.ROOT).contains(needle));
+    return OpenVsxFilters.apply(views, query);
   }
 
   private Map<String, Object> fetchJson(
@@ -482,15 +539,28 @@ public class OpenVsxProxyService {
     return value.codePoints().noneMatch(ch -> ch < 0x20 || ch == 0x7f);
   }
 
+  private static boolean isVsixPackageAsset(String assetType) {
+    return "Microsoft.VisualStudio.Services.VSIXPackage".equals(assetType);
+  }
+
+  private static String memberOr(OpenVsxExtensionView view, String key, String fallback) {
+    String member = view.files() == null ? null : view.files().get(key);
+    return member != null && !member.isBlank() ? member : fallback;
+  }
+
   private static String assetMember(String assetType, OpenVsxExtensionView view) {
     if (assetType == null) return "";
     return switch (assetType) {
-      case "Microsoft.VisualStudio.Services.Icons.Default" -> stringOr(
-          view.packageJson().get("icon"), "extension/icon.png");
-      case "Microsoft.VisualStudio.Services.Content.Details" -> "extension/README.md";
-      case "Microsoft.VisualStudio.Services.Content.Changelog" -> "extension/CHANGELOG.md";
-      case "Microsoft.VisualStudio.Code.Manifest" -> "extension/package.json";
-      case "Microsoft.VisualStudio.Services.Content.License" -> "extension/LICENSE";
+      case "Microsoft.VisualStudio.Services.Icons.Default" -> memberOr(view, "icon",
+          stringOr(view.packageJson().get("icon"), "extension/icon.png"));
+      case "Microsoft.VisualStudio.Services.Content.Details" -> memberOr(
+          view, "readme", "extension/README.md");
+      case "Microsoft.VisualStudio.Services.Content.Changelog" -> memberOr(
+          view, "changelog", "extension/CHANGELOG.md");
+      case "Microsoft.VisualStudio.Code.Manifest" -> memberOr(
+          view, "manifest", "extension/package.json");
+      case "Microsoft.VisualStudio.Services.Content.License" -> memberOr(
+          view, "license", "extension/LICENSE");
       case "Microsoft.VisualStudio.Services.VsixManifest" -> "extension.vsixmanifest";
       case "Microsoft.VisualStudio.Services.VsixSignature" -> "extension.vsixsignature";
       default -> "";

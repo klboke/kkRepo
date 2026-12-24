@@ -45,7 +45,23 @@ public class GroupWriteTargetService implements RepositoryWriteTargetResolver,
             || org.springframework.http.HttpMethod.PATCH.equals(method))) {
       return runtime;
     }
+    if (org.springframework.http.HttpMethod.POST.equals(method)
+        && runtime.format() == com.github.klboke.kkrepo.core.RepositoryFormat.OPENVSX
+        && isOpenVsxReadOnlyPost(path)) {
+      // Read-only gallery POSTs classify as reads in the permission filter; keep them on the
+      // group so every member is queried instead of silently redirecting to the write member.
+      return runtime;
+    }
     return writeTargetRuntime(runtime).orElse(runtime);
+  }
+
+  private static boolean isOpenVsxReadOnlyPost(String path) {
+    if (path == null) return false;
+    String normalized = path;
+    while (normalized.startsWith("/")) normalized = normalized.substring(1);
+    while (normalized.endsWith("/")) normalized = normalized.substring(0, normalized.length() - 1);
+    return "vscode/gallery/extensionquery".equals(normalized)
+        || "vscode/item".equals(normalized);
   }
 
   @Override

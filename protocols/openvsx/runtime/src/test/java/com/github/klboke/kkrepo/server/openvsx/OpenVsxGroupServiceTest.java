@@ -228,6 +228,40 @@ class OpenVsxGroupServiceTest {
   }
 
   @Test
+  void searchAppliesTheCategoryFilterToMergedMemberViews() throws Exception {
+    RepositoryRuntime hostedMember = hosted(2L, "hosted");
+    RepositoryRuntime group = group(1L, REPOSITORY, List.of(hostedMember));
+    when(hosted.views(hostedMember)).thenReturn(List.of(
+        OpenVsxExtensionView.fromComponent(component("acme", "demo", "1.0.0", null,
+            Map.of("categories", List.of("Other")))),
+        OpenVsxExtensionView.fromComponent(component("acme", "other", "2.0.0", null,
+            Map.of("categories", List.of("Other"))))));
+
+    RepositoryResponse response = service.get(group, path(OpenVsxPath.Kind.SEARCH),
+        query(null, "Programming Languages", null), BASE, REPOSITORY, false);
+
+    assertEquals(0, ((List<?>) objectMapper.readValue(response.body(), Map.class)
+        .get("extensions")).size());
+  }
+
+  @Test
+  void vsixPackageAssetRoutesThroughTheMatchingMember() {
+    RepositoryRuntime hostedMember = hosted(2L, "hosted");
+    RepositoryRuntime group = group(1L, REPOSITORY, List.of(hostedMember));
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
+    when(hosted.get(eq(hostedMember), any(), any(), any(), any(), anyBoolean()))
+        .thenReturn(expected);
+
+    RepositoryResponse response = service.get(group,
+        path(OpenVsxPath.Kind.VSCODE_ASSET, "acme", "demo", "1.0.0", null, null,
+            "Microsoft.VisualStudio.Services.VSIXPackage"), query(), BASE, REPOSITORY, false);
+
+    assertSame(expected, response);
+    org.mockito.Mockito.verify(hosted).get(eq(hostedMember), any(), any(), any(), any(),
+        anyBoolean());
+  }
+
+  @Test
   void ineligibleAndFailingMembersAreSkipped() throws Exception {
     RepositoryRuntime offline =
         OpenVsxTestFixtures.runtime(2L, "offline", RepositoryType.HOSTED, false, "ALLOW", null,

@@ -133,7 +133,8 @@ public class OpenVsxProtocolHandler implements RepositoryProtocolHandler {
         }
         RepositoryResponse response = switch (path.kind()) {
           case FILE, PLATFORM_FILE -> hosted.deleteExtension(runtime,
-              path.namespace(), path.extension(), path.version(), path.targetPlatform(), true);
+              path.namespace(), path.extension(), path.version(), path.targetPlatform(),
+              path.filePath(), true);
           default -> throw new RepositoryExceptions.MethodNotAllowed(
               "Delete a concrete extension version package");
         };

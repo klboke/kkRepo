@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.server.routingrules.RepositoryRoutingPolicy;
@@ -21,6 +22,7 @@ import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -393,6 +395,49 @@ class RepositoryProtocolDispatcherTest {
         HttpMethod.GET,
         "api/**/**",
         0));
+  }
+
+  @Test
+  void readOnlyOpenVsxGalleryPostKeepsTheGroupRuntimeWhilePublishUsesTheWriteTarget() {
+    RepositoryRuntime vsAux = fullRuntime(2L, "vs-aux", RepositoryType.HOSTED, List.of());
+    RepositoryRuntime vsMain = fullRuntime(3L, "vs-main", RepositoryType.HOSTED, List.of());
+    RepositoryRuntime group =
+        fullRuntime(1L, "group", RepositoryType.GROUP, List.of(vsAux, vsMain));
+    RepositoryRecord record = new RepositoryRecord(
+        1L, "group", RepositoryFormat.OPENVSX, RepositoryType.GROUP, "openvsx-group", true, 1L,
+        null, null, null, null, null, true,
+        Map.of("group", Map.of("writeRepository", "vs-aux")));
+    RepositoryDao repositoryDao = mock(RepositoryDao.class);
+    when(repositoryDao.findById(1L)).thenReturn(Optional.of(record));
+    RecordingHandler handler = new RecordingHandler(List.of(
+        RepositoryProtocolRoute.anyPath(
+            RepositoryFormat.OPENVSX, RepositoryType.GROUP, HttpMethod.POST, 0),
+        RepositoryProtocolRoute.anyPath(
+            RepositoryFormat.OPENVSX, RepositoryType.HOSTED, HttpMethod.POST, 0)),
+        ResponseEntity.ok().build());
+    RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
+    when(runtimes.resolve("group")).thenReturn(Optional.of(group));
+    RepositoryProtocolDispatcher dispatcher =
+        new RepositoryProtocolDispatcher(runtimes, List.of(handler));
+    dispatcher.setInterceptors(
+        List.of(new com.github.klboke.kkrepo.server.repositories.GroupWriteTargetService(
+            repositoryDao)));
+
+    dispatcher.dispatchRead("group",
+        request("POST", "/repository/group/vscode/gallery/extensionquery"), HttpMethod.POST);
+    assertEquals("group", handler.lastRequest.runtime().name());
+
+    dispatcher.dispatchRead("group",
+        request("POST", "/repository/group/api/-/publish"), HttpMethod.POST);
+    assertEquals("vs-aux", handler.lastRequest.runtime().name());
+  }
+
+  private static RepositoryRuntime fullRuntime(
+      long id, String name, RepositoryType type, List<RepositoryRuntime> members) {
+    return new RepositoryRuntime(
+        id, name, RepositoryFormat.OPENVSX, type, "openvsx-" + type.name().toLowerCase(), true,
+        1L, type == RepositoryType.HOSTED ? "ALLOW" : null, null, null, true, null, 60, 30, true,
+        null, members);
   }
 
   private static RepositoryProtocolDispatcher dispatcher(
