@@ -9,6 +9,12 @@ This document is an implementation reference. It records which Nexus method/path
 kkRepo at a pinned baseline, and separates that from what has actually been compared against a
 running Nexus. It is not a compatibility claim.
 
+## Terraform management endpoints added after the inventory
+
+For the current repository, blob store, bootstrap and security contracts, see the
+[management API mapping and live test instructions](../../../compat-test/nexus-management-mapping.md).
+The counts and missing paths below describe the pinned historical revisions.
+
 ## Reference points
 
 | Role | Artifact | Revision |

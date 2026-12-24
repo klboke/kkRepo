@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
+import com.github.klboke.kkrepo.server.catalog.NexusFields;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService.UsageSnapshot;
@@ -44,7 +45,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -56,7 +56,6 @@ import org.springframework.web.server.ResponseStatusException;
     BlobStoresController.BlobStoreProbeResult.class
 })
 @RestController
-@RequestMapping("/internal/blob-stores")
 public class BlobStoresController {
   private final BlobStoreDao blobStoreDao;
   private final S3BlobStoreAdmin s3BlobStoreAdmin;
@@ -81,7 +80,7 @@ public class BlobStoresController {
     this.deletionService = deletionService;
   }
 
-  @GetMapping("/statistics/usage")
+  @GetMapping("/internal/blob-stores/statistics/usage")
   public UsageSnapshot<BlobStoreUsage> statistics() {
     // SecurityManagementFilter requires nexus:blobstores:read for this endpoint.
     // Read only the catalog here: the count request must never probe S3/OSS/File stores.
@@ -127,7 +126,7 @@ public class BlobStoresController {
     this.environment = environment;
   }
 
-  @GetMapping
+  @GetMapping("/internal/blob-stores")
   public BlobStoresResponse list() {
     List<BlobStoreRecord> records = blobStoreRecords();
     List<BlobStoreView> stores = new ArrayList<>();
@@ -142,31 +141,138 @@ public class BlobStoresController {
     return new BlobStoresResponse(stores);
   }
 
-  @PostMapping
+  @PostMapping("/internal/blob-stores")
   public BlobStoreView create(@RequestBody BlobStoreRequest request) {
     String name = required(request.name(), "name");
     if (blobStoreDao.findByName(name).isPresent()) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Blob store name already exists");
     }
-    BlobStoreRecord record = toCreateRecord(name, request);
+    BlobStoreRecord stored = insertStore(toCreateRecord(name, request));
+    return toView(stored, summary(stored), isConfigured(stored), "database");
+  }
+
+  private BlobStoreRecord insertStore(BlobStoreRecord record) {
     validateFileRecord(record);
     validateAzureRecord(record);
     BlobStoreRecord stored = blobStoreDao.findById(blobStoreDao.insert(record)).orElseThrow();
     refreshBlobStoreCatalog();
-    return toView(stored, summary(stored), isConfigured(stored), "database");
+    return stored;
   }
 
-  @PutMapping("/{id}")
+  @PutMapping("/internal/blob-stores/{id}")
   public BlobStoreView update(@PathVariable("id") long id, @RequestBody BlobStoreRequest request) {
     BlobStoreRecord existing = blobStoreDao.findById(id)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
-    BlobStoreRecord updated = toUpdateRecord(existing, request);
+    BlobStoreRecord updated = NexusBlobStores.withQuota(toUpdateRecord(existing, request), NexusBlobStores.quota(existing));
+    updateStore(updated);
+    BlobStoreRecord stored = blobStoreDao.findById(id).orElseThrow();
+    return toView(stored, summary(stored), isConfigured(stored), "database");
+  }
+
+  private void updateStore(BlobStoreRecord updated) {
     validateFileRecord(updated);
     validateAzureRecord(updated);
     blobStoreDao.updateById(updated);
     refreshBlobStoreCatalog();
-    BlobStoreRecord stored = blobStoreDao.findById(id).orElseThrow();
-    return toView(stored, summary(stored), isConfigured(stored), "database");
+  }
+
+  @GetMapping("/service/rest/v1/blobstores")
+  public List<Map<String, Object>> nexusStores() {
+    List<BlobStoreRecord> records = blobStoreDao.list();
+    var usage = statistics.blobs(records.stream().map(BlobStoreRecord::id).toList()).usage();
+    return records.stream().map(store -> {
+      var size = usage.get(store.id());
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("name", store.name());
+      row.put("type", NexusBlobStores.label(store.type()));
+      row.put("softQuota", NexusBlobStores.quota(store));
+      row.put("blobCount", size.blobCount());
+      row.put("totalSizeInBytes", size.totalBytes());
+      long available = availableSpace(store);
+      row.put("availableSpaceInBytes", available);
+      row.put("unavailable", isFileStore(store) && available < 0);
+      return row;
+    }).toList();
+  }
+
+  private long availableSpace(BlobStoreRecord record) {
+    if (!isFileStore(record)) return -1;
+    try {
+      return java.nio.file.Files.getFileStore(toFileConfig(record).root()).getUsableSpace();
+    } catch (java.io.IOException | SecurityException unavailable) {
+      return -1;
+    }
+  }
+
+  @GetMapping("/service/rest/v1/blobstores/{name}/quota-status")
+  public Map<String, Object> quotaStatus(@PathVariable("name") String name) {
+    var store = namedStore(null, name);
+    var quota = NexusBlobStores.quota(store);
+    boolean violation = false;
+    String message = "Blob store " + name + " has no quota";
+    if (quota != null) {
+      long limit = ((Number) quota.get("limit")).longValue();
+      boolean remaining = "spaceRemainingQuota".equals(quota.get("type"));
+      if (remaining) {
+        long free = availableSpace(store);
+        if (free < 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        violation = free < limit;
+      } else {
+        var used = statistics.blobs(List.of(store.id())).usage().get(store.id()).totalBytes();
+        violation = used.compareTo(java.math.BigInteger.valueOf(limit)) > 0;
+      }
+      message = "Blob store " + name + (violation ? " exceeds " : " is within ") + quota.get("type") + " " + limit;
+    }
+    return Map.of("blobStoreName", name, "isViolation", violation, "message", message);
+  }
+
+  @GetMapping("/service/rest/v1/blobstores/{type}/{name}")
+  public Map<String, Object> nexusStore(@PathVariable("type") String type, @PathVariable("name") String name) {
+    var record = namedStore(type, name);
+    // A Terraform refresh only needs configuration. Avoid probing every bucket on every plan.
+    return NexusBlobStores.configuration(toView(record, null, isConfigured(record), "database"), record);
+  }
+
+  @PostMapping("/service/rest/v1/blobstores/{type}")
+  public ResponseEntity<Void> createNexusStore(@PathVariable("type") String type,
+      @RequestBody Map<String, Object> body) {
+    var input = new NexusFields(body);
+    String name = input.required("name");
+    var request = NexusBlobStores.request(type, name, input, false);
+    if (blobStoreDao.findByName(name).isPresent()) throw NexusFields.invalid("name");
+    try {
+      insertStore(NexusBlobStores.withQuota(toCreateRecord(name, request), NexusBlobStores.requestQuota(input)));
+    } catch (org.springframework.dao.DuplicateKeyException conflict) {
+      throw NexusFields.invalid("name");
+    }
+    return ResponseEntity.status("file".equals(type) ? HttpStatus.NO_CONTENT : HttpStatus.CREATED).build();
+  }
+
+  @PutMapping("/service/rest/v1/blobstores/{type}/{name}")
+  public ResponseEntity<Void> updateNexusStore(@PathVariable("type") String type,
+      @PathVariable("name") String name, @RequestBody Map<String, Object> body) {
+    var existing = namedStore(type, name);
+    var input = new NexusFields(body);
+    var request = NexusBlobStores.request(type, name, input, true);
+    var updated = toUpdateRecord(existing, request);
+    updateStore(NexusBlobStores.withQuota(updated, NexusBlobStores.requestQuota(input)));
+    return ResponseEntity.noContent().build();
+  }
+
+  @DeleteMapping("/service/rest/v1/blobstores/{name}")
+  public ResponseEntity<Void> deleteNexusStore(@PathVariable("name") String name) {
+    try {
+      return delete(namedStore(null, name).id());
+    } catch (ResponseStatusException error) {
+      if (error.getStatusCode() != HttpStatus.CONFLICT) throw error;
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getReason());
+    }
+  }
+
+  private BlobStoreRecord namedStore(String type, String name) {
+    if (type != null) NexusBlobStores.label(type);
+    return blobStoreDao.findByName(name).filter(store -> type == null || type.equals(store.type()))
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
   }
 
   private List<BlobStoreRecord> blobStoreRecords() {
@@ -182,7 +288,7 @@ public class BlobStoresController {
     }
   }
 
-  @PostMapping("/{id}/check")
+  @PostMapping("/internal/blob-stores/{id}/check")
   public BlobStoreProbeResult check(@PathVariable("id") long id) {
     BlobStoreRecord record = blobStoreDao.findById(id)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
@@ -195,7 +301,7 @@ public class BlobStoresController {
     return toProbeResult(s3BlobStoreAdmin.probeReadWrite(toS3Config(record)));
   }
 
-  @DeleteMapping("/{id}")
+  @DeleteMapping("/internal/blob-stores/{id}")
   public ResponseEntity<Void> delete(@PathVariable("id") long id) {
     deletionService.deleteEmpty(id);
     return ResponseEntity.noContent().build();

@@ -1,3 +1,4 @@
+import { bindUploadFilePickers, uploadFileField } from "#ui-shared/file-picker.js";
 import { escapeHtml } from "./controls/display.js";
 import { responseErrorMessage } from "./shell/http.js";
 
@@ -81,8 +82,7 @@ function controls() {
   el("directory").hidden = !directory || !(planning || applying);
   el("registry").hidden = directory || !planning;
   el("proxy").disabled = busy || Boolean(report);
-  el("selection").textContent = files.length ? `${files[0].webkitRelativePath.split("/")[0]} · ${files.length} files`
-    : report ? "Select the original directory to continue." : "No directory selected";
+  el("selection").hidden = !report || files.length > 0;
   el("plan").hidden = Boolean(report);
   el("continue").hidden = state !== "PLANNING";
   el("apply").hidden = !applying;
@@ -234,8 +234,20 @@ async function load() {
   if (!initialized) {
     initialized = true;
     el("form").addEventListener("submit", (event) => event.preventDefault());
-    el("choose").addEventListener("click", () => el("files").click());
-    el("files").addEventListener("change", controls);
+    el("picker").innerHTML = uploadFileField(null,
+      '<input type="file" id="ohpm-import-files" webkitdirectory multiple>', { directory: true });
+    bindUploadFilePickers(el("form"));
+    el("files").addEventListener("drop", event => {
+      // Some browsers silently keep only the first directory of a multi-folder drop.
+      const items = event.dataTransfer.items;
+      const invalid = items.length !== 1 || items[0].kind !== "file" || items[0].webkitGetAsEntry?.()?.isFile;
+      el("drop-error").hidden = !invalid;
+      if (invalid) event.preventDefault();
+    });
+    el("files").addEventListener("change", () => {
+      el("drop-error").hidden = true;
+      controls();
+    });
     el("source").addEventListener("change", controls);
     el("proxy").addEventListener("change", controls);
     el("packages").addEventListener("input", controls);

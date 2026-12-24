@@ -41,7 +41,12 @@ public final class NexusSecurityPayloads {
       String name,
       String description,
       Set<String> privileges,
-      Set<String> roles) {
+      Set<String> roles,
+      Boolean readOnly) {
+    public NexusRole(String id, String source, String name, String description,
+        Set<String> privileges, Set<String> roles) {
+      this(id, source, name, description, privileges, roles, null);
+    }
   }
 
   @JsonInclude(JsonInclude.Include.NON_NULL)

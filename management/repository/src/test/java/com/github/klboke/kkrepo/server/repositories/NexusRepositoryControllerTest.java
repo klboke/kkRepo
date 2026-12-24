@@ -1,0 +1,251 @@
+package com.github.klboke.kkrepo.server.repositories;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+import com.github.klboke.kkrepo.auth.AccessDecision;
+import com.github.klboke.kkrepo.auth.PermissionSubject;
+import com.github.klboke.kkrepo.auth.RepositoryPermission;
+import com.github.klboke.kkrepo.core.RepositoryRecipes;
+import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
+import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.server.ResponseStatusException;
+
+class NexusRepositoryControllerTest {
+  private final RepositoryService service = RepositoryServiceTest.emptyService();
+  private final SecurityManagementService security = mock(SecurityManagementService.class);
+  private final NexusRepositoryController controller = new NexusRepositoryController(service,
+      security, new StorageStatisticsService(mock(StorageStatisticsDao.class)));
+  private final MockHttpServletRequest request = new MockHttpServletRequest();
+
+  @BeforeEach
+  void authenticated() {
+    request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, new AuthenticatedSubject(
+        "Local", "admin", "local", null, new PermissionSubject("Local", "admin", Set.of(), null)));
+    when(security.decide(any(PermissionSubject.class), any(RepositoryPermission.class))).thenReturn(AccessDecision.allow());
+    when(security.decide(any(PermissionSubject.class), anyString())).thenReturn(AccessDecision.allow());
+  }
+
+  private static Map<String, Object> config(String name) {
+    var body = new LinkedHashMap<String, Object>();
+    body.put("name", name);
+    body.put("online", true);
+    body.put("storage", Map.of("blobStoreName", "default", "writePolicy", "ALLOW", "strictContentTypeValidation", true));
+    return body;
+  }
+
+  private static Map<String, Object> proxy() {
+    var body = config("remote");
+    body.put("proxy", Map.of("remoteUrl", "https://example.org/", "contentMaxAge", -1, "metadataMaxAge", 21));
+    body.put("negativeCache", Map.of("enabled", true, "timeToLive", 12));
+    body.put("httpClient", Map.of("blocked", true, "authentication", Map.of(
+        "type", "username", "username", "service", "password", "sentinel-secret")));
+    return body;
+  }
+
+  @Test
+  void everyRegisteredRecipeSupportsTheManagementLifecycle() {
+    var created = new java.util.ArrayDeque<String>();
+    var recipes = RepositoryRecipes.list().stream()
+        .sorted(java.util.Comparator.comparing(recipe -> recipe.name().endsWith("-group"))).toList();
+    for (var recipe : recipes) {
+      String name = recipe.name();
+      String format = recipe.format().name().toLowerCase(java.util.Locale.ROOT);
+      String type = recipe.type().name().toLowerCase(java.util.Locale.ROOT);
+      String path = format.equals("maven2") ? "maven" : format;
+      var body = config(name);
+      body.put("online", false);
+      if (type.equals("group")) body.put("group", Map.of("memberNames", List.of(format + "-hosted")));
+      if (type.equals("proxy")) {
+        body.put("proxy", Map.of("remoteUrl", format.equals("swift") ? "https://github.com/" : "https://example.org/"));
+        body.put("httpClient", Map.of("blocked", true));
+      }
+      if (path.equals("maven")) body.put("maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT"));
+      if (path.equals("apt")) body.put("apt", Map.of("distribution", "stable"));
+      assertEquals(HttpStatus.CREATED, controller.create(path, type, body, request).getStatusCode(), name);
+      created.push(name);
+      var detail = controller.getSettings(path, type, name, request);
+      assertEquals(format, detail.get("format"), name);
+      assertEquals(type, detail.get("type"), name);
+      assertEquals(HttpStatus.NO_CONTENT, controller.update(path, type, name, detail, request).getStatusCode(), name);
+      assertEquals(detail, controller.getSettings(path, type, name, request), name);
+    }
+    assertEquals(recipes.size(), controller.settings(request).size());
+    while (!created.isEmpty()) assertEquals(HttpStatus.NO_CONTENT, controller.delete(created.pop(), request).getStatusCode());
+    assertTrue(service.list().isEmpty());
+  }
+
+  @Test
+  void hostedProxyGroupReadUpdateAndDeletion() {
+    var maven = config("releases");
+    maven.put("maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT"));
+    assertEquals(HttpStatus.CREATED, controller.create("maven", "hosted", maven, request).getStatusCode());
+    var summary = controller.get("releases", request);
+    assertEquals("maven2", summary.get("format"));
+    assertEquals("http://localhost/repository/releases", summary.get("url"));
+    assertFalse(summary.containsKey("storage"));
+    assertEquals("RELEASE", ((Map<?, ?>) controller.getSettings("maven", "hosted", "releases", request)
+        .get("maven")).get("versionPolicy"));
+    assertThrows(RepositoryNotFoundException.class, () -> controller.getSettings("raw", "hosted", "releases", request));
+    assertThrows(RepositoryNotFoundException.class, () -> controller.update("raw", "hosted", "releases", maven, request));
+    assertThrows(RepositoryNotFoundException.class, () -> service.delete("releases", -1L));
+    maven.put("online", false);
+    assertEquals(HttpStatus.NO_CONTENT, controller.update("maven", "hosted", "releases", maven, request).getStatusCode());
+    assertFalse(service.get("releases").online());
+    controller.create("raw", "hosted", config("local"), request);
+    controller.create("raw", "proxy", proxy(), request);
+    var group = config("group");
+    group.put("group", Map.of("memberNames", List.of("local", "remote")));
+    controller.create("raw", "group", group, request);
+    assertEquals(group.get("group"), controller.getSettings("raw", "group", "group", request).get("group"));
+    assertEquals(HttpStatus.NO_CONTENT, controller.invalidate("remote", request).getStatusCode());
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryValidationException.class,
+        () -> controller.invalidate("releases", request));
+    assertEquals(4, controller.list(request).size());
+    assertEquals(4, controller.settings(request).size());
+    var detail = controller.getSettings("raw", "proxy", "remote", request);
+    assertEquals(proxy().get("negativeCache"), detail.get("negativeCache"));
+    assertFalse(detail.toString().contains("sentinel-secret"));
+    assertTrue(detail.toString().contains("username=service"));
+    assertTrue(controller.get("remote", request).get("attributes").toString().contains("remoteUrl"));
+    controller.update("raw", "proxy", "remote", detail, request);
+    detail.put("proxy", Map.of("remoteUrl", "https://other.example.org/"));
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryValidationException.class,
+        () -> controller.update("raw", "proxy", "remote", detail, request));
+    assertEquals(HttpStatus.NO_CONTENT, controller.delete("releases", request).getStatusCode());
+    assertThrows(RepositoryNotFoundException.class, () -> controller.get("releases", request));
+  }
+
+  @Test
+  void keepsOciIdentityAndNullableDockerPathRoutingAcrossRefresh() {
+    var body = proxy();
+    body.put("oci", Map.of("forceBasicAuth", true));
+    body.put("ociProxy", Map.of("indexType", "REGISTRY", "indexUrl", "https://index.docker.io"));
+    body.put("cosign", Map.of("enforcement", "NONE"));
+    body.put("httpClient", Map.of("connection", Map.of("timeout", 60, "retries", 0)));
+    controller.create("oci", "proxy", body, request);
+    var detail = controller.getSettings("oci", "proxy", "remote", request);
+    assertEquals("oci", controller.get("remote", request).get("format"));
+    assertNull(((Map<?, ?>) detail.get("oci")).get("pathEnabled"));
+    assertTrue(detail.get("httpClient").toString().contains("timeout=60"));
+    assertEquals(body.get("cosign"), detail.get("cosign"));
+    assertThrows(RepositoryNotFoundException.class, () -> controller.getSettings("docker", "proxy", "remote", request));
+    assertThrows(RepositoryNotFoundException.class, () -> controller.update("docker", "proxy", "remote", proxy(), request));
+    controller.update("oci", "proxy", "remote", detail, request);
+    assertEquals(detail, controller.getSettings("oci", "proxy", "remote", request));
+    body.put("cosign", Map.of("enforcement", "REQUIRE"));
+    assertThrows(ResponseStatusException.class, () -> controller.update("oci", "proxy", "remote", body, request));
+  }
+
+  @Test
+  void doesNotAllowRepositoryEditorsToChangeCleanupTargets() {
+    var body = proxy();
+    when(security.decide(any(PermissionSubject.class), eq("nexus:*"))).thenReturn(AccessDecision.deny("admin only"));
+    body.put("cleanup", Map.of("policyNames", List.of("existing")));
+    assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+        () -> controller.create("raw", "proxy", body, request)).getStatusCode());
+    assertTrue(service.list().isEmpty());
+  }
+
+  @Test
+  void filtersBothListsAndEnforcesActionAndRecipeOnEveryMutation() {
+    controller.create("raw", "hosted", config("private"), request);
+    controller.create("raw", "hosted", config("visible"), request);
+    when(security.decide(any(PermissionSubject.class), anyString())).thenAnswer(invocation ->
+        invocation.getArgument(1).equals("nexus:repository-admin:raw:visible:read")
+            ? AccessDecision.allow() : AccessDecision.deny("restricted"));
+    when(security.decide(any(PermissionSubject.class), any(RepositoryPermission.class))).thenAnswer(invocation ->
+        invocation.getArgument(1, RepositoryPermission.class).repository().equals("private")
+            ? AccessDecision.allow() : AccessDecision.deny("restricted"));
+    assertEquals(List.of("private"), controller.list(request).stream().map(r -> r.get("name")).toList());
+    assertEquals(List.of("visible"), controller.settings(request).stream().map(r -> r.get("name")).toList());
+    assertThrows(RepositoryNotFoundException.class,
+        () -> controller.getSettings("raw", "hosted", "private", request));
+    assertThrows(ResponseStatusException.class, () -> controller.get("visible", request));
+    assertThrows(ResponseStatusException.class, () -> controller.create("raw", "hosted", config("other"), request));
+    assertThrows(ResponseStatusException.class, () -> controller.update("raw", "hosted", "visible", config("visible"), request));
+    assertThrows(ResponseStatusException.class, () -> controller.delete("private", request));
+    assertThrows(ResponseStatusException.class, () -> controller.list(new MockHttpServletRequest()));
+    assertEquals(HttpStatus.NOT_IMPLEMENTED, assertThrows(ResponseStatusException.class,
+        () -> controller.getSettings("unsupported", "hosted", "private", request)).getStatusCode());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "npm", "nuget", "docker", "pypi", "cargo", "apt", "maven"})
+  void proxyFieldsRoundTrip(String format) {
+    var body = proxy();
+    body.put("maven", Map.of("versionPolicy", "MIXED", "layoutPolicy", "STRICT"));
+    body.put("docker", Map.of("forceBasicAuth", true));
+    body.put("dockerProxy", Map.of("indexType", "REGISTRY"));
+    body.put("httpClient", Map.of("blocked", true, "authentication",
+        Map.of("type", "bearerToken", "bearerToken", "test-bearer-secret")));
+    controller.create(format, "proxy", body, request);
+    var detail = controller.getSettings(format, "proxy", "remote", request);
+    assertFalse(detail.toString().contains("test-bearer-secret"));
+    assertTrue(detail.toString().contains("type=bearerToken"));
+    assertEquals(body.get("negativeCache"), detail.get("negativeCache"));
+    assertTrue(detail.containsKey(format.equals("nuget") ? "nugetProxy" : format), detail::toString);
+  }
+
+  @Test
+  void validatesNestedRequestsBeforeAnyWrite() throws Exception {
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+        "/service/rest/v1/repositories/missing").requestAttr(AuthenticatedSubject.REQUEST_ATTRIBUTE,
+            request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE)))
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+    assertEquals(HttpStatus.BAD_REQUEST, controller.invalid(new DuplicateKeyException("SQL")).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, controller.invalid(
+        new com.github.klboke.kkrepo.server.runtime.RepositoryValidationException("invalid")).getStatusCode());
+    assertEquals(HttpStatus.FORBIDDEN, controller.failure(new ResponseStatusException(HttpStatus.FORBIDDEN)).getStatusCode());
+    assertEquals("invalid", controller.failure(new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid"))
+        .getBody().getFirst().get("message"));
+    var raw = RepositoryRecipes.byName("raw-hosted").orElseThrow();
+    for (String key : List.of("online", "name", "storage")) {
+      var body = config("test");
+      body.remove(key);
+      assertThrows(ResponseStatusException.class, () -> NexusRepositoryRequest.parse(raw, null, body));
+    }
+    for (Object invalid : List.of("yes", 5, List.of())) {
+      var body = config("test");
+      body.put("online", invalid);
+      assertThrows(ResponseStatusException.class, () -> NexusRepositoryRequest.parse(raw, null, body));
+    }
+    assertThrows(ResponseStatusException.class, () -> NexusRepositoryRequest.parse(raw, "other", config("test")));
+    var remote = proxy();
+    for (Object invalid : List.of("bad", -2, 0.5, Long.MAX_VALUE)) {
+      remote.put("negativeCache", Map.of("timeToLive", invalid));
+      assertThrows(ResponseStatusException.class, () -> controller.create("raw", "proxy", remote, request));
+    }
+    var group = config("empty");
+    for (Object invalid : List.of(List.of(), "text", Map.of("memberNames", List.of(2)))) {
+      group.put("group", invalid);
+      assertThrows(ResponseStatusException.class, () -> controller.create("raw", "group", group, request));
+    }
+    for (var entry : List.of(Map.entry("cleanup", Map.of("policyNames", List.of(" "))),
+        Map.entry("component", Map.of("proprietaryComponents", true)), Map.entry("aptSigning", Map.of()),
+        Map.entry("raw", Map.of("forwardQueryParameters", true)))) {
+      var body = config("test");
+      body.put(entry.getKey(), entry.getValue());
+      assertThrows(ResponseStatusException.class, () -> controller.create("raw", "hosted", body, request));
+    }
+    assertTrue(service.list().isEmpty());
+  }
+}

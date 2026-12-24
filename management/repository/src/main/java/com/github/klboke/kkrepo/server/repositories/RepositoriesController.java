@@ -725,20 +725,8 @@ public class RepositoriesController {
       RepositoryFormat format,
       String repository,
       String action) {
-    String permission = "nexus:repository-admin:"
-        + nexusFormat(format)
-        + ":"
-        + defaultString(repository, "*")
-        + ":"
-        + defaultString(action, "*");
-    return securityService.decide(subject.permissionSubject(), permission);
-  }
-
-  private static String nexusFormat(RepositoryFormat format) {
-    if (format == null) {
-      return "*";
-    }
-    return format.name().toLowerCase(java.util.Locale.ROOT);
+    return securityService.decide(subject.permissionSubject(),
+        NexusRepositorySecurityContributor.adminPermission(format, repository, action));
   }
 
   private static RepositoryFormat formatForCreate(CreateCommand command) {
@@ -748,9 +736,5 @@ public class RepositoriesController {
     return RepositoryRecipes.byName(command.recipe())
         .map(RepositoryRecipe::format)
         .orElse(null);
-  }
-
-  private static String defaultString(String value, String fallback) {
-    return value == null || value.isBlank() ? fallback : value;
   }
 }

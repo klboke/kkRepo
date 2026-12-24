@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao.BrowseChild;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,11 +21,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao {
   private final JdbcTemplate jdbcTemplate;
   private final boolean guardMissingRoot;
+  private final DirectoryDeletionSql deletion;
   private final RowMapper<BrowseChild> childRowMapper = (rs, rowNum) -> new BrowseChild(
       rs.getLong("id"),
       rs.getString("path"),
@@ -41,12 +45,15 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
 
   @Autowired
   public JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, DatabaseDialect dialect) {
-    this(jdbcTemplate, dialect.migrations().requiresBrowseRootGuard());
+    this.jdbcTemplate = jdbcTemplate;
+    this.guardMissingRoot = dialect.migrations().requiresBrowseRootGuard();
+    this.deletion = dialect.directoryDeletion();
   }
 
   JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, boolean guardMissingRoot) {
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = guardMissingRoot;
+    this.deletion = null;
   }
 
   /**
@@ -224,8 +231,32 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     return ids.isEmpty() ? null : ids.get(0);
   }
 
-  @org.springframework.transaction.annotation.Transactional
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> assetIds) {
+    if (assetIds.isEmpty() || jdbcTemplate.queryForList(
+        "SELECT id FROM browse_node WHERE repository_id = ? AND id = ? AND asset_id IS NULL FOR UPDATE",
+        Long.class, repositoryId, directoryId).isEmpty()) return false;
+    List<Long> leaves = jdbcTemplate.queryForList(deletion.lockLeaves(), Long.class,
+        DirectoryDeletionSql.ids(assetIds), repositoryId, directoryId);
+    // The asset index is unique. Only remove the exact bindings we locked, never new siblings.
+    if (leaves.size() != assetIds.size()) return false;
+    String ids = DirectoryDeletionSql.ids(leaves);
+    // A previously flat file can acquire children during a lock wait. Probe after locking all
+    // parents (including children with no asset) so the self-FK cascade cannot remove them.
+    if (!jdbcTemplate.queryForList(deletion.findChild(), Long.class, ids).isEmpty()) return false;
+    if (jdbcTemplate.update(deletion.deleteLeaves(), ids, repositoryId, directoryId) != leaves.size()) {
+      throw new IllegalStateException("Locked Browse leaf count changed during directory deletion");
+    }
+    refreshAndPruneAncestors(directoryId);
+    return true;
+  }
+
+  @Transactional
   public int deleteByAssetId(long assetId) {
+    List<Long> candidates = jdbcTemplate.queryForList(
+        "SELECT id FROM browse_node WHERE asset_id = ?", Long.class, assetId);
+    if (!candidates.isEmpty()) lockPrunableAncestors(candidates.getFirst());
     List<Long> ids = jdbcTemplate.queryForList(
         "SELECT id FROM browse_node WHERE asset_id = ? FOR UPDATE", Long.class, assetId);
     if (ids.isEmpty()) return 0;
@@ -339,6 +370,36 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         args.toArray());
   }
 
+  /**
+   * Locks, parents first, the ancestors that {@link #refreshAndPruneAncestors} is expected to visit.
+   * That walk goes from the leaf up and also locks a child of each ancestor, so parallel deletions
+   * under one directory would otherwise wait for each other. The reads here only choose what to
+   * lock. The walk rechecks every node, and callers still retry if a concurrent change extends it.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockPrunableAncestors(long nodeId) {
+    List<Long> ancestors = new ArrayList<>();
+    while (true) {
+      List<PrunableParent> parents = jdbcTemplate.query(
+          "SELECT parent.id AS id, (parent.asset_id IS NOT NULL OR EXISTS ("
+              + "SELECT 1 FROM browse_node sibling WHERE sibling.parent_id = parent.id "
+              + "AND sibling.id <> node.id AND sibling.has_asset_subtree = true)) AS retained "
+              + "FROM browse_node node JOIN browse_node parent ON parent.id = node.parent_id "
+              + "WHERE node.id = ?",
+          (rs, rowNum) -> new PrunableParent(rs.getLong("id"), rs.getBoolean("retained")), nodeId);
+      if (parents.isEmpty()) break;
+      PrunableParent parent = parents.getFirst();
+      ancestors.add(parent.id());
+      if (parent.retained()) break;
+      nodeId = parent.id();
+    }
+    for (long id : ancestors.reversed()) {
+      jdbcTemplate.query("SELECT id FROM browse_node WHERE id = ? FOR UPDATE",
+          (rs, rowNum) -> rs.getLong("id"), id);
+    }
+  }
+
   private void refreshAndPruneAncestors(Long nodeId) {
     while (nodeId != null) {
       // Lock first, then inspect children. An uploader's FK lock may make this wait;
@@ -371,6 +432,8 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     }
     return builder.toString();
   }
+
+  private record PrunableParent(long id, boolean retained) {}
 
   private record AncestorNode(Long parentId, Long assetId, boolean hasAssetSubtree) {}
 }

@@ -7,7 +7,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupSch
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.TargetRepository;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyCapabilities.FormatCapability;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -27,7 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class CleanupPolicyService {
+public class CleanupPolicyService implements RepositoryCleanupBindings {
   static final int DEFAULT_SCAN_LIMIT = 1_000;
   static final int DEFAULT_DELETE_LIMIT = 100;
   static final int MAX_SCAN_LIMIT = 10_000;
@@ -81,6 +83,43 @@ public class CleanupPolicyService {
     this.scheduleManager = scheduleManager;
     this.usageTracking = usageTracking;
     this.clock = clock;
+  }
+
+  @Override
+  @Transactional
+  public void replacePolicies(long repositoryId, RepositoryFormat format, List<String> names) {
+    var wanted = new LinkedHashSet<>(names);
+    if (wanted.size() != names.size()) throw new RepositoryValidationException("Duplicate cleanup policy");
+    var current = cleanupDao.repositoryPolicyNames(repositoryId).getOrDefault(repositoryId, List.of());
+    if (wanted.equals(Set.copyOf(current))) return;
+    var changed = cleanupDao.listPolicies().stream()
+        .filter(p -> p.format() == format && wanted.contains(p.name()) != current.contains(p.name()))
+        .sorted(Comparator.comparing(CleanupPolicy::id)).toList();
+    var resolved = new LinkedHashSet<>(current);
+    for (var policy : changed) {
+      if (wanted.contains(policy.name())) resolved.add(policy.name());
+      else resolved.remove(policy.name());
+    }
+    if (!resolved.equals(wanted)) throw new RepositoryValidationException("Unknown cleanup policy for " + format);
+    for (var policy : changed) {
+      var targets = new LinkedHashSet<Long>();
+      cleanupDao.listTargets(policy.id()).forEach(t -> targets.add(t.id()));
+      if (wanted.contains(policy.name())) targets.add(repositoryId);
+      else targets.remove(repositoryId);
+      var schedule = cleanupDao.findSchedule(policy.id())
+          .map(s -> new ScheduleCommand(s.cronExpression(), s.timeZone(), s.enabled())).orElse(null);
+      try {
+        // A target change must pause scheduled deletion, just as an edit in the UI does.
+        update(policy.id(), new PolicyCommand(policy.name(), format, policy.notes(), policy.criteria(),
+            List.copyOf(targets), policy.scanLimitPerRepository(), policy.deleteLimitPerRepository(),
+            schedule, policy.revision()));
+      } catch (CleanupValidationException error) {
+        throw new RepositoryValidationException(error.getMessage());
+      } catch (CleanupRevisionConflictException | CleanupNotFoundException conflict) {
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.CONFLICT, "Cleanup policy changed. Refresh before retrying.");
+      }
+    }
   }
 
   public List<PolicyView> list() {

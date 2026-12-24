@@ -8045,6 +8045,46 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void rawDirectoryBatchesRespectRepositoryParentAndSurvivingComponentReferences() {
+    long repo = createRepository("browse-flat", RepositoryFormat.RAW);
+    long other = createRepository("browse-other", RepositoryFormat.RAW);
+    var assets = stores().assets();
+    var nodes = stores().browseNodes();
+    var components = stores().components();
+    long shared = components.upsertReturningId(component(repo,
+        RepositoryFormat.RAW, "", "shared", "1", Map.of(), Instant.EPOCH));
+    var ids = new ArrayList<Long>();
+    for (String path : List.of("flat/a", "flat/b", "keep/c")) {
+      long id = assets.insertAsset(new AssetRecord(null, repo, shared, null, RepositoryFormat.RAW,
+          path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+      nodes.upsertPathAncestors(repo, path, id, shared);
+      ids.add(id);
+    }
+    long directory = nodes.findNode(repo, "flat").orElseThrow().id();
+    var selected = ids.subList(0, 2);
+    inReadCommittedTransaction(() -> {
+      assertFalse(components.lockComponentsForDeletion(other, List.of(shared)));
+      assertFalse(assets.lockAssetsForDeletion(other, selected));
+      assertTrue(components.lockComponentsForDeletion(repo, List.of(shared)));
+      assertTrue(assets.lockAssetsForDeletion(repo, selected));
+      nodes.lockPrunableAncestors(directory);
+      assertFalse(nodes.deleteFlatLeaves(other, directory, selected));
+      assertFalse(nodes.deleteFlatLeaves(repo, directory, ids), "one leaf belongs to another parent");
+      assertEquals(2, nodes.listChildren(repo, "flat").size());
+      assertTrue(nodes.deleteFlatLeaves(repo, directory, selected));
+      var files = selected.stream().map(id -> assets.findAssetById(id).orElseThrow()).toList();
+      assertThrows(IllegalArgumentException.class, () -> assets.deleteLockedRawAssets(other, files));
+      assets.deleteLockedRawAssets(repo, files);
+      components.deleteEmptyComponents(repo, List.of(shared));
+      return null;
+    });
+    assertTrue(assets.findAssetsByIds(selected).isEmpty());
+    assertTrue(nodes.findNode(repo, "flat").isEmpty());
+    assertEquals(ids.getLast(), nodes.findNode(repo, "keep/c").orElseThrow().assetId());
+    assertTrue(components.findById(shared).isPresent());
+  }
+
+  @Test
   void browseSubtreeFlagsSupportBooleanReactivationAndPruning() {
     long repositoryId = createRepository("browse-boolean", RepositoryFormat.MAVEN2);
     String path = "com/acme/app/1.0/app-1.0.jar";

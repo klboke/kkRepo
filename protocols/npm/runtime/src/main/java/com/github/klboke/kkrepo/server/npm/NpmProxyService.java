@@ -381,6 +381,7 @@ public class NpmProxyService {
     Instant priorVerification = cached.map(CachedAssetMetadata::lastUpdatedAt).orElse(null);
     Instant priorEvaluationTime = safeEvaluationTime(priorVerification, now);
     int minimumAge = runtime.minimumReleaseAgeMinutesOrDefault();
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, packageId.id(), result -> {
         int status = result.status();
@@ -422,7 +423,7 @@ public class NpmProxyService {
                 : alreadyLoadedPolicy;
           }
           if (status == 404) {
-            negativeCache.rememberNotFound(runtime, packageId.id());
+            negativeCache.rememberNotFound(runtime, packageId.id(), negativeToken);
           }
           throw new NpmExceptions.NpmNotFoundException(
               "Package '" + packageId.id() + "' not found");
@@ -791,6 +792,7 @@ public class NpmProxyService {
         url, conditional.etag(), conditional.lastModified(), null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.METADATA)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, packageId.id(), result -> {
         int status = result.status();
@@ -816,7 +818,7 @@ public class NpmProxyService {
           if (cached.isPresent()) {
             return new PackageFetch(hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant), false);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, packageId.id());
+          if (status == 404) negativeCache.rememberNotFound(runtime, packageId.id(), negativeToken);
           throw new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found");
         }
         handleFailure(runtime, cached, "Upstream returned " + status, now);
@@ -960,6 +962,7 @@ public class NpmProxyService {
     } catch (com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException denied) {
       throw new NpmExceptions.BadUpstreamException(denied.getMessage());
     }
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, download.assetPath(), runtime,
@@ -990,7 +993,9 @@ public class NpmProxyService {
           if (cached.isPresent()) {
             return null;
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, packageId.tarballPath(tarballName));
+          if (status == 404) {
+            negativeCache.rememberNotFound(runtime, packageId.tarballPath(tarballName), negativeToken);
+          }
           throw new NpmExceptions.NpmNotFoundException(
               "Tarball '" + tarballName + "' in package '" + packageId.id() + "' not found");
         }

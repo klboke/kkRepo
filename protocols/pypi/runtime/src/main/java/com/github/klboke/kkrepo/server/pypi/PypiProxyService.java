@@ -238,6 +238,7 @@ public class PypiProxyService {
     if (withUploadTimes) {
       req = req.withAccept(SIMPLE_JSON);
     }
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, path, result -> {
         int status = result.status();
@@ -282,7 +283,7 @@ public class PypiProxyService {
           if (cachedIndex.isPresent()) {
             return reader.serveSnapshot(cachedIndex.get(), headOnly, path);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, path);
+          if (status == 404) negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new PypiExceptions.PypiNotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cachedIndex, headOnly,
@@ -458,6 +459,7 @@ public class PypiProxyService {
         url, etag, lastModified, null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime,
@@ -508,7 +510,7 @@ public class PypiProxyService {
           if (cached.isPresent()) {
             return reader.serveSnapshot(cached.get(), headOnly, path);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, path);
+          if (status == 404) negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new PypiExceptions.PypiNotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,

@@ -34,13 +34,12 @@ function loadUploadHelpers(documentRef = {}) {
   const context = declarations.context({
     CSS: { escape: (value) => value },
     document: documentRef,
-    escapeHtml: (value) => String(value),
     selectedUploadRepository: () => documentRef.selectedRepository,
   });
   vm.runInContext(`
     var uploadAssetCount = 1;
     var uploadSpecsCache = new Map();
-    ${declarations("selectedUploadSpec")}
+    ${declarations("selectedUploadSpec", "escapeHtml", "lucideIcon", "uploadFileField")}
     ${declarations(
       "uploadSpecFieldLabel", "uploadSpecComponentField", "uploadSpecAssetRow", "renderUploadSpecFields",
       "bindUploadSpecAssetRow", "syncUploadSpecRemoveButtons",
@@ -95,12 +94,19 @@ test("renders directory and multi-asset controls only when the upload spec decla
   assert.match(mount.innerHTML, /value="\/"/);
   assert.match(mount.innerHTML, /data-upload-asset-field="filename"/);
   assert.match(mount.innerHTML, /id="upload-spec-add-asset"/);
+  assert.match(mount.innerHTML, /class="file-picker"/);
+  assert.match(mount.innerHTML, /type="file" required/);
 
   context.renderUploadSpecFields({ format: "npm" });
   assert.doesNotMatch(mount.innerHTML, /data-upload-component-field="directory"/);
   assert.doesNotMatch(mount.innerHTML, /data-upload-asset-field="filename"/);
   assert.doesNotMatch(mount.innerHTML, /id="upload-spec-add-asset"/);
   assert.match(mount.innerHTML, /data-upload-asset-field="asset"/);
+  assert.match(mount.innerHTML, /class="file-picker-clear"/);
+
+  npm.assetFields[0].optional = true;
+  context.renderUploadSpecFields({ format: "npm" });
+  assert.doesNotMatch(mount.innerHTML, /type="file" required/);
 });
 
 test("builds Raw multi-file keys and previews each destination path", () => {

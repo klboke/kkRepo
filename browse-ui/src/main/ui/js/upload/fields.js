@@ -7,6 +7,7 @@ import {
   uploadEmptyStateMessage,
   uploadableRepositories,
 } from "./catalog.js";
+import { uploadFileField } from "#ui-shared/file-picker.js";
 import { updateUploadPath } from "./paths.js";
 import { setUploadStatus } from "./submit.js";
 
@@ -58,14 +59,8 @@ function renderUploadFields() {
   }
   if (repo.format === "ohpm") {
     fields.innerHTML = `
-      <label class="upload-file">
-        <span>HAR archive or HSP bundle</span>
-        <input id="upload-file" type="file" accept=".har,.tgz,.tar.gz" required>
-      </label>
-      <label class="upload-file">
-        <span>Paired HSP (required for an interface HAR)</span>
-        <input id="upload-ohpm-hsp" type="file" accept=".hsp">
-      </label>
+      ${uploadFileField("HAR archive or HSP bundle", '<input id="upload-file" type="file" accept=".har,.tgz,.tar.gz" required>')}
+      ${uploadFileField("Paired HSP (required for an interface HAR)", '<input id="upload-ohpm-hsp" type="file" accept=".hsp">')}
       <label>
         <span>Distribution tag</span>
         <input id="upload-ohpm-tag" type="text" value="latest" required>
@@ -115,12 +110,7 @@ function renderUploadFields() {
         <option value="asc"></option>
       </datalist>
     `;
-    document.getElementById("upload-add-asset").addEventListener("click", () => {
-      fieldsState.uploadAssetCount += 1;
-      document.getElementById("upload-assets").innerHTML = mavenAssetRows();
-      updateUploadPath();
-    });
-    bindRemoveAssetButtons();
+    bindAssetRows("upload-assets", "upload-add-asset", mavenAssetRow);
     return;
   }
   if (repo.format === "conan") {
@@ -164,18 +154,7 @@ function renderUploadFields() {
         <textarea id="upload-path" readonly></textarea>
       </label>
     `;
-    document.getElementById("upload-conan-add-asset").addEventListener("click", () => {
-      fieldsState.uploadAssetCount += 1;
-      document.getElementById("upload-conan-assets").innerHTML = conanAssetRows();
-      bindConanAssetRows();
-      updateUploadPath();
-    });
-    ["upload-conan-name", "upload-conan-version", "upload-conan-user",
-      "upload-conan-channel", "upload-conan-rrev", "upload-conan-package-id",
-      "upload-conan-prev"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", updateUploadPath);
-    });
-    bindConanAssetRows();
+    bindAssetRows("upload-conan-assets", "upload-conan-add-asset", conanAssetRow);
     updateUploadPath();
     return;
   }
@@ -216,10 +195,7 @@ function renderUploadFields() {
         <span>Provider protocols</span>
         <input id="upload-terraform-protocols" type="text" value="5.0" placeholder="5.0 or 6.0">
       </label>
-      <label class="upload-file">
-        <span>File</span>
-        <input id="upload-file" type="file" accept=".zip" required>
-      </label>
+      ${uploadFileField("File", '<input id="upload-file" type="file" accept=".zip" required>')}
       <label class="upload-path">
         <span>Asset</span>
         <input id="upload-path" type="text" readonly>
@@ -252,18 +228,9 @@ function renderUploadFields() {
         <span>Signature format</span>
         <input id="upload-swift-signature-format" type="text" value="cms-1.0.0" placeholder="cms-1.0.0">
       </label>
-      <label class="upload-file">
-        <span>Source archive</span>
-        <input id="upload-file" type="file" accept=".zip,application/zip" required>
-      </label>
-      <label class="upload-file">
-        <span>Source archive signature (optional)</span>
-        <input id="upload-swift-source-signature" type="file">
-      </label>
-      <label class="upload-file">
-        <span>Metadata signature (optional)</span>
-        <input id="upload-swift-metadata-signature" type="file">
-      </label>
+      ${uploadFileField("Source archive", '<input id="upload-file" type="file" accept=".zip,application/zip" required>')}
+      ${uploadFileField("Source archive signature (optional)", '<input id="upload-swift-source-signature" type="file">')}
+      ${uploadFileField("Metadata signature (optional)", '<input id="upload-swift-metadata-signature" type="file">')}
       <label class="upload-path">
         <span>Release coordinate</span>
         <input id="upload-path" type="text" readonly>
@@ -281,10 +248,7 @@ function renderUploadFields() {
         <span>Subdir</span>
         <input id="upload-conda-subdir" type="text" value="noarch" placeholder="linux-64 or noarch" required>
       </label>
-      <label class="upload-file">
-        <span>Conda package</span>
-        <input id="upload-file" type="file" accept=".conda,.tar.bz2,application/zip,application/x-bzip2" required>
-      </label>
+      ${uploadFileField("Conda package", '<input id="upload-file" type="file" accept=".conda,.tar.bz2,application/zip,application/x-bzip2" required>')}
       <div class="muted-row full-width">Upload a canonical <code>.conda</code> or <code>.tar.bz2</code> package. The server validates <code>info/index.json</code>, filename, subdir, checksums, and archive limits.</div>
       <label class="upload-path">
         <span>Package path</span>
@@ -295,10 +259,7 @@ function renderUploadFields() {
   }
   if (repo.format === "apt") {
     fields.innerHTML = `
-      <label class="upload-file">
-        <span>Debian binary package</span>
-        <input id="upload-file" type="file" accept=".deb,application/vnd.debian.binary-package" required>
-      </label>
+      ${uploadFileField("Debian binary package", '<input id="upload-file" type="file" accept=".deb,application/vnd.debian.binary-package" required>')}
       <div class="muted-row full-width">The server safely inspects the control archive, validates package identity and architecture, stores the canonical pool asset, then atomically publishes signed metadata.</div>
       <label class="upload-path">
         <span>Package path</span>
@@ -322,10 +283,7 @@ function renderUploadFields() {
         <span>Repository architecture</span>
         <input id="upload-alpine-architecture" type="text" value="${escapeHtml(settings.architectures?.[0] || "x86_64")}" required>
       </label>
-      <label class="upload-file">
-        <span>APK v2 package</span>
-        <input id="upload-file" type="file" accept=".apk,application/vnd.alpine.apk" required>
-      </label>
+      ${uploadFileField("APK v2 package", '<input id="upload-file" type="file" accept=".apk,application/vnd.alpine.apk" required>')}
       <div class="muted-row full-width">The server safely inspects concatenated gzip/tar members and validates <code>.PKGINFO</code>, datahash, filename, architecture, checksums, and resource limits before publishing a signed index snapshot.</div>
       <label class="upload-path">
         <span>Package path</span>
@@ -336,10 +294,7 @@ function renderUploadFields() {
   }
   if (repo.format === "r") {
     fields.innerHTML = `
-      <label class="upload-file">
-        <span>R package</span>
-        <input id="upload-file" type="file" accept=".tar.gz,.tgz,.zip,application/gzip,application/x-gzip,application/zip" required>
-      </label>
+      ${uploadFileField("R package", '<input id="upload-file" type="file" accept=".tar.gz,.tgz,.zip,application/gzip,application/x-gzip,application/zip" required>')}
       <p class="upload-help">Upload a source <code>.tar.gz</code>, Windows <code>.zip</code>, macOS <code>.tgz</code>, or Linux <code>.tar.gz</code> package. Choose a directory matching the target platform and R version.</p>
       <label class="upload-path">
         <span>Package path</span>
@@ -356,10 +311,7 @@ function renderUploadFields() {
   }
   if (repo.format === "ansiblegalaxy") {
     fields.innerHTML = `
-      <label class="upload-file">
-        <span>Collection artifact</span>
-        <input id="upload-file" type="file" accept=".tar.gz,application/gzip,application/x-gzip" required>
-      </label>
+      ${uploadFileField("Collection artifact", '<input id="upload-file" type="file" accept=".tar.gz,application/gzip,application/x-gzip" required>')}
       <div class="muted-row full-width">Use the canonical <code>namespace-name-version.tar.gz</code> artifact produced by <code>ansible-galaxy collection build</code>. The server validates MANIFEST.json, FILES.json, identity, and checksums.</div>
       <label class="upload-path">
         <span>Collection artifact</span>
@@ -410,13 +362,8 @@ function uploadSpecAssetRow(spec, index) {
     .map((field) => {
       const label = uploadSpecFieldLabel(field.name);
       if (field.type === "FILE") {
-        return `
-          <label class="upload-file">
-            <span>${escapeHtml(label)}</span>
-            <input class="upload-spec-file" data-upload-asset-field="${escapeHtml(field.name)}"
-              type="file" ${field.optional ? "" : "required"}>
-          </label>
-        `;
+        return uploadFileField(label, `<input class="upload-spec-file" data-upload-asset-field="${escapeHtml(field.name)}"
+          type="file" ${field.optional ? "" : "required"}>`);
       }
       return `
         <label>
@@ -510,75 +457,67 @@ function updateTerraformUploadKind() {
 }
 
 function mavenAssetRows() {
-  return Array.from({ length: fieldsState.uploadAssetCount }, (_, index) => {
-    const number = index + 1;
-    return `
-      <div class="upload-asset-row" data-asset-index="${number}">
-        <label>
-          <span>Classifier</span>
-          <input class="upload-classifier" type="text">
-        </label>
-        <label>
-          <span>Extension</span>
-          <input class="upload-extension" data-suggestions="upload-extension-options" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" type="text" value="${number === 1 ? "jar" : ""}" required>
-        </label>
-        <label class="upload-file">
-          <span>File</span>
-          <input class="upload-file-input" type="file" required>
-        </label>
-        <button class="secondary-button upload-remove-asset" type="button" ${fieldsState.uploadAssetCount === 1 ? "disabled" : ""}>Remove</button>
-      </div>
-    `;
-  }).join("");
+  return Array.from({ length: fieldsState.uploadAssetCount }, (_, index) =>
+    mavenAssetRow(index + 1)).join("");
+}
+
+function mavenAssetRow(number) {
+  return `
+    <div class="upload-asset-row" data-asset-index="${number}">
+      ${uploadFileField("File", '<input class="upload-file-input" type="file" required>')}
+      <label>
+        <span>Classifier</span>
+        <input class="upload-classifier" type="text">
+      </label>
+      <label>
+        <span>Extension</span>
+        <input class="upload-extension" data-suggestions="upload-extension-options" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" type="text" value="${number === 1 ? "jar" : ""}" required>
+      </label>
+      <button class="secondary-button upload-remove-asset" type="button">Remove</button>
+    </div>
+  `;
 }
 
 function conanAssetRows() {
-  return Array.from({ length: fieldsState.uploadAssetCount }, (_, index) => {
-    const number = index + 1;
-    const suggested = number === 1
-      ? "conanfile.py"
-      : number === 2 ? "conanmanifest.txt" : "";
-    return `
-      <div class="upload-asset-row conan-upload-asset-row" data-asset-index="${number}">
-        <label>
-          <span>Relative path</span>
-          <input class="upload-conan-filename" type="text" value="${suggested}" placeholder="conan_package.tgz">
-        </label>
-        <label class="upload-file">
-          <span>File</span>
-          <input class="upload-conan-file" type="file" required>
-        </label>
-        <button class="secondary-button upload-remove-asset upload-conan-remove-asset" type="button" ${fieldsState.uploadAssetCount === 1 ? "disabled" : ""}>Remove</button>
-      </div>
-    `;
-  }).join("");
+  return Array.from({ length: fieldsState.uploadAssetCount }, (_, index) =>
+    conanAssetRow(index + 1, index === 0 ? "conanfile.py" : index === 1 ? "conanmanifest.txt" : "")).join("");
 }
 
-function bindConanAssetRows() {
-  document.querySelectorAll(".upload-conan-filename, .upload-conan-file").forEach((input) => {
-    input.addEventListener("input", updateUploadPath);
-    input.addEventListener("change", updateUploadPath);
-  });
-  document.querySelectorAll(".upload-conan-remove-asset").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (fieldsState.uploadAssetCount <= 1) return;
-      fieldsState.uploadAssetCount -= 1;
-      document.getElementById("upload-conan-assets").innerHTML = conanAssetRows();
-      bindConanAssetRows();
-      updateUploadPath();
-    });
-  });
+function conanAssetRow(number, suggested = "") {
+  return `
+    <div class="upload-asset-row conan-upload-asset-row" data-asset-index="${number}">
+      ${uploadFileField("File", '<input class="upload-conan-file" type="file" required>')}
+      <label>
+        <span>Relative path</span>
+        <input class="upload-conan-filename" type="text" value="${suggested}" placeholder="conan_package.tgz">
+      </label>
+      <button class="secondary-button upload-remove-asset upload-conan-remove-asset" type="button">Remove</button>
+    </div>
+  `;
 }
 
-function bindRemoveAssetButtons() {
-  document.querySelectorAll(".upload-remove-asset").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (fieldsState.uploadAssetCount <= 1) return;
-      fieldsState.uploadAssetCount -= 1;
-      document.getElementById("upload-assets").innerHTML = mavenAssetRows();
-      bindRemoveAssetButtons();
-      updateUploadPath();
+// Rebuilding the list would discard the FileList and edits on every surviving row.
+function bindAssetRows(containerId, addId, renderRow) {
+  const assets = document.getElementById(containerId);
+  function syncRows() {
+    fieldsState.uploadAssetCount = assets.children.length;
+    Array.from(assets.children).forEach((row, index) => {
+      row.dataset.assetIndex = String(index + 1);
+      row.querySelector(".upload-remove-asset").disabled = fieldsState.uploadAssetCount === 1;
     });
+  }
+  syncRows();
+  document.getElementById(addId).addEventListener("click", () => {
+    assets.insertAdjacentHTML("beforeend", renderRow(assets.children.length + 1));
+    syncRows();
+    updateUploadPath();
+  });
+  assets.addEventListener("click", event => {
+    const remove = event.target.closest(".upload-remove-asset");
+    if (!remove || assets.children.length <= 1) return;
+    remove.closest(".upload-asset-row").remove();
+    syncRows();
+    updateUploadPath();
   });
 }
 

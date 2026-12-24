@@ -66,6 +66,7 @@ import java.util.stream.Collectors;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -224,6 +225,17 @@ public class BrowseContentDeleteController {
         ? deleteAuthorized(repository, path, sourceRepository, subject.userId())
         : transactionRetry.executeIfNoTransaction("browse-content-delete",
             () -> deleteAuthorized(repository, path, sourceRepository, subject.userId()));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean deleteFlatRawDirectory(long repositoryId, long directoryId,
+      List<AssetRecord> files, List<Long> componentIds) {
+    List<Long> assetIds = files.stream().map(AssetRecord::id).toList();
+    if (!browseNodeDao.deleteFlatLeaves(repositoryId, directoryId, assetIds)) return false;
+    assetDao.deleteLockedRawAssets(repositoryId, files);
+    componentDao.deleteEmptyComponents(repositoryId, componentIds);
+    for (AssetRecord file : files) assetMetadataCache.evictAfterCommit(repositoryId, file.path());
+    return true;
   }
 
   @Transactional
