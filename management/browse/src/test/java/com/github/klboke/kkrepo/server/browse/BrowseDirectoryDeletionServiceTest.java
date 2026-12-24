@@ -90,13 +90,22 @@ class BrowseDirectoryDeletionServiceTest {
     assertEquals(34, preview.estimatedBytes());
     assertEquals(0, preview.metadataAssetCount());
     assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
-    var order = inOrder(assets, deletion);
+    var order = inOrder(assets, nodes, deletion);
     order.verify(assets).findAssetByIdForUpdate(10);
     order.verify(assets).findAssetByIdForUpdate(11);
+    order.verify(nodes).lockPrunableAncestors(1);
     order.verify(deletion).deleteBatchForCleanup("hosted", List.of(
         new CleanupDeleteSubject("ASSET", 10, "releases/1.0/a.txt"),
         new CleanupDeleteSubject("ASSET", 11, "releases/1.0/b.txt")), "admin");
     verify(assets, never()).listAssetsByPrefix(anyLong(), anyString());
+  }
+
+  @Test void singleFileDirectoryReliesOnTheAssetPruningWalk() {
+    setup(RepositoryFormat.RAW, "release");
+    content.put(10L, asset(10, "release/a", null));
+    var preview = service.preview("hosted", "release");
+    assertEquals(1, service.delete("hosted", command(preview), "admin").deletedAssets());
+    verify(nodes, never()).lockPrunableAncestors(anyLong());
   }
 
   @Test void changedBlobBindingInvalidatesThePreview() {
@@ -128,6 +137,7 @@ class BrowseDirectoryDeletionServiceTest {
       return Optional.of(content.get(10L));
     });
     assertStatus(409, () -> service.delete("hosted", command(preview), "admin"));
+    verify(nodes, never()).lockPrunableAncestors(anyLong());
     verifyNoInteractions(deletion);
   }
 
@@ -249,6 +259,7 @@ class BrowseDirectoryDeletionServiceTest {
     }
     var preview = service.preview("hosted", "scope");
     assertEquals(2, service.delete("hosted", command(preview), "admin").deletedAssets());
+    verify(nodes).lockPrunableAncestors(1);
     verify(deletion, times(2)).deleteBatchForCleanup(eq("hosted"), argThat(batch -> batch.size() == 1), eq("admin"));
   }
 

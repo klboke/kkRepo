@@ -20,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao {
@@ -224,9 +226,11 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     return ids.isEmpty() ? null : ids.get(0);
   }
 
-  @org.springframework.transaction.annotation.Transactional
+  @Transactional
   public int deleteByAssetId(long assetId) {
-    lockPrunableAncestors(assetId);
+    List<Long> candidates = jdbcTemplate.queryForList(
+        "SELECT id FROM browse_node WHERE asset_id = ?", Long.class, assetId);
+    if (!candidates.isEmpty()) lockPrunableAncestors(candidates.getFirst());
     List<Long> ids = jdbcTemplate.queryForList(
         "SELECT id FROM browse_node WHERE asset_id = ? FOR UPDATE", Long.class, assetId);
     if (ids.isEmpty()) return 0;
@@ -346,12 +350,11 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
    * under one directory would otherwise wait for each other. The reads here only choose what to
    * lock. The walk rechecks every node, and callers still retry if a concurrent change extends it.
    */
-  private void lockPrunableAncestors(long assetId) {
-    List<Long> nodes = jdbcTemplate.queryForList(
-        "SELECT id FROM browse_node WHERE asset_id = ?", Long.class, assetId);
-    Long nodeId = nodes.isEmpty() ? null : nodes.getFirst();
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockPrunableAncestors(long nodeId) {
     List<Long> ancestors = new ArrayList<>();
-    while (nodeId != null) {
+    while (true) {
       List<PrunableParent> parents = jdbcTemplate.query(
           "SELECT parent.id AS id, (parent.asset_id IS NOT NULL OR EXISTS ("
               + "SELECT 1 FROM browse_node sibling WHERE sibling.parent_id = parent.id "
@@ -362,7 +365,8 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
       if (parents.isEmpty()) break;
       PrunableParent parent = parents.getFirst();
       ancestors.add(parent.id());
-      nodeId = parent.retained() ? null : parent.id();
+      if (parent.retained()) break;
+      nodeId = parent.id();
     }
     for (long id : ancestors.reversed()) {
       jdbcTemplate.query("SELECT id FROM browse_node WHERE id = ? FOR UPDATE",

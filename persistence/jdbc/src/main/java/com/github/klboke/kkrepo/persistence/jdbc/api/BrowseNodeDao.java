@@ -15,6 +15,13 @@ public interface BrowseNodeDao {
     paths.forEach((path, assetId) -> upsertPathAncestors(repositoryId, path, assetId, componentId));
   }
 
+  /**
+   * Lock the parents that pruning this node could touch, highest first. Include the
+   * first ancestor with other content and stop there.
+   * Call in the deletion transaction before pruning any files in a multi-file directory.
+   */
+  void lockPrunableAncestors(long nodeId);
+
   int deleteByAssetId(long assetId);
 
   int deleteAllForRepository(long repositoryId);
