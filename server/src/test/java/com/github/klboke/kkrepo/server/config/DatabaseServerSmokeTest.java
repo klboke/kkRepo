@@ -75,6 +75,8 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -146,6 +148,8 @@ class DatabaseServerSmokeTest {
         : java.util.Set.<Long>of();
     var branchesLocked = new CountDownLatch(2);
     var attempts = new java.util.concurrent.atomic.AtomicInteger();
+    var deadlocks = new java.util.concurrent.atomic.AtomicInteger();
+    var failOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
     for (ConfigurableApplicationContext context : List.of(first, second)) {
       var initial = new java.util.concurrent.atomic.AtomicBoolean(true);
       JdbcTemplate jdbc = new JdbcTemplate(context.getBean(JdbcTemplate.class).getDataSource()) {
@@ -164,17 +168,31 @@ class DatabaseServerSmokeTest {
           return result;
         }
         private void synchronizeBranches() {
-          // Directory leaves have different parents. Lock both branch roots before either
-          // reaches their common ancestor, otherwise READ_COMMITTED can serialize safely.
+          // Give the other deletion time to lock its own branch before either reaches the common
+          // ancestor. Parent-first locking keeps it out, so its arrival is not required.
           if (initial.getAndSet(false)) {
             branchesLocked.countDown();
-            await(branchesLocked);
+            try { branchesLocked.await(2, TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
           }
         }
       };
       for (String bean : List.of("rawAssetWriter", "browseContentDeleteController")) {
         org.springframework.test.util.ReflectionTestUtils.setField(
-            context.getBean(bean), "browseNodeDao", new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)));
+            context.getBean(bean), "browseNodeDao",
+            new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)) {
+              @Override public int deleteByAssetId(long assetId) {
+                int deleted;
+                try {
+                  deleted = super.deleteByAssetId(assetId);
+                } catch (PessimisticLockingFailureException e) {
+                  deadlocks.incrementAndGet();
+                  throw e;
+                }
+                if (failOnce.getAndSet(false)) throw new CannotAcquireLockException("injected after pruning");
+                return deleted;
+              }
+            });
       }
     }
     try (var executor = Executors.newFixedThreadPool(2)) {
@@ -208,7 +226,8 @@ class DatabaseServerSmokeTest {
         }
       }
     }
-    assertTrue(attempts.get() >= 3, mode + ": one deadlock victim must retry the entire deletion");
+    assertEquals(0, deadlocks.get(), mode + ": sibling deletions must serialize on their common ancestor");
+    assertTrue(attempts.get() >= 3, mode + ": a transient failure must retry the entire deletion");
     assertTrue(first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory).isEmpty());
     assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), firstPath).isEmpty());
     assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), secondPath).isEmpty());

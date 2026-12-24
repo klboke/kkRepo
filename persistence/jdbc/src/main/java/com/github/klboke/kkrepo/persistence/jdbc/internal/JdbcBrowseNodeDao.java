@@ -226,6 +226,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
 
   @org.springframework.transaction.annotation.Transactional
   public int deleteByAssetId(long assetId) {
+    lockPrunableAncestors(assetId);
     List<Long> ids = jdbcTemplate.queryForList(
         "SELECT id FROM browse_node WHERE asset_id = ? FOR UPDATE", Long.class, assetId);
     if (ids.isEmpty()) return 0;
@@ -339,6 +340,36 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         args.toArray());
   }
 
+  /**
+   * Locks, parents first, the ancestors that {@link #refreshAndPruneAncestors} is expected to visit.
+   * That walk goes from the leaf up and also locks a child of each ancestor, so parallel deletions
+   * under one directory would otherwise wait for each other. The reads here only choose what to
+   * lock. The walk rechecks every node, and callers still retry if a concurrent change extends it.
+   */
+  private void lockPrunableAncestors(long assetId) {
+    List<Long> nodes = jdbcTemplate.queryForList(
+        "SELECT id FROM browse_node WHERE asset_id = ?", Long.class, assetId);
+    Long nodeId = nodes.isEmpty() ? null : nodes.getFirst();
+    List<Long> ancestors = new ArrayList<>();
+    while (nodeId != null) {
+      List<PrunableParent> parents = jdbcTemplate.query(
+          "SELECT parent.id AS id, (parent.asset_id IS NOT NULL OR EXISTS ("
+              + "SELECT 1 FROM browse_node sibling WHERE sibling.parent_id = parent.id "
+              + "AND sibling.id <> node.id AND sibling.has_asset_subtree = true)) AS retained "
+              + "FROM browse_node node JOIN browse_node parent ON parent.id = node.parent_id "
+              + "WHERE node.id = ?",
+          (rs, rowNum) -> new PrunableParent(rs.getLong("id"), rs.getBoolean("retained")), nodeId);
+      if (parents.isEmpty()) break;
+      PrunableParent parent = parents.getFirst();
+      ancestors.add(parent.id());
+      nodeId = parent.retained() ? null : parent.id();
+    }
+    for (long id : ancestors.reversed()) {
+      jdbcTemplate.query("SELECT id FROM browse_node WHERE id = ? FOR UPDATE",
+          (rs, rowNum) -> rs.getLong("id"), id);
+    }
+  }
+
   private void refreshAndPruneAncestors(Long nodeId) {
     while (nodeId != null) {
       // Lock first, then inspect children. An uploader's FK lock may make this wait;
@@ -371,6 +402,8 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     }
     return builder.toString();
   }
+
+  private record PrunableParent(long id, boolean retained) {}
 
   private record AncestorNode(Long parentId, Long assetId, boolean hasAssetSubtree) {}
 }
