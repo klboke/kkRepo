@@ -14,6 +14,7 @@ import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValu
 
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
@@ -85,6 +86,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -139,6 +141,12 @@ public class RepositoryService implements RepositoryQueries {
   private DockerMigrationMetadataCleanup dockerMigrationCleanup;
   private YumMetadataCleanup yumMetadataCleanup;
   private CleanupPolicyDao cleanupPolicies;
+  private RepositoryCleanupBindings cleanupBindings;
+
+  @Autowired
+  void setCleanupBindings(RepositoryCleanupBindings cleanupBindings) {
+    this.cleanupBindings = cleanupBindings;
+  }
   private RepositoryIndexRebuildDao indexRebuildDao;
 
   @Autowired
@@ -300,6 +308,22 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public List<RepositoryView> list() {
+    return projectList((view, record) -> view);
+  }
+
+  @Transactional(readOnly = true)
+  public List<NexusRepositorySettings> settings() {
+    Map<Long, List<String>> names = cleanupPolicies == null ? Map.of() : cleanupPolicies.repositoryPolicyNames(null);
+    return summaries().stream()
+        .map(s -> s.withPolicies(names.getOrDefault(s.view().id(), List.of()))).toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<NexusRepositorySettings> summaries() {
+    return projectList(NexusRepositorySettings::from);
+  }
+
+  private <T> List<T> projectList(BiFunction<RepositoryView, RepositoryRecord, T> project) {
     var catalog = repositoryCatalogCache == null ? null : repositoryCatalogCache.current().orElse(null);
     List<RepositoryRecord> records = catalog == null ? repositoryDao.list() : catalog.records();
     Map<Long, String> blobStoreNames = catalog == null ? blobStoreNameIndex() : catalog.blobStoreNames();
@@ -307,10 +331,11 @@ public class RepositoryService implements RepositoryQueries {
     // the catalog snapshot and read it once per list, even on a warm replica.
     Set<Long> blocked = proxyState != null && records.stream().anyMatch(RepositoryService::onlineProxy)
         ? proxyState.blockedRepositoryIds(java.time.Instant.now()) : Set.of();
-    List<RepositoryView> result = new ArrayList<>(records.size());
+    List<T> result = new ArrayList<>(records.size());
     for (RepositoryRecord record : records) {
       List<String> members = catalog == null ? memberNames(record) : catalog.membersOf(record.id());
-      result.add(toView(record, blobStoreNames, members, onlineProxy(record) && blocked.contains(record.id())));
+      result.add(project.apply(toView(record, blobStoreNames, members,
+          onlineProxy(record) && blocked.contains(record.id())), record));
     }
     return result;
   }
@@ -318,15 +343,37 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public RepositoryView get(String name) {
+    return projectOne(name, (view, record) -> view);
+  }
+
+  @Transactional(readOnly = true)
+  public NexusRepositorySettings settings(String name) {
+    var result = summary(name);
+    Long id = result.view().id();
+    return cleanupPolicies == null ? result :
+        result.withPolicies(cleanupPolicies.repositoryPolicyNames(id).getOrDefault(id, List.of()));
+  }
+
+  @Transactional(readOnly = true)
+  public NexusRepositorySettings summary(String name) {
+    return projectOne(name, NexusRepositorySettings::from);
+  }
+
+  private <T> T projectOne(String name, BiFunction<RepositoryView, RepositoryRecord, T> project) {
     RepositoryRecord record = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     boolean blocked = onlineProxy(record) && proxyState != null
         && proxyState.isBlocked(record.id(), java.time.Instant.now());
-    return toView(record, blobStoreNameIndex(), memberNames(record), blocked);
+    return project.apply(toView(record, blobStoreNameIndex(), memberNames(record), blocked), record);
   }
 
   @Transactional
   public RepositoryView create(CreateCommand command) {
+    return create(command, Map.of(), null);
+  }
+
+  @Transactional
+  public RepositoryView create(CreateCommand command, Map<String, Object> options, List<String> policies) {
     String name = requireName(command.name());
     RepositoryRecipe recipe = requireRecipe(command.recipe());
     if (repositoryDao.existsByName(name)) {
@@ -340,6 +387,7 @@ public class RepositoryService implements RepositoryQueries {
 
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
+    if (!options.isEmpty()) attributes.put("nexus", options);
     attributes.put("recipe", recipe.name());
     applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
@@ -389,6 +437,10 @@ public class RepositoryService implements RepositoryQueries {
         layoutPolicy = hosted.layoutPolicy();
       }
       case PROXY -> {
+        if (recipe.format() == RepositoryFormat.MAVEN2 && options.containsKey("versionPolicy")) {
+          versionPolicy = (String) options.get("versionPolicy");
+          layoutPolicy = (String) options.get("layoutPolicy");
+        }
         ProxySettings proxy = proxyConfiguration.requireProxy(
             command.proxy(), recipe.format(), outboundProxySettings);
         proxyRemoteUrl = proxy.remoteUrl();
@@ -434,6 +486,7 @@ public class RepositoryService implements RepositoryQueries {
       // snapshot; existing member and configuration change paths still invalidate it.
     }
 
+    if (policies != null && !policies.isEmpty()) cleanupBindings.replacePolicies(id, recipe.format(), policies);
     invalidateRuntimeCache(id, name);
     invalidateRepositoryCacheTokensAfterCommit(id);
     NexusRepositorySecurityContributor.ensureRepositoryPrivileges(securityDao, recipe.format(), name);
@@ -445,6 +498,12 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView update(String name, UpdateCommand command) {
+    return update(name, command, null, null, null);
+  }
+
+  @Transactional
+  public RepositoryView update(String name, UpdateCommand command,
+      String expectedRecipe, Map<String, Object> options, List<String> policies) {
     RepositoryRecord observed = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (routingRules != null) {
@@ -455,6 +514,12 @@ public class RepositoryService implements RepositoryQueries {
     // an earlier snapshot must not undo a concurrent assignment or removal.
     RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
+    boolean wasOci = existing.attributes() != null && existing.attributes().get("nexus") instanceof Map<?, ?> saved
+        && Boolean.TRUE.equals(saved.get("oci"));
+    if (expectedRecipe != null && (!expectedRecipe.equals(existing.recipeName())
+        || wasOci != Boolean.TRUE.equals(options.get("oci")))) {
+      throw new RepositoryNotFoundException(name);
+    }
     RepositoryRecipe recipe = RepositoryRecipes.byName(existing.recipeName())
         .orElseThrow(() -> new RepositoryValidationException(
             "Stored recipe is unknown: " + existing.recipeName()));
@@ -468,6 +533,10 @@ public class RepositoryService implements RepositoryQueries {
 
     Map<String, Object> attributes = new LinkedHashMap<>(
         existing.attributes() == null ? Map.of() : existing.attributes());
+    if (options != null) {
+      if (options.isEmpty()) attributes.remove("nexus");
+      else attributes.put("nexus", options);
+    }
     attributes.put("recipe", recipe.name());
     applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
@@ -537,7 +606,19 @@ public class RepositoryService implements RepositoryQueries {
         }
       }
       case PROXY -> {
+        if (recipe.format() == RepositoryFormat.MAVEN2 && options != null) {
+          versionPolicy = (String) options.get("versionPolicy");
+          layoutPolicy = (String) options.get("layoutPolicy");
+        }
         ProxySettings existingProxy = readProxyAttributes(existing);
+        if (expectedRecipe != null && !java.util.Objects.equals(existing.proxyRemoteUrl(), command.proxy().remoteUrl())) {
+          // Write-only credentials returned as masks or omitted on GET belong to the old upstream.
+          var incoming = command.proxy();
+          if ((Boolean.TRUE.equals(incoming.remotePasswordConfigured()) && !org.springframework.util.StringUtils.hasText(incoming.remotePassword()))
+              || (Boolean.TRUE.equals(incoming.remoteBearerTokenConfigured()) && !org.springframework.util.StringUtils.hasText(incoming.remoteBearerToken()))) {
+            throw new RepositoryValidationException("Supply fresh credentials when changing the proxy URL");
+          }
+        }
         ProxySettings merged = proxyConfiguration.requireProxy(
             mergeProxy(existingProxy, existing.proxyRemoteUrl(), command.proxy()),
             recipe.format(), outboundProxySettings);
@@ -555,6 +636,7 @@ public class RepositoryService implements RepositoryQueries {
             : routingRules.binding(recipe.type(), command.routingRuleName(), existing.routingRuleId()), proxyRemoteUrl,
         versionPolicy, layoutPolicy, writePolicy, strict, attributes);
     repositoryDao.update(toUpdate);
+    if (policies != null) cleanupBindings.replacePolicies(existing.id(), recipe.format(), policies);
     if (rebuildYumMetadata && indexRebuildDao != null) {
       // First initialization repairs legacy repositories; later saves rebuild only on depth changes.
       // The durable marker commits with the settings and is claimed by one replica.
@@ -632,10 +714,44 @@ public class RepositoryService implements RepositoryQueries {
     return get(name);
   }
 
+  @Transactional
+  public void invalidateCache(RepositoryView view) {
+    if (view.type() == RepositoryType.HOSTED) {
+      throw new RepositoryValidationException("You can invalidate cache of proxy or group repository only");
+    }
+    // Proxy reads (including cached 404s) use the member's generation. Only descend
+    // from the requested group, never from other groups that share a proxy with it.
+    invalidateCacheTree(view.id(), view.type(), new HashSet<>(), new HashSet<>());
+  }
+
+  private void invalidateCacheTree(long id, RepositoryType type, Set<Long> expanded, Set<Long> invalidated) {
+    if (!expanded.add(id)) {
+      return;
+    }
+    if (cacheController != null) {
+      invalidateRepositoryCacheTokensAfterCommit(id, invalidated);
+    }
+    if (type == RepositoryType.GROUP) {
+      for (RepositoryRecord member : repositoryDao.listMembers(id)) {
+        if (member.type() != RepositoryType.HOSTED) {
+          invalidateCacheTree(member.id(), member.type(), expanded, invalidated);
+        }
+      }
+    }
+  }
+
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void delete(String name) {
+    delete(name, null);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public void delete(String name, Long expectedId) {
     RepositoryRecord existing = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
+    if (expectedId != null && !expectedId.equals(existing.id())) {
+      throw new RepositoryNotFoundException(name);
+    }
     List<RepositoryRecord> groups = repositoryDao.listGroupsContaining(existing.id());
     if (!groups.isEmpty()) {
       throw new RepositoryValidationException(

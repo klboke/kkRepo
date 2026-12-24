@@ -102,6 +102,8 @@ public class ManagementAuditFilter extends OncePerRequestFilter {
     }
     String uri = SecurityRequestPath.matchingPath(request);
     return uri.startsWith("/internal/")
+        || SecurityRequestPath.repositories(uri)
+        || SecurityRequestPath.blobStores(uri)
         || uri.equals("/service/rest/v1/routing-rules")
         || uri.startsWith("/service/rest/v1/routing-rules/")
         || uri.startsWith("/service/rest/v1/security/")

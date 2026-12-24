@@ -16,6 +16,10 @@ class CsrfProtectionFilterTest {
   @ParameterizedTest
   @ValueSource(strings = {
       "/service/rest/v1/%73ecurity/users",
+      "/service/rest/v1/%72epositories/raw/hosted",
+      "/service/rest/v1/repositories;x/raw/proxy/name",
+      "/service/rest/v1/blobstores;x/file",
+      "/service/rest/v1/%62lobstores/s3/bucket",
       "/service/rest/v1/routing-rules",
       "/service/rest/v1/%72outing-rules/rule",
       "/internal/routing-rules/preview",

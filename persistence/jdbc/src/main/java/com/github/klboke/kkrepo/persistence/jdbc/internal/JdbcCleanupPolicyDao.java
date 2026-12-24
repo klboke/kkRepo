@@ -197,6 +197,24 @@ public class JdbcCleanupPolicyDao
   }
 
   @Override
+  public Map<Long, List<String>> repositoryPolicyNames(Long repositoryId) {
+    String sql = """
+        SELECT rp.repository_id, p.name
+        FROM repository_cleanup_policy rp
+        JOIN cleanup_policy p ON p.id = rp.cleanup_policy_id
+        WHERE p.mode = 'NATIVE' AND p.state <> 'DELETED'
+        """ + (repositoryId == null ? "" : " AND rp.repository_id = ?") + " ORDER BY rp.repository_id, p.name";
+    Map<Long, List<String>> result = new LinkedHashMap<>();
+    jdbc.query(sql, rs -> {
+      while (rs.next()) {
+        result.computeIfAbsent(rs.getLong(1), ignored -> new ArrayList<>()).add(rs.getString(2));
+      }
+      return null;
+    }, repositoryId == null ? new Object[0] : new Object[] {repositoryId});
+    return result;
+  }
+
+  @Override
   public List<CleanupPolicy> listPolicies() {
     return jdbc.query("""
         SELECT * FROM cleanup_policy

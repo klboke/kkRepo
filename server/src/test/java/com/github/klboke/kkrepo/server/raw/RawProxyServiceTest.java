@@ -30,6 +30,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.cache.VersionWatermark;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -81,7 +85,7 @@ class RawProxyServiceTest {
     assertSame(cached, fixture.service.getAsset(runtime, "file.txt", true));
     assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> fixture.service.getAsset(runtime, "file.txt", true));
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "file.txt");
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq("file.txt"), any());
   }
 
   @ParameterizedTest
@@ -275,6 +279,54 @@ class RawProxyServiceTest {
 
     verify(fixture.negativeCache, never()).isNotFoundCached(runtime, "file.txt");
     verify(fixture.proxyStateDao, never()).isBlocked(eq(runtime.id()), any());
+  }
+
+  @Test
+  void a304RenewsAnImmortalRawAssetUnderTheInvalidatedGeneration() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, -1);
+    var watermark = mock(VersionWatermark.class);
+    when(watermark.current("repo:" + runtime.id() + ":CONTENT")).thenReturn(7L);
+    fixture.service.setTokens(new NexusLikeCacheController(watermark, 1));
+    var cached = snapshot(Instant.now());
+    when(fixture.cache.find(eq(runtime.id()), eq("file.txt"), any())).thenReturn(Optional.of(cached));
+    doAnswer(invocation -> {
+      HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
+      return handler.handle(new HttpRemoteFetcher.Result(304, Map.of(), InputStream.nullInputStream()));
+    }).when(fixture.fetcher).fetchWithBodyRetry(any(), eq("file.txt"), any());
+    fixture.service.get(runtime, "file.txt", false);
+    var attributes = org.mockito.ArgumentCaptor.<Map<String, Object>>captor();
+    verify(fixture.assetDao).touchAssetLastUpdatedAndAttributes(eq(cached.assetId()), any(), attributes.capture());
+    verify(fixture.cache).touchVerified(eq(runtime.id()), eq("file.txt"), any(), eq(attributes.getValue()));
+    var info = NexusLikeCacheInfo.fromAttributes(attributes.getValue()).orElseThrow();
+    assertEquals("7", info.cacheToken());
+    assertEquals(NexusCacheType.CONTENT, info.type());
+    var verified = cached.withLastUpdatedAtAndAttributes(info.lastVerified(), attributes.getValue());
+    when(fixture.cache.find(eq(runtime.id()), eq("file.txt"), any())).thenReturn(Optional.of(verified));
+    fixture.service.get(runtime, "file.txt", false);
+    verify(fixture.fetcher, times(1)).fetchWithBodyRetry(any(), eq("file.txt"), any());
+  }
+
+  @Test
+  void aDelayed404RetainsTheGenerationFromBeforeTheUpstreamRequest() throws Exception {
+    var fixture = fixture();
+    var runtime = runtime(RepositoryType.PROXY, -1);
+    var watermark = mock(VersionWatermark.class);
+    String key = "repo:" + runtime.id() + ":CONTENT";
+    when(watermark.current(key)).thenReturn(7L);
+    var tokens = new NexusLikeCacheController(watermark, 60);
+    fixture.service.setTokens(tokens);
+    doAnswer(invocation -> {
+      when(watermark.current(key)).thenReturn(8L);
+      tokens.invalidate(runtime.id(), NexusCacheType.CONTENT);
+      assertEquals("8", tokens.currentContentToken(runtime.id()));
+      HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
+      return handler.handle(new HttpRemoteFetcher.Result(404, Map.of(), InputStream.nullInputStream()));
+    }).when(fixture.fetcher).fetchWithBodyRetry(any(), eq("missing.txt"), any());
+
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "missing.txt", false));
+    verify(fixture.negativeCache).rememberNotFound(runtime, "missing.txt", "7");
   }
 
   @Test
@@ -764,7 +816,7 @@ class RawProxyServiceTest {
     when(fixture.negativeCache.isNotFoundCached(eq(runtime), any(String.class)))
         .thenAnswer(invocation -> misses.contains(invocation.getArgument(1)));
     doAnswer(invocation -> { misses.add(invocation.getArgument(1)); return null; })
-        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class));
+        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class), any());
     doAnswer(invocation -> {
       HttpRemoteFetcher.Request request = invocation.getArgument(0);
       HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
@@ -816,7 +868,7 @@ class RawProxyServiceTest {
     when(fixture.negativeCache.isNotFoundCached(eq(runtime), any(String.class)))
         .thenAnswer(invocation -> misses.contains(invocation.getArgument(1)));
     doAnswer(invocation -> { misses.add(invocation.getArgument(1)); return null; })
-        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class));
+        .when(fixture.negativeCache).rememberNotFound(eq(runtime), any(String.class), any());
     doAnswer(invocation -> {
       HttpRemoteFetcher.ResultHandler<?> handler = invocation.getArgument(2);
       return handler.handle(new HttpRemoteFetcher.Result(404, Map.of(), InputStream.nullInputStream()));

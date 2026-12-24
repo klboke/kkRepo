@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.browse;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.util.List;
 
 /** Application-level repository deletion entry point shared by admin and background workflows. */
@@ -10,6 +12,12 @@ public interface RepositoryContentDeletionService {
       long subjectId,
       String path,
       String actorId);
+
+  /** Called after the preview and exact asset identities have been revalidated under lock. */
+  default boolean deleteFlatRawDirectory(RepositoryRecord repository, long directoryId,
+      List<AssetRecord> files, List<Long> componentIds) {
+    return false;
+  }
 
   /** Deletes one bounded protocol family while allowing metadata to be repaired once. */
   default List<Integer> deleteBatchForCleanup(

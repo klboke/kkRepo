@@ -32,7 +32,8 @@ class DockerRegistryIntegrationTest {
   void routingRulesUseParsedDockerPathsBeforeBlobReads() {
     RepositoryRuntime runtime = repository("docker-proxy", RepositoryType.PROXY);
     DockerProxyService proxy = mock(DockerProxyService.class);
-    var controller = controller(runtime, mock(DockerHostedService.class), proxy);
+    var registry = registry(runtime);
+    var controller = controller(registry, mock(DockerHostedService.class), proxy);
     var rules = mock(RoutingRuleDao.class);
     String digest = "sha256:" + "a".repeat(64);
     when(rules.bindings()).thenReturn(List.of(new RoutingRuleDao.Binding(1,
@@ -45,6 +46,7 @@ class DockerRegistryIntegrationTest {
       for (String path : List.of("private/pkg/blobs/" + digest + "/",
           "private/pkg/blobs/" + digest.toUpperCase(java.util.Locale.ROOT), "private/pkg/tags/list/")) {
         var request = new MockHttpServletRequest(method, "/v2/docker-proxy/" + path);
+        DockerTarget.resolve(request, registry).bind(request);
         assertThrows(RepositoryPathPolicy.Blocked.class,
             () -> { if (method.equals("GET")) controller.get(request, 100, null, null); else controller.head(request); });
       }
@@ -60,9 +62,11 @@ class DockerRegistryIntegrationTest {
     when(hosted.completeUpload(eq(runtime), eq("upload-1"), any(), eq(3L), eq(null),
         eq(digest), anyString(), eq("203.0.113.45")))
         .thenReturn(new DockerUploadService.CompleteResult(digest, 3L));
-    DockerRegistryController controller = controller(runtime, hosted, mock(DockerProxyService.class));
+    var registry = registry(runtime);
+    DockerRegistryController controller = controller(registry, hosted, mock(DockerProxyService.class));
     var request = new MockHttpServletRequest(
         "PUT", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
+    DockerTarget.resolve(request, registry).bind(request);
     request.setContent(new byte[] {1, 2, 3});
     request.setRemoteAddr("127.0.0.1");
     request.addHeader("X-Forwarded-For", "198.51.100.1, 203.0.113.45");
@@ -77,10 +81,14 @@ class DockerRegistryIntegrationTest {
   }
 
 
-  private static DockerRegistryController controller(
-      RepositoryRuntime runtime, DockerHostedService hosted, DockerProxyService proxy) {
+  private static RepositoryRuntimeRegistry registry(RepositoryRuntime runtime) {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolve(runtime.name())).thenReturn(Optional.of(runtime));
+    return registry;
+  }
+
+  private static DockerRegistryController controller(
+      RepositoryRuntimeRegistry registry, DockerHostedService hosted, DockerProxyService proxy) {
     return new DockerRegistryController(registry, hosted, proxy, mock(DockerGroupService.class),
         mock(DockerRangeSupport.class), null, new ForwardedHeaderPolicy(""));
   }

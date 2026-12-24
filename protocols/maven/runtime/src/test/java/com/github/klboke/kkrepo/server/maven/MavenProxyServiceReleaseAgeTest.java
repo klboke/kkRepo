@@ -316,7 +316,7 @@ class MavenProxyServiceReleaseAgeTest {
       verify(fixture.cache, never()).find(eq(10L), eq(full), any());
     }
     // A denial must never be remembered as "not found": the version matures later.
-    verify(fixture.negativeCache, never()).rememberNotFound(any(RepositoryRuntime.class), any(String.class));
+    verify(fixture.negativeCache, never()).rememberNotFound(any(RepositoryRuntime.class), any(String.class), any());
   }
 
   @Test
