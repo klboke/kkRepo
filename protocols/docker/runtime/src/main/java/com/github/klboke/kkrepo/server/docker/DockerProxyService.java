@@ -109,9 +109,10 @@ public class DockerProxyService {
       recordCache(runtime, "negative", "hit");
       throw new DockerProtocolException(DockerErrorCode.MANIFEST_UNKNOWN, reference);
     }
+    String negativeToken = negativeCache == null ? null : negativeCache.captureToken(runtime);
     try (HttpRemoteFetcher.Result result = remoteClient.get(runtime, remotePath, dockerAccept())) {
       if (result.status() == 404) {
-        rememberNotFound(runtime, remotePath);
+        rememberNotFound(runtime, remotePath, negativeToken);
         recordCache(runtime, "negative", "store_manifest");
         throw new DockerProtocolException(DockerErrorCode.MANIFEST_UNKNOWN, reference);
       }
@@ -174,6 +175,7 @@ public class DockerProxyService {
       recordCache(runtime, "negative", "hit");
       throw new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value());
     }
+    String negativeToken = negativeCache == null ? null : negativeCache.captureToken(runtime);
     try {
       return DockerProgressiveFetch.fetch(
           streaming, request -> {
@@ -192,7 +194,7 @@ public class DockerProxyService {
       DigestedFile remoteBlob = null;
       try {
       if (result.status() == 404) {
-        rememberNotFound(runtime, remotePath);
+        rememberNotFound(runtime, remotePath, negativeToken);
         recordCache(runtime, "negative", "store_blob");
         throw new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value());
       }
@@ -260,9 +262,10 @@ public class DockerProxyService {
       recordCache(runtime, "negative", "hit");
       throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, imageName);
     }
+    String negativeToken = negativeCache == null ? null : negativeCache.captureToken(runtime);
     try (HttpRemoteFetcher.Result result = remoteClient.get(runtime, namePath, query, DockerConstants.MEDIA_TYPE_JSON)) {
       if (result.status() == 404) {
-        rememberNotFound(runtime, namePath);
+        rememberNotFound(runtime, namePath, negativeToken);
         recordCache(runtime, "negative", "store_tags");
         throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, imageName);
       }
@@ -395,9 +398,9 @@ public class DockerProxyService {
     return negativeCache != null && negativeCache.isNotFoundCached(runtime, path);
   }
 
-  private void rememberNotFound(RepositoryRuntime runtime, String path) {
+  private void rememberNotFound(RepositoryRuntime runtime, String path, String negativeToken) {
     if (negativeCache != null) {
-      negativeCache.rememberNotFound(runtime, path);
+      negativeCache.rememberNotFound(runtime, path, negativeToken);
     }
   }
 

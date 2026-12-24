@@ -147,6 +147,12 @@ def exercise(base, credentials, nexus, forwarded_headers=False):
                                hosted={'writePolicy': 'ALLOW'})
             expect(request(base, repo_api + ('/docker/hosted' if nexus else ''), admin, 'POST', payload), 201)
             repositories.append(name)
+        # Both spellings identify the same private repository on the path-based entry point.
+        encoded_path = path.replace(allowed, allowed.replace('-', '%2d', 1))
+        for route in (path, encoded_path):
+            challenge = expect(request(base, route), 401)[2]
+            assert challenge.get('WWW-Authenticate', '').lower().startswith('bearer ')
+            assert challenge.get('Docker-Distribution-API-Version') == 'registry/2.0'
         if forwarded_headers:
             forwarded_challenges(base, path)
         expect(request(base, roles_api, admin, 'POST', role_data), 200)
@@ -160,6 +166,7 @@ def exercise(base, credentials, nexus, forwarded_headers=False):
         catalog(base, path, user_auth, nexus)
         token = token_for(base, path, user_auth, nexus)
         catalog(base, path, token, nexus)
+        catalog(base, encoded_path, token, nexus)
         inherited_read = False
         if not nexus:
             permissions = json.loads(expect(request(base, '/internal/security/permissions', user_auth), 200)[1])

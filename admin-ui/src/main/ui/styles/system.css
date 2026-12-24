@@ -251,7 +251,8 @@
 .ohpm-import-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .ohpm-import-source { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
 .ohpm-import-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.ohpm-import-source .ohpm-import-line, .ohpm-import-jobs > .ohpm-import-line { margin: 6px 0; }
+#ohpm-import-picker, .ohpm-import-jobs > .ohpm-import-line { margin: 6px 0; }
+#ohpm-import-drop-error { color: var(--danger); }
 .ohpm-import-jobs { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
 .ohpm-import-line .picker-trigger { flex: 1 1 260px; }
 .ohpm-import-jobs .field-label, .ohpm-import-source .field-label { font-weight: 600; }

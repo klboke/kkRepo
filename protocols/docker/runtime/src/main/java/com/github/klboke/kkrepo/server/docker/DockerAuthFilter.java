@@ -8,14 +8,13 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
-import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
-import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,7 +37,6 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private final RepositorySessionAuthentication authenticationService;
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
-  private final DockerPathParser parser = new DockerPathParser();
   private com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials;
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -65,28 +63,31 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       HttpServletRequest request,
       HttpServletResponse response,
       FilterChain filterChain) throws ServletException, IOException {
-    if (!isDockerRoute(request)) {
+    DockerTarget target;
+    try {
+      target = DockerTarget.resolve(request, registry);
+    } catch (DockerProtocolException e) {
+      DockerErrorAdvice.writeError(response, e);
+      return;
+    }
+    if (target == null) {
       filterChain.doFilter(request, response);
       return;
     }
-    if (isBaseRoute(request)) {
-      authenticateBase(request, response, filterChain);
-      return;
-    }
-    DockerTarget target = target(request);
-    if (target == null || target.path().kind() == DockerPath.Kind.BASE) {
+    if (target.path().kind() == DockerPath.Kind.BASE) {
+      // Only the registry root is a login probe. Repository base routes serve no content.
+      if (target.repository() == null && !authenticateBase(request, response)) {
+        return;
+      }
+      target.bind(request);
       filterChain.doFilter(request, response);
       return;
     }
-    Optional<RepositoryRuntime> runtime = registry.resolve(target.repository());
-    if (runtime.isEmpty() || runtime.get().format() != RepositoryFormat.DOCKER) {
-      filterChain.doFilter(request, response);
-      return;
-    }
+    RepositoryRuntime runtime = target.runtime();
     request.setAttribute(
-        RepositoryRequestAttributes.ENTRY_REPOSITORY_ID, runtime.get().id());
+        RepositoryRequestAttributes.ENTRY_REPOSITORY_ID, runtime.id());
     // Cancelling a group upload belongs to the same push scope as starting or resuming it.
-    String action = runtime.get().isGroup() && runtime.get().dockerWritableMember() != null
+    String action = runtime.isGroup() && runtime.dockerWritableMember() != null
         && target.path().kind() == DockerPath.Kind.UPLOAD_SESSION
         ? "push" : dockerAction(request.getMethod(), target.path());
     Optional<DockerAuthService.BearerAuthentication> bearerAuthentication;
@@ -94,7 +95,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       bearerAuthentication = bearer(request)
           .flatMap(token -> authService.authenticateBearer(
               token,
-              runtime.get().id(),
+              runtime.id(),
               target.repository(),
               target.path().imageName(),
               action,
@@ -135,16 +136,14 @@ public class DockerAuthFilter extends OncePerRequestFilter {
       // every step of the push flow (upload start, blob upload, manifest PUT).
       stagingCredentials.bind(request, subject.get());
     }
+    target.bind(request);
     if (scannerToken) {
       request.setAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST, true);
     }
     filterChain.doFilter(request, response);
   }
 
-  private void authenticateBase(
-      HttpServletRequest request,
-      HttpServletResponse response,
-      FilterChain filterChain) throws ServletException, IOException {
+  private boolean authenticateBase(HttpServletRequest request, HttpServletResponse response) throws IOException {
     Optional<AuthenticatedSubject> subject = bearer(request)
         .flatMap(authService::authenticateBearer);
     if (subject.isEmpty()) {
@@ -152,10 +151,10 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     }
     if (subject.isEmpty()) {
       authenticationRequired(request, response, authService.challenge(tokenRealm(request), service(request)));
-      return;
+      return false;
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
-    filterChain.doFilter(request, response);
+    return true;
   }
 
   private String challenge(HttpServletRequest request, DockerTarget target, String action) {
@@ -185,43 +184,6 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     response.setContentType("application/json");
     response.getWriter().write(
         "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\"}]}");
-  }
-
-  private DockerTarget target(HttpServletRequest request) {
-    String path = stripContextPath(request);
-    if (!path.startsWith("/v2/")) {
-      return null;
-    }
-    String raw = path.substring("/v2/".length());
-    if (raw.isBlank()) {
-      return null;
-    }
-    String connectorRepository = connectorRepositoryOrNull(request);
-    if (connectorRepository != null) {
-      try {
-        return new DockerTarget(connectorRepository, parser.parse(raw), true);
-      } catch (DockerProtocolException e) {
-        return null;
-      }
-    }
-    int slash = raw.indexOf('/');
-    if (slash <= 0) {
-      return null;
-    }
-    String repository = raw.substring(0, slash);
-    try {
-      return new DockerTarget(repository, parser.parse(raw.substring(slash + 1)), false);
-    } catch (DockerProtocolException e) {
-      return null;
-    }
-  }
-
-  private static String connectorRepositoryOrNull(HttpServletRequest request) {
-    Object repository = request.getAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE);
-    if (repository instanceof String value && !value.isBlank()) {
-      return value;
-    }
-    return null;
   }
 
   private static String dockerAction(String method, DockerPath path) {
@@ -270,25 +232,6 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     return Optional.of(header.substring("Bearer ".length()).trim()).filter(token -> !token.isBlank());
   }
 
-  private boolean isDockerRoute(HttpServletRequest request) {
-    String path = stripContextPath(request);
-    return path.equals("/v2") || path.equals("/v2/") || path.startsWith("/v2/");
-  }
-
-  private boolean isBaseRoute(HttpServletRequest request) {
-    String path = stripContextPath(request);
-    return path.equals("/v2") || path.equals("/v2/");
-  }
-
-  private static String stripContextPath(HttpServletRequest request) {
-    String uri = request.getRequestURI();
-    String contextPath = request.getContextPath();
-    if (contextPath != null && !contextPath.isBlank() && uri.startsWith(contextPath)) {
-      return uri.substring(contextPath.length());
-    }
-    return uri;
-  }
-
   private String tokenRealm(HttpServletRequest request) {
     return forwardedHeaderPolicy.serverBaseUrl(request) + "/service/rest/v1/docker/token";
   }
@@ -297,8 +240,5 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     String baseUrl = forwardedHeaderPolicy.serverBaseUrl(request);
     int schemeSeparator = baseUrl.indexOf("://");
     return schemeSeparator < 0 ? baseUrl : baseUrl.substring(schemeSeparator + 3);
-  }
-
-  private record DockerTarget(String repository, DockerPath path, boolean connectorRoute) {
   }
 }

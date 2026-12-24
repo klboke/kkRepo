@@ -76,6 +76,8 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -134,24 +136,37 @@ class DatabaseServerSmokeTest {
   private static void concurrentSiblingDeletion(ConfigurableApplicationContext first,
       ConfigurableApplicationContext second, String mode) throws Exception {
     String directory = "sibling-delete-" + mode;
-    String firstPath = directory + (mode.equals("directory") ? "/first/a.txt" : "/first.txt");
-    String secondPath = directory + (mode.equals("directory") ? "/second/a.txt" : "/second.txt");
+    boolean batch = mode.equals("directory-batch");
+    boolean deleteDirectory = batch || mode.equals("directory");
+    // Each first file leaves a sibling, keeping its branch locked until the last file
+    // reaches the shared parent. Both branches must take that parent lock up front.
+    String leftBranch = directory + "/first";
+    String rightBranch = directory + "/second";
+    String firstPath = leftBranch + (deleteDirectory ? "/a.txt" : ".txt");
+    String secondPath = rightBranch + (deleteDirectory ? "/a.txt" : ".txt");
+    List<String> paths = batch
+        ? List.of(firstPath, secondPath, leftBranch + "/b.txt", rightBranch + "/b.txt")
+        : List.of(firstPath, secondPath);
     var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
     var otherRuntime = second.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
-    put(first, runtime, firstPath);
-    put(first, runtime, secondPath);
+    // Distinct batch payloads keep shared blob locks out of the concurrency test.
+    for (String path : paths) put(first, runtime, path, batch ? path : "retained");
     var secondAsset = second.getBean(AssetDao.class).findAssetByPath(runtime.id(), secondPath).orElseThrow();
-    var branchNodes = mode.equals("directory") ? java.util.Set.of(
-        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory + "/first").orElseThrow().id(),
-        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory + "/second").orElseThrow().id())
+    var branchNodes = deleteDirectory ? java.util.Set.of(
+        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), leftBranch).orElseThrow().id(),
+        first.getBean(BrowseNodeDao.class).findNode(runtime.id(), rightBranch).orElseThrow().id())
         : java.util.Set.<Long>of();
     var branchesLocked = new CountDownLatch(2);
+    var batches = new java.util.concurrent.atomic.AtomicInteger();
     var attempts = new java.util.concurrent.atomic.AtomicInteger();
+    var deadlocks = new java.util.concurrent.atomic.AtomicInteger();
+    var failOnce = new java.util.concurrent.atomic.AtomicBoolean(!batch);
     for (ConfigurableApplicationContext context : List.of(first, second)) {
       var initial = new java.util.concurrent.atomic.AtomicBoolean(true);
       JdbcTemplate jdbc = new JdbcTemplate(context.getBean(JdbcTemplate.class).getDataSource()) {
         @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
           List<T> result = super.queryForList(sql, type, args);
+          if (batch && sql.contains("AND asset_id IS NULL FOR UPDATE")) synchronizeBranches();
           if (sql.contains("WHERE asset_id = ? FOR UPDATE")) {
             attempts.incrementAndGet();
             if (branchNodes.isEmpty()) synchronizeBranches();
@@ -165,28 +180,53 @@ class DatabaseServerSmokeTest {
           return result;
         }
         private void synchronizeBranches() {
-          // Directory leaves have different parents. Lock both branch roots before either
-          // reaches their common ancestor, otherwise READ_COMMITTED can serialize safely.
+          // Give the other deletion time to lock its own branch before either reaches the common
+          // ancestor. Parent-first locking keeps it out, so its arrival is not required.
           if (initial.getAndSet(false)) {
             branchesLocked.countDown();
-            await(branchesLocked);
+            try { branchesLocked.await(2, TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
           }
         }
       };
       for (String bean : List.of("rawAssetWriter", "browseContentDeleteController")) {
         org.springframework.test.util.ReflectionTestUtils.setField(
-            context.getBean(bean), "browseNodeDao", new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)));
+            context.getBean(bean), "browseNodeDao",
+            new JdbcBrowseNodeDao(jdbc, context.getBean(DatabaseDialect.class)) {
+              @Override public boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> ids) {
+                batches.incrementAndGet();
+                assertTrue(branchNodes.contains(directoryId));
+                assertEquals(paths.size() / 2, ids.size());
+                try {
+                  return super.deleteFlatLeaves(repositoryId, directoryId, ids);
+                } catch (PessimisticLockingFailureException e) {
+                  deadlocks.incrementAndGet();
+                  throw e;
+                }
+              }
+              @Override public int deleteByAssetId(long assetId) {
+                int deleted;
+                try {
+                  deleted = super.deleteByAssetId(assetId);
+                } catch (PessimisticLockingFailureException e) {
+                  deadlocks.incrementAndGet();
+                  throw e;
+                }
+                if (failOnce.getAndSet(false)) throw new CannotAcquireLockException("injected after pruning");
+                return deleted;
+              }
+            });
       }
     }
     try (var executor = Executors.newFixedThreadPool(2)) {
       java.util.concurrent.Callable<Integer> deleteLeft;
       java.util.concurrent.Callable<Integer> deleteRight;
-      if (mode.equals("directory")) {
+      if (deleteDirectory) {
         String route = "/internal/browse/directory-raw/directory-deletion";
         String leftCommand = BrowseDirectoryDeletionSmokeChecks.command(
-            BrowseDirectoryDeletionSmokeChecks.preview(first, route, directory + "/first"));
+            BrowseDirectoryDeletionSmokeChecks.preview(first, route, leftBranch));
         String rightCommand = BrowseDirectoryDeletionSmokeChecks.command(
-            BrowseDirectoryDeletionSmokeChecks.preview(second, route, directory + "/second"));
+            BrowseDirectoryDeletionSmokeChecks.preview(second, route, rightBranch));
         deleteLeft = () -> BrowseDirectoryDeletionSmokeChecks.request(first, "POST", route, leftCommand, true).statusCode();
         deleteRight = () -> BrowseDirectoryDeletionSmokeChecks.request(second, "POST", route, rightCommand, true).statusCode();
       } else if (mode.equals("browse")) {
@@ -209,10 +249,17 @@ class DatabaseServerSmokeTest {
         }
       }
     }
-    assertTrue(attempts.get() >= 3, mode + ": one deadlock victim must retry the entire deletion");
+    assertEquals(0, deadlocks.get(), mode + ": sibling deletions must serialize on their common ancestor");
+    if (batch) {
+      assertEquals(2, batches.get(), "each directory must be pruned in one batch without retries");
+      assertEquals(0, attempts.get(), "flat sibling directories should not trigger per-file pruning");
+    } else {
+      assertTrue(attempts.get() >= 3, mode + ": a transient failure must retry the entire deletion");
+    }
     assertTrue(first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory).isEmpty());
-    assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), firstPath).isEmpty());
-    assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), secondPath).isEmpty());
+    for (String path : paths) {
+      assertTrue(first.getBean(AssetDao.class).findAssetByPath(runtime.id(), path).isEmpty(), path);
+    }
   }
 
   private static void concurrentBrowseInsertion(ConfigurableApplicationContext first,
@@ -222,7 +269,7 @@ class DatabaseServerSmokeTest {
     String newPath = directory + "/new.txt";
     var runtime = first.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
     var otherRuntime = second.getBean(RepositoryRuntimeRegistry.class).resolve("directory-raw").orElseThrow();
-    put(first, runtime, oldPath);
+    put(first, runtime, oldPath, "retained");
     var oldAsset = first.getBean(AssetDao.class).findAssetByPath(runtime.id(), oldPath).orElseThrow();
     var parent = first.getBean(BrowseNodeDao.class).findNode(runtime.id(), directory).orElseThrow();
     var uploaded = new CountDownLatch(1);
@@ -247,7 +294,7 @@ class DatabaseServerSmokeTest {
     try (var executor = Executors.newFixedThreadPool(2)) {
       var upload = executor.submit(() -> transaction(second, TransactionDefinition.ISOLATION_DEFAULT)
           .execute(status -> {
-            put(second, otherRuntime, newPath);
+            put(second, otherRuntime, newPath, "retained");
             uploaded.countDown();
             await(commitUpload);
             return null;
@@ -279,9 +326,9 @@ class DatabaseServerSmokeTest {
         "/repository/directory-raw/" + newPath, null, true).body());
   }
 
-  private static void put(ConfigurableApplicationContext context, RepositoryRuntime runtime, String path) {
+  private static void put(ConfigurableApplicationContext context, RepositoryRuntime runtime, String path, String body) {
     context.getBean(RawHostedService.class).put(runtime, path,
-        new ByteArrayInputStream("retained".getBytes(StandardCharsets.UTF_8)), "text/plain", "admin", null);
+        new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), "text/plain", "admin", null);
   }
 
   private static void await(CountDownLatch latch) {
@@ -402,6 +449,7 @@ class DatabaseServerSmokeTest {
 
       exerciseSharedApplicationFlows(first, second);
       verifyUpgradedProxyDownload(second);
+      NexusManagementSmokeChecks.exercise(first, second);
       YumRepositoryDeletionSmokeChecks.exercise(first, second);
       GroupCacheReclamationSmokeChecks.exercise(first, second);
       MavenSnapshotCleanupSmokeChecks.exercise(first, second, repositoryId -> {
@@ -427,7 +475,7 @@ class DatabaseServerSmokeTest {
       com.github.klboke.kkrepo.server.pypi.PypiCacheInvalidationSmokeChecks.verify(first, second);
       com.github.klboke.kkrepo.server.composer.ComposerRouteCacheSmokeChecks.verify(first, second);
       BrowseDirectoryDeletionSmokeChecks.exercise(first, second);
-      for (String mode : List.of("raw", "browse", "directory")) {
+      for (String mode : List.of("raw", "browse", "directory", "directory-batch")) {
         concurrentSiblingDeletion(first, second, mode);
       }
       concurrentBrowseInsertion(first, second, false);

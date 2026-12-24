@@ -112,8 +112,8 @@ class NexusSecurityRestControllerTest {
     var sources = controller.userSources();
 
     assertEquals(3, sources.size());
-    assertEquals("Local", sources.get(0).id());
-    assertEquals("Local", sources.get(0).name());
+    assertEquals("default", sources.get(0).id());
+    assertEquals("NexusAuthenticatingRealm", sources.get(0).name());
     assertEquals("LDAP", sources.get(1).id());
     assertEquals("LDAP", sources.get(1).name());
     assertEquals("OIDC", sources.get(2).id());
@@ -269,7 +269,7 @@ class NexusSecurityRestControllerTest {
         Set.of()));
 
     assertEquals("Local", dao.findRole("team-role").orElseThrow().source());
-    assertEquals("Local", createdRole.source());
+    assertEquals("default", createdRole.source());
     assertEquals(1, controller.roles("Nexus").stream()
         .filter(role -> "team-role".equals(role.id()))
         .count());
@@ -311,7 +311,7 @@ class NexusSecurityRestControllerTest {
         Set.of(),
         Set.of()));
 
-    assertEquals("Local", created.source());
+    assertEquals("default", created.source());
     assertEquals("Local", dao.findRole("api-role").orElseThrow().source());
     assertEquals("API Role Updated", dao.findRole("api-role").orElseThrow().name());
   }
@@ -327,7 +327,7 @@ class NexusSecurityRestControllerTest {
 
     assertEquals("team-role", ldapRole.id());
     assertEquals("team-role", role.id());
-    assertEquals("Local", role.source());
+    assertEquals("default", role.source());
     assertEquals(List.of("team-role"), controller.roles("LDAP").stream()
         .map(NexusRole::id)
         .toList());

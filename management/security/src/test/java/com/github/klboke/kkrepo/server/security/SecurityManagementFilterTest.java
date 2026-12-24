@@ -66,6 +66,10 @@ class SecurityManagementFilterTest {
   @ParameterizedTest
   @CsvSource({
       "/service/rest/v1/%73ecurity/users, nexus:users:read",
+      "/service/rest/v1/blobstores, nexus:blobstores:read",
+      "/service/rest/v1/%62lobstores/file/foo, nexus:blobstores:read",
+      "/service/rest/v1/status/check, nexus:metrics:read",
+      "/service/rest/beta/status/check/cluster, nexus:metrics:read",
       "/service/rest/v1/routing-rules, nexus:*",
       "/service/rest/v1/%72outing-rules/rule, nexus:*",
       "/service/rest/v1/routing-rules;x/rule, nexus:*",
@@ -120,6 +124,23 @@ class SecurityManagementFilterTest {
   }
 
   @ParameterizedTest
+  @CsvSource({
+      "POST, /service/rest/v1/blobstores/file, nexus:blobstores:create",
+      "PUT, /service/rest/v1/blobstores;x/s3/foo, nexus:blobstores:update",
+      "DELETE, /service/rest/v1/blobstores/foo, nexus:blobstores:delete"
+  })
+  void nexusStoreMutationsUseExistingCrudPermissions(String method, String path, String permission) throws Exception {
+    var security = new RecordingSecurityService(AccessDecision.deny("not permitted"));
+    var response = new ResponseState();
+    var chain = new ChainState();
+    filter(new StubAuthenticationService(Optional.of(subject("reader"))), security, false)
+        .doFilter(request(method, path), response.proxy(), chain);
+    assertEquals(permission, security.requestedPermission);
+    assertEquals(403, response.status);
+    assertEquals(0, chain.calls);
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {
       "/internal/staging/sessions/1/commit",
       "/service/rest/v1/staging/sessions/1/commit"})
@@ -142,6 +163,24 @@ class SecurityManagementFilterTest {
     // commit runs preflight + promotion, so create/upload rights must not publish.
     assertEquals("nexus:staging:promote", security.requestedPermission);
     assertEquals(HttpServletResponse.SC_FORBIDDEN, response.status);
+    assertEquals(0, chain.calls);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "/service/rest/v1/repositories",
+      "/service/rest/v1/repositorySettings",
+      "/service/rest/v1/%72epositories/raw/hosted/foo",
+      "/service/rest/v1/blobstores",
+      "/service/rest/beta/status/check/cluster"
+  })
+  void nexusManagementDoesNotFallThroughToAnonymousAccess(String path) throws Exception {
+    var security = new RecordingSecurityService(AccessDecision.allow());
+    var response = new ResponseState();
+    var chain = new ChainState();
+    filter(new StubAuthenticationService(Optional.empty()), security, false)
+        .doFilter(request("GET", path), response.proxy(), chain);
+    assertEquals(401, response.status);
     assertEquals(0, chain.calls);
   }
 

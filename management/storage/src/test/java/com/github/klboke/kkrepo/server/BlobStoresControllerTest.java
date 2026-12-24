@@ -54,6 +54,110 @@ class BlobStoresControllerTest {
   Path tempDir;
 
   @Test
+  void nexusFileLifecycleUsesNamesKeepsQuotaOnInternalEditAndHonorsDeleteGuards() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var files = new FileStorageProperties();
+    files.setBaseDir(tempDir.toString());
+    var factory = new FileBlobStorageFactory(files);
+    var validator = new FileBlobStorePathValidator();
+    var controller = new BlobStoresController(dao, null, new FileBlobStoreAdmin(validator, factory),
+        factory, validator, new S3StorageProperties(), null, new MockEnvironment());
+    var deletion = mock(BlobStoreDeletionService.class);
+    controller.setBlobStoreDeletionService(deletion);
+    var stats = mock(StorageStatisticsDao.class);
+    controller.setStorageStatistics(new StorageStatisticsService(stats));
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    String path = "/service/rest/v1/blobstores";
+    String body = """
+        {"name":"data","path":"artifacts","softQuota":{"type":"spaceUsedQuota","limit":5000000000}}
+        """;
+    mvc.perform(post(path + "/file").contentType(MediaType.APPLICATION_JSON).content(body))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(path + "/file").contentType(MediaType.APPLICATION_JSON).content(body))
+        .andExpect(status().isBadRequest());
+    var record = dao.findByName("data").orElseThrow();
+    org.mockito.Mockito.when(stats.blobStoreUsage()).thenReturn(
+        Map.of(record.id(), new BlobStoreUsage(1, 6000000000L, 0, 0)));
+    assertEquals("artifacts", controller.nexusStore("file", "data").get("path"));
+    assertEquals(true, controller.quotaStatus("data").get("isViolation"));
+    assertEquals("File", controller.nexusStores().getFirst().get("type"));
+    assertEquals(BigInteger.ONE, controller.nexusStores().getFirst().get("blobCount"));
+    controller.update(record.id(), fileRequest("data", "artifacts"));
+    assertEquals(Map.of("type", "spaceUsedQuota", "limit", 5000000000L),
+        controller.nexusStore("file", "data").get("softQuota"));
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+        () -> controller.nexusStore("s3", "data")).getStatusCode());
+    assertEquals(HttpStatus.NOT_IMPLEMENTED, assertThrows(ResponseStatusException.class,
+        () -> controller.nexusStore("google", "data")).getStatusCode());
+    assertThrows(ResponseStatusException.class,
+        () -> controller.updateNexusStore("file", "data", Map.of("name", "different", "path", "artifacts")));
+    for (var quota : List.of(Map.of("type", "unknown", "limit", 10), Map.of("type", "spaceUsedQuota", "limit", -1))) {
+      assertThrows(ResponseStatusException.class, () -> controller.updateNexusStore(
+          "file", "data", Map.of("path", "artifacts", "softQuota", quota)));
+    }
+    controller.updateNexusStore("file", "data", Map.of("path", "artifacts",
+        "softQuota", Map.of("type", "spaceRemainingQuota", "limit", 1)));
+    assertEquals(false, controller.quotaStatus("data").get("isViolation"));
+    controller.updateNexusStore("file", "data", Map.of("path", "artifacts"));
+    assertTrue(controller.quotaStatus("data").get("message").toString().contains("no quota"));
+    org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "in use"))
+        .doNothing().when(deletion).deleteEmpty(record.id());
+    mvc.perform(delete(path + "/data")).andExpect(status().isBadRequest());
+    mvc.perform(delete(path + "/data")).andExpect(status().isNoContent());
+    mvc.perform(delete(path + "/missing")).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void nexusS3SettingsAreNameBasedAndDoNotProbeOrExposeCredentials() {
+    var dao = new InMemoryBlobStoreDao();
+    var admin = mock(S3BlobStoreAdmin.class);
+    var controller = s3Controller(dao, new S3StorageProperties(), admin);
+    var bucket = Map.of("name", "artifacts", "region", "eu-west-1", "prefix", "packages");
+    var advanced = Map.of("endpoint", "https://s3.example.org", "forcePathStyle", true);
+    var config = new LinkedHashMap<String, Object>();
+    config.put("bucket", bucket);
+    config.put("advancedConnection", advanced);
+    config.put("security", Map.of("accessKeyId", "access-id", "secretAccessKey", "test-key"));
+    assertEquals(HttpStatus.CREATED, controller.createNexusStore("s3",
+        Map.of("name", "store", "bucketConfiguration", config)).getStatusCode());
+    var result = controller.nexusStore("s3", "store");
+    assertEquals("S3", result.get("type"));
+    assertEquals(Map.of("bucket", bucket, "advancedConnection", advanced), result.get("bucketConfiguration"));
+    assertFalse(result.toString().contains("test-key"));
+    controller.updateNexusStore("s3", "store", result);
+    assertEquals("test-key", dao.findByName("store").orElseThrow().attributes().get("secretKey"));
+    config.put("security", Map.of("accessKeyId", "access-id", "secretAccessKey", "****"));
+    controller.updateNexusStore("s3", "store", Map.of("bucketConfiguration", config));
+    assertEquals("test-key", dao.findByName("store").orElseThrow().attributes().get("secretKey"));
+    config.put("security", Map.of("role", "unknown"));
+    assertThrows(ResponseStatusException.class, () -> controller.updateNexusStore("s3", "store",
+        Map.of("bucketConfiguration", config)));
+    assertThrows(ResponseStatusException.class, () -> controller.createNexusStore("group", Map.of("name", "x")));
+    org.mockito.Mockito.verifyNoInteractions(admin);
+  }
+
+  @Test
+  void nexusAzureAuthenticationUsesTheExistingCredentialModes() {
+    var dao = new InMemoryBlobStoreDao();
+    var controller = azureController(dao);
+    var config = new LinkedHashMap<String, Object>();
+    config.put("accountName", "testaccount");
+    config.put("containerName", "testcontainer");
+    config.put("authentication", Map.of("authenticationMethod", "ACCOUNTKEY", "accountKey", "private-key"));
+    assertEquals(HttpStatus.CREATED, controller.createNexusStore("azure", Map.of(
+        "name", "cloud", "bucketConfiguration", config)).getStatusCode());
+    assertFalse(controller.nexusStore("azure", "cloud").toString().contains("private-key"));
+    for (String mode : List.of("MANAGEDIDENTITY", "ENVIRONMENTVARIABLE")) {
+      config.put("authentication", Map.of("method", mode));
+      controller.updateNexusStore("azure", "cloud", Map.of("bucketConfiguration", config));
+      assertTrue(controller.nexusStore("azure", "cloud").toString().contains(mode));
+    }
+    config.put("authentication", Map.of("method", "unsupported"));
+    assertThrows(ResponseStatusException.class,
+        () -> controller.updateNexusStore("azure", "cloud", Map.of("bucketConfiguration", config)));
+  }
+
+  @Test
   void deleteEndpointReturnsNoContentOrAUsefulConflict() throws Exception {
     BlobStoresController controller = new BlobStoresController(new EmptyBlobStoreDao(),
         null, null, null, null, new S3StorageProperties(), null, null);

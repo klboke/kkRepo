@@ -172,6 +172,7 @@ class DockerGroupDeploymentTest {
     var request = new MockHttpServletRequest(method, path);
     request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "images");
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, user);
+    DockerTarget.resolve(request, registry).bind(request);
     return request;
   }
 
