@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("tr", {
+    "Last updated": "Son güncelleme",
+    "Last downloaded": "Son indirme",
+    "No recorded download": "İndirme kaydı yok",
+    "Use the last update when no download is recorded": "İndirme kaydı yoksa son güncelleme zamanını kullan",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "Yalnızca yetkili ve başarılı GET istekleri sayılır. HEAD istekleri sayılmaz. Temizleme, gözlem süresinin ve güvenlik için ek bekleme süresinin tamamlanmasını bekler.",
     "Release type": "Sürüm türü",
     "All versions": "Tüm sürümler",
     "Stable releases": "Kararlı sürümler",

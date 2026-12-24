@@ -1509,7 +1509,7 @@ public abstract class PersistenceApiContract {
         boundPath, PersistenceHashes.pathHash(boundPath), "bound.bin", "FILE",
         "application/octet-stream", 42L, null, now, Map.of()));
     long unboundBlobId = stores().assets().insertBlob(
-        blob(blobStoreId, "cleanup/unbound.bin", "cleanup-unbound-blob"));
+        blob(blobStoreId, "cleanup/unbound.bin", "cleanup-unbound-blob", 47));
     String unboundPath = "unbound.bin";
     long unboundAssetId = stores().assets().insertAsset(new AssetRecord(
         null, repositoryId, null, unboundBlobId, RepositoryFormat.RAW,
@@ -1520,6 +1520,21 @@ public abstract class PersistenceApiContract {
     assertEquals(List.of(unboundAssetId),
         unboundPage.stream().map(row -> row.asset().id()).toList());
     assertEquals(unboundBlobId, unboundPage.getFirst().blob().id());
+    var cleanupPage = stores().assets().listUnboundCleanupAssets(repositoryId, 0, 1);
+    assertEquals(1, cleanupPage.size());
+    assertEquals(unboundAssetId, cleanupPage.getFirst().asset().id());
+    assertEquals(42L, cleanupPage.getFirst().estimatedBytes());
+    String unknownSizePath = "size-from-blob.bin";
+    long unknownSizeId = stores().assets().insertAsset(new AssetRecord(
+        null, repositoryId, null, unboundBlobId, RepositoryFormat.RAW,
+        unknownSizePath, PersistenceHashes.pathHash(unknownSizePath), unknownSizePath, "FILE",
+        "application/octet-stream", null, now, now, Map.of()));
+    var withBlobSize = stores().assets().listUnboundCleanupAssets(repositoryId, unboundAssetId, 10);
+    assertEquals(1, withBlobSize.size());
+    assertEquals(unknownSizeId, withBlobSize.getFirst().asset().id());
+    assertNull(withBlobSize.getFirst().asset().size());
+    assertEquals(now, withBlobSize.getFirst().asset().lastDownloadedAt());
+    assertEquals(47L, withBlobSize.getFirst().estimatedBytes());
     assertEquals(List.of(boundAssetId), stores().assets()
         .listAssetsByComponents(List.of(componentId, componentId, -1L)).stream()
         .map(AssetRecord::id).toList());

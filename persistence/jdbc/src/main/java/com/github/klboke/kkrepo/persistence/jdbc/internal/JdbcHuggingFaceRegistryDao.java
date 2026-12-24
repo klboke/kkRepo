@@ -13,9 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
@@ -413,12 +417,19 @@ public class JdbcHuggingFaceRegistryDao implements HuggingFaceRegistryDao {
   }
 
   @Override
-  public boolean isRevisionProtected(long repositoryId, long componentId) {
-    Integer count = jdbc.queryForObject(
-        """
-        SELECT COUNT(*)
+  public Set<Long> protectedRevisionComponentIds(long repositoryId, List<Long> componentIds) {
+    Set<Long> result = new HashSet<>();
+    for (int start = 0; start < componentIds.size(); start += 500) {
+      var batch = componentIds.subList(start, Math.min(start + 500, componentIds.size()));
+      var args = new ArrayList<Object>(batch.size() + 2);
+      args.add(repositoryId);
+      args.addAll(batch);
+      args.add(FILE_FETCHING);
+      String ids = String.join(",", Collections.nCopies(batch.size(), "?"));
+      jdbc.query("""
+        SELECT revision.component_id
         FROM huggingface_model_revision revision
-        WHERE revision.repository_id = ? AND revision.component_id = ?
+        WHERE revision.repository_id = ? AND revision.component_id IN (%s)
           AND (
             EXISTS (
               SELECT 1 FROM huggingface_revision_ref ref
@@ -432,12 +443,11 @@ public class JdbcHuggingFaceRegistryDao implements HuggingFaceRegistryDao {
               WHERE file.revision_id = revision.id AND file.file_state = ?
             )
           )
-        """,
-        Integer.class,
-        repositoryId,
-        componentId,
-        FILE_FETCHING);
-    return count != null && count > 0;
+        """.formatted(ids), rs -> {
+          result.add(rs.getLong("component_id"));
+        }, args.toArray());
+    }
+    return result;
   }
 
   @Override

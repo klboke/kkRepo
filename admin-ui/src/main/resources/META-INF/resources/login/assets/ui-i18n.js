@@ -6,7 +6,7 @@
   const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
   const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
   const DICTIONARY_BASE = "/login/assets/i18n/";
-  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261121-block-outbound";
+  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261224-cleanup-download";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";
   const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -26,6 +26,11 @@
   const originalTitle = document.title;
 
   const zh = {
+    "Last updated": "最后更新",
+    "Last downloaded": "最后下载",
+    "No recorded download": "无下载记录",
+    "Use the last update when no download is recorded": "无下载记录时使用最后更新时间",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "仅统计已授权且成功的 GET 请求。HEAD 请求不计入下载。完整观察期和安全延迟结束后才会清理。",
     "Release type": "版本类型",
     "All versions": "所有版本",
     "Stable releases": "正式版",

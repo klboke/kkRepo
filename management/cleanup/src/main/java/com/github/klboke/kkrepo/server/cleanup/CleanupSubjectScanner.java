@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.server.cleanup;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.CleanupAsset;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.CleanupFamilyCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -174,10 +175,14 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     int effectiveLimit = Math.max(1, scanLimit);
     String safetyStatus = usageSafetyStatus(repository.id(), criteria, cutoff);
     CleanupScanCursor cursor = normalizeCursor(repository, requestedCursor);
+    // No decision is safe yet. Avoid loading a page (including usage, versions and aliases)
+    // and let the first eligible run start at the same cursor.
+    if (safetyStatus != null) {
+      return new ScanResult(0, false, null, List.of(), safetyStatus, cursor, cursor, null);
+    }
     if (repository.format() == RepositoryFormat.DOCKER) {
-      if (criteria.tagMode()) return scanDockerTags(repository, criteria, effectiveLimit, cutoff, safetyStatus, cursor);
-      return scanDocker(
-          repository, criteria, effectiveLimit, cutoff, safetyStatus, cursor);
+      if (criteria.tagMode()) return scanDockerTags(repository, criteria, effectiveLimit, cutoff, cursor);
+      return scanDocker(repository, criteria, effectiveLimit, cutoff, cursor);
     }
     SubjectPage page = scanPage(repository, cursor, effectiveLimit);
     List<Subject> subjects = page.subjects().stream()
@@ -210,6 +215,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       }
     }
     List<MatchedSubject> matchedSubjects = new ArrayList<>();
+    Instant usageCutoff = usageCutoff(cutoff);
     for (Subject subject : subjects) {
       if (incompleteFamily != null && incompleteFamily.equals(subject.familyKey())) {
         continue;
@@ -222,13 +228,10 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         continue;
       }
       if (!criteria.matchesPublishedAt(subject.publishedAt(), cutoff)
-          || !criteria.matchesLastDownloadedAt(
-              subject.lastDownloadedAt(),
-              usageCutoff(cutoff))) {
+          || !criteria.matchesDownloadAge(subject, usageCutoff)) {
         continue;
       }
-      if (safetyStatus != null) continue;
-      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(splitFamily == null ? rank : null)));
+      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(subject, splitFamily == null ? rank : null)));
     }
     List<Candidate> candidates = attachProtections(repository.id(), matchedSubjects, cutoff).stream()
         .map(candidate -> new Candidate(candidate.subject(), candidate.reason(), candidate.protectionId(),
@@ -238,7 +241,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         page.truncated(),
         incompleteFamily,
         List.copyOf(candidates),
-        safetyStatus,
+        null,
         cursor,
         next,
         page.cursorWarning());
@@ -247,9 +250,9 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
   private SubjectPage scanPage(
       RepositoryRecord repository, CleanupScanCursor cursor, int scanLimit) {
     if ("ASSET".equals(cursor.phase())) {
-      List<AssetWithBlob> fetched = assetDao.listUnboundAssetWithBlobPage(
+      List<CleanupAsset> fetched = assetDao.listUnboundCleanupAssets(
           repository.id(), cursor.subjectId(), scanLimit + 1);
-      List<AssetWithBlob> selectedRows = fetched.stream().limit(scanLimit).toList();
+      List<CleanupAsset> selectedRows = fetched.stream().limit(scanLimit).toList();
       List<Subject> subjects = assetSubjects(repository, selectedRows);
       if (fetched.size() > scanLimit) {
         return new SubjectPage(
@@ -308,7 +311,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     }
 
     int remaining = scanLimit - subjects.size();
-    List<AssetWithBlob> unbound = assetDao.listUnboundAssetWithBlobPage(
+    List<CleanupAsset> unbound = assetDao.listUnboundCleanupAssets(
         repository.id(), 0, Math.max(1, remaining + 1));
     if (remaining == 0) {
       if (unbound.isEmpty()) {
@@ -318,7 +321,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       return new SubjectPage(
           List.copyOf(subjects), true, null, assetCursor(cursor, 0), null);
     }
-    List<AssetWithBlob> selectedRows = unbound.stream().limit(remaining).toList();
+    List<CleanupAsset> selectedRows = unbound.stream().limit(remaining).toList();
     subjects.addAll(assetSubjects(repository, selectedRows));
     if (unbound.size() > remaining) {
       return new SubjectPage(
@@ -369,21 +372,23 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       ComponentRecord component,
       List<AssetRecord> subjectAssets,
       Map<Long, CleanupUsage> usage) {
-    Instant lastDownloadedAt = subjectAssets.stream()
-        .map(asset -> effectiveLastDownloaded(asset, usage.get(asset.id())))
-        .filter(java.util.Objects::nonNull)
-        .max(Comparator.naturalOrder())
-        .orElse(null);
-    Instant publishedAt = subjectAssets.stream()
-        .map(AssetRecord::lastUpdatedAt)
-        .filter(java.util.Objects::nonNull)
-        .max(Comparator.naturalOrder())
-        .orElse(component.lastUpdatedAt());
-    long bytes = subjectAssets.stream()
-        .map(AssetRecord::size)
-        .filter(java.util.Objects::nonNull)
-        .mapToLong(Long::longValue)
-        .sum();
+    Instant lastDownloadedAt = null;
+    Instant publishedAt = null;
+    Instant downloadAgeAt = null;
+    boolean missingAge = false;
+    long bytes = 0;
+    // Apply the fallback per asset before taking the maximum. An old download of one file
+    // must not hide a newly added sibling with no recorded download.
+    for (AssetRecord asset : subjectAssets) {
+      Instant downloaded = effectiveLastDownloaded(asset, usage.get(asset.id()));
+      Instant ageAt = downloaded != null ? downloaded : asset.lastUpdatedAt();
+      if (ageAt == null) missingAge = true;
+      lastDownloadedAt = latest(lastDownloadedAt, downloaded);
+      downloadAgeAt = latest(downloadAgeAt, ageAt);
+      publishedAt = latest(publishedAt, asset.lastUpdatedAt());
+      if (asset.size() != null) bytes += asset.size();
+    }
+    if (publishedAt == null) publishedAt = component.lastUpdatedAt();
     String displayName = displayName(component);
     String key = "component:" + component.id();
     return new Subject(
@@ -402,7 +407,9 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         bytes,
         subjectAssets.stream().map(AssetRecord::id).toList(),
         contentToken(component, subjectAssets),
-        usageRevision(subjectAssets, usage));
+        usageRevision(subjectAssets, usage),
+        null,
+        missingAge ? null : downloadAgeAt);
   }
 
   /** Generated metadata/index rows are repair outputs, not independently cleanable releases. */
@@ -485,9 +492,18 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
   private List<Subject> componentSubjects(
       RepositoryRecord repository, List<ComponentRecord> components) {
     if (components.isEmpty()) return List.of();
+    var ids = components.stream().map(ComponentRecord::id).toList();
+    if (repository.format() == RepositoryFormat.HUGGINGFACE && huggingFaceRegistry != null) {
+      Set<Long> protectedIds = huggingFaceRegistry.protectedRevisionComponentIds(repository.id(), ids);
+      if (!protectedIds.isEmpty()) {
+        components = components.stream().filter(row -> !protectedIds.contains(row.id())).toList();
+        if (components.isEmpty()) return List.of();
+        ids = components.stream().map(ComponentRecord::id).toList();
+      }
+    }
     Map<Long, List<AssetRecord>> assetsByComponent = new LinkedHashMap<>();
     components.forEach(component -> assetsByComponent.put(component.id(), new ArrayList<>()));
-    assetDao.listAssetsByComponents(components.stream().map(ComponentRecord::id).toList())
+    assetDao.listAssetsByComponents(ids)
         .forEach(asset -> {
           if (asset.componentId() != null) {
             assetsByComponent.computeIfAbsent(asset.componentId(), ignored -> new ArrayList<>())
@@ -511,11 +527,6 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     List<Subject> subjects = new ArrayList<>(components.size());
     for (ComponentRecord component : components) {
       List<AssetRecord> assets = expanded.getOrDefault(component.id(), List.of());
-      if (repository.format() == RepositoryFormat.HUGGINGFACE
-          && huggingFaceRegistry != null
-          && huggingFaceRegistry.isRevisionProtected(repository.id(), component.id())) {
-        continue;
-      }
       if (isCleanupComponent(repository, component, assets)) {
         subjects.add(componentSubject(repository.format(), component, assets, usage));
       }
@@ -574,19 +585,9 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     return value(path).toLowerCase(java.util.Locale.ROOT).endsWith(".rpm");
   }
 
-  private Subject assetSubject(RepositoryFormat format, AssetWithBlob row) {
-    AssetRecord asset = row.asset();
-    Map<Long, CleanupUsage> usage = assetUsage(List.of(asset.id()));
-    return assetSubject(format, row, usage);
-  }
-
-  private Subject assetSubject(
-      RepositoryFormat format, AssetWithBlob row, Map<Long, CleanupUsage> usage) {
+  private Subject assetSubject(CleanupAsset row, Map<Long, CleanupUsage> usage) {
     AssetRecord asset = row.asset();
     String key = "asset:" + asset.id();
-    long bytes = asset.size() == null
-        ? row.blob() == null ? 0 : row.blob().size()
-        : asset.size();
     return new Subject(
         asset.id(),
         "ASSET",
@@ -600,21 +601,21 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         effectiveLastDownloaded(asset, usage.get(asset.id())),
         asset.lastUpdatedAt(),
         1,
-        Math.max(0, bytes),
+        Math.max(0, row.estimatedBytes()),
         List.of(asset.id()),
         contentToken(asset),
         usageRevision(List.of(asset), usage));
   }
 
   private List<Subject> assetSubjects(
-      RepositoryRecord repository, List<AssetWithBlob> rows) {
-    List<AssetWithBlob> cleanable = rows.stream()
+      RepositoryRecord repository, List<CleanupAsset> rows) {
+    List<CleanupAsset> cleanable = rows.stream()
         .filter(row -> isStandaloneCleanupAsset(repository, row.asset()))
         .toList();
     Map<Long, CleanupUsage> usage = assetUsage(
         cleanable.stream().map(row -> row.asset().id()).toList());
     return cleanable.stream()
-        .map(row -> assetSubject(repository.format(), row, usage))
+        .map(row -> assetSubject(row, usage))
         .toList();
   }
 
@@ -910,7 +911,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
   }
 
   private ScanResult scanDockerTags(RepositoryRecord repository, CleanupCriteria rules,
-      int limit, Instant cutoff, String safety, CleanupScanCursor cursor) {
+      int limit, Instant cutoff, CleanupScanCursor cursor) {
     var rows = dockerRegistryDao.listCleanupTagPage(repository.id(), cursor.subjectId(), limit + 1);
     var selected = rows.stream().limit(limit).toList();
     var ids = selected.stream().map(DockerRegistryDao.CleanupTag::assetId).distinct().toList();
@@ -919,24 +920,27 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     var manifests = dockerRegistryDao.findManifestsByAssetIds(ids);
     Map<String, java.util.Optional<DockerRegistryDao.CleanupRetentionBoundary>> boundaries = new HashMap<>();
     List<MatchedSubject> matched = new ArrayList<>();
+    Instant usageCutoff = usageCutoff(cutoff);
     for (var row : selected) {
       var tag = row.tag();
       var manifest = manifests.get(row.assetId());
-      if (safety != null || manifest == null || !assets.containsKey(row.assetId())
+      if (manifest == null || !assets.containsKey(row.assetId())
           || manifest.id() != tag.manifestId() || !rules.matchesTag(tag.tag()) || rules.protectsTag(tag.tag())
           || !rules.matchesPattern(tag.imageName()) && !rules.matchesPattern(tag.imageName() + ":" + tag.tag())
-          || !rules.matchesPublishedAt(tag.updatedAt(), cutoff)
+          || !rules.matchesPublishedAt(tag.updatedAt(), cutoff)) continue;
+      var asset = assets.get(row.assetId());
+      Instant downloaded = effectiveLastDownloaded(asset, usage.get(row.assetId()));
+      if (!rules.matchesDownloadAge(downloaded, downloaded == null ? tag.updatedAt() : downloaded, usageCutoff)
           || dockerHoldReason(repository.id(), rules, manifest, true, boundaries) != null) continue;
-      Subject subject = dockerTagSubject(row, assets.get(row.assetId()), usage);
-      if (rules.matchesLastDownloadedAt(subject.lastDownloadedAt(), usageCutoff(cutoff)))
-        matched.add(new MatchedSubject(subject, rules.matchReason(null)));
+      Subject subject = dockerTagSubject(row, asset, usage);
+      matched.add(new MatchedSubject(subject, rules.matchReason(subject, null)));
     }
     boolean more = rows.size() > limit;
     var next = more ? new CleanupScanCursor(cursor.policyId(), cursor.repositoryId(), "DOCKER_TAG",
         null, null, null, selected.getLast().tag().id(), cursor.revision(), cursor.wrappedCount())
         : wrapCursor(cursor, "DOCKER_TAG");
     return new ScanResult(selected.size(), more, null, attachProtections(repository.id(), matched, cutoff),
-        safety, cursor, next, null);
+        null, cursor, next, null);
   }
 
   private static Subject dockerTagSubject(DockerRegistryDao.CleanupTag row, AssetRecord asset,
@@ -971,11 +975,10 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       CleanupCriteria criteria,
       int scanLimit,
       Instant cutoff,
-      String safetyStatus,
       CleanupScanCursor cursor) {
     if (dockerRegistryDao == null) {
       return new ScanResult(
-          0, false, null, List.of(), safetyStatus, cursor,
+          0, false, null, List.of(), null, cursor,
           wrapCursor(cursor, "DOCKER"), null);
     }
     List<DockerRegistryDao.CleanupManifestCandidate> fetched =
@@ -995,26 +998,22 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         .collect(java.util.stream.Collectors.groupingBy(CleanupAlias::manifestId));
     Map<String, java.util.Optional<DockerRegistryDao.CleanupRetentionBoundary>> boundaries = new HashMap<>();
     List<MatchedSubject> matchedSubjects = new ArrayList<>();
+    Instant usageCutoff = usageCutoff(cutoff);
     for (DockerRegistryDao.CleanupManifestCandidate manifest : selected) {
       String displayName = manifest.imageName() + "@" + manifest.digest();
       if (!criteria.matchesPattern(manifest.imageName())
           && !criteria.matchesPattern(displayName)) {
         continue;
       }
-      if (!criteria.matchesPublishedAt(manifest.updatedAt(), cutoff)
-          || !criteria.matchesLastDownloadedAt(
-              effectiveLastDownloaded(
-                  assets.get(manifest.assetId()),
-                  usage.get(manifest.assetId())),
-              usageCutoff(cutoff))) {
-        continue;
-      }
-      if (safetyStatus != null) continue;
+      if (!criteria.matchesPublishedAt(manifest.updatedAt(), cutoff)) continue;
       String key = "docker-manifest:" + displayName;
       AssetRecord asset = assets.get(manifest.assetId());
       var storedManifest = manifests.get(manifest.assetId());
-      if (storedManifest == null || manifest.liveReferenced()) continue;
+      if (asset == null || storedManifest == null || manifest.liveReferenced()) continue;
       var manifestTags = tags.getOrDefault(storedManifest.id(), List.of());
+      Instant downloaded = effectiveLastDownloaded(asset, usage.get(manifest.assetId()));
+      Instant ageAt = manifestDownloadAge(downloaded, manifest.updatedAt(), manifestTags);
+      if (!criteria.matchesDownloadAge(downloaded, ageAt, usageCutoff)) continue;
       if (manifestTags.stream().anyMatch(tag -> criteria.protectsTag(tag.tag()))
           || dockerHoldReason(repository.id(), criteria, storedManifest, !manifestTags.isEmpty(), boundaries) != null) continue;
       Subject subject = new Subject(
@@ -1027,7 +1026,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
           displayName,
           manifest.digest(),
           displayName,
-          effectiveLastDownloaded(asset, usage.get(manifest.assetId())),
+          downloaded,
           manifest.updatedAt(),
           1,
           Math.max(0, manifest.size()),
@@ -1039,9 +1038,9 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
               asset,
               storedManifest,
               manifestTags),
-          usageRevision(asset == null ? List.of() : List.of(asset), usage),
-          new ManifestAliases(storedManifest.id(), null));
-      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(null)));
+          usageRevision(List.of(asset), usage),
+          new ManifestAliases(storedManifest.id(), null), ageAt);
+      matchedSubjects.add(new MatchedSubject(subject, criteria.matchReason(subject, null)));
     }
     List<Candidate> candidates = attachProtections(repository.id(), matchedSubjects, cutoff);
     CleanupScanCursor nextCursor = truncated
@@ -1052,7 +1051,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         truncated,
         null,
         List.copyOf(candidates),
-        safetyStatus,
+        null,
         cursor,
         nextCursor,
         null);
@@ -1082,7 +1081,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
           .filter(row -> row.asset().repositoryId() == repository.id()
               && row.asset().componentId() == null
               && isStandaloneCleanupAsset(repository, row.asset()))
-          .map(row -> assetSubject(repository.format(), row));
+          .map(row -> assetSubject(CleanupAsset.from(row), assetUsage(List.of(identityId))));
     }
     if ("DOCKER_MANIFEST".equals(subjectKind)
         && repository.format() == RepositoryFormat.DOCKER
@@ -1098,6 +1097,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
           .flatMap(manifest -> assetDao.findAssetById(identityId).map(asset -> {
             var tags = dockerRegistryDao.listCleanupAliases(List.of(manifest.id()));
             Map<Long, CleanupUsage> usage = assetUsage(List.of(identityId));
+            Instant downloaded = effectiveLastDownloaded(asset, usage.get(identityId));
             String key = "docker-manifest:" + imageName + "@" + digest;
             return new Subject(
                 identityId,
@@ -1109,14 +1109,15 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
                 imageName + "@" + digest,
                 digest,
                 deletePath,
-                effectiveLastDownloaded(asset, usage.get(identityId)),
+                downloaded,
                 manifest.updatedAt(),
                 1,
                 Math.max(0, manifest.size()),
                 List.of(identityId),
                 dockerContentToken(repository.id(), imageName, digest, asset, manifest, tags),
                 usageRevision(List.of(asset), usage),
-                new ManifestAliases(manifest.id(), null));
+                new ManifestAliases(manifest.id(), null),
+                manifestDownloadAge(downloaded, manifest.updatedAt(), tags));
           }));
     }
     return java.util.Optional.empty();
@@ -1163,13 +1164,11 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
           .filter(asset -> asset.repositoryId() == repository.id()
               && asset.componentId() == null
               && isStandaloneCleanupAsset(repository, asset))
-          .map(asset -> assetSubject(
-              repository.format(),
-              new AssetWithBlob(
-                  asset,
-                  asset.assetBlobId() == null
-                      ? null
-                      : assetDao.findBlobById(asset.assetBlobId()).orElse(null))));
+          .map(asset -> {
+            long size = asset.size() != null ? asset.size() : asset.assetBlobId() == null ? 0
+                : assetDao.findBlobById(asset.assetBlobId()).map(blob -> blob.size()).orElse(0L);
+            return assetSubject(new CleanupAsset(asset, size), assetUsage(List.of(identityId)));
+          });
     }
     if ("DOCKER_MANIFEST".equals(subjectKind)
         && repository.format() == RepositoryFormat.DOCKER
@@ -1185,6 +1184,7 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
           .flatMap(manifest -> assetDao.findAssetByIdForUpdate(identityId).map(asset -> {
             var tags = dockerRegistryDao.listCleanupAliasesForUpdate(manifest.id());
             Map<Long, CleanupUsage> usage = assetUsage(List.of(identityId));
+            Instant downloaded = effectiveLastDownloaded(asset, usage.get(identityId));
             String key = "docker-manifest:" + imageName + "@" + digest;
             return new Subject(
                 identityId,
@@ -1196,14 +1196,15 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
                 imageName + "@" + digest,
                 digest,
                 deletePath,
-                effectiveLastDownloaded(asset, usage.get(identityId)),
+                downloaded,
                 manifest.updatedAt(),
                 1,
                 Math.max(0, manifest.size()),
                 List.of(identityId),
                 dockerContentToken(repository.id(), imageName, digest, asset, manifest, tags),
                 usageRevision(List.of(asset), usage),
-                new ManifestAliases(manifest.id(), tags));
+                new ManifestAliases(manifest.id(), tags),
+                manifestDownloadAge(downloaded, manifest.updatedAt(), tags));
           }));
     }
     return java.util.Optional.empty();
@@ -1213,12 +1214,21 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
     return cleanupDao == null ? Map.of() : cleanupDao.findAssetUsage(assetIds);
   }
 
+  // A manifest deletion removes its aliases too. A freshly attached alias without a download
+  // must not be swept along with an old manifest.
+  private static Instant manifestDownloadAge(Instant downloaded, Instant updated, List<CleanupAlias> tags) {
+    if (downloaded != null) return downloaded;
+    for (CleanupAlias tag : tags) updated = latest(updated, tag.updatedAt());
+    return updated;
+  }
+
   private static Instant effectiveLastDownloaded(AssetRecord asset, CleanupUsage usage) {
-    Instant fromAsset = asset == null ? null : asset.lastDownloadedAt();
-    Instant fromUsage = usage == null ? null : usage.lastDownloadedAt();
-    if (fromAsset == null) return fromUsage;
-    if (fromUsage == null) return fromAsset;
-    return fromAsset.isAfter(fromUsage) ? fromAsset : fromUsage;
+    return latest(asset == null ? null : asset.lastDownloadedAt(),
+        usage == null ? null : usage.lastDownloadedAt());
+  }
+
+  private static Instant latest(Instant left, Instant right) {
+    return left == null || (right != null && right.isAfter(left)) ? right : left;
   }
 
   private static long usageRevision(
@@ -1333,15 +1343,14 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
         protection = tagHolds.get(matched.subject().manifest().id());
       if (protection == null && "DOCKER_TAG".equals(matched.subject().kind()))
         protection = protections.get(dockerManifestKey(matched.subject()));
-      Map<String, Object> reason = new LinkedHashMap<>(matched.reason());
-      if (protection != null) {
+      if (protection == null) {
+        candidates.add(new Candidate(matched.subject(), matched.reason()));
+      } else {
+        Map<String, Object> reason = new LinkedHashMap<>(matched.reason());
         reason.put("protectionId", protection.id());
         reason.put("protectionReason", protection.reason());
+        candidates.add(new Candidate(matched.subject(), Map.copyOf(reason), protection.id()));
       }
-      candidates.add(new Candidate(
-          matched.subject(),
-          Map.copyOf(reason),
-          protection == null ? null : protection.id()));
     }
     return List.copyOf(candidates);
   }
@@ -1428,7 +1437,17 @@ public class CleanupSubjectScanner implements DeletionSubjectResolver {
       List<Long> assetIds,
       String contentToken,
       long usageRevision,
-      ManifestAliases manifest) implements DeletionSubjectResolver.Subject {
+      ManifestAliases manifest,
+      Instant downloadAgeAt) implements DeletionSubjectResolver.Subject {
+    public Subject(long identityId, String kind, String key, byte[] keyHash, String familyKey,
+        String simpleName, String displayName, String version, String deletePath, Instant lastDownloadedAt,
+        Instant publishedAt, int assetCount, long estimatedBytes, List<Long> assetIds,
+        String contentToken, long usageRevision, ManifestAliases manifest) {
+      this(identityId, kind, key, keyHash, familyKey, simpleName, displayName, version, deletePath,
+          lastDownloadedAt, publishedAt, assetCount, estimatedBytes, assetIds, contentToken, usageRevision,
+          manifest, lastDownloadedAt == null ? publishedAt : lastDownloadedAt);
+    }
+
     public Subject(long identityId, String kind, String key, byte[] keyHash, String familyKey,
         String simpleName, String displayName, String version, String deletePath, Instant lastDownloadedAt,
         Instant publishedAt, int assetCount, long estimatedBytes, List<Long> assetIds,
