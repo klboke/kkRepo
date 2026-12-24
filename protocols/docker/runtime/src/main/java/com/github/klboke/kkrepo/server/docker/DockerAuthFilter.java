@@ -179,6 +179,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private static void unauthorized(HttpServletResponse response, String challenge) throws IOException {
     response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
     response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
+    // Filter failures do not reach DockerErrorAdvice. Avoid container HTML error dispatches.
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     response.setContentType("application/json");
     response.getWriter().write(
