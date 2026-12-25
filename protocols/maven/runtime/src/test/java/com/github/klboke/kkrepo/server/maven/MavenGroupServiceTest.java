@@ -312,6 +312,16 @@ class MavenGroupServiceTest {
       assertEquals(expected.length(), response.contentLength());
       assertEquals("text/plain", response.contentType());
     }
+    when(storage.get(any())).thenAnswer(call -> Optional.of(new java.io.InputStream() {
+      @Override
+      public int read() throws java.io.IOException {
+        throw new java.io.IOException("storage is gone");
+      }
+    }));
+    var unreadable = metadata.hash(com.github.klboke.kkrepo.protocol.maven.path.HashType.SHA1);
+    var failure = org.junit.jupiter.api.Assertions.assertThrows(
+        IllegalStateException.class, () -> service.get(group(), unreadable, false));
+    org.junit.jupiter.api.Assertions.assertInstanceOf(java.io.IOException.class, failure.getCause());
     String merged = new String(written.get(), StandardCharsets.UTF_8);
     org.junit.jupiter.api.Assertions.assertTrue(
         merged.contains("<version>1.0</version>") && merged.contains("<version>2.0</version>"), merged);

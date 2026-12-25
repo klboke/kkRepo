@@ -281,18 +281,14 @@ public class MavenGroupService {
       return RepositoryResponse.bytes(200, checksum, "text/plain",
           new String(digest(HashType.SHA1, checksum), StandardCharsets.US_ASCII),
           metadata.lastModified(), headOnly);
-    } catch (IOException e) {
-      throw new IllegalStateException("Failed reading merged metadata " + path.main().path(), e);
+    } catch (IOException | NoSuchAlgorithmException e) {
+      throw new IllegalStateException("Failed to compute " + path.path(), e);
     }
   }
 
-  private static byte[] digest(HashType type, byte[] content) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance(type.javaAlgorithm()).digest(content))
-          .getBytes(StandardCharsets.US_ASCII);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+  private static byte[] digest(HashType type, byte[] content) throws NoSuchAlgorithmException {
+    return HexFormat.of().formatHex(MessageDigest.getInstance(type.javaAlgorithm()).digest(content))
+        .getBytes(StandardCharsets.US_ASCII);
   }
 
   private static boolean containsMinimumReleaseAgeProxy(RepositoryRuntime runtime) {
