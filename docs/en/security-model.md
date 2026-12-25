@@ -268,6 +268,8 @@ Only allow internal upstream hosts when required. This helps reduce SSRF-style r
 for upstream requests from proxy repositories. A repository may use system settings, use its own
 proxy, or connect directly. Without a saved mode, an existing repository keeps its current route:
 a configured repository proxy is used and an unconfigured repository connects directly.
+A repository created without a mode, for example through the Nexus-compatible API, uses the system
+proxy when it is enabled.
 The repository usage panel shows which repositories inherit the system proxy. Review the route
 preview before switching repositories in bulk. A bypass entry matches an exact hostname or
 subdomains such as `*.example.com`; it applies only to repositories using system settings and is

@@ -1701,6 +1701,31 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void newProxyRepositoryUsesTheEnabledSystemProxyUnlessItsRouteIsExplicit() throws Exception {
+    var service = service(new StubRepositoryDao(repository(1L)));
+    var settings = mock(OutboundProxySettings.class);
+    service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
+    var json = new com.fasterxml.jackson.databind.ObjectMapper();
+    String remote = "\"remoteUrl\":\"https://repo.maven.apache.org/maven2/\"";
+    var enabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 3128, null, null);
+    var disabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 0, null, null);
+    record Case(OutboundProxyConfig system, String extra, Mode expected) {}
+    int index = 0;
+    for (var test : List.of(
+        new Case(enabled, "", Mode.INHERIT),
+        new Case(enabled, ",\"outboundProxyMode\":\"DIRECT\"", Mode.DIRECT),
+        new Case(enabled, ",\"outboundProxyType\":\"HTTP\",\"outboundProxyHost\":\"own.example\",\"outboundProxyPort\":3128",
+            Mode.OVERRIDE),
+        new Case(disabled, "", Mode.DIRECT))) {
+      when(settings.runtimeProxy()).thenReturn(test.system());
+      var created = service.create(new CreateCommand("route-" + index++, "maven2-proxy", true, "default",
+          true, null, json.readValue("{" + remote + test.extra() + "}", ProxySettings.class),
+          null, null, null, null));
+      assertEquals(test.expected(), created.proxy().outboundProxyMode(), test.toString());
+    }
+  }
+
+  @Test
   void scopedProxyUpdateRejectsMissingModesAndNonProxyRepositories() {
     var service = service(new StubRepositoryDao(repository(1L)));
     var direct = new OutboundProxyCommand(Mode.DIRECT, null, null, null, null, null, false, null);

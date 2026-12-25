@@ -35,6 +35,27 @@ final class RepositoryProxyConfiguration {
     this.outboundPolicy = outboundPolicy;
   }
 
+  /**
+   * Settings for a repository that does not exist yet. Clients of the Nexus API cannot send an
+   * outbound mode. When the administrator enabled the system proxy, such a repository must use it
+   * and not connect to the internet directly. An explicit mode or repository proxy still wins.
+   */
+  ProxySettings requireNewProxy(ProxySettings settings, RepositoryFormat format,
+      OutboundProxySettings outboundProxySettings) {
+    String defaultRemote = defaultRemoteUrl(format);
+    if (settings == null && defaultRemote != null) {
+      settings = new ProxySettings(defaultRemote, null, null, null);
+    }
+    if (settings != null && settings.outboundProxyMode() == null
+        && effectiveMode(settings) == Mode.DIRECT && outboundProxySettings != null) {
+      OutboundProxyConfig system = outboundProxySettings.runtimeProxy();
+      if (system != null && system.enabled()) {
+        settings = withOutboundProxyMode(settings, Mode.INHERIT);
+      }
+    }
+    return requireProxy(settings, format, outboundProxySettings);
+  }
+
   ProxySettings requireProxy(ProxySettings settings, RepositoryFormat format,
       OutboundProxySettings outboundProxySettings) {
     String defaultRemote = defaultRemoteUrl(format);
@@ -136,6 +157,29 @@ final class RepositoryProxyConfiguration {
         settings.allowedRedirectHosts(),
         settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
         settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections());
+  }
+
+  private static ProxySettings withOutboundProxyMode(ProxySettings settings, Mode mode) {
+    return new ProxySettings(
+        settings.remoteUrl(),
+        settings.contentMaxAgeMinutes(),
+        settings.metadataMaxAgeMinutes(),
+        settings.autoBlock(),
+        settings.remoteUsername(),
+        settings.remotePassword(),
+        settings.remotePasswordConfigured(),
+        settings.remoteBearerToken(),
+        settings.remoteBearerTokenConfigured(),
+        settings.outboundProxyType(),
+        settings.outboundProxyHost(),
+        settings.outboundProxyPort(),
+        settings.outboundProxyUsername(),
+        settings.outboundProxyPassword(),
+        settings.outboundProxyPasswordConfigured(),
+        settings.minimumReleaseAgeMinutes(),
+        settings.allowedRedirectHosts(),
+        settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
+        settings.streamingEnabled(), mode, settings.blockOutboundConnections());
   }
 
   private static ProxySettings withAllowedRedirectHosts(
