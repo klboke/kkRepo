@@ -130,6 +130,16 @@ class ArchDatabaseTest {
         () -> database.parse(brokenTar, null));
   }
 
+  @Test
+  void refusesAnUpstreamRecordBeyondTheSizeLimit() throws Exception {
+    byte[] database = compress(
+        tarWithDesc("%NAME%\n" + "x".repeat(4 * 1024 * 1024) + "\n"), "zstd");
+
+    assertEquals("Pacman desc record is too large",
+        assertThrows(RepositoryExceptions.BadUpstreamException.class,
+            () -> new ArchDatabase().parse(database, "core.db")).getMessage());
+  }
+
   private static byte[] tarWithDesc(String content) throws Exception {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (TarArchiveOutputStream tar = new TarArchiveOutputStream(bytes)) {

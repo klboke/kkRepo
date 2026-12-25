@@ -106,6 +106,56 @@ class ArchSigningServiceTest {
   }
 
   @Test
+  void aPassphraseProtectedKeySignsAfterImport() throws Exception {
+    ArchSigningService service = new ArchSigningService(new InMemoryKeys());
+    ArchSigningKeyDao.SigningKey row = service.rotate(
+        runtime(), generatePrivateKeyArmor(Instant.now(), 0, "secret phrase"), "secret phrase");
+    byte[] database = "database".getBytes(StandardCharsets.UTF_8);
+
+    byte[] signature =
+        service.signIfConfigured(runtime(), database, Instant.EPOCH).orElseThrow();
+
+    verify(database, signature, row.publicKey());
+  }
+
+  @Test
+  void keysThatCannotSignNowAreRefusedAtImport() throws Exception {
+    InMemoryKeys keys = new InMemoryKeys();
+    ArchSigningService service = new ArchSigningService(keys);
+    Instant now = Instant.now();
+    ArchSigningKeyDao.SigningKey valid =
+        new ArchSigningService(new InMemoryKeys()).rotateGenerated(runtime());
+
+    assertImportRefused(service, "Arch Linux signing key is expired",
+        generatePrivateKeyArmor(now.minusSeconds(172_800), 86_400, ""), "");
+    assertImportRefused(service, "Arch Linux signing key creation time is in the future",
+        generatePrivateKeyArmor(now.plusSeconds(86_400), 0, ""), "");
+    assertImportRefused(service, "Invalid Arch Linux OpenPGP private key",
+        generatePrivateKeyArmor(now, 0, "secret phrase"), "other phrase");
+    // Pasting the public half of a key pair is an easy mistake.
+    assertImportRefused(service, "Invalid Arch Linux OpenPGP private key",
+        valid.publicKey(), "");
+    assertTrue(keys.rows.isEmpty());
+  }
+
+  @Test
+  void aKeyThatExpiredSinceItsImportNoLongerSigns() throws Exception {
+    ArchSigningService.SigningMaterial expired = new ArchSigningService.SigningMaterial(
+        1, "id", "fp", "public",
+        generatePrivateKeyArmor(Instant.now().minusSeconds(172_800), 86_400, ""), "");
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+        () -> new ArchSigningService(new InMemoryKeys()).sign(new byte[] {1}, expired, null));
+    assertEquals("Arch Linux signing key is expired", error.getCause().getMessage());
+  }
+
+  private static void assertImportRefused(
+      ArchSigningService service, String message, String armor, String passphrase) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> service.rotate(runtime(), armor, passphrase)).getMessage());
+  }
+
+  @Test
   void publicKeyArmorSkipsBlankKeysAndSeparatesBlocks() {
     ArchSigningKeyDao keys = mock(ArchSigningKeyDao.class);
     ArchSigningService service = new ArchSigningService(keys);
@@ -144,21 +194,27 @@ class ArchSigningServiceTest {
   }
 
   private static String generatePrivateKeyArmor() throws Exception {
+    return generatePrivateKeyArmor(Instant.now(), 0, "");
+  }
+
+  private static String generatePrivateKeyArmor(
+      Instant createdAt, long validSeconds, String passphrase) throws Exception {
     KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
     rsa.initialize(2048, new SecureRandom());
     PGPKeyPair pair = new JcaPGPKeyPair(
-        PGPPublicKey.RSA_SIGN, rsa.generateKeyPair(), new Date());
+        PGPPublicKey.RSA_SIGN, rsa.generateKeyPair(), Date.from(createdAt));
     PGPDigestCalculator sha1 =
         new JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1);
     PGPSignatureSubpacketGenerator certification = new PGPSignatureSubpacketGenerator();
     certification.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
+    if (validSeconds > 0) certification.setKeyExpirationTime(false, validSeconds);
     JcaPGPContentSignerBuilder signer = new JcaPGPContentSignerBuilder(
         pair.getPublicKey().getAlgorithm(), HashAlgorithmTags.SHA256);
     JcePBESecretKeyEncryptorBuilder encryptor = new JcePBESecretKeyEncryptorBuilder(
         SymmetricKeyAlgorithmTags.AES_256, sha1);
     PGPKeyRingGenerator rings = new PGPKeyRingGenerator(
         PGPSignature.POSITIVE_CERTIFICATION, pair, "test <test@example.test>", sha1,
-        certification.generate(), null, signer, encryptor.build(new char[0]));
+        certification.generate(), null, signer, encryptor.build(passphrase.toCharArray()));
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (ArmoredOutputStream armor = new ArmoredOutputStream(bytes)) {
       rings.generateSecretKeyRing().encode(armor);

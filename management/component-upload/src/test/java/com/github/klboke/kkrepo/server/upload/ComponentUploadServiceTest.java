@@ -29,6 +29,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.arch.ArchService;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
@@ -307,6 +308,47 @@ class ComponentUploadServiceTest {
     assertThrows(UploadValidationException.class, () -> service.upload(
         "r-hosted", Map.of("r.asset.pathId", new String[] {"src/contrib"}),
         files("r.asset", filename), PUBLISHER, "ip"));
+  }
+
+  @Test
+  void archComponentUploadPublishesThePackageUnderItsOriginalName() throws Exception {
+    ArchService arch = mock(ArchService.class);
+    ComponentUploadService service = service(arch);
+    String filename = "demo-1.0-1-x86_64.pkg.tar.zst";
+    List<String> received = new ArrayList<>();
+    when(arch.publish(any(RepositoryRuntime.class), eq(filename), any(InputStream.class),
+        eq("alice"), eq("127.0.0.1"))).thenAnswer(call -> {
+          received.add(new String(
+              call.<InputStream>getArgument(2).readAllBytes(), StandardCharsets.UTF_8));
+          return new ArchService.Published(filename);
+        });
+
+    UploadDefinition definition = service.definition("arch");
+    assertFalse(definition.multipleUpload());
+    assertEquals(List.of("asset"),
+        definition.assetFields().stream().map(UploadFieldDefinition::name).toList());
+
+    assertEquals(List.of(filename), service.upload("arch-hosted", Map.of(),
+        files("arch.asset", filename), PUBLISHER, "127.0.0.1").paths());
+    assertEquals(List.of("crate"), received);
+  }
+
+  @Test
+  void archComponentUploadRefusesOtherFilesAndAMissingRuntime() {
+    ArchService arch = mock(ArchService.class);
+    ComponentUploadService service = service(arch);
+    for (String filename : List.of("demo.zip", "core.db", "demo-1.0-1-any.pkg.tar.zst.sig")) {
+      assertEquals("Arch Linux upload requires a *.pkg.tar.zst/xz/gz package", assertThrows(
+          UploadValidationException.class,
+          () -> service.upload("arch-hosted", Map.of(),
+              files("arch.asset", filename), PUBLISHER, "ip")).getMessage());
+    }
+    verifyNoInteractions(arch);
+
+    assertEquals("Arch Linux upload service is unavailable", assertThrows(
+        UploadValidationException.class,
+        () -> service((ArchService) null).upload("arch-hosted", Map.of(),
+            files("arch.asset", "demo-1.0-1-any.pkg.tar.zst"), PUBLISHER, "ip")).getMessage());
   }
 
   @Test
@@ -1230,6 +1272,14 @@ class ComponentUploadServiceTest {
     ComponentUploadService service = service(
         runtime, mock(CargoHostedService.class), mock(PubHostedService.class));
     service.setConanService(conanService);
+    return service;
+  }
+
+  private static ComponentUploadService service(ArchService archService) {
+    RepositoryRuntime runtime = runtime("arch-hosted", RepositoryFormat.ARCH);
+    ComponentUploadService service = service(
+        runtime, mock(CargoHostedService.class), mock(PubHostedService.class));
+    service.setArchService(archService);
     return service;
   }
 

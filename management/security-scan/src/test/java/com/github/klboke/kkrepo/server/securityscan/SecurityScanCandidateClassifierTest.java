@@ -65,6 +65,8 @@ class SecurityScanCandidateClassifierTest {
             "conans/demo/1.0/acme/stable/revisions/rrev/packages/package/revisions/prev/files/conan_package.tzst",
             "conan"),
         Arguments.of(RepositoryFormat.APT, "pool/d/demo/demo_1.0_amd64.deb", "package"),
+        Arguments.of(RepositoryFormat.ARCH, "demo-1.0-1-x86_64.pkg.tar.zst", "arch-package"),
+        Arguments.of(RepositoryFormat.ARCH, "demo-1.0-1-any.pkg.tar.xz", "arch-package"),
         Arguments.of(RepositoryFormat.R, "src/contrib/demo_1.0.0.tar.gz", "r"),
         Arguments.of(
             RepositoryFormat.HUGGINGFACE,
@@ -182,6 +184,9 @@ class SecurityScanCandidateClassifierTest {
             "conans/demo/1.0/acme/stable/revisions/rrev/files/conanmanifest.txt",
             "manifest"),
         Arguments.of(RepositoryFormat.APT, ".apt/snapshots/stable/1/Packages.deb", "metadata"),
+        Arguments.of(RepositoryFormat.ARCH, "demo-1.0-1-x86_64.pkg.tar.zst.sig", "raw"),
+        Arguments.of(RepositoryFormat.ARCH, "core.db", "raw"),
+        Arguments.of(RepositoryFormat.ARCH, "core.files.tar.gz", "raw"),
         Arguments.of(RepositoryFormat.R, "src/contrib/PACKAGES.gz", "r"),
         Arguments.of(RepositoryFormat.R, "src/contrib/Archive/demo/demo_1.0.0.tar.gz", "r"),
         Arguments.of(RepositoryFormat.NUGET, "registration/demo/index.json", "metadata"),

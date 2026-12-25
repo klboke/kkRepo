@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,6 +14,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ArchPackageInspectorTest {
   @TempDir
@@ -127,6 +130,66 @@ class ArchPackageInspectorTest {
 
     assertEquals("demo", inspected.desc().name());
     assertEquals(null, inspected.desc().installedSize());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tar.zst", "tar.xz", "tar.gz", "tar.bz2", "tar"})
+  void readsPackagesInEverySupportedCompression(String compression) throws Exception {
+    String fileName = "demo-1.0.0-1-any.pkg." + compression;
+    byte[] payload = new byte[300_000];
+    new java.util.Random(7).nextBytes(payload);
+    // The payload comes first: the inspector has to walk past it to reach .PKGINFO.
+    byte[] archive = compress(compression, tar(
+        entry("usr/share/demo/data", payload),
+        entry(".PKGINFO", "pkgname = demo\npkgver = 1.0.0-1\narch = any\nreplaces = old-demo\n"
+            .getBytes(StandardCharsets.UTF_8))));
+    Path file = tempDir.resolve(fileName);
+    Files.write(file, archive);
+
+    ArchPackageInspector.Inspected inspected = new ArchPackageInspector().inspect(
+        file, fileName, archive.length, "md5", "sha256");
+
+    assertEquals("demo", inspected.desc().name());
+    assertEquals(compression, inspected.filename().compression());
+    assertEquals(java.util.List.of("old-demo"), inspected.desc().replaces());
+
+    // An upload cut in the middle is a client error, not a server failure.
+    Files.write(file, java.util.Arrays.copyOf(archive, archive.length / 2));
+    assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> new ArchPackageInspector().inspect(file, fileName, 1, "md5", "sha256"));
+  }
+
+  @Test
+  void refusesAPackageWhoseHeaderAnnouncesAnOversizedPayload() throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    TarArchiveOutputStream tar = new TarArchiveOutputStream(bytes);
+    tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
+    TarArchiveEntry huge = new TarArchiveEntry("usr/share/demo/data");
+    huge.setSize(9L * 1024 * 1024 * 1024);
+    tar.putArchiveEntry(huge);
+    tar.flush();
+    Path file = tempDir.resolve("demo-1.0.0-1-any.pkg.tar");
+    Files.write(file, bytes.toByteArray());
+
+    assertEquals("Package payload is too large to inspect",
+        assertThrows(RepositoryExceptions.BadRequestException.class,
+            () -> new ArchPackageInspector().inspect(
+                file, "demo-1.0.0-1-any.pkg.tar", 1, "md5", "sha256")).getMessage());
+  }
+
+  private static byte[] compress(String compression, byte[] content) throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (OutputStream out = switch (compression) {
+      case "tar.zst" -> new com.github.luben.zstd.ZstdOutputStream(bytes);
+      case "tar.xz" -> new org.tukaani.xz.XZOutputStream(bytes, new org.tukaani.xz.LZMA2Options(1));
+      case "tar.gz" -> new java.util.zip.GZIPOutputStream(bytes);
+      case "tar.bz2" ->
+          new org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream(bytes);
+      default -> bytes;
+    }) {
+      out.write(content);
+    }
+    return bytes.toByteArray();
   }
 
   private static byte[] packageWithPkginfo(String pkginfo) throws Exception {

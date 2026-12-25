@@ -54,6 +54,7 @@ class ArchStagingContentAdapterTest {
     assertTrue(adapter.normalizePath("core.db").isPresent());
     assertTrue(adapter.normalizePath("core.db.sig").isPresent());
     assertTrue(adapter.normalizePath("").isEmpty());
+    assertTrue(adapter.normalizePath("public-key").isEmpty());
   }
 
   @Test
