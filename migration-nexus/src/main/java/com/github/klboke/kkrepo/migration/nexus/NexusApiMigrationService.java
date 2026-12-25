@@ -1223,7 +1223,8 @@ public class NexusApiMigrationService {
     attributes.put("flat", !hosted && flat);
     attributes.put(
         "enforceDistribution",
-        hosted || bool(nested(raw, "enforceDistribution"), distribution != null));
+        hosted || bool(nested(raw, "enforceDistribution"),
+            distribution != null && !"*".equals(distribution)));
     attributes.put("metadataMode", hosted || aptSigningConfigured(document)
         ? "RESIGN" : "PASSTHROUGH");
     if (hosted) {

@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("ru", {
+    "Last updated": "Последнее обновление",
+    "Last downloaded": "Последнее скачивание",
+    "No recorded download": "Нет записей о скачивании",
+    "Use the last update when no download is recorded": "Использовать дату последнего обновления, если скачивания не зарегистрированы",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "Учитываются только успешные авторизованные запросы GET. Запросы HEAD не учитываются. Очистка начнётся после завершения периода наблюдения и дополнительного защитного интервала.",
     "Release type": "Тип выпуска",
     "All versions": "Все версии",
     "Stable releases": "Стабильные выпуски",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("ru", {
     "Anonymous": "Анонимный",
     "Unauthenticated requests use this account’s repository read permissions.": "Для запросов без аутентификации используются права этой учётной записи на чтение репозиториев.",
     "Turning off anonymous reads keeps the account settings below.": "При отключении анонимного чтения настройки учётной записи сохраняются.",
+    "Allowed IPs and CIDRs": "Разрешённые IP-адреса и сети CIDR",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "Ограничение касается только анонимной учётной записи. Её текущие права остаются в силе.",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "Введите по одному адресу IPv4 или IPv6 либо сети CIDR в каждой строке. Оставьте поле пустым, чтобы разрешить все источники.",
+    "Remove all source restrictions?": "Снять все ограничения по источнику?",
+    "When anonymous access is enabled, this account will be available from any IP address.": "При включённом анонимном доступе эта учётная запись будет доступна с любого IP-адреса.",
+    "This change applies to all repositories.": "Изменение затронет все репозитории.",
     "Anonymous identity": "Учётная запись для анонимного доступа",
     "Identifies anonymous requests. Permissions come from the local account.": "Идентифицирует анонимные запросы. Права доступа определяет локальная учётная запись.",
     "Use an active local account.": "Используйте активную локальную учётную запись.",

@@ -2356,7 +2356,7 @@ class RepositorySecurityFilterTest {
     }
 
     @Override
-    public Optional<AuthenticatedSubject> authenticateAnonymous() {
+    public Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request) {
       anonymousCalls++;
       return anonymousEnabled && anonymous != null ? Optional.of(anonymous) : Optional.empty();
     }

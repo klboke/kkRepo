@@ -73,8 +73,10 @@ class AlpineRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
     assertFalse(dao.renewLease(
         leaseKey, "wrong", lease.fencingToken(), now, now.plusSeconds(120)));
     dao.releaseLease(leaseKey, "owner-1", lease.fencingToken());
+    // releaseLease records wall-clock time, which can be later than the fixture's initial timestamp.
+    Instant afterRelease = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
     AlpineRegistryDao.Lease reacquired = dao.tryAcquireLease(
-        leaseKey, "owner-2", now.plusSeconds(1), now.plusSeconds(120)).orElseThrow();
+        leaseKey, "owner-2", afterRelease, afterRelease.plusSeconds(120)).orElseThrow();
     assertTrue(reacquired.fencingToken() > lease.fencingToken());
 
     dao.insertSigningKey(key(hostedId, 1, now));

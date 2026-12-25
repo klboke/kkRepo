@@ -296,17 +296,28 @@ public final class SecurityPayloads {
       Boolean enabled,
       String userSource,
       String userId,
-      String realmName) {
+      String realmName,
+      List<String> allowedSources) {
+    public AnonymousSettingsCommand(Boolean enabled, String userSource, String userId, String realmName) {
+      this(enabled, userSource, userId, realmName, null);
+    }
   }
 
-  public record AnonymousAccountCommand(Boolean enabled, String userId) {
+  public record AnonymousAccountCommand(Boolean enabled, String userId, List<String> allowedSources) {
+    public AnonymousAccountCommand(Boolean enabled, String userId) {
+      this(enabled, userId, null);
+    }
   }
 
   public record AnonymousSettingsView(
       boolean enabled,
       String userSource,
       String userId,
-      String realmName) {
+      String realmName,
+      List<String> allowedSources) {
+    public AnonymousSettingsView(boolean enabled, String userSource, String userId, String realmName) {
+      this(enabled, userSource, userId, realmName, List.of());
+    }
   }
 
   public record ApiKeyCommand(
