@@ -77,13 +77,27 @@ public class RepositoryRuntimeRegistry {
   private final SharedCache cache;
   private final ObjectMapper objectMapper;
   private final CatalogCacheBroadcaster broadcaster;
-  private final LocalCache<String, Optional<RuntimeTemplate>> localRuntimes;
-  private final LocalCache<String, Optional<RepositoryRecord>> localRecordsByName;
-  private final LocalCache<Long, RepositoryRecord> localRecordsById;
+  private final LocalCache<String, Stamped<Optional<RuntimeTemplate>>> localRuntimes;
+  private final LocalCache<String, Stamped<Optional<RepositoryRecord>>> localRecordsByName;
+  private final LocalCache<Long, Stamped<RepositoryRecord>> localRecordsById;
   /** Former name to repository ID. Only the ID is cached, so an alias never carries stale settings. */
-  private final LocalCache<String, Optional<Long>> localAliases;
+  private final LocalCache<String, Stamped<Optional<Long>>> localAliases;
   private final AtomicBoolean subscribed = new AtomicBoolean();
   private final AtomicLong configurationVersion = new AtomicLong();
+  private final AtomicLong flushes = new AtomicLong();
+
+  /**
+   * A cached value and the number of full flushes seen before it was read from the database. A value
+   * is only used while that number is current. Otherwise a request that overlaps a rename could
+   * cache the former name again after the flush, and refuse valid clients until the TTL.
+   */
+  private record Stamped<T>(long flush, T value) {
+  }
+
+  private static <K, T> T cached(LocalCache<K, Stamped<T>> cache, K key, long flush) {
+    Stamped<T> entry = cache.getIfPresent(key);
+    return entry == null || entry.flush() != flush ? null : entry.value();
+  }
 
   @Autowired
   public RepositoryRuntimeRegistry(
@@ -109,22 +123,22 @@ public class RepositoryRuntimeRegistry {
     this.ttl = Duration.ofSeconds(Math.max(0, ttlSeconds));
     Duration localTtl = this.ttl.isZero() ? Duration.ofSeconds(1) : this.ttl;
     this.localRuntimes = LocalCacheFactory.standard()
-        .<String, Optional<RuntimeTemplate>>builder("repository-runtimes")
+        .<String, Stamped<Optional<RuntimeTemplate>>>builder("repository-runtimes")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localRecordsByName = LocalCacheFactory.standard()
-        .<String, Optional<RepositoryRecord>>builder("repository-records-by-name")
+        .<String, Stamped<Optional<RepositoryRecord>>>builder("repository-records-by-name")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localRecordsById = LocalCacheFactory.standard()
-        .<Long, RepositoryRecord>builder("repository-records-by-id")
+        .<Long, Stamped<RepositoryRecord>>builder("repository-records-by-id")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localAliases = LocalCacheFactory.standard()
-        .<String, Optional<Long>>builder("repository-aliases")
+        .<String, Stamped<Optional<Long>>>builder("repository-aliases")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
@@ -138,22 +152,22 @@ public class RepositoryRuntimeRegistry {
     this.ttl = Duration.ofSeconds(Math.max(0, ttlSeconds));
     Duration localTtl = this.ttl.isZero() ? Duration.ofSeconds(1) : this.ttl;
     this.localRuntimes = LocalCacheFactory.standard()
-        .<String, Optional<RuntimeTemplate>>builder("repository-runtimes")
+        .<String, Stamped<Optional<RuntimeTemplate>>>builder("repository-runtimes")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localRecordsByName = LocalCacheFactory.standard()
-        .<String, Optional<RepositoryRecord>>builder("repository-records-by-name")
+        .<String, Stamped<Optional<RepositoryRecord>>>builder("repository-records-by-name")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localRecordsById = LocalCacheFactory.standard()
-        .<Long, RepositoryRecord>builder("repository-records-by-id")
+        .<Long, Stamped<RepositoryRecord>>builder("repository-records-by-id")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
     this.localAliases = LocalCacheFactory.standard()
-        .<String, Optional<Long>>builder("repository-aliases")
+        .<String, Stamped<Optional<Long>>>builder("repository-aliases")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
@@ -179,43 +193,45 @@ public class RepositoryRuntimeRegistry {
   }
 
   private Optional<Long> aliasTarget(String name) {
+    long flush = flushes.get();
     if (!ttl.isZero()) {
-      Optional<Long> cached = localAliases.getIfPresent(name);
+      Optional<Long> cached = cached(localAliases, name, flush);
       if (cached != null) return cached;
     }
     Optional<Long> target = repositoryDao.findByAlias(name).map(RepositoryRecord::id);
-    if (!ttl.isZero()) localAliases.put(name, target);
+    if (!ttl.isZero()) localAliases.put(name, new Stamped<>(flush, target));
     return target;
   }
 
   private Optional<RuntimeTemplate> resolveUnfiltered(String name) {
+    long flush = flushes.get();
     if (ttl.isZero() || cache == null) {
-      return resolveFresh(name);
+      return resolveFresh(name, flush);
     }
-    Optional<RuntimeTemplate> local = localRuntimes.getIfPresent(name);
+    Optional<RuntimeTemplate> local = cached(localRuntimes, name, flush);
     if (local != null) {
       return local;
     }
-    Optional<Optional<RuntimeTemplate>> cached = readCached(name);
+    Optional<Optional<RuntimeTemplate>> cached = readCached(name, flush);
     if (cached.isPresent()) {
-      localRuntimes.put(name, cached.get());
+      localRuntimes.put(name, new Stamped<>(flush, cached.get()));
       return cached.get();
     }
     // Multiple concurrent misses on the same name are acceptable; the cache only holds a
     // recoverable runtime snapshot.
-    Optional<RuntimeTemplate> resolved = resolveFresh(name);
+    Optional<RuntimeTemplate> resolved = resolveFresh(name, flush);
     if (resolved.isEmpty() || !containsCredentials(resolved.get().runtime())) {
-      writeCached(name, resolved);
+      writeCached(name, resolved, flush);
     }
     return resolved;
   }
 
   @Transactional(readOnly = true)
-  protected Optional<RuntimeTemplate> resolveFresh(String name) {
+  protected Optional<RuntimeTemplate> resolveFresh(String name, long flush) {
     return repositoryDao.findByName(name).map(record -> {
       RuntimeTemplate template = template(record);
       if (!ttl.isZero() && !containsCredentials(template.runtime()) && !containsProxySecret(record)) {
-        cacheRecord(record);
+        cacheRecord(record, flush);
       }
       return template;
     });
@@ -236,17 +252,21 @@ public class RepositoryRuntimeRegistry {
    */
   public Optional<RepositoryRuntime> resolve(RepositoryRecord record) {
     if (record == null) return Optional.empty();
+    long flush = flushes.get();
+    boolean current = false;
     if (!ttl.isZero()) {
-      RepositoryRecord cachedRecord = localRecordsById.getIfPresent(record.id());
-      Optional<RuntimeTemplate> cachedRuntime = localRuntimes.getIfPresent(record.name());
-      if (record.equals(cachedRecord) && cachedRuntime != null) {
+      current = record.equals(cached(localRecordsById, record.id(), flush));
+      Optional<RuntimeTemplate> cachedRuntime = cached(localRuntimes, record.name(), flush);
+      if (current && cachedRuntime != null) {
         return cachedRuntime.map(this::resolveRoutes);
       }
     }
     RuntimeTemplate template = template(record);
-    if (!ttl.isZero() && !containsCredentials(template.runtime()) && !containsProxySecret(record)) {
-      cacheRecord(record);
-      writeCached(record.name(), Optional.of(template));
+    // The caller may have read this record before a flush. Only cache it if it is still current.
+    if (!ttl.isZero() && !containsCredentials(template.runtime()) && !containsProxySecret(record)
+        && (current || repositoryDao.findById(record.id()).filter(record::equals).isPresent())) {
+      cacheRecord(record, flush);
+      writeCached(record.name(), Optional.of(template), flush);
     }
     return Optional.of(resolveRoutes(template));
   }
@@ -260,16 +280,17 @@ public class RepositoryRuntimeRegistry {
   }
 
   private Optional<RepositoryRecord> findRecordByCurrentName(String name) {
+    long flush = flushes.get();
     if (!ttl.isZero()) {
-      Optional<RepositoryRecord> cached = localRecordsByName.getIfPresent(name);
+      Optional<RepositoryRecord> cached = cached(localRecordsByName, name, flush);
       if (cached != null) return cached;
     }
     Optional<RepositoryRecord> loaded = repositoryDao.findByName(name);
     if (!ttl.isZero()) {
       if (loaded.isEmpty()) {
-        localRecordsByName.put(name, Optional.empty());
+        localRecordsByName.put(name, new Stamped<>(flush, Optional.empty()));
       } else if (!containsProxySecret(loaded.get())) {
-        cacheRecord(loaded.get());
+        cacheRecord(loaded.get(), flush);
       }
     }
     return loaded;
@@ -277,13 +298,14 @@ public class RepositoryRuntimeRegistry {
 
   /** ID-keyed durable record lookup used by format-specific configuration caches. */
   public Optional<RepositoryRecord> findRecordById(long id) {
+    long flush = flushes.get();
     if (!ttl.isZero()) {
-      RepositoryRecord cached = localRecordsById.getIfPresent(id);
+      RepositoryRecord cached = cached(localRecordsById, id, flush);
       if (cached != null) return Optional.of(cached);
     }
     Optional<RepositoryRecord> loaded = repositoryDao.findById(id);
     if (!ttl.isZero()) {
-      loaded.filter(record -> !containsProxySecret(record)).ifPresent(this::cacheRecord);
+      loaded.filter(record -> !containsProxySecret(record)).ifPresent(record -> cacheRecord(record, flush));
     }
     return loaded;
   }
@@ -320,12 +342,12 @@ public class RepositoryRuntimeRegistry {
     if (name != null) {
       localAliases.invalidate(name);
       localRuntimes.invalidate(name);
-      Optional<RepositoryRecord> cached = localRecordsByName.getIfPresent(name);
+      Stamped<Optional<RepositoryRecord>> cached = localRecordsByName.getIfPresent(name);
       localRecordsByName.invalidate(name);
       if (cached != null) {
-        cached.map(RepositoryRecord::id).ifPresent(localRecordsById::invalidate);
+        cached.value().map(RepositoryRecord::id).ifPresent(localRecordsById::invalidate);
       }
-      localRecordsById.asMap().entrySet().removeIf(entry -> name.equals(entry.getValue().name()));
+      localRecordsById.asMap().entrySet().removeIf(entry -> name.equals(entry.getValue().value().name()));
     }
     if (cache != null && name != null) cache.evict(CACHE_NAMESPACE, name);
   }
@@ -336,6 +358,7 @@ public class RepositoryRuntimeRegistry {
    */
   public void invalidateAll() {
     configurationVersion.incrementAndGet();
+    flushes.incrementAndGet(); // Makes every cached value stale at once. Clearing only frees memory.
     localRuntimes.invalidateAll();
     localRecordsByName.invalidateAll();
     localRecordsById.invalidateAll();
@@ -343,12 +366,12 @@ public class RepositoryRuntimeRegistry {
     if (cache != null) cache.evictByPrefix(CACHE_NAMESPACE, "");
   }
 
-  private Optional<Optional<RuntimeTemplate>> readCached(String name) {
+  private Optional<Optional<RuntimeTemplate>> readCached(String name, long flush) {
     Optional<String> cached = cache.getString(CACHE_NAMESPACE, name);
-    if (cached.isEmpty()) {
+    if (cached.isEmpty() || !cached.get().startsWith(flush + ":")) {
       return Optional.empty();
     }
-    String payload = cached.get();
+    String payload = cached.get().substring(cached.get().indexOf(':') + 1);
     if (MISSING.equals(payload)) {
       return Optional.of(Optional.empty());
     }
@@ -361,25 +384,26 @@ public class RepositoryRuntimeRegistry {
     }
   }
 
-  private void writeCached(String name, Optional<RuntimeTemplate> template) {
-    localRuntimes.put(name, template);
+  private void writeCached(String name, Optional<RuntimeTemplate> template, long flush) {
+    localRuntimes.put(name, new Stamped<>(flush, template));
     // Keep inheritance local. A replica reading the legacy JSON shape would treat an
     // unbound proxy as DIRECT. Never serialize a resolved system proxy or its credentials.
     if (cache == null || (template.isPresent() && !template.get().inherited().isEmpty())) return;
     if (template.isEmpty()) {
-      cache.putString(CACHE_NAMESPACE, name, MISSING, ttl);
+      cache.putString(CACHE_NAMESPACE, name, flush + ":" + MISSING, ttl);
       return;
     }
     try {
-      cache.putString(CACHE_NAMESPACE, name, objectMapper.writeValueAsString(template.get().runtime()), ttl);
+      cache.putString(CACHE_NAMESPACE, name,
+          flush + ":" + objectMapper.writeValueAsString(template.get().runtime()), ttl);
     } catch (JsonProcessingException e) {
       throw new IllegalStateException("Failed caching repository runtime " + name, e);
     }
   }
 
-  private void cacheRecord(RepositoryRecord record) {
-    localRecordsByName.put(record.name(), Optional.of(record));
-    localRecordsById.put(record.id(), record);
+  private void cacheRecord(RepositoryRecord record, long flush) {
+    localRecordsByName.put(record.name(), new Stamped<>(flush, Optional.of(record)));
+    localRecordsById.put(record.id(), new Stamped<>(flush, record));
   }
 
   private static boolean containsProxySecret(RepositoryRecord record) {

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 class RepositoryRuntimeRegistryTest {
@@ -527,6 +528,80 @@ class RepositoryRuntimeRegistryTest {
     }
   }
 
+  /** Under traffic, a request reads the old name, then the rename commits and flushes the caches. */
+  @Test
+  void aLookupInProgressDuringARenameDoesNotRestoreTheFormerName() {
+    List<BiFunction<RepositoryRuntimeRegistry, String, Optional<String>>> lookups = List.of(
+        (registry, name) -> registry.resolve(name).map(RepositoryRuntime::name),
+        (registry, name) -> registry.findRecordByName(name).map(RepositoryRecord::name),
+        (registry, name) -> registry.findRecordByName(name).flatMap(registry::resolve).map(RepositoryRuntime::name));
+    for (var lookup : lookups) {
+      FakeRepositoryDao dao = new FakeRepositoryDao();
+      dao.add(repo(1, "old", RepositoryType.HOSTED), List.of());
+      RepositoryRuntimeRegistry registry = cachingRegistry(dao);
+
+      dao.afterFindByName = () -> dao.rename("old", "new", registry);
+      lookup.apply(registry, "old");
+      assertEquals(Optional.of("new"), lookup.apply(registry, "old"));
+      assertEquals(Optional.of("new"), lookup.apply(registry, "new"));
+
+      // The former name becomes the current one again.
+      registry.invalidateAll();
+      dao.afterFindByName = () -> dao.rename("new", "old", registry);
+      lookup.apply(registry, "old");
+      assertEquals(Optional.of("old"), lookup.apply(registry, "old"));
+      assertEquals(Optional.of("old"), lookup.apply(registry, "new"));
+    }
+  }
+
+  @Test
+  void aRecordReadBeforeARenameIsNotCachedAgainByItsRequest() {
+    FakeRepositoryDao dao = new FakeRepositoryDao();
+    dao.add(repo(1, "old", RepositoryType.HOSTED), List.of());
+    RepositoryRuntimeRegistry registry = cachingRegistry(dao);
+
+    RepositoryRecord filtered = registry.findRecordByName("old").orElseThrow();
+    dao.rename("old", "new", registry);
+    registry.resolve(filtered);
+
+    assertEquals("new", registry.resolve("old").orElseThrow().name());
+    assertEquals("new", registry.findRecordByName("old").orElseThrow().name());
+    assertEquals("new", registry.findRecordById(1).orElseThrow().name());
+  }
+
+  /** The caches are cleared one after the other. A request can run between two of them. */
+  @Test
+  void aLookupDuringTheFlushOfARenameDoesNotRestoreTheFormerAnswer() {
+    FakeRepositoryDao dao = new FakeRepositoryDao();
+    dao.add(repo(1, "new", RepositoryType.HOSTED), List.of());
+    dao.aliases.put("old", 1L);
+    ObjectMapper mapper = new ObjectMapper()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    var duringFlush = new ArrayList<Runnable>();
+    var shared = new InMemorySharedCache(mapper, 1000, null) {
+      @Override
+      public void evictByPrefix(String namespace, String prefix) {
+        duringFlush.forEach(Runnable::run);
+        super.evictByPrefix(namespace, prefix);
+      }
+    };
+    var registry = new RepositoryRuntimeRegistry(dao, shared, mapper, (CatalogCacheBroadcaster) null, 300);
+    assertEquals("new", registry.resolve("old").orElseThrow().name()); // Caches that no name is "old".
+
+    duringFlush.add(() -> registry.resolve("old"));
+    dao.rename("new", "old", registry);
+
+    assertEquals("old", registry.resolve("old").orElseThrow().name());
+    assertEquals("old", registry.resolve("new").orElseThrow().name());
+  }
+
+  private static RepositoryRuntimeRegistry cachingRegistry(FakeRepositoryDao dao) {
+    ObjectMapper mapper = new ObjectMapper()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    return new RepositoryRuntimeRegistry(
+        dao, new InMemorySharedCache(mapper, 1000, null), mapper, (CatalogCacheBroadcaster) null, 300);
+  }
+
   private static RepositoryRecord mavenProxyRepo(long id, String name, Map<String, Object> proxy) {
     return new RepositoryRecord(
         id,
@@ -607,6 +682,8 @@ class RepositoryRuntimeRegistryTest {
     private final Map<String, Long> aliases = new HashMap<>();
     private int findByNameCalls;
     private int listMembersCalls;
+    /** Runs once, after the row is read and before the caller receives it. */
+    private Runnable afterFindByName;
 
     FakeRepositoryDao() {
       super(null, null);
@@ -626,7 +703,19 @@ class RepositoryRuntimeRegistryTest {
     @Override
     public Optional<RepositoryRecord> findByName(String name) {
       findByNameCalls++;
-      return Optional.ofNullable(byName.get(name));
+      Optional<RepositoryRecord> read = Optional.ofNullable(byName.get(name));
+      Runnable concurrent = afterFindByName;
+      afterFindByName = null;
+      if (concurrent != null) concurrent.run();
+      return read;
+    }
+
+    void rename(String from, String to, RepositoryRuntimeRegistry registry) {
+      long id = byName.remove(from).id();
+      aliases.remove(to);
+      aliases.put(from, id);
+      add(repo(id, to, RepositoryType.HOSTED), List.of());
+      registry.invalidateAll();
     }
 
     @Override
