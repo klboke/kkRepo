@@ -17,9 +17,7 @@ public interface RepositoryContentDeletionService {
    * Deletes the version that owns exactly this stored asset. The result is 0 when the path has a
    * newer asset, so that an old ID cannot remove content that was published after it.
    */
-  default int deleteAsset(String repository, long assetId, String path, String actorId) {
-    return deleteForCleanup(repository, "ASSET", assetId, path, actorId);
-  }
+  int deleteAsset(String repository, long assetId, String path, String actorId);
 
   /** Called after the preview and exact asset identities have been revalidated under lock. */
   default boolean deleteFlatRawDirectory(RepositoryRecord repository, long directoryId,

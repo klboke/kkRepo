@@ -471,6 +471,33 @@ class NexusAssetManagementServiceTest {
     assertThrows(AssetNotFoundException.class, () -> service.get(id, request));
   }
 
+  @Test
+  void detailThroughAGroupHasTheFormatAttributesOfTheMemberComponent() {
+    RepositoryRecord group = new RepositoryRecord(40L, "all", RepositoryFormat.NPM, RepositoryType.GROUP,
+        "npm-group", true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    RepositoryRecord hosted = new RepositoryRecord(42L, "first", RepositoryFormat.NPM, RepositoryType.HOSTED,
+        "npm-hosted", true, 1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(repositoryDao.findByName("all")).thenReturn(Optional.of(group));
+    when(repositoryDao.listMembers(40L)).thenReturn(List.of(hosted));
+    AssetWithBlob tarball = stored(5L, hosted, 7L, "demo/-/demo-1.0.0.tgz");
+    when(assetDao.findAssetWithBlobById(5L)).thenReturn(Optional.of(tarball));
+    when(componentDao.findById(7L)).thenReturn(Optional.of(new ComponentRecord(7L, 42L, RepositoryFormat.NPM,
+        null, "demo", "1.0.0", "package", new byte[] {1}, Map.of("license", "MIT"), java.time.Instant.EPOCH)));
+
+    assertEquals(Map.of("npm", Map.of("license", "MIT")),
+        service.get(codec.encodeAssetId("all", 5L), request).formatAttributes());
+  }
+
+  @Test
+  void listAsksForALoginBeforeItLooksUpTheRepositoryName() {
+    when(authorizer.requireUserId(request)).thenThrow(
+        new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED));
+
+    assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.list("unknown", null, request));
+    verifyNoInteractions(repositoryDao);
+  }
+
   private static RepositoryRecord member(long id, String name, RepositoryType type) {
     return new RepositoryRecord(id, name, RepositoryFormat.MAVEN2, type, "maven2-" + type, true, 1L,
         null, null, null, null, "ALLOW", true, Map.of());

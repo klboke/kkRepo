@@ -123,6 +123,8 @@ public class NexusAssetManagementService {
    */
   public AssetPage list(
       String repositoryName, String continuationToken, HttpServletRequest request) {
+    // Authenticate first, so that the answer does not show which repository names exist.
+    authorizer.requireUserId(request);
     RepositoryRecord repository = repositoryDao.findByName(repositoryName)
         .orElseThrow(AssetNotFoundException::new);
     if (authorizer.repositoryBrowseModes(request, List.of(repository)).get(repository.id())
@@ -460,7 +462,7 @@ public class NexusAssetManagementService {
   private Map<String, Object> formatAttributes(
       RepositoryRecord repository, AssetRecord asset, ComponentRecord stored) {
     ComponentRecord component = stored != null
-        && stored.repositoryId() == repository.id()
+        && stored.repositoryId() == asset.repositoryId()
         && stored.format() == repository.format() ? stored : null;
     return formatAttributes(repository, asset, component, component == null ? null : component.attributes());
   }

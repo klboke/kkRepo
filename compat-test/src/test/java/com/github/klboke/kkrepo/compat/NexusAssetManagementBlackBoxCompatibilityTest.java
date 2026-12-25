@@ -215,7 +215,7 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     }
   }
 
-  /** A group lists the assets of its members under its own name, before anybody reads one. */
+  /** A group lists the assets of its members under its own name. */
   @Test
   void populatedGroupListsMemberAssetsLikeNexusWhenWriteEnabled() throws Exception {
     assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run group listing compatibility");
@@ -237,7 +237,12 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
              "group":{"memberNames":["%s","%s"]}}
             """.formatted(name, members.get(0), members.get(1)));
 
-        List<String> poms = new ArrayList<>();
+        // Read each file through the group, so that the result does not depend on the Nexus version.
+        for (String artifact : List.of("shared", members.get(0), members.get(1))) {
+          assertEquals(200, send(endpoint.request(
+              contentPath(name, pomPath("compat.group", artifact))).GET()).status(), endpoint.baseUrl());
+        }
+        Set<String> poms = new java.util.TreeSet<>();
         for (JsonNode item : listAssets(endpoint, name)) {
           assertEquals(name, requiredText(item, "repository"));
           assertTrue(requiredText(item, "downloadUrl").contains("/repository/" + name + "/"), item.toString());
@@ -249,10 +254,9 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
             poms.add(path);
           }
         }
-        // A path that two members hold is listed for each of them.
-        assertEquals(java.util.stream.Stream.of("shared", "shared", members.get(0), members.get(1))
+        assertEquals(java.util.stream.Stream.of("shared", members.get(0), members.get(1))
                 .map(artifact -> pomPath("compat.group", artifact)).sorted().toList(),
-            poms.stream().sorted().toList(), endpoint.baseUrl());
+            List.copyOf(poms), endpoint.baseUrl());
       } finally {
         deleteRepositories(endpoint, List.of(name, members.get(0), members.get(1)));
       }
@@ -286,6 +290,63 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
       } finally {
         deleteRepositories(endpoint, List.of(repository));
       }
+    }
+  }
+
+  /** An old ID gives 404 and keeps the content that was published again at the same path. */
+  @Test
+  void deletionWithAnOldIdKeepsARepublishedAssetLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run stale asset ID compatibility");
+    String name = "asset-stale-" + System.nanoTime();
+    String storage = "\"online\":true,\"storage\":{\"blobStoreName\":\"default\","
+        + "\"strictContentTypeValidation\":false,\"writePolicy\":\"ALLOW\"}";
+    Endpoint candidate = Endpoint.candidateEndpoint();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), candidate)) {
+      try {
+        createRepository(endpoint, "npm/hosted", "{\"name\":\"" + name + "-npm\"," + storage + "}");
+        createRepository(endpoint, "maven/hosted", "{\"name\":\"" + name + "-maven\"," + storage
+            + ",\"maven\":{\"versionPolicy\":\"RELEASE\",\"layoutPolicy\":\"PERMISSIVE\"}}");
+        for (boolean npm : List.of(true, false)) {
+          String repository = name + (npm ? "-npm" : "-maven");
+          String path = npm ? "demo/-/demo-1.0.0.tgz" : pomPath("compat.stale", "demo");
+          for (int round = 0; round < 8; round++) {
+            republish(endpoint, repository, npm);
+            JsonNode asset = listAssets(endpoint, repository).stream()
+                .filter(item -> item.path("path").asText().endsWith(path)).findFirst().orElseThrow();
+            HttpRequest delete = endpoint.request(
+                "/service/rest/v1/assets/" + encodeSegment(requiredText(asset, "id"))).DELETE().build();
+            // kkRepo gets the requests at the same time. They race with each other and the publication.
+            var deletes = new ArrayList<java.util.concurrent.CompletableFuture<Integer>>();
+            for (int i = 0; i < (endpoint == candidate ? 6 : 1); i++) {
+              deletes.add(HTTP.sendAsync(delete, HttpResponse.BodyHandlers.ofByteArray())
+                  .thenApply(HttpResponse::statusCode));
+            }
+            java.util.concurrent.CompletableFuture.anyOf(deletes.toArray(
+                java.util.concurrent.CompletableFuture[]::new)).get();
+            republish(endpoint, repository, npm);
+            List<Integer> statuses = new ArrayList<>();
+            for (var response : deletes) {
+              statuses.add(response.get());
+            }
+            String label = endpoint.baseUrl() + " " + repository + " round " + round + " " + statuses;
+            assertTrue(statuses.stream().allMatch(status -> status == 204 || status == 404), label);
+            assertTrue(statuses.contains(204), label);
+            republish(endpoint, repository, npm);
+            assertEquals(404, HTTP.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode(), label);
+            assertEquals(200, send(endpoint.request(contentPath(repository, path)).GET()).status(), label);
+          }
+        }
+      } finally {
+        deleteRepositories(endpoint, List.of(name + "-npm", name + "-maven"));
+      }
+    }
+  }
+
+  private static void republish(Endpoint endpoint, String repository, boolean npm) throws Exception {
+    if (npm) {
+      publishNpm(endpoint, repository, "1.0.0");
+    } else {
+      putPoms(List.of(endpoint), repository, "compat.stale", List.of("demo"));
     }
   }
 

@@ -126,7 +126,7 @@ public class CleanupRepositoryContentDeletionService
     if (runtime.format() == RepositoryFormat.NPM && runtime.type() == RepositoryType.HOSTED) {
       return npmHosted.deleteTarballAsset(runtime, assetId, path, actorId);
     }
-    return deleteForCleanup(repository, "ASSET", assetId, path, actorId);
+    return browseDeletion.deleteAsset(repository, assetId, path, actorId);
   }
 
   @Override

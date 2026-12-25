@@ -124,6 +124,32 @@ class BrowseContentDeleteControllerTest {
   }
 
   @Test
+  void deletionByIdRemovesOnlyTheLockedRowOfThisRepositoryAndPath() {
+    Fixture fixture = fixture(true, AccessDecision.allow());
+    var transactions = mock(org.springframework.transaction.PlatformTransactionManager.class);
+    when(transactions.getTransaction(any()))
+        .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
+    fixture.controller.setTransactionRetry(
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(transactions, 1, 0));
+    RepositoryRecord releases = repository(1L, "releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    RepositoryRecord other = repository(2L, "other", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    AssetRecord jar = asset(21L, null, 31L, RepositoryFormat.MAVEN2, "a/x-1.jar", "artifact", Map.of());
+    when(fixture.repositoryDao.findByName("releases")).thenReturn(Optional.of(releases));
+    when(fixture.repositoryDao.findByName("other")).thenReturn(Optional.of(other));
+    when(fixture.assetDao.findAssetById(21L)).thenReturn(Optional.of(jar));
+    when(fixture.assetDao.findAssetByIdForUpdate(21L)).thenReturn(Optional.of(jar), Optional.of(jar),
+        Optional.of(jar), Optional.empty());
+
+    assertEquals(0, fixture.controller.deleteAsset("other", 21L, jar.path(), "alice"));
+    assertEquals(0, fixture.controller.deleteAsset("releases", 21L, "a/y-1.jar", "alice"));
+    verify(fixture.assetDao, never()).deleteAssetById(anyLong());
+    assertEquals(1, fixture.controller.deleteAsset("releases", 21L, jar.path(), "alice"));
+    // Another request with the same ID waited for the lock, and the row is gone.
+    assertEquals(0, fixture.controller.deleteAsset("releases", 21L, jar.path(), "alice"));
+    verify(fixture.assetDao).deleteAssetById(21L);
+  }
+
+  @Test
   void rDeletionFailsClosedAndCleanupUsesProtocolPath() {
     Fixture fixture = fixture(true, AccessDecision.allow());
     RepositoryRecord repository =

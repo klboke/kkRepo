@@ -86,7 +86,7 @@ class CleanupRepositoryContentDeletionServiceTest {
     RepositoryRuntime runtime = mock(RepositoryRuntime.class);
     when(runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
     when(runtimes.resolve("releases")).thenReturn(Optional.of(runtime));
-    when(browse.deleteForCleanup("releases", "ASSET", 21L, "a/x-1.jar", "alice")).thenReturn(1);
+    when(browse.deleteAsset("releases", 21L, "a/x-1.jar", "alice")).thenReturn(1);
     var service = new CleanupRepositoryContentDeletionService(browse, runtimes,
         mock(DockerManifestStore.class), mock(NpmHostedService.class), mock(AptService.class));
 
