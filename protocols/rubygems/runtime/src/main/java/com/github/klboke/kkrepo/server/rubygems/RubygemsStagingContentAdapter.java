@@ -81,7 +81,7 @@ final class RubygemsStagingContentAdapter implements StagingContentAdapter {
       AssetBlobRecord blob = hosted.storeStagedBlobFile(
           runtime, plan.gemPath(), temp, contentType, Map.of(), actor, ip);
       return new StagedUpload(
-          blob, plan.gemPath(), contentType, Map.of(GEM_ATTRIBUTES, descriptor(plan.metadata())));
+          blob, plan.gemPath(), contentType, Map.of(GEM_ATTRIBUTES, descriptor(plan.metadata(), blob.sha256())));
     } catch (IOException error) {
       throw new RepositoryExceptions.BadRequestException("Unable to read RubyGems package", error);
     } finally {
@@ -127,12 +127,14 @@ final class RubygemsStagingContentAdapter implements StagingContentAdapter {
         rubygemsHosted.stagedCompactInfo(runtime, name, staged, deleted, headOnly));
   }
 
-  private static Map<String, Object> descriptor(RubygemsService.GemMetadata gem) {
+  private static Map<String, Object> descriptor(
+      RubygemsService.GemMetadata gem, String archiveSha256) {
     Map<String, Object> descriptor = new LinkedHashMap<>();
     descriptor.put("name", gem.name());
     descriptor.put("version", gem.version());
     descriptor.put("platform", gem.platform());
-    descriptor.put("sha256", gem.sha256());
+    // The gem specification cannot carry the digest of its own archive; the staged blob does.
+    descriptor.put("sha256", archiveSha256);
     descriptor.put("summary", gem.summary());
     descriptor.put("authors", gem.authors());
     List<Map<String, Object>> dependencies = new ArrayList<>();
