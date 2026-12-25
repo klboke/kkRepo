@@ -76,7 +76,7 @@ public class JdbcWingetDao implements WingetDao {
   public List<String> searchPackageIdentifiers(
       long repositoryId, List<List<String>> termGroups, int limit, int offset) {
     StringBuilder sql = new StringBuilder("""
-        SELECT package_identifier FROM winget_manifest WHERE repository_id = ?
+        SELECT MIN(package_identifier) FROM winget_manifest WHERE repository_id = ?
         """);
     List<Object> args = new ArrayList<>();
     args.add(repositoryId);
@@ -100,8 +100,10 @@ public class JdbcWingetDao implements WingetDao {
       }
       sql.append(")");
     }
-    sql.append(" GROUP BY package_identifier ORDER BY MAX(updated_at) DESC, package_identifier ASC"
-        + " LIMIT ? OFFSET ?");
+    // One row per case-insensitive identifier on both backends; PostgreSQL would otherwise split a
+    // package whose versions were published with different casings.
+    sql.append(" GROUP BY LOWER(package_identifier)"
+        + " ORDER BY MAX(updated_at) DESC, LOWER(package_identifier) ASC LIMIT ? OFFSET ?");
     args.add(Math.max(1, Math.min(limit, 1000)));
     args.add(Math.max(0, offset));
     return jdbc.queryForList(sql.toString(), String.class, args.toArray());

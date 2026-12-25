@@ -26,7 +26,7 @@ import org.springframework.stereotype.Service;
 public class WingetProxyService {
   private static final Logger log = LoggerFactory.getLogger(WingetProxyService.class);
 
-  /** Sanity cap on upstream search pages consumed for one client request. */
+  /** Upstream search pages consumed for one client request before returning a cursor. */
   private static final int MAX_UPSTREAM_PAGES = 10;
 
   private final WingetDao dao;
@@ -56,7 +56,7 @@ public class WingetProxyService {
     try {
       WingetManifest fetched = fetchManifest(runtime, packageIdentifier, packageVersion, channel);
       if (!filtered) {
-        hosted.cache(runtime, fetched);
+        cache(runtime, fetched);
       }
       return WingetManifests.filter(fetched, packageVersion, channel);
     } catch (IOException | RuntimeException failure) {
@@ -73,24 +73,41 @@ public class WingetProxyService {
   }
 
   /**
-   * Aggregates the upstream pages needed to satisfy the client's {@code MaximumResults}, then
-   * returns them as one page with no continuation token. The upstream reference pages its search
+   * The upstream answer is valid even when it cannot be stored: replicas caching the same package
+   * concurrently can hit the unique key or a deadlock, which must not fail the client's read.
+   */
+  private void cache(RepositoryRuntime runtime, WingetManifest fetched) {
+    try {
+      hosted.cache(runtime, fetched);
+    } catch (RuntimeException failure) {
+      log.warn("WinGet proxy could not cache {}: {}",
+          fetched.packageIdentifier(), failure.toString());
+    }
+  }
+
+  /**
+   * Aggregates the upstream pages needed to satisfy the client's {@code MaximumResults} into one
+   * page, starting at {@code startToken} when the client continues an earlier search. The upstream
+   * reference pages its search
    * results with a JSON {@code ContinuationToken} property that Microsoft's client echoes back as
    * a request header; the proxy forwards that opaque token on each next upstream request, so
    * packages on later upstream pages stay visible instead of being truncated after page one.
    *
    * <p>{@code limit} is the client-supplied total limit: {@code null} means the client omitted
-   * {@code MaximumResults}, and the proxy then follows every upstream page (bounded only by
-   * {@link #MAX_UPSTREAM_PAGES}) instead of stopping at the default page size. An upstream 204 is
+   * {@code MaximumResults}, and the proxy then follows every upstream page instead of stopping at
+   * the default page size. After {@link #MAX_UPSTREAM_PAGES} pages the response carries a cursor
+   * holding the next upstream token, so a large catalog is never truncated. An upstream 204 is
    * the WinGet REST contract's "success, no matches" and returns an empty page before any cache
    * fallback.
    */
   public WingetSearchPage search(
-      RepositoryRuntime runtime, WingetSearchRequest request, byte[] requestBody, Integer limit) {
+      RepositoryRuntime runtime, WingetSearchRequest request, byte[] requestBody,
+      String startToken, Integer limit) {
     String url = base(runtime) + "/" + WingetProtocol.UPSTREAM_MANIFEST_SEARCH_PATH;
     List<WingetPackage> packages = new ArrayList<>();
     java.util.Set<String> identifiers = new java.util.LinkedHashSet<>();
-    String upstreamToken = null;
+    String upstreamToken = startToken;
+    java.util.Set<String> usedTokens = new java.util.HashSet<>();
     int pages = 0;
     try {
       while (true) {
@@ -101,6 +118,7 @@ public class WingetProxyService {
             .withAccept(WingetProtocol.MEDIA_TYPE)
             .withBody(WingetProtocol.MEDIA_TYPE, requestBody);
         if (upstreamToken != null) {
+          usedTokens.add(upstreamToken);
           remote = remote.withExtraHeaders(java.util.Map.of("ContinuationToken", upstreamToken));
         }
         try (HttpRemoteFetcher.Result result = fetcher.fetch(remote)) {
@@ -121,7 +139,7 @@ public class WingetProxyService {
             }
             break;
           }
-          byte[] body = WingetJson.readBody(result.body());
+          byte[] body = upstreamBody(result);
           JsonNode root = mapper.readTree(body);
           // Unstable upstream pagination can repeat a package across pages; the client contract
           // expects distinct identifiers.
@@ -131,15 +149,15 @@ public class WingetProxyService {
             }
           }
           String next = root.path("ContinuationToken").asText(null);
-          upstreamToken = next == null || next.isBlank() || next.equals(upstreamToken)
+          upstreamToken = next == null || next.isBlank() || usedTokens.contains(next)
               ? null : next;
         }
         pages++;
-        if (upstreamToken == null || pages >= MAX_UPSTREAM_PAGES) {
+        if (upstreamToken == null || (limit != null && packages.size() >= limit)) {
           break;
         }
-        if (limit != null && packages.size() >= limit) {
-          break;
+        if (pages >= MAX_UPSTREAM_PAGES) {
+          return new WingetSearchPage(packages, WingetSearchCursor.upstream(upstreamToken));
         }
       }
       return new WingetSearchPage(limited(packages, limit), null);
@@ -150,9 +168,12 @@ public class WingetProxyService {
       if (pages > 0 && !packages.isEmpty()) {
         return new WingetSearchPage(limited(packages, limit), null);
       }
-      WingetSearchPage cached = searchCache(runtime, request, limit);
-      if (!cached.packages().isEmpty()) {
-        return new WingetSearchPage(cached.packages(), null);
+      // The cache restarts from the first match, so it cannot continue an upstream cursor.
+      if (startToken == null) {
+        WingetSearchPage cached = searchCache(runtime, request, limit);
+        if (!cached.packages().isEmpty()) {
+          return cached;
+        }
       }
       if (failure instanceof WingetException winget) throw winget;
       throw WingetException.upstream("WinGet upstream search is unavailable");
@@ -162,25 +183,17 @@ public class WingetProxyService {
   private WingetSearchPage searchCache(
       RepositoryRuntime runtime, WingetSearchRequest request, Integer limit) {
     if (limit != null) {
-      return hosted.searchCached(runtime, request, limit);
+      return new WingetSearchPage(hosted.searchCached(runtime, request, limit).packages(), null);
     }
     // An unbounded client search must be able to see the whole cached catalog, so page through
     // the hosted store the same way a hosted repository does.
     List<WingetPackage> cached = new ArrayList<>();
-    java.util.Set<String> identifiers = new java.util.LinkedHashSet<>();
-    int offset = 0;
-    for (int page = 0; page < MAX_UPSTREAM_PAGES; page++) {
-      WingetSearchPage batch = hosted.search(runtime, request, offset,
-          WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS);
-      for (WingetPackage pkg : batch.packages()) {
-        if (identifiers.add(pkg.packageIdentifier().toLowerCase(java.util.Locale.ROOT))) {
-          cached.add(pkg);
-        }
-      }
-      if (batch.nextOffset() == null) {
-        break;
-      }
-      offset = batch.nextOffset();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    while (cursor != null) {
+      WingetSearchPage batch = hosted.search(runtime, request, cursor.offset(),
+          WingetSearchRequest.MAXIMUM_RESULTS_LIMIT);
+      cached.addAll(batch.packages());
+      cursor = batch.next();
     }
     return new WingetSearchPage(cached, null);
   }
@@ -214,19 +227,37 @@ public class WingetProxyService {
         .withRepositoryForContent(runtime)
         .withAccept(WingetProtocol.MEDIA_TYPE);
     try (HttpRemoteFetcher.Result result = fetcher.fetch(remote)) {
-      if (result.status() == 404) {
+      // WinGet clients read 204 like 404: the source has no manifest for this identifier.
+      if (result.status() == 404 || result.status() == 204) {
         throw WingetException.notFound("Package manifest not found: " + packageIdentifier);
       }
       if (result.status() < 200 || result.status() >= 300) {
         throw WingetException.upstream("WinGet upstream returned HTTP " + result.status());
       }
-      JsonNode root = mapper.readTree(WingetJson.readBody(result.body()));
-      WingetManifest manifest = parser.parse(WingetJson.data(root));
+      WingetManifest manifest = parseUpstream(mapper.readTree(upstreamBody(result)));
       if (!manifest.packageIdentifier().equalsIgnoreCase(packageIdentifier)) {
         throw WingetException.upstream(
             "WinGet upstream returned a manifest for a different package identifier");
       }
       return manifest;
+    }
+  }
+
+  /** An invalid upstream manifest is an upstream failure, not a bad client request. */
+  private WingetManifest parseUpstream(JsonNode root) {
+    try {
+      return parser.parse(WingetJson.data(root));
+    } catch (WingetException invalid) {
+      throw WingetException.upstream(
+          "WinGet upstream returned an invalid manifest: " + invalid.getMessage());
+    }
+  }
+
+  private static byte[] upstreamBody(HttpRemoteFetcher.Result result) throws IOException {
+    try {
+      return WingetJson.readBody(result.body());
+    } catch (WingetException tooLarge) {
+      throw WingetException.upstream("WinGet upstream response exceeds the size limit");
     }
   }
 

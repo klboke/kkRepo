@@ -3,6 +3,9 @@ package com.github.klboke.kkrepo.server.winget;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -12,7 +15,12 @@ import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifestParser;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearchRequest;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,6 +34,9 @@ class WingetServiceTest {
   private final WingetHostedService hosted = new WingetHostedService(dao, mapper);
   private final WingetService service =
       new WingetService(hosted, new WingetProxyService(dao, hosted, null, mapper));
+  private final HttpRemoteFetcher fetcher = mock(HttpRemoteFetcher.class);
+  private final WingetService proxied =
+      new WingetService(hosted, new WingetProxyService(dao, hosted, fetcher, mapper));
 
   @Test
   void groupManifestMergesMemberVersionsWithFirstMemberPrecedence() {
@@ -67,7 +78,7 @@ class WingetServiceTest {
     publish(2L, "Contoso.Tool", "1.0.0", "2.0.0");
     publish(2L, "Fabrikam.Other", "5.0.0");
 
-    WingetSearchPage page = service.search(group(1L, 2L), request(10), null, 0, 10);
+    WingetSearchPage page = service.search(group(1L, 2L), request(10), null, WingetSearchCursor.START, 10);
 
     assertEquals(List.of("Contoso.Tool", "Fabrikam.Other"), page.packages().stream()
         .map(pkg -> pkg.packageIdentifier())
@@ -76,7 +87,7 @@ class WingetServiceTest {
         page.packages().getFirst().versions().stream()
             .map(version -> version.packageVersion())
             .toList());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   @Test
@@ -85,7 +96,7 @@ class WingetServiceTest {
       publish(1L, "Contoso.Tool" + i, "1.0.0");
     }
 
-    WingetSearchPage page = service.search(group(1L), request(3), null, 0, 3);
+    WingetSearchPage page = service.search(group(1L), request(3), null, WingetSearchCursor.START, 3);
 
     assertEquals(3, page.packages().size());
   }
@@ -98,12 +109,12 @@ class WingetServiceTest {
       publish(1L, "Contoso.Tool" + i, "1.0.0");
     }
 
-    WingetSearchPage page = service.search(group(1L), request(), null, 0, null);
+    WingetSearchPage page = service.search(group(1L), request(), null, WingetSearchCursor.START, null);
 
     assertEquals(21, page.packages().size());
     assertEquals(21, page.packages().stream()
         .map(pkg -> pkg.packageIdentifier()).distinct().count());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   @Test
@@ -116,7 +127,7 @@ class WingetServiceTest {
         RepositoryType.GROUP, "winget-group", true, null, null, null, null, true, null, 60, 30,
         true, null, List.of(runtime(1L, RepositoryType.HOSTED, "ALLOW"), brokenProxy));
 
-    WingetSearchPage page = service.search(group, request(10), null, 0, 10);
+    WingetSearchPage page = service.search(group, request(10), null, WingetSearchCursor.START, 10);
 
     assertEquals(1, page.packages().size());
     assertEquals("Contoso.Tool", page.packages().getFirst().packageIdentifier());
@@ -140,6 +151,118 @@ class WingetServiceTest {
 
     assertEquals(1, dao.rows.size());
     assertEquals(1L, dao.rows.getFirst().repositoryId());
+  }
+
+  @Test
+  void groupSearchFollowsAProxyMemberPastItsResponseCap() throws Exception {
+    // 12 upstream pages: the proxy answers ten and a cursor, the group has to follow it.
+    List<String> tokens = upstreamPages(12);
+    publish(1L, "Contoso.Tool", "1.0.0");
+
+    WingetSearchPage page = proxied.search(
+        groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"), proxyMember()), request(), new byte[0],
+        WingetSearchCursor.START, null);
+
+    assertEquals(12, tokens.size());
+    assertEquals(13, page.packages().size());
+    assertNull(page.next());
+  }
+
+  @Test
+  void groupSearchStopsFollowingAnUpstreamThatNeverEnds() throws Exception {
+    List<String> tokens = upstreamPages(Integer.MAX_VALUE);
+
+    WingetSearchPage page = proxied.search(
+        groupOf(proxyMember()), request(), new byte[0], WingetSearchCursor.START, null);
+
+    assertEquals(1000, tokens.size());
+    assertEquals(1000, page.packages().size());
+    assertNull(page.next());
+  }
+
+  @Test
+  void groupMembersSpellingAnIdentifierDifferentlyShareOnePackage() throws Exception {
+    publish(1L, "Contoso.Tool", "1.0.0");
+    publish(2L, "contoso.tool", "1.0.0", "2.0.0");
+
+    WingetSearchPage page =
+        service.search(group(1L, 2L), request(10), null, WingetSearchCursor.START, 10);
+
+    assertEquals(1, page.packages().size());
+    assertEquals("Contoso.Tool", page.packages().getFirst().packageIdentifier());
+    assertEquals(2, page.packages().getFirst().versions().size());
+  }
+
+  @Test
+  void groupSearchFillsNamesMissingFromTheFirstMember() throws Exception {
+    when(fetcher.fetch(any())).thenAnswer(invocation -> upstream("""
+        {"Data":[{"PackageIdentifier":"Contoso.Tool","Versions":[{"PackageVersion":"0.9.0"}]}]}
+        """));
+    publish(1L, "Contoso.Tool", "1.0.0");
+
+    WingetSearchPage page = proxied.search(
+        groupOf(proxyMember(), runtime(1L, RepositoryType.HOSTED, "ALLOW")), request(10),
+        new byte[0], WingetSearchCursor.START, 10);
+
+    assertEquals("Contoso Tool", page.packages().getFirst().packageName());
+    assertEquals("Contoso", page.packages().getFirst().publisher());
+    assertEquals(2, page.packages().getFirst().versions().size());
+  }
+
+  @Test
+  void groupManifestSurvivesAMemberThatIsDown() throws Exception {
+    when(fetcher.fetch(any())).thenThrow(new java.io.IOException("down"));
+    publish(1L, "Contoso.Tool", "1.0.0");
+
+    WingetManifest merged = proxied.manifest(
+        groupOf(proxyMember(), runtime(1L, RepositoryType.HOSTED, "ALLOW")),
+        "Contoso.Tool", null, null);
+
+    assertEquals(1, merged.versions().size());
+  }
+
+  @Test
+  void hostedFacadeReplacesAndDeletesVersions() {
+    RepositoryRuntime target = runtime(1L, RepositoryType.HOSTED, "ALLOW");
+    service.publish(target, manifest("Contoso.Tool", "1.0.0"));
+    service.replace(target, manifest("Contoso.Tool", "2.0.0", "3.0.0"));
+
+    assertEquals(1, service.delete(target, "Contoso.Tool", "2.0.0", null));
+    assertEquals(List.of("3.0.0"), service.manifest(target, "Contoso.Tool", null, null)
+        .versions().stream().map(version -> version.packageVersion()).toList());
+  }
+
+  /** Serves one package per upstream page and records the tokens received. */
+  private List<String> upstreamPages(int count) throws Exception {
+    List<String> tokens = new ArrayList<>();
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      String token = invocation.getArgument(0, HttpRemoteFetcher.Request.class)
+          .extraHeaders().get("ContinuationToken");
+      tokens.add(token);
+      int number = token == null ? 1 : Integer.parseInt(token);
+      return upstream("""
+          {"Data":[{"PackageIdentifier":"Upstream.Tool%d","PackageName":"Tool","Publisher":"Upstream",
+            "Versions":[{"PackageVersion":"1.0.0"}]}]%s}
+          """.formatted(number, number == count ? "" : ",\"ContinuationToken\":\"" + (number + 1) + "\""));
+    });
+    return tokens;
+  }
+
+  private static HttpRemoteFetcher.Result upstream(String body) {
+    return new HttpRemoteFetcher.Result(
+        200, Map.of(), new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static RepositoryRuntime proxyMember() {
+    return new RepositoryRuntime(5L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY,
+        "winget-proxy", true, 1L, null, null, null, true, "https://upstream.example", 60, 30, true,
+        null, List.of());
+  }
+
+  private static RepositoryRuntime groupOf(RepositoryRuntime... members) {
+    return new RepositoryRuntime(99L, "winget-group", RepositoryFormat.WINGET,
+        RepositoryType.GROUP, "winget-group", true, null, null, null, null, true, null, 60, 30,
+        true, null, List.of(members));
   }
 
   private void publish(long repositoryId, String identifier, String... versions) {

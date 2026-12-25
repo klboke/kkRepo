@@ -42,7 +42,9 @@ public final class WingetSearch {
     }
     Map<String, List<WingetIndex>> grouped = new LinkedHashMap<>();
     for (WingetIndex index : indexes) {
-      grouped.computeIfAbsent(index.packageIdentifier(), ignored -> new ArrayList<>()).add(index);
+      // Versions published with a different identifier casing belong to the same package.
+      grouped.computeIfAbsent(index.packageIdentifier().toLowerCase(Locale.ROOT),
+          ignored -> new ArrayList<>()).add(index);
     }
     List<WingetPackage> results = new ArrayList<>();
     int consumed = 0;

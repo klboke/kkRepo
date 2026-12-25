@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class WingetService {
   private static final Logger log = LoggerFactory.getLogger(WingetService.class);
+
+  /** Sanity cap on the cursors followed for one proxy member, each covering several pages. */
+  private static final int MAX_PROXY_MEMBER_CURSORS = 100;
 
   private final WingetHostedService hosted;
   private final WingetProxyService proxy;
@@ -55,15 +59,16 @@ public class WingetService {
   /**
    * {@code limit} is the client-supplied {@code MaximumResults} total; {@code null} means the
    * client omitted it, so the search must not stop at the default page size: hosted repositories
-   * page with a continuation token, proxy and group repositories aggregate every upstream match.
+   * page with a continuation token, proxies aggregate several upstream pages per response and
+   * return a token while more remain, and groups follow the cursors of every member.
    */
   public WingetSearchPage search(
-      RepositoryRuntime runtime, WingetSearchRequest request, byte[] rawBody, int offset,
-      Integer limit) {
+      RepositoryRuntime runtime, WingetSearchRequest request, byte[] rawBody,
+      WingetSearchCursor cursor, Integer limit) {
     return switch (runtime.type()) {
-      case HOSTED -> hosted.search(runtime, request, offset,
+      case HOSTED -> hosted.search(runtime, request, cursor.offset(),
           limit == null ? WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS : limit);
-      case PROXY -> proxy.search(runtime, request, rawBody, limit);
+      case PROXY -> proxy.search(runtime, request, rawBody, cursor.upstreamToken(), limit);
       case GROUP -> groupSearch(runtime, request, rawBody, limit);
     };
   }
@@ -93,29 +98,31 @@ public class WingetService {
       RepositoryRuntime group, WingetSearchRequest request, byte[] rawBody, Integer limit) {
     Map<String, WingetPackage> packages = new LinkedHashMap<>();
     for (RepositoryRuntime member : group.members()) {
-      // Hosted members page their own results: follow the member cursor so an unbounded search
-      // sees every package, not just the first member page.
-      int memberOffset = 0;
+      // Members page their own results: follow the member cursor so an unbounded search sees
+      // every package, not just the first member page.
+      WingetSearchCursor cursor = WingetSearchCursor.START;
+      int proxyCursors = 0;
       while (true) {
         WingetSearchPage page;
         try {
-          page = search(member, request, rawBody, memberOffset, limit);
+          page = search(member, request, rawBody, cursor, limit);
         } catch (RuntimeException failure) {
           log.debug("WinGet group member {} search failed: {}", member.name(), failure.getMessage());
           break;
         }
         for (WingetPackage candidate : page.packages()) {
-          WingetPackage current = packages.get(candidate.packageIdentifier());
-          if (current == null) {
-            packages.put(candidate.packageIdentifier(), candidate);
-          } else {
-            packages.put(candidate.packageIdentifier(), mergePackage(current, candidate));
-          }
+          packages.merge(candidate.packageIdentifier().toLowerCase(Locale.ROOT), candidate,
+              WingetService::mergePackage);
         }
-        if ((limit != null && packages.size() >= limit) || page.nextOffset() == null) {
+        cursor = page.next();
+        if ((limit != null && packages.size() >= limit) || cursor == null) {
           break;
         }
-        memberOffset = page.nextOffset();
+        if (cursor.upstreamToken() != null && ++proxyCursors >= MAX_PROXY_MEMBER_CURSORS) {
+          log.warn("WinGet group {} stopped following member {} after {} upstream cursors",
+              group.name(), member.name(), proxyCursors);
+          break;
+        }
       }
       if (limit != null && packages.size() >= limit) break;
     }

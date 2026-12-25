@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,38 @@ public final class WingetDaoContract {
         dao.searchPackageIdentifiers(repository, List.of(List.of("mixed")), 10, 0));
     assertEquals(4, dao.countVersions(repository));
 
+    // Versions spelled with another identifier casing stay one search candidate, so a page
+    // neither repeats the package nor hides one of its versions.
+    dao.insert(row(repository, "mixed.case", "2.0.0", "Mixed Case"));
+    List<String> mixed =
+        dao.searchPackageIdentifiers(repository, List.of(List.of("mixed")), 10, 0);
+    assertEquals(1, mixed.size());
+    assertEquals(2, dao.listSummaries(repository, mixed).size());
+    assertEquals(1, dao.deleteVersion(repository, "Mixed.Case", "2.0.0", null));
+
+    // LIKE wildcards in a search term are literals.
+    assertEquals(List.of(),
+        dao.searchPackageIdentifiers(repository, List.of(List.of("cont%tool")), 10, 0));
+    assertEquals(List.of(),
+        dao.searchPackageIdentifiers(repository, List.of(List.of("contoso_tool")), 10, 0));
+    // Without any usable term every package is a candidate, one page at a time.
+    List<List<String>> blankTerms = java.util.Arrays.asList(null, List.of(), List.of(" "));
+    assertEquals(3, dao.searchPackageIdentifiers(repository, blankTerms, 10, 0).size());
+    assertEquals(3, dao.searchPackageIdentifiers(repository, null, 10, 0).size());
+    assertEquals(1, dao.searchPackageIdentifiers(repository, null, 2, 2).size());
+    assertEquals(List.of(), dao.listSummaries(repository, List.of()));
+
+    // The proxy cache compares this timestamp with the JVM clock.
+    Instant stored = dao.listByPackage(repository, "Contoso.Tool").getFirst().updatedAt();
+    assertTrue(Duration.between(stored, Instant.now()).abs().toMinutes() < 5,
+        "updated_at must not depend on the database time zone: " + stored);
+
+    // Channels are part of the version identity.
+    dao.insert(row(repository, "Contoso.Tool", "2.0.0", "Contoso Tool", "beta"));
+    assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", "beta").isPresent());
+    assertEquals(1, dao.deleteVersion(repository, "contoso.tool", "2.0.0", "beta"));
+    assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", null).isPresent());
+
     // Uniqueness ignores identifier casing too.
     assertThrows(DataIntegrityViolationException.class,
         () -> dao.insert(row(repository, "Contoso.Tool", "1.2.3", "Contoso Tool")));
@@ -71,9 +104,14 @@ public final class WingetDaoContract {
 
   private static WingetDao.ManifestRecord row(
       long repository, String identifier, String version, String name) {
+    return row(repository, identifier, version, name, "");
+  }
+
+  private static WingetDao.ManifestRecord row(
+      long repository, String identifier, String version, String name, String channel) {
     String publisher = identifier.substring(0, identifier.indexOf('.'));
     return new WingetDao.ManifestRecord(
-        0L, repository, identifier, version, "", "en-US", name, publisher, "",
+        0L, repository, identifier, version, channel, "en-US", name, publisher, "",
         (identifier + " " + name + " " + publisher).toLowerCase(), "{}",
         "{\"PackageVersion\":\"" + version + "\"}", "a".repeat(64), Instant.now());
   }

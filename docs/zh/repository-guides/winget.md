@@ -58,14 +58,15 @@ curl --fail-with-body \
 `(PackageIdentifier, PackageVersion, Channel)` 时返回 `409`。
 `PUT /api/packageManifests/{id}` 替换该包的全部版本；
 `DELETE /api/packageManifests/{id}` 删除整个包或通过查询参数删除指定 `PackageVersion`。
-发布需要 hosted 仓库的 add/edit/delete 权限。
+在 hosted 仓库上，`POST` 需要 add 权限，`PUT` 会替换已有版本，因此需要 edit 权限，
+`DELETE` 需要 delete 权限。
 
 ## API 行为
 
 - `GET /api/information` 返回支持的契约版本，不要求认证。
 - `POST /api/manifestSearch` 是只读操作，需要 read 权限；支持 query、inclusions、filters、
   maximum results 和 continuation token。
-- `GET /api/packageManifests/{PackageIdentifier}` 返回合并清单，可用 `PackageVersion` 和
+- `GET /api/packageManifests/{PackageIdentifier}` 返回合并清单，可用查询参数 `Version` 和
   `Channel` 过滤。
 - 非法 JSON、未知匹配字段、标识不一致和重复版本会返回 JSON 错误体。
 - Proxy 和 group 只读。Proxy 清单按仓库 content TTL 缓存在共享元数据表中；group 按配置顺序
@@ -74,11 +75,12 @@ curl --fail-with-body \
 ## 运维与排查
 
 - WinGet 清单是元数据而不是 Blob；Cleanup、制品扫描和 Browse 资产视图不适用于该格式。
-- Proxy 搜索会持续跟随上游的 `ContinuationToken` 翻页，直到满足客户端的 `MaximumResults`
-  （客户端未提供时则取回全部上游页），最终返回一个不含 `ContinuationToken` 的合并页
-  （回退到缓存清单时同样如此）：向客户端转发 token 会造成循环请求，因为出站 fetcher 不支持
-  任意请求 header。Group 搜索返回一个合并页，并跟随各成员的翻页游标。
-  Hosted 搜索实现 continuation token。
+- Hosted 搜索在还有剩余结果时返回 `ContinuationToken`。Proxy 搜索每次响应最多合并十个上游页，
+  满足客户端的 `MaximumResults` 时会提前停止；上游仍有结果时返回 `ContinuationToken`。
+  与 WinGet 客户端一样，在 `ContinuationToken` 请求 header 中回传该 token 即可继续。
+  Group 搜索跟随各成员的翻页游标，返回一个不含 token 的合并页。
+- 上游故障时，Proxy 搜索使用缓存清单应答。继续先前搜索的请求除外：此时返回 `502`，
+  而不会从第一条结果重新开始。
 - Proxy 仓库把配置的 Remote URL 视为 WinGet source 地址：协议端点
   （`/manifestSearch`、`/packageManifests/{id}`）直接追加在该地址之后，与客户端配置同一
   source 时的请求路径一致；以 `/api` 结尾的 source 保持原有布局。

@@ -68,7 +68,7 @@ class WingetHostedServiceFailureTest {
     WingetSearchPage page = service.search(runtime, request, 10, 10);
 
     assertTrue(page.packages().isEmpty());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   private static RepositoryRuntime runtime() {

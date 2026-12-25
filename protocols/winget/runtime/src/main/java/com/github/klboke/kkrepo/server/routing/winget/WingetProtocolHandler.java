@@ -21,13 +21,13 @@ import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
 import com.github.klboke.kkrepo.server.winget.WingetJson;
+import com.github.klboke.kkrepo.server.winget.WingetSearchCursor;
 import com.github.klboke.kkrepo.server.winget.WingetSearchPage;
 import com.github.klboke.kkrepo.server.winget.WingetService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -69,8 +69,9 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
 
   @Override
   public ResponseEntity<?> handle(RepositoryProtocolRequest context) {
-    WingetPath path = paths.parse(context.path());
+    WingetPath path = new WingetPath(WingetPath.Kind.UNKNOWN, null);
     try {
+      path = paths.parse(context.path());
       if (!context.runtime().online()) {
         throw WingetException.unavailable("Repository is offline");
       }
@@ -111,9 +112,9 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
     byte[] body = jsonBody(context);
     WingetSearchRequest request = parseSearchRequest(body);
     String token = header(context.servletRequest(), "ContinuationToken");
-    int offset = continuationOffset(context, token);
+    WingetSearchCursor cursor = WingetSearchCursor.decode(token, context.runtime().type());
     WingetSearchPage page = service.search(
-        context.runtime(), request, body, offset, request.maximumResults());
+        context.runtime(), request, body, cursor, request.maximumResults());
     ObjectNode root = mapper.createObjectNode();
     ArrayNode data = root.putArray("Data");
     for (WingetPackage pkg : page.packages()) {
@@ -121,12 +122,14 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
     }
     root.putArray("UnsupportedPackageMatchFields");
     root.putArray("RequiredPackageMatchFields");
-    String continuation = page.nextOffset() != null ? encodeOffset(page.nextOffset()) : null;
+    String continuation = page.next() != null ? page.next().encode() : null;
     if (continuation != null) {
       root.put("ContinuationToken", continuation);
     }
     HttpHeaders headers = new HttpHeaders();
-    if (continuation != null) {
+    // WinGet reads the JSON property. The header only mirrors short hosted offsets, because an
+    // opaque upstream token can exceed the response header limit.
+    if (continuation != null && page.next().upstreamToken() == null) {
       headers.set("ContinuationToken", continuation);
     }
     return respond(context, HttpStatus.OK, root, headers);
@@ -297,24 +300,6 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
   private static String query(HttpServletRequest request, String name) {
     String value = request.getParameter(name);
     return value == null || value.isBlank() ? null : value.trim();
-  }
-
-  private int continuationOffset(RepositoryProtocolRequest context, String token) {
-    if (token == null || context.runtime().type() != RepositoryType.HOSTED) {
-      return 0;
-    }
-    try {
-      String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
-      if (!decoded.startsWith("o:")) throw new IllegalArgumentException("bad token");
-      return Math.max(0, Math.min(1_000_000, Integer.parseInt(decoded.substring(2))));
-    } catch (IllegalArgumentException invalid) {
-      throw WingetException.badRequest("ContinuationToken is not valid");
-    }
-  }
-
-  private static String encodeOffset(int offset) {
-    return Base64.getUrlEncoder().withoutPadding()
-        .encodeToString(("o:" + offset).getBytes(StandardCharsets.UTF_8));
   }
 
   private JsonNode readArray(String json) {

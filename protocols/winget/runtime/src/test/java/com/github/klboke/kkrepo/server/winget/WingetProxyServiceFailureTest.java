@@ -1,15 +1,19 @@
 package com.github.klboke.kkrepo.server.winget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.protocol.winget.WingetException;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifestParser;
@@ -20,9 +24,13 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DuplicateKeyException;
 
 /** Failure paths of the WinGet proxy: stale cache fallback, upstream errors and page limits. */
 class WingetProxyServiceFailureTest {
@@ -93,7 +101,7 @@ class WingetProxyServiceFailureTest {
   void searchReturnsAnEmptyPageWhenUpstreamHasNoPackage() throws Exception {
     when(fetcher.fetch(any())).thenReturn(result(404, "{}"));
 
-    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
 
     assertTrue(page.packages().isEmpty());
   }
@@ -103,7 +111,7 @@ class WingetProxyServiceFailureTest {
     when(fetcher.fetch(any())).thenReturn(result(503, "{}"));
 
     assertEquals(502, assertThrows(WingetException.class,
-        () -> proxy.search(runtime(60), request(10), new byte[0], 10)).status());
+        () -> proxy.search(runtime(60), request(10), new byte[0], null, 10)).status());
   }
 
   @Test
@@ -115,7 +123,7 @@ class WingetProxyServiceFailureTest {
           {"PackageIdentifier":"C.Three","PackageName":"Three","Publisher":"C","Versions":[{"PackageVersion":"1.0.0"}]}]}
         """));
 
-    WingetSearchPage truncated = proxy.search(runtime(60), request(10), new byte[0], 2);
+    WingetSearchPage truncated = proxy.search(runtime(60), request(10), new byte[0], null, 2);
 
     assertEquals(2, truncated.packages().size());
   }
@@ -133,7 +141,7 @@ class WingetProxyServiceFailureTest {
       throw new IOException("page two down");
     });
 
-    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
 
     assertEquals(1, page.packages().size());
     assertEquals("Contoso.Tool", page.packages().getFirst().packageIdentifier());
@@ -151,6 +159,138 @@ class WingetProxyServiceFailureTest {
 
     assertEquals("https://upstream.example/api/packageManifests/Contoso.Tool",
         upstreamUrls.getFirst());
+  }
+
+  @Test
+  void aCacheWriteLostToAnotherReplicaStillServesTheUpstreamManifest() throws Exception {
+    // Two replicas caching the same package race on the unique key. Only the store fails.
+    WingetDao racing = mock(WingetDao.class);
+    doThrow(new DuplicateKeyException("race")).when(racing).insert(any());
+    WingetProxyService replica = new WingetProxyService(
+        racing, new WingetHostedService(racing, mapper), fetcher, mapper);
+    when(fetcher.fetch(any())).thenReturn(result(200,
+        "{\"Data\":" + manifestJson("Contoso.Tool", "1.0.0") + "}"));
+
+    assertEquals(List.of("1.0.0"),
+        versions(replica.manifest(runtime(60), "Contoso.Tool", null, null)));
+    verify(racing).insert(any());
+  }
+
+  @Test
+  void anInvalidUpstreamManifestIsAnUpstreamErrorAndIsNotCached() throws Exception {
+    for (String body : List.of("{\"Data\":[]}", "{\"Data\":{\"PackageIdentifier\":\"Contoso.Tool\"}}",
+        "not json")) {
+      when(fetcher.fetch(any())).thenReturn(result(200, body));
+      assertEquals(502, assertThrows(WingetException.class,
+          () -> proxy.manifest(runtime(60), "Contoso.Tool", null, null)).status(), body);
+    }
+    assertTrue(dao.rows.isEmpty());
+  }
+
+  @Test
+  void anOversizedUpstreamResponseIsAnUpstreamErrorNotAClientOne() throws Exception {
+    when(fetcher.fetch(any())).thenAnswer(invocation -> new HttpRemoteFetcher.Result(
+        200, Map.of(), new java.io.InputStream() {
+          @Override
+          public int read() {
+            return ' ';
+          }
+
+          @Override
+          public int read(byte[] buffer, int offset, int length) {
+            return length;
+          }
+        }));
+
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxy.manifest(runtime(60), "Contoso.Tool", null, null)).status());
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxy.search(runtime(60), request(10), new byte[0], null, 10)).status());
+  }
+
+  @Test
+  void upstreamNoContentMeansTheManifestDoesNotExist() throws Exception {
+    when(fetcher.fetch(any())).thenReturn(result(204, ""));
+
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(runtime(60), "Contoso.Tool", null, null)).status());
+  }
+
+  @Test
+  void aMissingRemoteUrlIsReportedAsUnavailable() {
+    for (String url : Arrays.asList(null, " ")) {
+      assertEquals(503, assertThrows(WingetException.class,
+          () -> proxy.manifest(runtime(60, url), "Contoso.Tool", null, null)).status());
+      assertEquals(503, assertThrows(WingetException.class,
+          () -> proxy.search(runtime(60, url), request(10), new byte[0], null, 10)).status());
+    }
+  }
+
+  @Test
+  void anUnreadableSearchResponseFallsBackToTheWholeCachedCatalog() throws Exception {
+    // More packages than one stored page, so the fallback has to follow the stored cursor.
+    for (int i = 0; i < 1005; i++) {
+      hosted.cache(runtime(60), manifest("Contoso.Tool" + i, "1.0.0"));
+    }
+    when(fetcher.fetch(any())).thenReturn(result(200, "{\"Data\":{}}"));
+
+    WingetSearchPage page = proxy.search(runtime(60),
+        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], null, null);
+
+    assertEquals(1005, page.packages().stream()
+        .map(pkg -> pkg.packageIdentifier()).distinct().count());
+    assertEquals(1005, page.packages().size());
+    assertNull(page.next());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {204, 404})
+  void aTokenAnsweredWithNoMoreResultsKeepsTheEarlierPages(int status) throws Exception {
+    when(fetcher.fetch(any())).thenAnswer(invocation ->
+        invocation.getArgument(0, HttpRemoteFetcher.Request.class).extraHeaders().isEmpty()
+            ? result(200, searchPage("Contoso.Tool", "next")) : result(status, ""));
+
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
+
+    assertEquals(List.of("Contoso.Tool"), identifiers(page));
+    assertNull(page.next());
+  }
+
+  @Test
+  void upstreamTokensThatCycleEndTheSearch() throws Exception {
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      String token = invocation.getArgument(0, HttpRemoteFetcher.Request.class)
+          .extraHeaders().get("ContinuationToken");
+      upstreamUrls.add(String.valueOf(token));
+      return result(200, searchPage("Contoso.Tool" + token, "a".equals(token) ? "b" : "a"));
+    });
+
+    WingetSearchPage page = proxy.search(runtime(60),
+        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], null, null);
+
+    assertEquals(List.of("null", "a", "b"), upstreamUrls);
+    assertEquals(3, page.packages().size());
+    assertNull(page.next());
+  }
+
+  @Test
+  void aFailedContinuationIsNotAnsweredFromTheStartOfTheCache() throws Exception {
+    hosted.cache(runtime(60), manifest("Cached.Tool", "1.0.0"));
+    when(fetcher.fetch(any())).thenThrow(new IOException("down"));
+
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxy.search(runtime(60), request(10), new byte[0], "page-11", 10)).status());
+  }
+
+  private static String searchPage(String identifier, String token) {
+    return """
+        {"Data":[{"PackageIdentifier":"%s","PackageName":"Tool","Publisher":"Contoso",
+          "Versions":[{"PackageVersion":"1.0.0"}]}],"ContinuationToken":"%s"}
+        """.formatted(identifier, token);
+  }
+
+  private static List<String> identifiers(WingetSearchPage page) {
+    return page.packages().stream().map(pkg -> pkg.packageIdentifier()).toList();
   }
 
   private static RepositoryRuntime runtime(int contentMaxAgeMinutes) {

@@ -51,7 +51,9 @@ final class FakeWingetDao implements WingetDao {
         .sorted(Comparator.comparing(ManifestRecord::updatedAt).reversed()
             .thenComparing(ManifestRecord::packageIdentifier))
         .toList();
-    return matching.stream().map(ManifestRecord::packageIdentifier).distinct()
+    Set<String> seen = new HashSet<>();
+    return matching.stream().map(ManifestRecord::packageIdentifier)
+        .filter(identifier -> seen.add(identifier.toLowerCase(java.util.Locale.ROOT)))
         .skip(Math.max(0, offset)).limit(Math.max(1, limit)).toList();
   }
 

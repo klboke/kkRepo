@@ -104,15 +104,15 @@ class WingetHostedServiceTest {
 
     WingetSearchPage first = service.search(runtime, request, 0, 10);
     assertEquals(10, first.packages().size());
-    assertEquals(10, first.nextOffset());
+    assertEquals(WingetSearchCursor.offset(10), first.next());
 
-    WingetSearchPage second = service.search(runtime, request, first.nextOffset(), 10);
+    WingetSearchPage second = service.search(runtime, request, first.next().offset(), 10);
     assertEquals(10, second.packages().size());
-    assertEquals(20, second.nextOffset());
+    assertEquals(WingetSearchCursor.offset(20), second.next());
 
-    WingetSearchPage third = service.search(runtime, request, second.nextOffset(), 10);
+    WingetSearchPage third = service.search(runtime, request, second.next().offset(), 10);
     assertEquals(5, third.packages().size());
-    assertNull(third.nextOffset());
+    assertNull(third.next());
   }
 
   @Test
@@ -122,6 +122,25 @@ class WingetHostedServiceTest {
     WingetException error = assertThrows(WingetException.class,
         () -> facade.publish(runtime(RepositoryType.PROXY), manifest("Contoso.Tool", "1.0.0")));
     assertEquals(405, error.status());
+  }
+
+  @Test
+  void versionsPublishedWithAnotherCasingStayInOneSearchablePackage() throws Exception {
+    service.publish(runtime, manifest("Contoso.Tool", "1.0.0"));
+    service.publish(runtime, manifest("contoso.tool", "2.0.0"));
+    service.publish(runtime, manifest("Fabrikam.Other", "1.0.0"));
+    WingetSearchRequest request = WingetSearchRequest.parse(mapper.readTree("{}"));
+
+    List<String> found = new java.util.ArrayList<>();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    while (cursor != null) {
+      WingetSearchPage page = service.search(runtime, request, cursor.offset(), 1);
+      page.packages().forEach(pkg ->
+          found.add(pkg.packageIdentifier().toLowerCase() + ":" + pkg.versions().size()));
+      cursor = page.next();
+    }
+
+    assertEquals(List.of("contoso.tool:2", "fabrikam.other:1"), found.stream().sorted().toList());
   }
 
   private WingetManifest manifest(String identifier, String... versions) {

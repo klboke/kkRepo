@@ -61,8 +61,8 @@ curl --fail-with-body \
 `POST /api/packageManifests` adds versions and rejects an existing
 `(PackageIdentifier, PackageVersion, Channel)` with `409`. `PUT /api/packageManifests/{id}`
 replaces all versions of a package, and `DELETE /api/packageManifests/{id}` removes the package or
-one `PackageVersion` selected by query parameter. Publication requires add/edit/delete permission
-on the hosted repository.
+one `PackageVersion` selected by query parameter. `POST` requires the add permission on the hosted
+repository, `PUT` requires edit because it replaces existing versions, and `DELETE` requires delete.
 
 ## API Behavior
 
@@ -71,7 +71,7 @@ on the hosted repository.
 - `POST /api/manifestSearch` is a read operation and requires read permission. It supports query,
   inclusions, filters, maximum results, and continuation tokens.
 - `GET /api/packageManifests/{PackageIdentifier}` returns the combined manifest, optionally filtered
-  by `PackageVersion` and `Channel`.
+  by the `Version` and `Channel` query parameters.
 - Unknown package match fields, malformed JSON, mismatched identifiers, and duplicate versions are
   rejected with a JSON problem body.
 - Proxy and group repositories are read-only. Proxy manifests are cached in the shared metadata
@@ -81,12 +81,13 @@ on the hosted repository.
 
 - WinGet stores manifests as metadata, not blobs. Cleanup policies, artifact scanning, and Browse
   asset views are intentionally not applicable to this format.
-- Proxy search follows the upstream `ContinuationToken` pages until the client's `MaximumResults`
-  is satisfied (or every upstream page when the client omits it) and returns one combined page
-  without a `ContinuationToken`, including when it falls back to cached manifests: relaying a
-  token to the client would loop the request, because the outbound fetcher does not expose
-  arbitrary request headers. Group search returns one merged page and follows each member's
-  cursor. Hosted search implements continuation tokens.
+- Hosted search returns a `ContinuationToken` while more results remain. Proxy search combines up to
+  ten upstream pages per response, or fewer when the client's `MaximumResults` is satisfied, and
+  returns a `ContinuationToken` when the upstream still has more. Send the token back in the
+  `ContinuationToken` request header, as the WinGet client does. Group search follows each member's
+  cursor and returns one merged page without a token.
+- When the upstream fails, a proxy search is answered from the cached manifests. A request that
+  continues an earlier search is not: it returns `502` instead of restarting from the first result.
 - Proxy repositories treat the configured remote URL as the WinGet source URL: protocol endpoints
   (`/manifestSearch`, `/packageManifests/{id}`) are appended to it directly, matching what a
   client configured with the same source would request. Sources already ending in `/api` keep

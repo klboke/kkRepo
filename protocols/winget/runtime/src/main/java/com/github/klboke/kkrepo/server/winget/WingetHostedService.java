@@ -115,12 +115,12 @@ public class WingetHostedService {
       }
       Map<String, List<WingetDao.ManifestRecord>> rowsByIdentifier = new HashMap<>();
       for (WingetDao.ManifestRecord row : dao.listSummaries(runtime.id(), identifiers)) {
-        rowsByIdentifier.computeIfAbsent(row.packageIdentifier(), ignored -> new ArrayList<>())
+        rowsByIdentifier.computeIfAbsent(key(row.packageIdentifier()), ignored -> new ArrayList<>())
             .add(row);
       }
       List<WingetIndex> indexes = new ArrayList<>();
       for (String identifier : identifiers) {
-        for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(identifier, List.of())) {
+        for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(key(identifier), List.of())) {
           indexes.add(index(row));
         }
       }
@@ -136,11 +136,13 @@ public class WingetHostedService {
       }
       int lastIndex = page.packages().isEmpty()
           ? -1
-          : identifiers.indexOf(page.packages().getLast().packageIdentifier());
+          : identifiers.stream().map(WingetHostedService::key).toList()
+              .indexOf(key(page.packages().getLast().packageIdentifier()));
       cursor += lastIndex >= 0 ? lastIndex + 1 : page.consumedIdentifiers();
       break;
     }
-    Integer next = !exhausted && results.size() >= limit ? cursor : null;
+    WingetSearchCursor next = !exhausted && results.size() >= limit
+        ? WingetSearchCursor.offset(cursor) : null;
     return new WingetSearchPage(results, next);
   }
 
@@ -232,10 +234,15 @@ public class WingetHostedService {
   private static void merge(List<WingetPackage> target, List<WingetPackage> page) {
     for (WingetPackage candidate : page) {
       if (target.stream().noneMatch(existing ->
-          existing.packageIdentifier().equals(candidate.packageIdentifier()))) {
+          existing.packageIdentifier().equalsIgnoreCase(candidate.packageIdentifier()))) {
         target.add(candidate);
       }
     }
+  }
+
+  /** Package identifiers are case-insensitive, so versions may carry different spellings. */
+  private static String key(String packageIdentifier) {
+    return packageIdentifier.toLowerCase(Locale.ROOT);
   }
 
   private static WingetException conflict(String identifier, WingetVersion version) {

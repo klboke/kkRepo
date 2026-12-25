@@ -126,6 +126,18 @@ class WingetSearchTest {
   }
 
   @Test
+  void versionsSpelledWithAnotherCasingFormOnePackage() throws Exception {
+    WingetSearch.Page page = WingetSearch.searchPage(List.of(
+        index("contoso.tool", "2.0.0", "Tool", "Contoso", List.of()),
+        index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of())), request("{}"), 10);
+
+    assertEquals(1, page.packages().size());
+    assertEquals(1, page.consumedIdentifiers());
+    assertEquals(List.of("1.0.0", "2.0.0"), page.packages().getFirst().versions().stream()
+        .map(WingetVersionSummary::packageVersion).toList());
+  }
+
+  @Test
   void inclusionsAreOredAndFiltersAreAnded() throws Exception {
     WingetIndex tool = index("Contoso.Tool", "1.0.0", "Tool", "Contoso", List.of("cli"));
 

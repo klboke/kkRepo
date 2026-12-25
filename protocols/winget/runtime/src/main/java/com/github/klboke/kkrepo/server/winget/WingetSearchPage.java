@@ -5,10 +5,10 @@ import com.github.klboke.kkrepo.protocol.winget.WingetPackage;
 import java.util.List;
 
 /**
- * One WinGet manifest search page plus the hosted offset of the next page. Only hosted search
- * paginates: proxy and group searches return a single page with a {@code null} next offset.
+ * One WinGet manifest search page plus the cursor of the next one, or {@code null} when no result
+ * remains. Group searches aggregate their members and never return a cursor.
  */
-public record WingetSearchPage(List<WingetPackage> packages, Integer nextOffset) {
+public record WingetSearchPage(List<WingetPackage> packages, WingetSearchCursor next) {
   public WingetSearchPage {
     packages = packages == null ? List.of() : List.copyOf(packages);
   }

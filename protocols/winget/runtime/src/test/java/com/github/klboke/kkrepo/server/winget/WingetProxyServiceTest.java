@@ -83,12 +83,12 @@ class WingetProxyServiceTest {
               .getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
 
     // The package on the second upstream page is returned instead of being truncated.
     assertEquals(2, page.packages().size());
     assertEquals("Fabrikam.Tool", page.packages().get(1).packageIdentifier());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
     assertEquals(2, sent.size());
     // The opaque upstream token is forwarded as the ContinuationToken request header.
     assertEquals("upstream-page-2", sent.get(1).extraHeaders().get("ContinuationToken"));
@@ -107,10 +107,10 @@ class WingetProxyServiceTest {
           new ByteArrayInputStream(singlePage.getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
 
     assertEquals(1, page.packages().size());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
     // One upstream page: the response carries no ContinuationToken, so no second fetch.
     assertEquals(1, sent.size());
   }
@@ -145,13 +145,13 @@ class WingetProxyServiceTest {
     // A cached package must not leak into the result: pages fetched before the failure are fresh.
     hosted.cache(runtime, manifest("Cached.Tool", "9.9.9"));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
 
     // The page-two repeat of Contoso.Tool is dropped, and the fresh Fabrikam.Tool survives the
     // page-three failure instead of being replaced by the stale cache.
     assertEquals(List.of("Contoso.Tool", "Fabrikam.Tool"),
         page.packages().stream().map(pkg -> pkg.packageIdentifier()).toList());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   @Test
@@ -161,11 +161,11 @@ class WingetProxyServiceTest {
     }
     when(fetcher.fetch(any())).thenThrow(new IOException("upstream down"));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
 
     assertEquals(10, page.packages().size());
     // A hosted offset token would be resolved to offset 0 for a proxy repository, looping the client.
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   @Test
@@ -186,12 +186,12 @@ class WingetProxyServiceTest {
               .getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null);
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null, null);
 
     // Every match is retrieved exactly once through the proxy repository type.
     assertEquals(21, page.packages().size());
     assertEquals(21, page.packages().stream().map(WingetPackage::packageIdentifier).distinct().count());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
     assertEquals(2, sent.size());
     assertEquals("upstream-page-2", sent.get(1).extraHeaders().get("ContinuationToken"));
   }
@@ -205,10 +205,10 @@ class WingetProxyServiceTest {
         new HttpRemoteFetcher.Result(204, Map.of(),
             new ByteArrayInputStream(new byte[0])));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null);
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null, null);
 
     assertTrue(page.packages().isEmpty());
-    assertNull(page.nextOffset());
+    assertNull(page.next());
   }
 
   @Test
@@ -226,12 +226,12 @@ class WingetProxyServiceTest {
     assertEquals("https://example.test/catalog/packageManifests/Contoso.Tool", upstreamUrls.get(0));
 
     upstreamUrls.clear();
-    proxy.search(runtime("https://example.test/catalog"), searchAll(), new byte[0], null);
+    proxy.search(runtime("https://example.test/catalog"), searchAll(), new byte[0], null, null);
     assertEquals("https://example.test/catalog/manifestSearch", upstreamUrls.get(0));
 
     // Sources that already end in /api keep their layout.
     upstreamUrls.clear();
-    proxy.search(runtime("https://example.test/api"), searchAll(), new byte[0], null);
+    proxy.search(runtime("https://example.test/api"), searchAll(), new byte[0], null, null);
     assertEquals("https://example.test/api/manifestSearch", upstreamUrls.get(0));
 
     upstreamUrls.clear();
@@ -239,6 +239,34 @@ class WingetProxyServiceTest {
         () -> proxy.manifest(
             runtime("https://example.test/api"), "Contoso.Tool", null, null));
     assertEquals("https://example.test/api/packageManifests/Contoso.Tool", upstreamUrls.get(0));
+  }
+
+  @Test
+  void aCatalogLargerThanOneResponseIsRetrievedExactlyOnceThroughTheCursor() throws Exception {
+    // 25 upstream pages of 20 packages. One response aggregates 10 pages, then hands out a cursor.
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      String token = invocation.getArgument(0, HttpRemoteFetcher.Request.class)
+          .extraHeaders().get("ContinuationToken");
+      int number = token == null ? 1 : Integer.parseInt(token);
+      return new HttpRemoteFetcher.Result(200, Map.of(), new ByteArrayInputStream(
+          page(20, "Page" + number, number == 25 ? "" : "\"ContinuationToken\":\"" + (number + 1) + "\"")
+              .getBytes(StandardCharsets.UTF_8)));
+    });
+
+    List<String> identifiers = new ArrayList<>();
+    List<Integer> sizes = new ArrayList<>();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    while (cursor != null) {
+      WingetSearchPage page =
+          proxy.search(runtime, searchAll(), new byte[0], cursor.upstreamToken(), null);
+      page.packages().forEach(pkg -> identifiers.add(pkg.packageIdentifier()));
+      sizes.add(page.packages().size());
+      cursor = page.next();
+    }
+
+    assertEquals(List.of(200, 200, 100), sizes);
+    assertEquals(500, identifiers.stream().distinct().count());
+    assertEquals(500, identifiers.size());
   }
 
   private void serveManifestHonouringFilters(String identifier, String... versions)
