@@ -36,6 +36,10 @@ public class NexusAssetAuthorizer {
     this.securityService = securityService;
   }
 
+  public String requireUserId(HttpServletRequest request) {
+    return requireSubject(request).userId();
+  }
+
   public void requireSearch(HttpServletRequest request) {
     AuthenticatedSubject subject = requireSubject(request);
     String permission = "nexus:search:read";

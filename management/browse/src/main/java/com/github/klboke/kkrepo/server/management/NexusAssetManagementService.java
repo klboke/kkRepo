@@ -32,6 +32,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.github.klboke.kkrepo.core.WritePolicy;
+import com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService;
+import com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriUtils;
 
@@ -60,6 +65,15 @@ public class NexusAssetManagementService {
   @org.springframework.beans.factory.annotation.Autowired
   void setGitLfsHostedService(com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService gitLfs) {
     this.gitLfs = gitLfs;
+  }
+
+  private RepositoryContentDeletionService contentDeletion;
+
+  /** Lazy: the implementation lives in the cleanup module, which depends on this one. */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setContentDeletion(
+      @org.springframework.context.annotation.Lazy RepositoryContentDeletionService contentDeletion) {
+    this.contentDeletion = contentDeletion;
   }
 
   private final MavenPathParser mavenPathParser = new MavenPathParser();
@@ -100,6 +114,29 @@ public class NexusAssetManagementService {
     if (repository == null) {
       return new AssetPage(List.of(), null);
     }
+    return page(repository, name, continuationToken, request);
+  }
+
+  /**
+   * Nexus-compatible repository listing ({@code GET /service/rest/v1/assets}). It needs the BROWSE
+   * permission of the repository, not the search permission. Content selectors apply per asset.
+   */
+  public AssetPage list(
+      String repositoryName, String continuationToken, HttpServletRequest request) {
+    RepositoryRecord repository = repositoryDao.findByName(repositoryName)
+        .orElseThrow(AssetNotFoundException::new);
+    if (authorizer.repositoryBrowseModes(request, List.of(repository)).get(repository.id())
+        == RepositoryAccessMode.DENIED) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Repository access denied");
+    }
+    return page(repository, null, continuationToken, request);
+  }
+
+  private AssetPage page(
+      RepositoryRecord repository,
+      String name,
+      String continuationToken,
+      HttpServletRequest request) {
     if (repository.type() == RepositoryType.GROUP) {
       throw new InvalidSearchRequestException(
           "Asset search does not support group repositories");
@@ -243,14 +280,32 @@ public class NexusAssetManagementService {
     if (repository.format() == RepositoryFormat.GITLFS && repository.type() == RepositoryType.HOSTED) {
       return gitLfs.deleteById(repository.id(), asset.id());
     }
+    if (repository.type() == RepositoryType.HOSTED && deletesThroughProtocol(repository, asset)) {
+      if (!WritePolicy.parse(repository.writePolicy()).checkDeleteAllowed()) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Write policy forbids deletion");
+      }
+      // An npm tarball and its packument entry are one version, so delete the component.
+      boolean npm = repository.format() == RepositoryFormat.NPM;
+      int deleted = contentDeletion.deleteForCleanup(repository.name(), npm ? "COMPONENT" : "ASSET",
+          npm ? asset.componentId() : asset.id(), asset.path(), authorizer.requireUserId(request));
+      return deleted == 0 ? 404 : 204;
+    }
     if (repository.format() != RepositoryFormat.RAW || repository.type() != RepositoryType.HOSTED) {
       throw new UnsupportedAssetDeleteException(
-          "Asset deletion by ID is currently supported only for Raw and Git LFS hosted repositories");
+          "Asset deletion by ID is not supported for this repository format, type or asset");
     }
     RepositoryRuntime runtime = runtimeRegistry.resolve(repository.name())
         .orElseThrow(AssetNotFoundException::new);
     RepositoryResponse response = rawHostedService.deleteById(runtime, asset.id());
     return response.status();
+  }
+
+  private boolean deletesThroughProtocol(RepositoryRecord repository, AssetRecord asset) {
+    return contentDeletion != null && switch (repository.format()) {
+      case MAVEN2, YUM -> true;
+      case NPM -> asset.componentId() != null;
+      default -> false;
+    };
   }
 
   private AssetSummaryView toSummary(

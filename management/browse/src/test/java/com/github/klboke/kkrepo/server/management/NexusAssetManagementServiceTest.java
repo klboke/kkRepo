@@ -347,12 +347,58 @@ class NexusAssetManagementServiceTest {
     verify(authorizer).requireRepositoryAction(
         request, raw, "tool.zip", PermissionAction.DELETE);
 
-    RepositoryRecord maven = repository(RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
-    AssetRecord mavenAsset = stored(21L, maven, null, "a.jar").asset();
-    when(repositoryDao.findByName(maven.name())).thenReturn(Optional.of(maven));
-    when(assetDao.findAssetById(21L)).thenReturn(Optional.of(mavenAsset));
+    RepositoryRecord pypi = repository(RepositoryFormat.PYPI, RepositoryType.HOSTED);
+    AssetRecord pypiAsset = stored(21L, pypi, null, "a.whl").asset();
+    when(repositoryDao.findByName(pypi.name())).thenReturn(Optional.of(pypi));
+    when(assetDao.findAssetById(21L)).thenReturn(Optional.of(pypiAsset));
     assertThrows(UnsupportedAssetDeleteException.class,
-        () -> service.delete(codec.encodeAssetId(maven.name(), 21L), request));
+        () -> service.delete(codec.encodeAssetId(pypi.name(), 21L), request));
+  }
+
+  @Test
+  void deleteOfAPackageAssetUsesTheProtocolDeletionAfterThePermissionCheck() {
+    var deletion = mock(com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService.class);
+    service.setContentDeletion(deletion);
+    when(authorizer.requireUserId(request)).thenReturn("cleaner");
+    for (var format : List.of(RepositoryFormat.MAVEN2, RepositoryFormat.YUM, RepositoryFormat.NPM)) {
+      boolean npm = format == RepositoryFormat.NPM;
+      RepositoryRecord hosted = repository(format, RepositoryType.HOSTED);
+      String id = codec.encodeAssetId(hosted.name(), 21L);
+      when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
+      when(assetDao.findAssetById(21L)).thenReturn(
+          Optional.of(stored(21L, hosted, npm ? 7L : null, "a/file").asset()));
+      when(deletion.deleteForCleanup(
+          hosted.name(), npm ? "COMPONENT" : "ASSET", npm ? 7L : 21L, "a/file", "cleaner")).thenReturn(1);
+      assertEquals(204, service.delete(id, request));
+
+      doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(authorizer)
+          .requireRepositoryAction(request, hosted, "a/file", PermissionAction.DELETE);
+      org.mockito.Mockito.clearInvocations(deletion);
+      assertThrows(ResponseStatusException.class, () -> service.delete(id, request));
+      verifyNoInteractions(deletion);
+    }
+    // The packument has no component of its own. Its versions must be deleted instead.
+    RepositoryRecord npm = repository(RepositoryFormat.NPM, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(npm.name())).thenReturn(Optional.of(npm));
+    when(assetDao.findAssetById(22L)).thenReturn(Optional.of(stored(22L, npm, null, "a").asset()));
+    assertThrows(UnsupportedAssetDeleteException.class,
+        () -> service.delete(codec.encodeAssetId(npm.name(), 22L), request));
+  }
+
+  @Test
+  void listNeedsBrowseOnTheRepositoryAndNotTheSearchPermission() {
+    RepositoryRecord hosted = repository(RepositoryFormat.YUM, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
+    var mode = com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode.FULL;
+    when(authorizer.repositoryBrowseModes(request, List.of(hosted))).thenReturn(Map.of(hosted.id(), mode));
+    assertEquals(List.of(), service.list(hosted.name(), null, request).items());
+    verify(authorizer, never()).requireSearch(any());
+
+    var denied = com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode.DENIED;
+    when(authorizer.repositoryBrowseModes(request, List.of(hosted))).thenReturn(Map.of(hosted.id(), denied));
+    assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+        () -> service.list(hosted.name(), null, request)).getStatusCode());
+    assertThrows(AssetNotFoundException.class, () -> service.list("missing", null, request));
   }
 
   @Test
