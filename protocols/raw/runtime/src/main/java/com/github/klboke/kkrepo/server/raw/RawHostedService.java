@@ -23,6 +23,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class RawHostedService {
+  private static final String MAVEN_METADATA = "maven-metadata.xml";
+
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final RawAssetWriter writer;
@@ -383,9 +385,13 @@ public class RawHostedService {
    * same exception.
    */
   private static boolean isMavenMetadataInYum(RepositoryRuntime runtime, String path) {
-    return runtime.format() == RepositoryFormat.YUM
-        && path.substring(path.lastIndexOf('/') + 1)
-            .matches("maven-metadata\\.xml(\\.(md5|sha1|sha256|sha512))?");
+    if (runtime.format() != RepositoryFormat.YUM) return false;
+    int name = path.lastIndexOf('/') + 1;
+    if (!path.startsWith(MAVEN_METADATA, name)) return false;
+    return switch (path.substring(name + MAVEN_METADATA.length())) {
+      case "", ".md5", ".sha1", ".sha256", ".sha512" -> true;
+      default -> false;
+    };
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {

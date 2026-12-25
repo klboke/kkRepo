@@ -157,7 +157,10 @@ function refreshRepositoryRecipeControls() {
   document.getElementById("repository-alpine-fields").hidden = format !== "alpine";
   document.getElementById("repository-swift-proxy-help").hidden =
     !(format === "swift" && type === "PROXY");
-  document.getElementById("repository-yum-depth-field").hidden = format !== "yum" || type !== "HOSTED";
+  const yumHosted = format === "yum" && type === "HOSTED";
+  document.getElementById("repository-yum-depth-field").hidden = !yumHosted;
+  document.getElementById("repository-yum-deploy-policy-field").hidden = !yumHosted;
+  document.getElementById("repository-yum-deploy-policy").disabled = !yumHosted;
   const pypiIndexPathVisible = format === "pypi" && type === "PROXY";
   document.getElementById("repository-pypi-index-path-field").hidden =
     !pypiIndexPathVisible;
@@ -271,7 +274,10 @@ function repositoryFormPayload() {
     if (conanManifestDefaults) payload.conan = { ...repositoryConanOverrides };
   }
   if (recipe?.format === "yum" && type === "HOSTED") {
-    payload.yum = { repodataDepth: Number(document.getElementById("repository-yum-depth").value) };
+    payload.yum = {
+      repodataDepth: Number(document.getElementById("repository-yum-depth").value),
+      deployPolicy: document.getElementById("repository-yum-deploy-policy").value
+    };
   }
   if (recipe?.format === "raw") {
     payload.raw = { contentDisposition: document.getElementById("repository-raw-content-disposition").value };
@@ -342,6 +348,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-layout-policy").value = "STRICT";
   document.getElementById("repository-remote-url").value = "";
   document.getElementById("repository-yum-depth").value = "0";
+  document.getElementById("repository-yum-deploy-policy").value = "STRICT";
   document.getElementById("repository-pypi-index-path").value = "/simple";
   document.getElementById("repository-allowed-redirect-hosts").value = "";
   document.getElementById("repository-remote-authentication-type").value = "auto";
@@ -496,6 +503,7 @@ function showEditRepositoryForm(name) {
     document.getElementById("repository-streaming-enabled").checked = fields.streamingEnabled;
   }
   document.getElementById("repository-yum-depth").value = repo.yum?.repodataDepth ?? 0;
+  document.getElementById("repository-yum-deploy-policy").value = repo.yum?.deployPolicy ?? "PERMISSIVE";
   setConanManifestSettings(repo.conan);
   document.getElementById("repository-pypi-index-path").value =
     repo.pypi?.indexPath ?? "/simple";

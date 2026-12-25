@@ -465,6 +465,51 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void yumHostedDeployPolicyMatchesNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum policy checks");
+    String repository = "yum-policy-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    String resource = collection + "/" + repository;
+    String path = "org/acme/demo/maven-metadata.xml";
+    byte[] first = "<metadata/>".getBytes(StandardCharsets.UTF_8);
+    byte[] second = "<metadata><version>2</version></metadata>".getBytes(StandardCharsets.UTF_8);
+    String template = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"%s"}}
+        """;
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      try {
+        for (String policy : List.of("STRICT", "PERMISSIVE")) {
+          boolean strict = "STRICT".equals(policy);
+          HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString(template.formatted(repository, policy));
+          HttpRequest.Builder request = endpoint.raw(strict ? collection : resource)
+              .header("Content-Type", "application/json");
+          assert2xx(endpoint.name() + " " + policy, send(strict ? request.POST(body) : request.PUT(body)));
+          Exchange settings = get(endpoint.raw(resource));
+          assertEquals(200, settings.status());
+          assertEquals(policy, MAPPER.readTree(settings.body()).path("yum").path("deployPolicy").asText());
+          assertEquals(strict ? 400 : 200, put(endpoint.repository(repository, path), first,
+              "application/xml").status(), endpoint.name() + " " + policy);
+          if (strict) {
+            assertEquals(404, get(endpoint.repository(repository, path)).status());
+            assertEquals(200, put(endpoint.repository(repository, "repodata/comps.xml"),
+                "<comps/>".getBytes(StandardCharsets.UTF_8), "application/xml").status());
+          }
+        }
+        assertEquals(200, put(endpoint.repository(repository, path), second, "application/xml").status());
+        assertArrayEquals(second, get(endpoint.repository(repository, path)).body());
+      } finally {
+        send(endpoint.repository(repository, path).DELETE());
+        send(endpoint.repository(repository, "repodata/comps.xml").DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  @Test
   void yumHostedSubdirectoryRepodataMatchesNexusWhenWriteEnabled() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeLiveEndpoints(config);

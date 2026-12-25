@@ -283,13 +283,15 @@ class RawHostedServiceTest {
     AssetRecord stored = new AssetRecord(1L, 1L, null, 2L, RepositoryFormat.YUM, "stored", null,
         "stored", "yum", "text/xml", 1L, null, Instant.EPOCH, Map.of());
     when(fixture.assetDao.findAssetByPath(eq(1L), any())).thenReturn(Optional.of(stored));
-    for (String name : List.of("maven-metadata.xml", "maven-metadata.xml.sha1", "maven-metadata.xml.md5")) {
+    for (String name : List.of("maven-metadata.xml", "maven-metadata.xml.sha1", "maven-metadata.xml.md5",
+        "maven-metadata.xml.sha256", "maven-metadata.xml.sha512")) {
       assertFalse(deniesOverwrite(fixture, hosted(RepositoryFormat.YUM, "ALLOW_ONCE"), "com/acme/demo/" + name));
       assertTrue(deniesOverwrite(fixture, hosted(RepositoryFormat.YUM, "DENY"), "com/acme/demo/" + name));
       assertTrue(deniesOverwrite(fixture, hosted(RepositoryFormat.RAW, "ALLOW_ONCE"), "com/acme/demo/" + name));
     }
     for (String path : List.of("com/acme/demo/1/demo-1.rpm", "com/acme/demo/1/demo-1.pom",
-        "com/acme/demo/not-maven-metadata.xml", "maven-metadata.xml/demo-1.rpm")) {
+        "com/acme/demo/not-maven-metadata.xml", "maven-metadata.xml/demo-1.rpm",
+        "maven-metadata.xml.sha1.bak", "maven-metadata.xml-extra", "maven-metadata.xml.asc")) {
       assertTrue(deniesOverwrite(fixture, hosted(RepositoryFormat.YUM, "ALLOW_ONCE"), path), path);
     }
   }

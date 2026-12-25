@@ -52,6 +52,22 @@ curl -u alice:"$KKREPO_PASSWORD" \
 Only hosted accepts publication. Keep package paths stable so external scripts and repository
 metadata refer to the same asset.
 
+## Hosted layout policy
+
+Choose **Strict** in **Layout policy** for RPM uploads and group definitions such as
+`repodata/comps.xml` or `repodata/comps.xml.gz`. This is the default in the new repository
+form. A rejected path returns HTTP 400 before kkRepo stores the upload. Changing the policy
+does not remove existing files or rebuild repository metadata.
+
+For `mvn deploy:deploy-file`, choose **Permissive** so Maven can also publish the POM,
+`maven-metadata.xml` and its checksums. With **Disable redeploy**, Maven can refresh
+the metadata and checksums while existing RPMs and POMs remain protected.
+
+The hosted repository API accepts `yum.deployPolicy` values `STRICT` and `PERMISSIVE`.
+New API requests without a policy and existing repositories without a saved policy keep
+permissive uploads. Omitting the field on update preserves the current setting. Nexus
+configuration migration copies an explicit source policy.
+
 ## Release Subdirectories
 
 For a DNF base URL ending in `/fedora-$releasever/`, set **Repodata Depth** to `1` in the
