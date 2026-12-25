@@ -100,6 +100,13 @@
             </fieldset>
             <fieldset class="form-grid" id="repository-hosted-fields" hidden>
               <legend>Hosted settings</legend>
+              <label id="repository-yum-deploy-policy-field" hidden>
+                <span>Layout policy</span>
+                <kk-picker><select id="repository-yum-deploy-policy" hidden>
+                  <option value="STRICT">Strict</option>
+                  <option value="PERMISSIVE">Permissive</option>
+                </select></kk-picker>
+              </label>
               <label id="repository-yum-depth-field" hidden>
                 <span>Repodata Depth</span>
                 <input id="repository-yum-depth" type="number" min="0" step="1" value="0">
