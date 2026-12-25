@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.runtime.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -612,6 +613,46 @@ class HttpRemoteFetcherTest {
     assertEquals(List.of("http", "https"),
         targets.stream().map(URI::getScheme).toList());
     assertEquals(List.of(request.authorizationHeader(), request.authorizationHeader()), authorizations);
+  }
+
+  @Test
+  void extraHeadersReachTheUpstreamWithoutReplacingTransportHeaders() throws Exception {
+    ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
+    List<Map<String, String>> sent = new ArrayList<>();
+    when(transport.execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("POST"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class),
+        anyLong())).thenAnswer(invocation -> {
+          sent.add(Map.copyOf(invocation.<Map<String, String>>getArgument(4)));
+          return sent.size() == 1
+              ? response(307, Map.of("Location", "/v2/manifestSearch"), "")
+              : response(200, Map.of(), "{}");
+        });
+    HttpRemoteFetcher fetcher = new HttpRemoteFetcher(
+        OutboundRequestPolicy.allowPrivateForTests(), null, transport,
+        "HTTP_1_1", 30, 60, 300, 2, 1);
+    Map<String, String> extra = new java.util.HashMap<>();
+    extra.put("ContinuationToken", "page-2");
+    extra.put("Accept", "text/html");
+    extra.put("X-Blank", " ");
+    extra.put("X-Null", null);
+
+    HttpRemoteFetcher.Request request = HttpRemoteFetcher.Request
+        .get("http://localhost/manifestSearch")
+        .withBody("application/json", "{}".getBytes(StandardCharsets.UTF_8))
+        .withAccept("application/json")
+        .withExtraHeaders(extra)
+        .withExtraHeaders(null);
+    try (HttpRemoteFetcher.Result result = fetcher.fetch(request)) {
+      assertEquals(200, result.status());
+    }
+
+    assertEquals(2, sent.size());
+    for (Map<String, String> headers : sent) {
+      assertEquals("page-2", headers.get("ContinuationToken"));
+      assertEquals("application/json", headers.get("Accept"));
+      assertFalse(headers.containsKey("X-Blank"));
+      assertFalse(headers.containsKey("X-Null"));
+    }
   }
 
   @Test
