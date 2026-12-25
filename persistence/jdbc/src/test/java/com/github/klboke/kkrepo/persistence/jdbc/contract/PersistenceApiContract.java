@@ -8581,6 +8581,55 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void browseUploadRecreatesAncestorsPrunedAfterItsPathLookup() throws Exception {
+    long repo = createRepository("browse-parent-pruned", RepositoryFormat.RAW);
+    var nodes = stores().browseNodes();
+    String oldPath = "keep/rebuild/dir/old";
+    String newPath = "keep/rebuild/dir/new";
+    long oldAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        oldPath, sha256(oldPath), "old", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    long newAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        newPath, sha256(newPath), "new", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    String sibling = "keep/sibling";
+    long kept = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        sibling, sha256(sibling), "sibling", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    nodes.upsertPathAncestors(repo, sibling, kept, null);
+    nodes.upsertPathAncestors(repo, oldPath, oldAsset, null);
+    var pruned = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var uploading = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var deletion = executor.submit(() -> inTransaction(() -> {
+        int removed = nodes.deleteByAssetId(oldAsset);
+        pruned.countDown();
+        await(commit);
+        return removed;
+      }));
+      await(pruned);
+      var upload = executor.submit(() -> inTransaction(() -> {
+        assertTrue(nodes.findNode(repo, "keep/rebuild/dir").isPresent());
+        uploading.countDown();
+        nodes.upsertPathAncestors(repo, newPath, newAsset, null);
+        return null;
+      }));
+      try {
+        await(uploading);
+        // The directory still appears in the reader's snapshot, but the prune owns its lock.
+        assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> upload.get(150, java.util.concurrent.TimeUnit.MILLISECONDS));
+      } finally {
+        commit.countDown();
+      }
+      assertEquals(1, deletion.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      upload.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertTrue(nodes.findNode(repo, oldPath).isEmpty());
+    assertEquals(kept, nodes.findNode(repo, sibling).orElseThrow().assetId());
+    assertEquals(newAsset, nodes.findNode(repo, newPath).orElseThrow().assetId());
+    assertEquals(List.of(newPath), nodes.listChildPaths(repo, "keep/rebuild/dir"));
+  }
+
+  @Test
   void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
     long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
     var nodes = stores().browseNodes();

@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMetadata;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
+import com.github.klboke.kkrepo.protocol.npm.NpmVersions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
@@ -397,13 +398,20 @@ public class NpmHostedService {
       }
       BlobStorage storage = blobStorageRegistry.forBlobStoreId(requireBlobStore(runtime));
       writer.deleteLockedAsset(storage, tarball);
-      if (existing.isPresent()
-          && removeVersionsForTarballs(existing.get(), List.of(path.readTarballName()))) {
-        if (NpmMetadata.versions(existing.get()).isEmpty()) {
-          writer.deletePath(runtime, storage, packageId.id());
-        } else {
-          savePackageRoot(runtime, packageId, existing.get(), actorId, null);
+      if (existing.isEmpty()) return 1;
+      Map<String, Object> root = existing.get();
+      Map<String, Object> tags = NpmMetadata.distTags(root);
+      boolean hadLatest = tags.containsKey("latest");
+      if (!removeVersionsForTarballs(root, List.of(path.readTarballName()))) return 1;
+      Map<String, Object> versions = NpmMetadata.versions(root);
+      if (versions.isEmpty()) {
+        writer.deletePath(runtime, storage, packageId.id());
+      } else {
+        // Nexus reassigns only a deleted latest tag. Keep any deliberately pinned target.
+        if (hadLatest && !tags.containsKey("latest")) {
+          NpmVersions.latestAfterDeletion(versions.keySet()).ifPresent(version -> tags.put("latest", version));
         }
+        savePackageRoot(runtime, packageId, root, actorId, null);
       }
       return 1;
     });
