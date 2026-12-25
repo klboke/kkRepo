@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.protocol.yum;
 
-/** Classifies normalized hosted upload paths before the request body is staged. */
+/** Classifies Yum paths for uploads, downloads and metadata generation. */
 public final class YumPaths {
   private YumPaths() {}
 

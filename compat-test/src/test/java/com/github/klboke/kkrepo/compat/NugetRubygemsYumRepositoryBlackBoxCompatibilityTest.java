@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -462,6 +463,47 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         head(config.nexus.repository(repository, path)), head(config.nexusPlus.repository(repository, path)));
     assertBodyMatches("repeated Yum RPM", get(config.nexus.repository(repository, path)),
         get(config.nexusPlus.repository(repository, path)), expected);
+  }
+
+  @Test
+  void yumHostedRpmRangesMatchNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum range checks");
+    byte[] rpm = download(config.yumFixtureUrl());
+    int start = rpm.length - 32;
+    byte[] tail = Arrays.copyOfRange(rpm, start, rpm.length);
+    String repository = "yum-range-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"STRICT"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      assert2xx(endpoint.name() + " create Yum repository",
+          post(endpoint.raw(collection), settings, "application/json"));
+      try {
+        for (String file : List.of("standard-1-1.noarch.rpm", "upper-1-1.noarch.RPM",
+            "source-1-1.src.srpm", "delta-1-1.noarch.drpm")) {
+          String path = "Packages/" + file;
+          String label = endpoint.name() + " " + path;
+          assertEquals(200, put(endpoint.repository(repository, path), rpm, "application/x-rpm").status(), label);
+          try {
+            Exchange range = get(endpoint.repository(repository, path).header("Range", "bytes=" + start + "-"));
+            assertEquals(206, range.status(), label);
+            assertEquals("bytes " + start + "-" + (rpm.length - 1) + "/" + rpm.length,
+                range.contentRange().orElseThrow(), label);
+            assertEquals(Integer.toString(tail.length), range.contentLength().orElseThrow(), label);
+            assertArrayEquals(tail, range.body(), label);
+          } finally {
+            send(endpoint.repository(repository, path).DELETE());
+          }
+        }
+      } finally {
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
   }
 
   @Test
@@ -1125,7 +1167,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         response.statusCode(),
         response.body(),
         response.headers().firstValue("content-type"),
-        response.headers().firstValue("content-length"));
+        response.headers().firstValue("content-length"),
+        response.headers().firstValue("content-range"));
   }
 
   private static void assertSameStatus(String label, Exchange reference, Exchange candidate) {
@@ -1562,7 +1605,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       int status,
       byte[] body,
       Optional<String> contentType,
-      Optional<String> contentLength) {
+      Optional<String> contentLength,
+      Optional<String> contentRange) {
     String bodyText() {
       return new String(body, StandardCharsets.UTF_8);
     }
