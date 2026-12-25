@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("nl", {
+    "Last updated": "Laatst bijgewerkt",
+    "Last downloaded": "Laatst gedownload",
+    "No recorded download": "Geen download geregistreerd",
+    "Use the last update when no download is recorded": "Gebruik de laatste update als er geen download is geregistreerd",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "Alleen geslaagde, geautoriseerde GET-verzoeken tellen mee. HEAD-verzoeken tellen niet mee. Het opschonen wacht tot de volledige observatieperiode en de veiligheidstermijn zijn verstreken.",
     "Release type": "Releasetype",
     "All versions": "Alle versies",
     "Stable releases": "Stabiele versies",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("nl", {
     "Anonymous": "Anoniem",
     "Unauthenticated requests use this account’s repository read permissions.": "Niet-geverifieerde verzoeken gebruiken de leesrechten van dit account voor repository’s.",
     "Turning off anonymous reads keeps the account settings below.": "Bij het uitschakelen van anoniem lezen blijven de accountinstellingen hieronder behouden.",
+    "Allowed IPs and CIDRs": "Toegestane IP-adressen en CIDR-netwerken",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "Deze beperking geldt alleen voor het anonieme account. De bestaande rechten blijven van kracht.",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "Voer per regel één IPv4- of IPv6-adres of CIDR-netwerk in. Laat dit veld leeg om alle bronnen toe te staan.",
+    "Remove all source restrictions?": "Alle bronbeperkingen verwijderen?",
+    "When anonymous access is enabled, this account will be available from any IP address.": "Als anonieme toegang is ingeschakeld, is dit account vanaf elk IP-adres beschikbaar.",
+    "This change applies to all repositories.": "Deze wijziging geldt voor alle repository’s.",
     "Anonymous identity": "Anonieme identiteit",
     "Identifies anonymous requests. Permissions come from the local account.": "Identificeert anonieme verzoeken. De rechten komen van het lokale account.",
     "Use an active local account.": "Gebruik een actief lokaal account.",

@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.runtime.proxy.RemoteUrlBuilder;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -429,6 +430,10 @@ public class AptService implements PackageRepository {
     AptRepositorySettings.Settings settings = repositorySettings.get(runtime);
     String suite = distribution == null || distribution.isBlank()
         ? settings.distribution() : distribution.trim();
+    if (!AptPathParser.isSafeName(suite)) {
+      throw new RepositoryValidationException(
+          "Specify a distribution name such as bookworm to rebuild APT metadata");
+    }
     registry.markSuiteDirty(runtime.id(), suite, Instant.now());
     publishPending(runtime, settings, suite);
   }

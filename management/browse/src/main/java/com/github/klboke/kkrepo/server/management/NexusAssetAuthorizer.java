@@ -124,7 +124,7 @@ public class NexusAssetAuthorizer {
     }
     Optional<AuthenticatedSubject> subject = authenticationService.authenticate(request);
     if (subject.isEmpty() && !authenticationService.hasPresentedCredentials(request)) {
-      subject = authenticationService.authenticateAnonymous();
+      subject = authenticationService.authenticateAnonymous(request);
       if (subject.isPresent()) {
         request.setAttribute(ANONYMOUS_ATTRIBUTE, Boolean.TRUE);
       }

@@ -59,3 +59,14 @@ test("a published index can be downloaded and its public URL copied even when at
   onCopy();
   assert.equal(copied, publicUrl);
 });
+
+test("asset details only display real downloads and distinguish missing records from unavailable details", () => {
+  const context = declarations.context({ formatInstant: value => "time " + value });
+  vm.runInContext(declarations("escapeHtml", "kv", "lastDownloadedRow"), context);
+  const detail = { lastUpdatedAt: "2026-08-24" };
+  assert.match(context.lastDownloadedRow(detail), /Last downloaded.*No recorded download/);
+  assert.doesNotMatch(context.lastDownloadedRow(detail), /2026-08-24/);
+  assert.match(context.lastDownloadedRow({ ...detail, lastDownloadedAt: "2026-12-16" }), /time 2026-12-16/);
+  assert.equal(context.lastDownloadedRow(null), "");
+  assert.equal(context.lastDownloadedRow({ content: { generated: true } }), "");
+});

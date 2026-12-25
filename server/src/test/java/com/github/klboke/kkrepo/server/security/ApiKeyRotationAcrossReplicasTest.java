@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -105,14 +104,14 @@ class ApiKeyRotationAcrossReplicasTest {
     String staleDocker = nodeB.dockerBearer(oldCredential);
     String staleConan = nodeB.conanBearer(oldCredential);
     for (Node node : List.of(nodeA, nodeB)) {
-      assertTrue(node.docker.authenticateBearer(staleDocker).isEmpty());
+      assertTrue(node.docker.authenticateBearer(new MockHttpServletRequest(), staleDocker).isEmpty());
       assertTrue(node.conan.authenticate(conanRequest(staleConan), CONAN_REPOSITORY).isEmpty());
     }
 
     String freshDocker = nodeB.dockerBearer(newCredential);
     String freshConan = nodeB.conanBearer(newCredential);
     for (Node node : List.of(nodeA, nodeB)) {
-      AuthenticatedSubject docker = node.docker.authenticateBearer(freshDocker).orElseThrow();
+      AuthenticatedSubject docker = node.docker.authenticateBearer(new MockHttpServletRequest(), freshDocker).orElseThrow();
       assertEquals("alice", docker.userId());
       assertNotNull(docker.apiKeyGeneration());
       assertEquals("alice", node.conan.authenticate(conanRequest(freshConan), CONAN_REPOSITORY)
@@ -179,10 +178,10 @@ class ApiKeyRotationAcrossReplicasTest {
       dockerRows.put(call.getArgument(0), new DockerAuthTokenDao.TokenRecord(
           call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3),
           call.getArgument(4), call.getArgument(5), TokenKind.USER,
-          Map.of("scopes", call.getArgument(7)), call.getArgument(9), call.getArgument(8)));
+          Map.of("scopes", call.getArgument(7)), call.getArgument(8)));
       return null;
-    }).when(tokens).insert(anyString(), anyString(), anyString(), anyString(), any(), anyString(),
-        any(TokenKind.class), anyList(), any(), any(Instant.class));
+    }).when(tokens).insert(any(), any(), any(), any(), any(), any(), any(TokenKind.class), any(),
+        any(Instant.class));
     when(tokens.findValid(anyString(), any()))
         .thenAnswer(call -> Optional.ofNullable(dockerRows.get(call.<String>getArgument(0))));
     when(tokens.deleteByApiKeyId(anyLong())).thenAnswer(call -> {

@@ -46,7 +46,7 @@ import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 import org.junit.jupiter.api.Test;
 
-/** Opt-in hosted APT contract against a live Nexus reference and kkRepo candidate. */
+/** Opt-in APT contract against a live Nexus reference and kkRepo candidate. */
 class AptRepositoryBlackBoxCompatibilityTest {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final HttpClient HTTP = HttpClient.newBuilder()
@@ -154,6 +154,57 @@ class AptRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void wildcardProxyDistributionRoundTripsThroughNexusRestWhenConfigured() throws Exception {
+    Config config = configured();
+    String name = "apt-wildcard-" + UUID.randomUUID().toString().substring(0, 8);
+    try {
+      assertWildcardProxy(config.nexusAdmin(), name, config.nexusBlobStore());
+      if (!config.referenceOnly()) {
+        assertWildcardProxy(config.candidateAdmin(), name, config.candidateBlobStore());
+        Exchange list = send(config.candidateAdmin().request("/internal/repositories").GET());
+        assertEquals(200, list.status());
+        assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name));
+        Exchange rebuild = send(config.candidateAdmin()
+            .request("/internal/repositories/" + name + "/apt/rebuild")
+            .POST(HttpRequest.BodyPublishers.noBody()));
+        assertEquals(400, rebuild.status(), rebuild::text);
+        assertTrue(JSON.readTree(rebuild.body()).path("message").asText().contains("distribution"));
+      }
+    } finally {
+      if (!config.keepRepositories()) {
+        deleteRepository(config.nexusAdmin(), name);
+        if (!config.referenceOnly()) deleteRepository(config.candidateAdmin(), name);
+      }
+    }
+  }
+
+  private static void assertWildcardProxy(AdminEndpoint admin, String name, String blobStore)
+      throws Exception {
+    String path = "/service/rest/v1/repositories/apt/proxy";
+    var body = proxyBody(name, "https://deb.debian.org/debian/", blobStore, true, "*");
+    Exchange created = send(admin.request(path).header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+    assertEquals(201, created.status(), created::text);
+    String resource = path + "/" + name;
+    assertWildcardSettings(admin, resource, false);
+
+    body.put("apt", Map.of("distribution", "*", "flat", false, "enforceDistribution", true));
+    Exchange updated = send(admin.request(resource).header("Content-Type", "application/json")
+        .PUT(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+    assertEquals(204, updated.status(), updated::text);
+    assertWildcardSettings(admin, resource, true);
+  }
+
+  private static void assertWildcardSettings(AdminEndpoint admin, String resource, boolean enforce)
+      throws Exception {
+    Exchange detail = send(admin.request(resource).GET());
+    assertEquals(200, detail.status(), detail::text);
+    JsonNode apt = JSON.readTree(detail.body()).path("apt");
+    assertEquals("*", apt.path("distribution").asText());
+    assertEquals(Boolean.toString(enforce), apt.path("enforceDistribution").asText());
+  }
+
+  @Test
   void proxySha256OnlyIndexAndEncodedPackagePathsMatchNexusWhenConfigured() throws Exception {
     Config config = configured();
     String repository = "apt-proxy-path-" + UUID.randomUUID().toString().substring(0, 8);
@@ -250,11 +301,21 @@ class AptRepositoryBlackBoxCompatibilityTest {
   private static void createProxy(
       AdminEndpoint admin, String repository, String remote, String blobStore, boolean nexus)
       throws Exception {
+    var body = proxyBody(repository, remote, blobStore, nexus, "bookworm");
+    Exchange created = send(admin.request(nexus
+            ? "/service/rest/v1/repositories/apt/proxy" : "/internal/repositories")
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
+    assertEquals(201, created.status(), () -> "APT proxy create: " + created.text());
+  }
+
+  private static Map<String, Object> proxyBody(
+      String repository, String remote, String blobStore, boolean nexus, String distribution) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("name", repository);
     body.put("online", true);
-    body.put("apt", Map.of("distribution", "bookworm", "flat", false));
     if (nexus) {
+      body.put("apt", Map.of("distribution", distribution, "flat", false));
       body.put("storage", Map.of("blobStoreName", blobStore, "strictContentTypeValidation", true));
       body.put("proxy", Map.of("remoteUrl", remote, "contentMaxAge", 1440, "metadataMaxAge", 60));
       body.put("negativeCache", Map.of("enabled", false, "timeToLive", 1));
@@ -263,14 +324,10 @@ class AptRepositoryBlackBoxCompatibilityTest {
       body.put("recipe", "apt-proxy");
       body.put("blobStoreName", blobStore);
       body.put("proxy", Map.of("remoteUrl", remote, "autoBlock", false, "streamingEnabled", true));
-      body.put("apt", Map.of("distribution", "bookworm", "flat", false,
+      body.put("apt", Map.of("distribution", distribution, "flat", false,
           "metadataMode", "PASSTHROUGH"));
     }
-    Exchange created = send(admin.request(nexus
-            ? "/service/rest/v1/repositories/apt/proxy" : "/internal/repositories")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, created.status(), () -> "APT proxy create: " + created.text());
+    return body;
   }
 
   private static AutoCloseable allowAptFixtureHost(AdminEndpoint admin, String host) throws Exception {

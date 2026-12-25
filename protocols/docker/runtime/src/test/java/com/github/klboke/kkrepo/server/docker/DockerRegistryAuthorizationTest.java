@@ -95,7 +95,7 @@ class DockerRegistryAuthorizationTest {
   void bearerAndPermissionsUseTheRepositoryThatServesTheManifest(boolean allowed) throws Exception {
     var principal = new PermissionSubject("Local", "reader", Set.of("readers"), "docker-token");
     var subject = new AuthenticatedSubject("Local", "reader", "local", null, principal);
-    when(auth.authenticateBearer(eq("token"), eq(runtime.id()), eq(runtime.name()),
+    when(auth.authenticateBearer(any(), eq("token"), eq(runtime.id()), eq(runtime.name()),
         eq("library/alpine"), eq("pull"), any()))
         .thenReturn(Optional.of(new DockerAuthService.BearerAuthentication(subject, false)));
     var permission = new RepositoryPermission(

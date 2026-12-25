@@ -48,6 +48,8 @@ class CleanupPersistenceDefaultsTest {
     assertSame(unbound, dao.findAssetByIdForUpdate(1).orElseThrow());
     assertEquals(List.of(unbound), dao.listUnboundAssetWithBlobPage(7, 0, 10)
         .stream().map(AssetWithBlob::asset).toList());
+    assertEquals(List.of(unbound), dao.listUnboundCleanupAssets(7, 0, 10)
+        .stream().map(AssetDao.CleanupAsset::asset).toList());
     assertEquals(List.of(unbound, bound), dao.listAssetsByComponents(List.of(10L, 20L, 10L)));
     assertEquals(Map.of(1L, unbound, 2L, bound),
         dao.findAssetsByIds(java.util.Arrays.asList(1L, null, 2L, 1L)));

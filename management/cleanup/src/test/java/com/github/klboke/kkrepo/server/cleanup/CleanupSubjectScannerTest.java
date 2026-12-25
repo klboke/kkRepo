@@ -16,7 +16,7 @@ import static org.mockito.Mockito.when;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.CleanupAsset;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.CleanupFamilyCursor;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupScanCursor;
@@ -363,8 +363,8 @@ class CleanupSubjectScannerTest {
         Instant.parse("2026-01-01T00:00:00Z"),
         Map.of());
     when(componentDao.listCleanupPage(1, null, 11)).thenReturn(List.of());
-    when(assetDao.listUnboundAssetWithBlobPage(1, 0, 11))
-        .thenReturn(List.of(new AssetWithBlob(packageRoot, null)));
+    when(assetDao.listUnboundCleanupAssets(1, 0, 11))
+        .thenReturn(List.of(new CleanupAsset(packageRoot, 100)));
 
     var result = scanner.scan(
         repository(RepositoryFormat.NPM),

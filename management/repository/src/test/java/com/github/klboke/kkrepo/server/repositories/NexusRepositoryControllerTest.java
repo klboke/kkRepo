@@ -43,6 +43,21 @@ class NexusRepositoryControllerTest {
     when(security.decide(any(PermissionSubject.class), anyString())).thenReturn(AccessDecision.allow());
   }
 
+  @Test
+  void stagingSessionDelegatesToListAndGetWithoutCatalogAccess() {
+    NexusStagingRepositoryView staging = mock(NexusStagingRepositoryView.class);
+    controller.setStagingRepositoryView(staging);
+    request.setParameter("stagingSession", "7");
+    when(staging.repositories("7", request)).thenReturn(List.of(Map.of("name", "raw-hosted")));
+    when(staging.repository("7", "raw-hosted", request))
+        .thenReturn(Map.of("name", "raw-hosted"));
+
+    assertEquals(List.of(Map.of("name", "raw-hosted")), controller.list(request));
+    assertEquals(Map.of("name", "raw-hosted"), controller.get("raw-hosted", request));
+
+    verifyNoInteractions(security);
+  }
+
   private static Map<String, Object> config(String name) {
     var body = new LinkedHashMap<String, Object>();
     body.put("name", name);
