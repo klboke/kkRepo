@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -280,6 +282,29 @@ class KkQualityIngestionServiceTest {
     // The ESLint-only report's closure scope is exactly the analyzer it reports: nothing else may
     // be reconciled by it (the SQL-side guarantee is covered by the JDBC contract test).
     verify(dao).closeUnseenIssues(eq(5L), eq(9L), eq(11L), eq(java.util.Set.of("eslint")), any());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      // A clean run closes what it no longer reports, even without any rule metadata.
+      "`\"results\":[]` | true",
+      "`\"results\":[],\"invocations\":[{\"executionSuccessful\":true}]` | true",
+      // Neither a run without results nor a failed one says that a finding is gone.
+      "`\"invocations\":[]` | false",
+      "`\"results\":null` | false",
+      "`\"results\":[],\"invocations\":[{\"executionSuccessful\":false}]` | false"})
+  void onlyACompletedRunReconcilesItsAnalyzer(String run, boolean reconciles) {
+    stubProjectAndBranch();
+    when(dao.lockBranch(9L)).thenReturn(true);
+    when(dao.findLatestAnalysis(5L, 9L)).thenReturn(Optional.empty());
+    when(dao.insertAnalysis(any())).thenReturn(11L);
+    when(dao.findAnalysis(11L)).thenReturn(Optional.of(analysis(11L, 0, 0)));
+
+    ingest(request("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"Semgrep\"}},"
+        + run + "}]}"));
+
+    verify(dao).closeUnseenIssues(eq(5L), eq(9L), eq(11L),
+        eq(reconciles ? java.util.Set.of("Semgrep") : java.util.Set.of()), any());
   }
 
   @Test

@@ -175,16 +175,9 @@ public class KkQualityIngestionService {
           issueId, id, issue.line(), issue.endLine(), issue.messageHash(), now);
       observed++;
     }
-    // Reconcile only within the analyzers this report actually covers: an independent ESLint
-    // report says nothing about Semgrep findings on the same branch.
-    Set<String> engines = new LinkedHashSet<>();
-    for (KkQualityDao.Rule rule : parsed.rules()) {
-      engines.add(rule.engine());
-    }
-    for (ParsedIssue issue : parsed.issues()) {
-      engines.add(issue.engine());
-    }
-    dao.closeUnseenIssues(project.id(), branch.id(), id, engines, now);
+    // Reconcile only within the analyzers that ran: an independent ESLint report says nothing
+    // about Semgrep findings on the same branch.
+    dao.closeUnseenIssues(project.id(), branch.id(), id, parsed.engines(), now);
 
     long newIssues = dao.countNewIssues(project.id(), branch.id(), id);
     replaceMeasures(id, parsed.issues(), newIssues);
@@ -304,6 +297,7 @@ public class KkQualityIngestionService {
     }
     List<KkQualityDao.Rule> rules = new ArrayList<>();
     List<ParsedIssue> issues = new ArrayList<>();
+    Set<String> engines = new LinkedHashSet<>();
     Instant now = Instant.now();
     // Per-report occurrence index: SARIF may legitimately report the same rule twice in one file
     // (lines 12 and 32 with the same message). The index keeps every occurrence a distinct issue
@@ -313,6 +307,9 @@ public class KkQualityIngestionService {
     for (JsonNode run : root.path("runs")) {
       JsonNode driver = run.path("tool").path("driver");
       String engine = truncate(driver.path("name").asText("analyzer"), MAX_ENGINE);
+      if (completed(run)) {
+        engines.add(engine);
+      }
       for (JsonNode rule : driver.path("rules")) {
         String ruleKey = truncate(rule.path("id").asText(""), MAX_RULE_KEY);
         if (ruleKey.isBlank()) {
@@ -350,7 +347,24 @@ public class KkQualityIngestionService {
         }
       }
     }
-    return new Parsed(rules, issues);
+    return new Parsed(rules, issues, engines);
+  }
+
+  /**
+   * Whether the run may close findings it no longer reports. A clean run has an empty
+   * {@code results} array and often no rule metadata; SARIF omits {@code results} when the analyzer
+   * computed none, and flags a failed invocation with {@code executionSuccessful: false}.
+   */
+  private static boolean completed(JsonNode run) {
+    if (!run.path("results").isArray()) {
+      return false;
+    }
+    for (JsonNode invocation : run.path("invocations")) {
+      if (!invocation.path("executionSuccessful").asBoolean(true)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static JsonNode ruleByKey(JsonNode rules, String key) {
@@ -518,7 +532,8 @@ public class KkQualityIngestionService {
     return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
   }
 
-  private record Parsed(List<KkQualityDao.Rule> rules, List<ParsedIssue> issues) {}
+  private record Parsed(
+      List<KkQualityDao.Rule> rules, List<ParsedIssue> issues, Set<String> engines) {}
 
   private record ParsedIssue(
       String issueKey, String filePath, Integer line, Integer endLine, String engine,

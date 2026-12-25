@@ -42,8 +42,9 @@ CI / kkq-scanner ── SARIF + metadata ──> kkQuality (management/kkquality
 Issues are stored as current state, not per analysis: `kkq_issue` holds one row per
 `(project, branch, fingerprint)` and `kkq_issue_occurrence` records each analysis that observed it.
 Re-running an analysis on an unchanged tree therefore never duplicates an issue, while "new issues
-versus the previous analysis" is a query over occurrences. An issue the next analysis does not
-report is closed with resolution `REMOVED` and reopens automatically if it comes back.
+versus the previous analysis" is a query over occurrences. An issue that the next completed run of
+the same analyzer does not report is closed with resolution `REMOVED` and reopens automatically if
+it comes back. Runs without a `results` array, or with `executionSuccessful: false`, close nothing.
 
 ## Permissions and tenancy
 
