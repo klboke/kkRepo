@@ -149,11 +149,13 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
-The sign-in and Browse pages compare the running version with the latest GitHub release. On a network without internet access, stop this request to `api.github.com`:
+Admin and Browse check for new GitHub releases by default. To disable these requests to `api.github.com`, set the same environment variable on every kkRepo replica.
 
 ```bash
 KKREPO_VERSION_UPDATE_ENABLED=false
 ```
+
+When checks are disabled, each page contacts kkRepo once, hides the update link and stops polling. A temporary GitHub outage leaves polling active. Reload open tabs after re-enabling checks.
 
 ## Resource Sizing
 

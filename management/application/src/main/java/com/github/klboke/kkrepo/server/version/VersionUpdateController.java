@@ -59,12 +59,15 @@ public class VersionUpdateController {
         current,
         latestVersion,
         updateAvailable,
-        latest.url().toString());
+        latest.url().toString(),
+        null);
     return noStore(response);
   }
 
   private ResponseEntity<VersionUpdateResponse> unavailableResponse() {
-    return noStore(new VersionUpdateResponse("unavailable", null, null, null, null));
+    // Only an explicit opt-out should stop polling. GitHub failures are retryable.
+    return noStore(new VersionUpdateResponse(
+        "unavailable", null, null, null, null, enabled ? null : Boolean.FALSE));
   }
 
   private ResponseEntity<VersionUpdateResponse> noStore(VersionUpdateResponse response) {
@@ -91,5 +94,6 @@ public class VersionUpdateController {
       String currentVersion,
       String latestVersion,
       Boolean updateAvailable,
-      String releaseUrl) {}
+      String releaseUrl,
+      Boolean enabled) {}
 }

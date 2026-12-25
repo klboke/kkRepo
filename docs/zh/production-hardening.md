@@ -149,11 +149,13 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
-登录页和 Browse 页面会将当前版本与 GitHub 最新 release 比较。在无法访问互联网的网络中，可关闭对 `api.github.com` 的请求：
+Admin 和 Browse 页面默认会检查 GitHub 上的新版本。要关闭这项对 `api.github.com` 的请求，请在所有 kkRepo 副本上统一设置以下环境变量。
 
 ```bash
 KKREPO_VERSION_UPDATE_ENABLED=false
 ```
+
+关闭后，每个页面只向 kkRepo 查询一次版本检查状态，随后隐藏更新链接并停止轮询。GitHub 暂时不可用时，页面会继续重试。重新开启检查后，请刷新已打开的页面。
 
 ## 资源规格
 
