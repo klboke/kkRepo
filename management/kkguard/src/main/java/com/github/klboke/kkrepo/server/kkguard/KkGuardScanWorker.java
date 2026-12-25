@@ -123,24 +123,40 @@ public class KkGuardScanWorker {
       finish(scan, "FAILED", sanitize(e), 0, 0);
       return;
     }
-    // ensureProject failures are deterministic (missing project with auto-creation disabled)
-    // or surfaced through the pass failure path, never retried against remaining attempts.
-    Project project = ensureProject(application, scan.sourceId(), now);
+    Project project;
+    try {
+      project = ensureProject(application, scan.sourceId(), now);
+    } catch (DependencyTrackException e) {
+      // An outage usually hits the project lookup first, so it gets the same attempts as the
+      // upload. Permanent failures, such as a missing project with auto-creation disabled, go
+      // through the pass failure path.
+      if (!e.isTransient()) {
+        throw e;
+      }
+      retryOrFail(scan, e);
+      return;
+    }
     try {
       String token = dependencyTrack.uploadBom(project.uuid(), sbom);
       dao.markScanSubmitted(scan.id(), owner, project.uuid(), token, Instant.now());
     } catch (DependencyTrackException e) {
-      if (scan.attempts() + 1 >= MAX_SUBMIT_ATTEMPTS) {
-        finish(scan, "FAILED", sanitize(e), 0, 0);
-        return;
-      }
-      // Transient failure: record the attempt and leave the scan PENDING so a later pass can
-      // retry. Rethrowing would hit the runOnce failure path and finish the scan as FAILED,
-      // permanently forfeiting the remaining attempts.
-      log.warn("kkGuard scan {} submission failed (attempt {}/{}): {}", scan.id(),
-          scan.attempts() + 1, MAX_SUBMIT_ATTEMPTS, sanitize(e));
-      dao.markScanPolled(scan.id(), owner, scan.attempts() + 1, Instant.now());
+      retryOrFail(scan, e);
     }
+  }
+
+  /**
+   * Records the failed attempt and leaves the scan PENDING so a later pass can retry. Rethrowing
+   * would hit the runOnce failure path and finish the scan as FAILED, permanently forfeiting the
+   * remaining attempts.
+   */
+  private void retryOrFail(Scan scan, DependencyTrackException e) {
+    if (scan.attempts() + 1 >= MAX_SUBMIT_ATTEMPTS) {
+      finish(scan, "FAILED", sanitize(e), 0, 0);
+      return;
+    }
+    log.warn("kkGuard scan {} submission failed (attempt {}/{}): {}", scan.id(),
+        scan.attempts() + 1, MAX_SUBMIT_ATTEMPTS, sanitize(e));
+    dao.markScanPolled(scan.id(), owner, scan.attempts() + 1, Instant.now());
   }
 
   private void poll(Scan scan, Instant now) {
@@ -154,11 +170,23 @@ public class KkGuardScanWorker {
       finish(scan, "FAILED", "Dependency-Track analysis timed out", 0, 0);
       return;
     }
-    if (dependencyTrack.isProcessing(scan.dtBomToken())) {
+    List<DependencyTrackClient.Finding> remoteFindings;
+    try {
+      if (dependencyTrack.isProcessing(scan.dtBomToken())) {
+        dao.markScanPolled(scan.id(), owner, scan.attempts() + 1, now);
+        return;
+      }
+      remoteFindings = dependencyTrack.listFindings(scan.dtProjectUuid());
+    } catch (DependencyTrackException e) {
+      if (!e.isTransient()) {
+        throw e;
+      }
+      // The analysis continues remotely during an outage: poll again until the deadline above.
+      log.warn("kkGuard scan {} could not be polled: {}", scan.id(), sanitize(e));
       dao.markScanPolled(scan.id(), owner, scan.attempts() + 1, now);
       return;
     }
-    List<Finding> findings = dependencyTrack.listFindings(scan.dtProjectUuid()).stream()
+    List<Finding> findings = remoteFindings.stream()
         .map(finding -> new Finding(
             scan.id(), finding.componentRef(), finding.vulnerabilityId(), finding.severity(),
             finding.cvssScore(), finding.source(), finding.description(), finding.url()))

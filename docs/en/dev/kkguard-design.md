@@ -88,8 +88,10 @@ Scan flow:
 
 Failure handling:
 
-- Dependency-Track unreachable or non-2xx → retry with bounded backoff, then `FAILED` with a
-  sanitized error. The SBOM blob and scan row are retained for diagnosis and retry.
+- Dependency-Track unreachable, throttling or answering 5xx → the scan stays claimable. Submission
+  (project lookup and upload) gets three attempts, polling continues until the poll timeout, then
+  the scan is `FAILED` with a sanitized error. Rejected lookups and polls fail at once. The SBOM
+  blob and scan row are retained for diagnosis.
 - Duplicate submissions with the same SBOM SHA-256 and source return the existing completed scan
   instead of uploading twice.
 - Deleting an application deletes its kkGuard scans; the Dependency-Track project is left intact

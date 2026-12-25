@@ -355,6 +355,90 @@ class KkGuardScanWorkerTest {
   }
 
   @Test
+  void anOutageDuringTheProjectLookupLeavesTheSubmissionRetryable() {
+    Scan secondPass = new Scan(
+        10L, 5L, "scan-1", "PENDING", "build", "build", SHA, null, 0, 0, null, null, null, 1,
+        null, null, null, null, NOW.minusSeconds(30), null, null);
+    when(dao.findScan(10L)).thenReturn(
+        Optional.of(scan("PENDING", null, null, null)), Optional.of(secondPass));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenAnswer(
+        inv -> Optional.of(new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject("orders-api", "build"))
+        .thenThrow(new DependencyTrackException("unavailable", 503))
+        .thenReturn(Optional.of(new Project("dt-uuid", "orders-api", "build")));
+    when(dependencyTrack.uploadBom(eq("dt-uuid"), any())).thenReturn("dt-token");
+
+    worker.runOnce(NOW);
+
+    verify(dao).markScanPolled(eq(10L), eq(worker.owner()), eq(1), any());
+    verify(dao, never()).finishScan(
+        anyLong(), anyString(), anyString(), any(), anyInt(), anyInt(), any());
+
+    worker.runOnce(NOW.plusSeconds(5));
+
+    verify(dao).markScanSubmitted(
+        eq(10L), eq(worker.owner()), eq("dt-uuid"), eq("dt-token"), any());
+  }
+
+  @Test
+  void aLastingOutageDuringTheProjectLookupStopsAtTheAttemptLimit() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(new Scan(
+        10L, 5L, "scan-1", "PENDING", "build", "build", SHA, null, 0, 0, null, null, null, 2,
+        null, null, null, null, NOW.minusSeconds(30), null, null)));
+    when(dao.findApplication(5L)).thenReturn(Optional.of(application(null)));
+    when(dao.findScanSbom(10L)).thenReturn(Optional.of(
+        new ScanSbom(1L, "blob://bucket/key", SHA, SBOM.length())));
+    when(storage.get(any())).thenReturn(Optional.of(
+        new ByteArrayInputStream(SBOM.getBytes(StandardCharsets.UTF_8))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.findProject(anyString(), anyString()))
+        .thenThrow(new DependencyTrackException("unavailable", 503));
+
+    worker.runOnce(NOW);
+
+    verify(dao, never()).markScanPolled(anyLong(), anyString(), anyInt(), any());
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), eq("unavailable"),
+        eq(0), eq(0), any());
+  }
+
+  @Test
+  void anOutageWhilePollingKeepsTheSubmittedAnalysis() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(
+        scan("SCANNING", "dt-uuid", "dt-token", NOW.minusSeconds(5))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.isProcessing("dt-token"))
+        .thenThrow(new DependencyTrackException("unavailable", 503))
+        .thenReturn(false);
+    when(dependencyTrack.listFindings("dt-uuid"))
+        .thenThrow(new DependencyTrackException("reset", new java.io.IOException("reset")));
+
+    worker.runOnce(NOW);
+    worker.runOnce(NOW.plusSeconds(5));
+
+    verify(dao, times(2)).markScanPolled(eq(10L), eq(worker.owner()), eq(1), any());
+    verify(dao, never()).finishScan(
+        anyLong(), anyString(), anyString(), any(), anyInt(), anyInt(), any());
+  }
+
+  @Test
+  void aPermanentPollingErrorFailsTheScan() {
+    when(dao.findScan(10L)).thenReturn(Optional.of(
+        scan("SCANNING", "dt-uuid", "dt-token", NOW.minusSeconds(5))));
+    when(dependencyTrack.isConfigured()).thenReturn(true);
+    when(dependencyTrack.isProcessing("dt-token"))
+        .thenThrow(new DependencyTrackException("forbidden", 403));
+
+    worker.runOnce(NOW);
+
+    verify(dao).finishScan(eq(10L), eq(worker.owner()), eq("FAILED"), eq("forbidden"),
+        eq(0), eq(0), any());
+  }
+
+  @Test
   void failuresWithoutAMessageAreReportedByType() {
     when(dao.findScan(10L)).thenReturn(Optional.of(scan("PENDING", null, null, null)));
     when(dao.findApplication(5L)).thenThrow(new NullPointerException());

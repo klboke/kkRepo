@@ -147,6 +147,22 @@ class HttpDependencyTrackClientTest {
   }
 
   @Test
+  void onlyFailuresThatMayPassAreTransient() {
+    for (int status : new int[] {408, 429, 500, 502, 503, 504}) {
+      assertTrue(new DependencyTrackException("x", status).isTransient(), "HTTP " + status);
+    }
+    for (int status : new int[] {200, 400, 401, 403, 404, 409}) {
+      assertFalse(new DependencyTrackException("x", status).isTransient(), "HTTP " + status);
+    }
+    assertTrue(new DependencyTrackException("x", new IOException("reset")).isTransient());
+    assertTrue(new DependencyTrackException("x", new InterruptedException()).isTransient());
+    assertFalse(new DependencyTrackException("x").isTransient());
+    // Jackson errors extend IOException, but the same malformed payload would come back.
+    assertFalse(new DependencyTrackException("x",
+        new com.fasterxml.jackson.core.JsonParseException(null, "bad json")).isTransient());
+  }
+
+  @Test
   void malformedProjectPayloadsAreRejected() {
     stub.respond("GET", "/api/v1/project/lookup", 200, "{\"name\":\"no-uuid\"}");
 
