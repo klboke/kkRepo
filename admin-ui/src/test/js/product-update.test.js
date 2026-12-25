@@ -48,6 +48,10 @@ function fixture(responses) {
       intervalDelay = delay;
       return 17;
     },
+    clearInterval(id) {
+      assert.equal(id, 17);
+      intervalCallback = null;
+    },
   };
   return {
     attributes,
@@ -88,6 +92,42 @@ test("checks immediately, polls every 30 seconds, and links the exact latest rel
   );
 });
 
+test("an explicit opt-out stops polling after the initial request", async () => {
+  const view = fixture([{ payload: { status: "unavailable", enabled: false } }]);
+  const binding = productUpdate.bind(view.documentRef, view.windowRef);
+  const queuedTick = view.interval().callback;
+  await binding.initialCheck;
+
+  assert.equal(view.interval().callback, null);
+  queuedTick();
+  assert.equal(await binding.check(), false);
+  assert.equal(view.requests.length, 1);
+  assert.equal(view.link.hidden, true);
+});
+
+test("disabling checks clears the last update even across language changes", async () => {
+  const view = fixture([
+    {
+      payload: {
+        status: "ok",
+        latestVersion: "0.9.0",
+        releaseUrl: "https://github.com/klboke/kkRepo/releases/tag/v0.9.0",
+        updateAvailable: true,
+      },
+    },
+    { payload: { status: "unavailable", enabled: false } },
+  ]);
+  const binding = productUpdate.bind(view.documentRef, view.windowRef);
+  await binding.initialCheck;
+  assert.equal(view.link.hidden, false);
+
+  assert.equal(await binding.check(), true);
+  view.listeners.get("kkrepo:i18n-change")();
+  assert.equal(view.interval().callback, null);
+  assert.equal(view.link.hidden, true);
+  assert.equal(view.attributes.has("href"), false);
+});
+
 test("keeps the last successful update when a later request fails", async () => {
   const releaseUrl = "https://github.com/klboke/kkRepo/releases/tag/v0.9.0";
   const view = fixture([
@@ -105,6 +145,7 @@ test("keeps the last successful update when a later request fails", async () => 
   await binding.initialCheck;
 
   assert.equal(await binding.check(), false);
+  assert.equal(typeof view.interval().callback, "function");
   assert.equal(view.link.hidden, false);
   assert.equal(view.attributes.get("href"), releaseUrl);
 });
@@ -121,6 +162,7 @@ test("keeps the last successful update when kkRepo cannot reach GitHub", async (
       },
     },
     { payload: { status: "unavailable" } },
+    { payload: { status: "ok", updateAvailable: false } },
   ]);
   const binding = productUpdate.bind(view.documentRef, view.windowRef);
   await binding.initialCheck;
@@ -128,6 +170,10 @@ test("keeps the last successful update when kkRepo cannot reach GitHub", async (
   assert.equal(await binding.check(), false);
   assert.equal(view.link.hidden, false);
   assert.equal(view.attributes.get("href"), releaseUrl);
+  view.interval().callback();
+  await new Promise(setImmediate);
+  assert.equal(view.requests.length, 3);
+  assert.equal(view.link.hidden, true);
 });
 
 test("hides a previously visible update after the current version catches up", async () => {

@@ -28,6 +28,12 @@ semantics:
 | Valid Until days | Optional, `0`-`3650` | Applies to locally re-signed Release metadata |
 | Origin / Label | Defaults to `kkRepo` | Applies to locally re-signed Release metadata |
 
+Nexus can store `*` as the Distribution of a hosted repository. After migration, Admin and
+REST show the original value. An upgrade needs no database edits or repeat migration. Choose
+the actual distribution (for example, `bookworm`) before importing packages, uploading, or
+rebuilding metadata. kkRepo never creates a suite named `*`. New hosted repositories still
+require a named distribution.
+
 APT proxies preserve a standalone `*` in the Distribution field during Nexus migration and REST
 updates. Leave **Enforce distribution** off to serve multiple distributions. With enforcement on,
 the configured value is matched literally, so `*` blocks requests for named distributions.

@@ -75,6 +75,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.TaskStatus;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -381,6 +382,20 @@ public abstract class PersistenceApiContract {
       assertTrue(reread.attributes().containsKey("secretKey"));
       assertEquals(empty, reread.attributes().get("accessKey"));
       assertEquals(empty, reread.attributes().get("secretKey"));
+    }
+  }
+
+  @Test
+  void ossRoleSelectionRoundTripsWithoutThePreviousStaticCredentials() {
+    var dao = stores().blobStores();
+    String endpoint = "https://oss-cn-hangzhou.aliyuncs.com";
+    long id = dao.insert(new BlobStoreRecord(null, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "",
+        Map.of("engine", "oss-native", "accessKey", "test-ak", "secretKey", "test-sk")));
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      Map<String, Object> attributes = Map.of("engine", "oss-native", "credentialSource", role,
+          "accessKey", "", "secretKey", "");
+      dao.updateById(new BlobStoreRecord(id, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "", attributes));
+      assertEquals(attributes, dao.findById(id).orElseThrow().attributes());
     }
   }
 
@@ -8619,6 +8634,55 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void browseUploadRecreatesAncestorsPrunedAfterItsPathLookup() throws Exception {
+    long repo = createRepository("browse-parent-pruned", RepositoryFormat.RAW);
+    var nodes = stores().browseNodes();
+    String oldPath = "keep/rebuild/dir/old";
+    String newPath = "keep/rebuild/dir/new";
+    long oldAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        oldPath, sha256(oldPath), "old", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    long newAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        newPath, sha256(newPath), "new", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    String sibling = "keep/sibling";
+    long kept = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        sibling, sha256(sibling), "sibling", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    nodes.upsertPathAncestors(repo, sibling, kept, null);
+    nodes.upsertPathAncestors(repo, oldPath, oldAsset, null);
+    var pruned = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var uploading = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var deletion = executor.submit(() -> inTransaction(() -> {
+        int removed = nodes.deleteByAssetId(oldAsset);
+        pruned.countDown();
+        await(commit);
+        return removed;
+      }));
+      await(pruned);
+      var upload = executor.submit(() -> inTransaction(() -> {
+        assertTrue(nodes.findNode(repo, "keep/rebuild/dir").isPresent());
+        uploading.countDown();
+        nodes.upsertPathAncestors(repo, newPath, newAsset, null);
+        return null;
+      }));
+      try {
+        await(uploading);
+        // The directory still appears in the reader's snapshot, but the prune owns its lock.
+        assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> upload.get(150, java.util.concurrent.TimeUnit.MILLISECONDS));
+      } finally {
+        commit.countDown();
+      }
+      assertEquals(1, deletion.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      upload.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertTrue(nodes.findNode(repo, oldPath).isEmpty());
+    assertEquals(kept, nodes.findNode(repo, sibling).orElseThrow().assetId());
+    assertEquals(newAsset, nodes.findNode(repo, newPath).orElseThrow().assetId());
+    assertEquals(List.of(newPath), nodes.listChildPaths(repo, "keep/rebuild/dir"));
+  }
+
+  @Test
   void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
     long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
     var nodes = stores().browseNodes();
@@ -8650,6 +8714,34 @@ public abstract class PersistenceApiContract {
       return null;
     });
     assertEquals(6, nodes.listChildPaths(repo, "common/parent").size());
+  }
+
+  @Test
+  void repositoryMigrationMatchesMutableFilesByRepositoryPathDigestAndLength() {
+    long store = stores().blobStores().insert(blobStore("mutable-store"));
+    long repo = insertRepository("mutable-target", RepositoryFormat.YUM, store);
+    long other = insertRepository("mutable-other", RepositoryFormat.YUM, store);
+    var dao = stores().repositoryDataMigrations();
+    var assets = stores().assets();
+    long blob = assets.insertBlob(blob(store, "index", "index-ref"));
+    String path = "repodata/repomd.xml";
+    var key = ByteBuffer.wrap(PersistenceHashes.pathHash(path));
+    long id = assets.insertAsset(new AssetRecord(null, repo, null, blob, RepositoryFormat.YUM,
+        path, key.array(), "repomd.xml", "METADATA", "application/xml", 42L, null, Instant.EPOCH, Map.of()));
+    String hash = "2".repeat(64);
+    var matching = new RepositoryDataMigrationDao.ExpectedContent(hash, 42);
+    var absent = ByteBuffer.wrap(PersistenceHashes.pathHash(path + ".sha256"));
+    inTransaction(() -> {
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of()).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(other, Map.of(key, matching)).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent(hash, 41))).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent("3".repeat(64), 42))).isEmpty());
+      assertEquals(Map.of(key, new RepositoryDataMigrationDao.TargetAssetRef(null, id, blob)),
+          dao.findMatchingTargetAssets(repo, Map.of(key, matching, absent, matching)));
+      return null;
+    });
   }
 
   @Test

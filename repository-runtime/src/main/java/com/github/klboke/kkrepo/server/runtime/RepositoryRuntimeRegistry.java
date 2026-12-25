@@ -67,8 +67,9 @@ public class RepositoryRuntimeRegistry {
     this.outboundProxySettings = settings;
   }
 
-  private Optional<RepositoryRuntime> project(Optional<RepositoryRuntime> runtime) {
-    return routingPolicy == null ? runtime : runtime.map(routingPolicy::project);
+  private RepositoryRuntime resolveRoutes(RuntimeTemplate template) {
+    RepositoryRuntime runtime = template.bind(outboundProxySettings);
+    return routingPolicy == null ? runtime : routingPolicy.project(runtime);
   }
 
   private final RepositoryDao repositoryDao;
@@ -76,7 +77,7 @@ public class RepositoryRuntimeRegistry {
   private final SharedCache cache;
   private final ObjectMapper objectMapper;
   private final CatalogCacheBroadcaster broadcaster;
-  private final LocalCache<String, Optional<RepositoryRuntime>> localRuntimes;
+  private final LocalCache<String, Optional<RuntimeTemplate>> localRuntimes;
   private final LocalCache<String, Optional<RepositoryRecord>> localRecordsByName;
   private final LocalCache<Long, RepositoryRecord> localRecordsById;
   private final AtomicBoolean subscribed = new AtomicBoolean();
@@ -106,7 +107,7 @@ public class RepositoryRuntimeRegistry {
     this.ttl = Duration.ofSeconds(Math.max(0, ttlSeconds));
     Duration localTtl = this.ttl.isZero() ? Duration.ofSeconds(1) : this.ttl;
     this.localRuntimes = LocalCacheFactory.standard()
-        .<String, Optional<RepositoryRuntime>>builder("repository-runtimes")
+        .<String, Optional<RuntimeTemplate>>builder("repository-runtimes")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
@@ -130,7 +131,7 @@ public class RepositoryRuntimeRegistry {
     this.ttl = Duration.ofSeconds(Math.max(0, ttlSeconds));
     Duration localTtl = this.ttl.isZero() ? Duration.ofSeconds(1) : this.ttl;
     this.localRuntimes = LocalCacheFactory.standard()
-        .<String, Optional<RepositoryRuntime>>builder("repository-runtimes")
+        .<String, Optional<RuntimeTemplate>>builder("repository-runtimes")
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
@@ -147,39 +148,39 @@ public class RepositoryRuntimeRegistry {
   }
 
   public Optional<RepositoryRuntime> resolve(String name) {
-    return project(resolveUnfiltered(name));
+    return resolveUnfiltered(name).map(this::resolveRoutes);
   }
 
-  private Optional<RepositoryRuntime> resolveUnfiltered(String name) {
+  private Optional<RuntimeTemplate> resolveUnfiltered(String name) {
     if (ttl.isZero() || cache == null) {
       return resolveFresh(name);
     }
-    Optional<RepositoryRuntime> local = localRuntimes.getIfPresent(name);
+    Optional<RuntimeTemplate> local = localRuntimes.getIfPresent(name);
     if (local != null) {
       return local;
     }
-    Optional<Optional<RepositoryRuntime>> cached = readCached(name);
+    Optional<Optional<RuntimeTemplate>> cached = readCached(name);
     if (cached.isPresent()) {
       localRuntimes.put(name, cached.get());
       return cached.get();
     }
     // Multiple concurrent misses on the same name are acceptable; the cache only holds a
     // recoverable runtime snapshot.
-    Optional<RepositoryRuntime> resolved = resolveFresh(name);
-    if (resolved.isEmpty() || !requiresFreshProxyRuntime(resolved.get())) {
+    Optional<RuntimeTemplate> resolved = resolveFresh(name);
+    if (resolved.isEmpty() || !containsCredentials(resolved.get().runtime())) {
       writeCached(name, resolved);
     }
     return resolved;
   }
 
   @Transactional(readOnly = true)
-  protected Optional<RepositoryRuntime> resolveFresh(String name) {
+  protected Optional<RuntimeTemplate> resolveFresh(String name) {
     return repositoryDao.findByName(name).map(record -> {
-      RepositoryRuntime runtime = toRuntime(record, new HashSet<>());
-      if (!ttl.isZero() && !requiresFreshProxyRuntime(runtime) && !containsProxySecret(record)) {
+      RuntimeTemplate template = template(record);
+      if (!ttl.isZero() && !containsCredentials(template.runtime()) && !containsProxySecret(record)) {
         cacheRecord(record);
       }
-      return runtime;
+      return template;
     });
   }
 
@@ -187,8 +188,8 @@ public class RepositoryRuntimeRegistry {
   @Transactional(readOnly = true)
   public Optional<RepositoryRuntime> resolveFreshById(long id) {
     return repositoryDao.findById(id)
-        .map(record -> toRuntime(record, new HashSet<>()))
-        .map(runtime -> routingPolicy == null ? runtime : routingPolicy.project(runtime));
+        .map(this::template)
+        .map(this::resolveRoutes);
   }
 
   /**
@@ -200,17 +201,17 @@ public class RepositoryRuntimeRegistry {
     if (record == null) return Optional.empty();
     if (!ttl.isZero()) {
       RepositoryRecord cachedRecord = localRecordsById.getIfPresent(record.id());
-      Optional<RepositoryRuntime> cachedRuntime = localRuntimes.getIfPresent(record.name());
+      Optional<RuntimeTemplate> cachedRuntime = localRuntimes.getIfPresent(record.name());
       if (record.equals(cachedRecord) && cachedRuntime != null) {
-        return project(cachedRuntime);
+        return cachedRuntime.map(this::resolveRoutes);
       }
     }
-    RepositoryRuntime runtime = toRuntime(record, new HashSet<>());
-    if (!ttl.isZero() && !requiresFreshProxyRuntime(runtime) && !containsProxySecret(record)) {
+    RuntimeTemplate template = template(record);
+    if (!ttl.isZero() && !containsCredentials(template.runtime()) && !containsProxySecret(record)) {
       cacheRecord(record);
-      writeCached(record.name(), Optional.of(runtime));
+      writeCached(record.name(), Optional.of(template));
     }
-    return project(Optional.of(runtime));
+    return Optional.of(resolveRoutes(template));
   }
 
   /** Name-keyed record lookup used by request filters before protocol dispatch. */
@@ -296,7 +297,7 @@ public class RepositoryRuntimeRegistry {
     if (cache != null) cache.evictByPrefix(CACHE_NAMESPACE, "");
   }
 
-  private Optional<Optional<RepositoryRuntime>> readCached(String name) {
+  private Optional<Optional<RuntimeTemplate>> readCached(String name) {
     Optional<String> cached = cache.getString(CACHE_NAMESPACE, name);
     if (cached.isEmpty()) {
       return Optional.empty();
@@ -306,22 +307,25 @@ public class RepositoryRuntimeRegistry {
       return Optional.of(Optional.empty());
     }
     try {
-      return Optional.of(Optional.of(objectMapper.readValue(payload, RepositoryRuntime.class)));
+      RepositoryRuntime runtime = objectMapper.readValue(payload, RepositoryRuntime.class);
+      return Optional.of(Optional.of(new RuntimeTemplate(runtime, Set.of())));
     } catch (JsonProcessingException e) {
       cache.evict(CACHE_NAMESPACE, name);
       return Optional.empty();
     }
   }
 
-  private void writeCached(String name, Optional<RepositoryRuntime> runtime) {
-    localRuntimes.put(name, runtime);
-    if (cache == null) return;
-    if (runtime.isEmpty()) {
+  private void writeCached(String name, Optional<RuntimeTemplate> template) {
+    localRuntimes.put(name, template);
+    // Keep inheritance local. A replica reading the legacy JSON shape would treat an
+    // unbound proxy as DIRECT. Never serialize a resolved system proxy or its credentials.
+    if (cache == null || (template.isPresent() && !template.get().inherited().isEmpty())) return;
+    if (template.isEmpty()) {
       cache.putString(CACHE_NAMESPACE, name, MISSING, ttl);
       return;
     }
     try {
-      cache.putString(CACHE_NAMESPACE, name, objectMapper.writeValueAsString(runtime.get()), ttl);
+      cache.putString(CACHE_NAMESPACE, name, objectMapper.writeValueAsString(template.get().runtime()), ttl);
     } catch (JsonProcessingException e) {
       throw new IllegalStateException("Failed caching repository runtime " + name, e);
     }
@@ -345,7 +349,32 @@ public class RepositoryRuntimeRegistry {
     return value != null && !value.toString().isBlank();
   }
 
-  private RepositoryRuntime toRuntime(RepositoryRecord record, Set<Long> resolving) {
+  /**
+   * Cache only the catalog structure. One resolution, including all nested groups, sees one
+   * database revision. A subsequent resolution on any replica picks up a change immediately,
+   * even when the system proxy was previously disabled.
+   */
+  private record RuntimeTemplate(RepositoryRuntime runtime, Set<Long> inherited) {
+    RepositoryRuntime bind(OutboundProxySettings settings) {
+      return inherited.isEmpty() ? runtime : bind(runtime, settings.runtimeProxy());
+    }
+
+    private RepositoryRuntime bind(RepositoryRuntime node, OutboundProxyConfig system) {
+      if (inherited.contains(node.id())) {
+        return node.withRouting(node.members(), system);
+      }
+      if (node.members().isEmpty()) return node;
+      return node.withMembers(node.members().stream().map(member -> bind(member, system)).toList());
+    }
+  }
+
+  private RuntimeTemplate template(RepositoryRecord record) {
+    Set<Long> inherited = new HashSet<>();
+    RepositoryRuntime root = toRuntime(record, new HashSet<>(), inherited);
+    return new RuntimeTemplate(root, Set.copyOf(inherited));
+  }
+
+  private RepositoryRuntime toRuntime(RepositoryRecord record, Set<Long> resolving, Set<Long> inherited) {
     Map<String, Object> attrs = record.attributes() == null ? Map.of() : record.attributes();
     Object proxyRaw = attrs.get("proxy");
     Object rawRaw = attrs.get("raw");
@@ -360,7 +389,7 @@ public class RepositoryRuntimeRegistry {
     String proxyRemotePassword = null;
     String proxyRemoteBearerToken = null;
     Set<String> allowedRedirectHosts = Set.of();
-    com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig outboundProxy = null;
+    OutboundProxyConfig outboundProxy = null;
     if (proxyRaw instanceof Map<?, ?> proxyMap) {
       contentMaxAge = asInt(proxyMap.get("contentMaxAgeMinutes"));
       metadataMaxAge = asInt(proxyMap.get("metadataMaxAgeMinutes"));
@@ -381,7 +410,10 @@ public class RepositoryRuntimeRegistry {
       allowedRedirectHosts = asStringSet(proxyMap.get("allowedRedirectHosts"));
       outboundProxy = switch (OutboundProxyConfig.mode(proxyMap)) {
         case DIRECT -> null;
-        case INHERIT -> outboundProxySettings.runtimeProxy();
+        case INHERIT -> {
+          inherited.add(record.id());
+          yield null;
+        }
         case OVERRIDE -> OutboundProxyConfig.fromAttributes(proxyMap);
       };
     }
@@ -417,7 +449,7 @@ public class RepositoryRuntimeRegistry {
           List<RepositoryRecord> rows = repositoryDao.listMembers(record.id());
           List<RepositoryRuntime> resolved = new ArrayList<>(rows.size());
           for (RepositoryRecord row : rows) {
-            resolved.add(toRuntime(row, resolving));
+            resolved.add(toRuntime(row, resolving, inherited));
           }
           members = List.copyOf(resolved);
         } finally {
@@ -440,7 +472,8 @@ public class RepositoryRuntimeRegistry {
         record.blobStoreId(),
         record.writePolicy(),
         record.versionPolicy(),
-        record.layoutPolicy(),
+        record.format() == RepositoryFormat.YUM && record.type() == RepositoryType.HOSTED
+            ? RepositoryAttributes.yumDeployPolicy(attrs) : record.layoutPolicy(),
         record.strictContentTypeValidation(),
         record.proxyRemoteUrl(),
         contentMaxAge,
@@ -494,22 +527,18 @@ public class RepositoryRuntimeRegistry {
     return Set.copyOf(result);
   }
 
-  private static boolean requiresFreshProxyRuntime(RepositoryRuntime runtime) {
+  private static boolean containsCredentials(RepositoryRuntime runtime) {
     if (runtime.proxyRemotePassword() != null && !runtime.proxyRemotePassword().isBlank()) {
       return true;
     }
     if (runtime.proxyRemoteBearerToken() != null && !runtime.proxyRemoteBearerToken().isBlank()) {
       return true;
     }
-    // A system snapshot is loaded from the database for each inherited runtime, including
-    // when it is disabled. A cached group must not retain old routes for its members.
-    if (runtime.outboundProxy() != null
-        && (runtime.outboundProxy().systemRevision() != null
-            || nonBlank(runtime.outboundProxy().password()))) {
+    if (runtime.outboundProxy() != null && nonBlank(runtime.outboundProxy().password())) {
       return true;
     }
     for (RepositoryRuntime member : runtime.members()) {
-      if (requiresFreshProxyRuntime(member)) {
+      if (containsCredentials(member)) {
         return true;
       }
     }

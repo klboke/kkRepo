@@ -107,6 +107,27 @@ class MavenProxyServiceReleaseAgeTest {
   }
 
   @Test
+  void repeatedChecksumsUseOnlyTheRequestedPathEvenWhenMetadataIsFiltered() throws Exception {
+    Fixture fixture = fixture();
+    fixture.cached(METADATA_PATH, METADATA);
+    fixture.pom("1.0", NOW.minus(Duration.ofHours(100)));
+    fixture.pom("1.1", NOW.minus(Duration.ofHours(49)));
+    fixture.pom("1.2", NOW.minus(Duration.ofHours(1)));
+    var proxy = runtime(FORTY_EIGHT_HOURS);
+    String missing = METADATA_PATH + ".md5.sha256";
+    fixture.upstreamMissing(missing);
+    String explicit = METADATA_PATH + ".sha1.sha1";
+    fixture.cached(explicit, "explicit upstream file");
+
+    for (boolean head : new boolean[] {true, false}) {
+      assertThrows(RepositoryExceptions.NotFoundException.class,
+          () -> fixture.service.get(proxy, path(missing), head));
+    }
+    assertEquals("explicit upstream file", body(fixture.service.get(proxy, path(explicit), false)));
+    verify(fixture.fetcher, never()).fetchWithBodyRetry(any(), endsWith(".pom"), any());
+  }
+
+  @Test
   void filteredHeadReportsTheLengthOfTheSameFilteredDocument() throws Exception {
     Fixture fixture = fixture();
     fixture.cached(METADATA_PATH, METADATA);
