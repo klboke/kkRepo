@@ -59,6 +59,8 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+To disable GitHub version checks on MySQL or PostgreSQL, run `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` on first setup. Quickstart saves the setting in `.env` and defaults to `true`. For an existing installation, edit `.env` and rerun Quickstart with an image that supports the setting. A shell override applies only to that run.
+
 By default, it starts:
 
 - The JVM runtime from `ghcr.io/klboke/kkrepo:1.8.1`

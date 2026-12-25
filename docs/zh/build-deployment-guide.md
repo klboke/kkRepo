@@ -59,6 +59,8 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+MySQL 和 PostgreSQL 部署都可以在首次安装时执行 `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` 关闭 GitHub 版本检查。Quickstart 会将该设置保存到 `.env`，默认值为 `true`。已有部署请修改 `.env`，使用支持该设置的镜像重新运行 Quickstart。已有 `.env` 时，命令行传入的环境变量只对本次运行生效。
+
 默认会启动：
 
 - `ghcr.io/klboke/kkrepo:1.8.1` 中的 JVM 运行时
