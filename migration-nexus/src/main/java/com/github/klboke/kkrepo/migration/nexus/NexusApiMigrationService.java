@@ -231,6 +231,8 @@ public class NexusApiMigrationService {
     NexusMigrationPlan migrationPlan = withRepositoryManualActions(
         new MigrationPlanBuilder().build(sourceProfile, new MigrationScope(List.of(), true, false)),
         inventory);
+    List<String> warnings = new ArrayList<>(inventory.warnings());
+    warnings.addAll(sourceProfile.warnings());
     List<UnsupportedRepository> unsupported = new ArrayList<>();
     List<RepositoryMigrationPlan> repositoriesToMigrate = new ArrayList<>();
     List<GroupRepositoryMigrationPlan> groupRepositories = new ArrayList<>();
@@ -258,6 +260,11 @@ public class NexusApiMigrationService {
         continue;
       }
       supported++;
+      if ("apt".equalsIgnoreCase(format) && "hosted".equalsIgnoreCase(type)
+          && "*".equals(string(nested(aptSettings(document), "distribution")))) {
+        warnings.add("APT hosted repository " + name
+            + " uses '*'. Set a named distribution before importing packages or publishing metadata.");
+      }
       String credentialRisk = "proxy".equalsIgnoreCase(type) ? proxyCredentialRisk(document) : null;
       String manualActionRisk = repositoryManualActionRisk(document);
       repositoriesToMigrate.add(new RepositoryMigrationPlan(
@@ -288,8 +295,6 @@ public class NexusApiMigrationService {
     }
     NexusSecurityPreflight security = securityPreflight(inventory.securityExport());
     List<String> missingPasswordUsers = passwordResetRequiredUsers(inventory.securityExport());
-    List<String> warnings = new ArrayList<>(inventory.warnings());
-    warnings.addAll(sourceProfile.warnings());
     if (!unsupported.isEmpty()) {
       warnings.add("Unsupported repositories will be skipped.");
     }
@@ -1204,12 +1209,14 @@ public class NexusApiMigrationService {
     return Map.of("indexPath", indexPath);
   }
 
+  private static Object aptSettings(RepositoryDocument document) {
+    Object raw = value(document, "apt");
+    return raw instanceof Map<?, ?> ? raw : nested(value(document, "attributes"), "apt");
+  }
+
   private static Map<String, Object> aptAttributes(
       RepositoryDocument document, RepositoryRecipe recipe) {
-    Object raw = value(document, "apt");
-    if (!(raw instanceof Map<?, ?>)) {
-      raw = nested(value(document, "attributes"), "apt");
-    }
+    Object raw = aptSettings(document);
     String distribution = string(nested(raw, "distribution"));
     boolean flat = bool(nested(raw, "flat"), false);
     boolean hosted = recipe.type() == RepositoryType.HOSTED;
