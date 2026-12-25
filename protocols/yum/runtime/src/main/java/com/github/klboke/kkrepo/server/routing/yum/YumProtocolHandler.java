@@ -44,7 +44,9 @@ public final class YumProtocolHandler implements RepositoryProtocolHandler {
       case "GET", "HEAD" -> {
         boolean headOnly = HttpMethod.HEAD.equals(context.method());
         RepositoryResponse response = yum.get(runtime, path, headOnly);
-        yield headOnly ? http.toHeadResponse(response, request) : http.toStreamingResponse(response, request);
+        // dnf and yum resume an interrupted package download with a byte range.
+        yield headOnly ? http.toHeadResponse(response, request)
+            : http.toStreamingResponse(response, request, path.endsWith(".rpm"));
       }
       case "PUT" -> {
         try (InputStream body = request.getInputStream()) {
