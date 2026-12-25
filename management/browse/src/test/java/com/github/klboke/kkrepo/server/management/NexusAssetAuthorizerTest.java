@@ -50,6 +50,7 @@ class NexusAssetAuthorizerTest {
         request, repository, "file.zip", PermissionAction.READ);
 
     assertSame(anonymous, request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
+    assertEquals("anonymous", authorizer.requireUserId(request));
     assertSame(repository, request.getAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE));
     assertEquals(
         "nexus:repository-view:raw:raw-hosted:read",

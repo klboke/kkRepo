@@ -70,6 +70,16 @@ curl -u alice:"$KKREPO_PASSWORD" \
   https://nexus.example.com/repository/maven-releases/com/acme/app/1.0.0/app-1.0.0.jar
 ```
 
+### sbt, Ivy and Coursier
+
+These clients select a stored credential by host and by the realm of the Basic challenge. When the credential files were written for Nexus, keep its realm on every kkrepo replica:
+
+```bash
+KKREPO_COMPATIBILITY_BASIC_REALM="Sonatype Nexus Repository Manager"
+```
+
+The default realm is `kkrepo`.
+
 ## npm
 
 Project-level `.npmrc`:

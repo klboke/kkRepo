@@ -11,6 +11,16 @@
   </parent>
   <artifactId>kkrepo-storage-s3</artifactId>
   <name>kkrepo-storage-s3</name>
+  <dependencyManagement>
+    <dependencies>
+      <!-- credentials-java otherwise resolves Tea from an open version range. -->
+      <dependency>
+        <groupId>com.aliyun</groupId>
+        <artifactId>tea</artifactId>
+        <version>1.4.3</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>com.github.klboke</groupId>
@@ -48,6 +58,23 @@
       <groupId>com.aliyun</groupId>
       <artifactId>alibabacloud-oss-v2</artifactId>
       <version>0.6.2</version>
+    </dependency>
+    <dependency>
+      <groupId>com.aliyun</groupId>
+      <artifactId>credentials-java</artifactId>
+      <version>1.0.9</version>
+      <exclusions>
+        <!-- The role providers use URLConnection. Keep Tea's unused HTTP stack and the
+             upstream coverage agent out of the server and Native Image. -->
+        <exclusion>
+          <groupId>com.squareup.okhttp3</groupId>
+          <artifactId>okhttp</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.jacoco</groupId>
+          <artifactId>org.jacoco.agent</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

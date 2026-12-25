@@ -183,6 +183,25 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void repositoryChallengeUsesTheConfiguredRealmForClientsThatMatchOnIt() throws Exception {
+    RepositorySecurityFilter filter = filter(
+        new StubAuthenticationService(subject("anonymous")),
+        new RecordingDecisionService(AccessDecision.deny("missing permission")),
+        new FakeRepositoryDao(repository("maven-public")),
+        true);
+    filter.setBasicRealm("Sonatype Nexus Repository Manager");
+    ResponseState response = new ResponseState();
+
+    filter.doFilter(
+        request("GET", "/repository/maven-public/junit/junit/4.13.2/junit-4.13.2.pom"),
+        response.proxy(),
+        new ChainState());
+
+    assertEquals("Basic realm=\"Sonatype Nexus Repository Manager\"",
+        response.headers.get("WWW-Authenticate"));
+  }
+
+  @Test
   void nugetAnonymousReadWithoutPermissionChallengesForBasicCredentials() throws Exception {
     StubAuthenticationService authentication =
         new StubAuthenticationService(subject("docker-anon"));

@@ -81,6 +81,7 @@ kkrepo 使用 Nexus 风格 privilege。仓库权限动作包括：
 | 通用仓库 `PUT` | `edit` |
 | 通用仓库 `DELETE` | `delete` |
 | Nexus Components API `POST /service/rest/v1/components` | 仓库 `edit`；Raw 和 Maven 需要对每个目标路径拥有 `edit`（见下文） |
+| Nexus Assets API `/service/rest/v1/assets` | 列表需要 `browse`，读取单个资产需要 `read`，删除需要 `delete` |
 | 管理仓库配置 | repository administration privilege |
 | 管理用户、角色、realm、blob store | application/security/blob-store privilege |
 
@@ -252,7 +253,15 @@ KKREPO_OUTBOUND_ALLOWED_HOSTS=
 
 只有确实需要内部上游仓库时才允许内部 host。这可以降低 proxy repository 配置错误带来的 SSRF 类风险。
 
-直连出站请求仍由 kkrepo 在本机解析，并固定到策略允许的 IP。仓库显式配置 HTTP 或 SOCKS5
+Nexus 兼容 API 没有出站代理模式字段。通过该 API 创建代理仓库时，如果系统代理已开启，新仓库会继承系统设置。
+后续通过该 API 更新仓库会保留原有出站方式。通过内部 API 创建仓库时，如果既未指定代理模式也未配置仓库独立代理，
+新仓库默认直连，仍可在 `allowedRedirectHosts` 中使用独立的 `*`。
+
+各副本可以缓存仓库组的成员顺序，缓存中不保存系统代理凭据。解析继承系统代理的仓库或仓库组时，
+同一次解析只从数据库读取一次系统代理设置，所有继承成员共用该版本。修改系统代理、绕过名单或凭据后，
+各副本下一次解析即使用新配置，无须等待仓库缓存过期。
+
+直连出站请求仍由 kkrepo 在本机解析，并固定到策略允许的 IP。仓库使用 HTTP 或 SOCKS5
 出站代理后，上游域名会交给该代理解析，确保代理 DNS 规则和基于域名的路由生效。此时应把所配置的
 代理视为可信出站边界：kkrepo 默认仍会拒绝显式私网 IP 和仅限本地的域名，但无法检查代理内部 DNS
 最终返回的 IP。除非业务明确需要，代理侧应拒绝 loopback、私网、link-local 和云 metadata 目标。

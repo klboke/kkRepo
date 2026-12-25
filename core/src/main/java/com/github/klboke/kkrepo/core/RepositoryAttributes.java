@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.core;
 
+import java.util.Locale;
 import java.util.Map;
 
 /** Typed access to stored catalog attributes shared by runtime snapshots and repository settings. */
@@ -9,6 +10,20 @@ public final class RepositoryAttributes {
   public static String dockerWritableMember(Map<String, Object> attributes) {
     Object value = nested(attributes, "group", "writableMember");
     return value instanceof String name && !name.isBlank() ? name : null;
+  }
+
+  /** Repositories without a stored policy historically accepted non-RPM paths. */
+  public static String yumDeployPolicy(Map<String, Object> attributes) {
+    return normalizeYumDeployPolicy(nested(attributes, "yum", "deployPolicy"));
+  }
+
+  public static String normalizeYumDeployPolicy(Object value) {
+    if (value == null) return "PERMISSIVE";
+    String policy = value.toString().trim().toUpperCase(Locale.ROOT);
+    if (!policy.equals("STRICT") && !policy.equals("PERMISSIVE")) {
+      throw new IllegalArgumentException("yum.deployPolicy must be STRICT or PERMISSIVE");
+    }
+    return policy;
   }
 
   public static int yumRepodataDepth(Map<String, Object> attributes) {

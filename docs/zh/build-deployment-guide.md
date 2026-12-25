@@ -59,6 +59,8 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+MySQL 和 PostgreSQL 部署都可以在首次安装时执行 `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` 关闭 GitHub 版本检查。Quickstart 会将该设置保存到 `.env`，默认值为 `true`。已有部署请修改 `.env`，使用支持该设置的镜像重新运行 Quickstart。已有 `.env` 时，命令行传入的环境变量只对本次运行生效。
+
 默认会启动：
 
 - `ghcr.io/klboke/kkrepo:1.8.1` 中的 JVM 运行时
@@ -388,7 +390,7 @@ WantedBy=multi-user.target
 
 HTTPS S3/MinIO 或上游仓库使用内部 CA 时，请参考[自定义 CA 证书](outbound-tls.md)。JVM 和 Native 均可通过 `KKREPO_TLS_CA_CERTIFICATES` 指定 PEM 证书包。
 
-如需使用 EC2 实例角色、EKS Pod Identity 或 IRSA，而不配置静态密钥，请参阅 [S3 凭据与 IAM 角色](s3-credentials.md)。该指南包含 IAM 权限、信任策略、ServiceAccount 配置，以及将已有 Blob Store 切换到 AWS 默认凭据链的方法。
+如需免静态密钥访问存储，请参阅 [S3 与 OSS 凭据](s3-credentials.md)。该指南覆盖 EC2 实例角色、EKS Pod Identity、IRSA、阿里云 ECS RAM 角色和 ACK RRSA。
 
 ## Azure Blob Storage
 

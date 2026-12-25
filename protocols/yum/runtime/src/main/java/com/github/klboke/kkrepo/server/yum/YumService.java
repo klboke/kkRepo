@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.protocol.yum.RpmFile;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
+import com.github.klboke.kkrepo.protocol.yum.YumPaths;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -93,8 +94,9 @@ public class YumService {
       String createdByIp) {
     ensureHosted(runtime);
     String path = normalize(rawPath);
+    boolean rpm = YumPaths.isRpm(path);
     RepositoryResponse response;
-    if (path.endsWith(".rpm")) {
+    if (rpm) {
       if (YumMetadataDepth.root(path, runtime.yumRepodataDepth()) == null) {
         throw new RepositoryExceptions.BadRequestException("RPM path is above the configured Yum repodata depth");
       }
@@ -102,10 +104,13 @@ public class YumService {
           blankToDefault(contentType, contentType(path)), createdBy, createdByIp,
           file -> rpmComponent(runtime, path, file));
     } else {
+      if ("STRICT".equals(runtime.layoutPolicy()) && !YumPaths.isComps(path)) {
+        throw new RepositoryExceptions.LayoutPolicyViolation("Invalid path for a Yum repository: " + path);
+      }
       response = hosted.put(runtime, path, body,
           blankToDefault(contentType, contentType(path)), createdBy, createdByIp);
     }
-    if (path.endsWith(".rpm") || YumMetadataDepth.metadataRoot(path) != null) {
+    if (rpm || YumMetadataDepth.metadataRoot(path) != null) {
       enqueueMetadataRebuild(runtime, path);
     }
     return normalizeHostedPutResponse(response);
@@ -138,7 +143,7 @@ public class YumService {
     ensureHosted(runtime);
     String path = normalize(rawPath);
     RepositoryResponse response = hosted.delete(runtime, path);
-    if (response.status() == 204 && (path.endsWith(".rpm") || YumMetadataDepth.metadataRoot(path) != null)) {
+    if (response.status() == 204 && (YumPaths.isRpm(path) || YumMetadataDepth.metadataRoot(path) != null)) {
       enqueueMetadataRebuild(runtime, path);
     }
     return response;
@@ -277,7 +282,7 @@ public class YumService {
     List<RpmAsset> assets = new ArrayList<>();
     Map<Long, AssetBlobRecord> blobs = blobsByAssetId(records);
     for (AssetRecord asset : records) {
-      if (!asset.path().endsWith(".rpm") || asset.assetBlobId() == null) continue;
+      if (!YumPaths.isRpm(asset.path()) || asset.assetBlobId() == null) continue;
       AssetBlobRecord blob = blobs.get(asset.assetBlobId());
       if (blob == null) continue;
       RpmCoordinate coordinate = rpmCoordinate(asset.path());
@@ -291,7 +296,7 @@ public class YumService {
 
   private Map<Long, AssetBlobRecord> blobsByAssetId(List<AssetRecord> assets) {
     List<Long> blobIds = assets.stream()
-        .filter(asset -> asset.path().endsWith(".rpm"))
+        .filter(asset -> YumPaths.isRpm(asset.path()))
         .map(AssetRecord::assetBlobId)
         .filter(id -> id != null)
         .toList();
@@ -466,7 +471,7 @@ public class YumService {
 
   static RpmCoordinate rpmCoordinate(String path) {
     String file = path.substring(path.lastIndexOf('/') + 1);
-    if (file.endsWith(".rpm")) file = file.substring(0, file.length() - 4);
+    if (YumPaths.isRpm(file)) file = file.substring(0, file.lastIndexOf('.'));
     int archSep = file.lastIndexOf('.');
     String arch = archSep > 0 && archSep < file.length() - 1 ? file.substring(archSep + 1) : "noarch";
     String nameVersionRelease = archSep > 0 ? file.substring(0, archSep) : file;
@@ -484,7 +489,7 @@ public class YumService {
 
   private static String contentType(String path) {
     String lower = path.toLowerCase(Locale.ROOT);
-    if (lower.endsWith(".rpm")) return RPM_CONTENT_TYPE;
+    if (YumPaths.isRpm(path)) return RPM_CONTENT_TYPE;
     if (lower.endsWith(".xml")) return XML_CONTENT_TYPE;
     if (lower.endsWith(".gz")) return GZIP_CONTENT_TYPE;
     return "application/octet-stream";

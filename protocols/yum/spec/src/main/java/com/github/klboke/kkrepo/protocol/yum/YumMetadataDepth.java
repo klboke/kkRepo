@@ -32,7 +32,7 @@ public final class YumMetadataDepth {
 
   /** Empty scope retains the existing whole-repository repair contract. */
   public static String rebuildScope(int depth, String path) {
-    String root = path.endsWith(".rpm") ? root(path, depth) : metadataRoot(path);
+    String root = YumPaths.isRpm(path) ? root(path, depth) : metadataRoot(path);
     if (root == null || !root.equals(root(root + "package.rpm", depth))) return "";
     // The existing MySQL marker key uses a case/accent-insensitive collation. Hex preserves path
     // identity without changing that shared table or conflating Fedora/ with fedora/.

@@ -126,7 +126,7 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
             apt.flag("flat", false), apt.flag("enforceDistribution", hosted), null, null, null, null) : null,
         null,
         format == RepositoryFormat.PYPI && proxy ? new PypiSettings(root.section("pypi").text("suffix")) : null,
-        format == RepositoryFormat.YUM && hosted ? new YumSettings(root.section("yum").integer("repodataDepth", 0, 0)) : null,
+        format == RepositoryFormat.YUM && hosted ? yumSettings(root.section("yum")) : null,
         null, proxy ? root.text("routingRule", root.text("routingRuleName", "")) : null);
     return new NexusRepositoryRequest(command, Map.copyOf(options), policies);
   }
@@ -165,6 +165,11 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
         user, password, basic, token, bearer, null, null, null, null, null, null, null, null,
         "ntlm".equals(type) ? "ntlm" : "auto", auth.text("ntlmDomain", ""), auth.text("ntlmHost", ""),
         null, null, http.flag("blocked", false));
+  }
+
+  private static YumSettings yumSettings(NexusFields yum) {
+    return new YumSettings(yum.has("repodataDepth") ? yum.integer("repodataDepth", 0, 0) : null,
+        yum.text("deployPolicy"));
   }
 
   private static String secret(String value) {

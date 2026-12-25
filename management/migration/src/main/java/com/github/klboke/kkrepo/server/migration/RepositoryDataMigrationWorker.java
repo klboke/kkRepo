@@ -10,6 +10,8 @@ import com.github.klboke.kkrepo.migration.nexus.NexusRestClient.RepositoryAssetP
 import com.github.klboke.kkrepo.persistence.jdbc.api.MigrationJobDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.AssetClaim;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.ExpectedContent;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.TargetAssetRef;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
@@ -18,7 +20,9 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,6 +38,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -43,6 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 class RepositoryDataMigrationWorker {
   private static final Logger log = LoggerFactory.getLogger(RepositoryDataMigrationWorker.class);
+  private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
   private static final int DEFAULT_CONCURRENCY = 8;
   private static final int MAX_CONCURRENCY = 64;
   private static final int DISCOVERY_PAGES_PER_RUN = 100;
@@ -186,14 +192,25 @@ class RepositoryDataMigrationWorker {
     if (!complete && (nextCursor == null || nextCursor.isEmpty() || nextCursor.equals(expectedCursor))) {
       throw new IllegalStateException("Incomplete Nexus asset page did not advance the cursor");
     }
+    List<byte[]> immutablePaths = new ArrayList<>(records.size());
+    Map<ByteBuffer, ExpectedContent> expected = new LinkedHashMap<>();
+    boolean hostedYum = repositoryJob.format() == RepositoryFormat.YUM
+        && "HOSTED".equalsIgnoreCase(optionString(repositoryJob, "sourceType"));
+    for (var record : records) {
+      if (!RepositoryDataMigrationPaths.requiresRefresh(repositoryJob.format(), record.sourcePath())) {
+        immutablePaths.add(record.sourcePathHash());
+      } else if (hostedYum) {
+        ExpectedContent content = yumBlobContent(record);
+        if (content != null) expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
+      }
+    }
     boolean stored = transactionTemplate.execute(status -> {
-      Map<java.nio.ByteBuffer, RepositoryDataMigrationDao.TargetAssetRef> existingTargets =
-          migrationDao.findTargetAssetsByPathHash(
-              repositoryJob.targetRepositoryId(),
-              records.stream()
-                  .filter(record -> !RepositoryDataMigrationPaths.requiresRefresh(
-                      repositoryJob.format(), record.sourcePath()))
-                  .map(RepositoryDataMigrationAssetRecord::sourcePathHash).toList());
+      long target = repositoryJob.targetRepositoryId();
+      Map<ByteBuffer, TargetAssetRef> existingTargets = migrationDao.findTargetAssetsByPathHash(target, immutablePaths);
+      if (!expected.isEmpty()) {
+        existingTargets = new HashMap<>(existingTargets);
+        existingTargets.putAll(migrationDao.findMatchingTargetAssets(target, expected));
+      }
       return migrationDao.storeDiscoveryPage(repositoryJob.id(), expectedCursor, nextCursor,
           complete, release, records, existingTargets);
     });
@@ -202,6 +219,29 @@ class RepositoryDataMigrationWorker {
           repositoryJob.sourceRepositoryName(), page.warnings());
     }
     return complete || !stored;
+  }
+
+  // Hosted Yum serves the stored bytes. Only trust the asset blob's own checksum,
+  // never a package digest nested in component attributes or protocol metadata.
+  private static ExpectedContent yumBlobContent(RepositoryDataMigrationAssetRecord record) {
+    if (record.sourceBlobRef() == null || record.size() == null || record.size() < 0
+        || !(record.metadata().get("attributes") instanceof Map<?, ?> attributes)) {
+      return null;
+    }
+    // OrientDB exports checksum, the datastore exporter supplies checksums.
+    Object raw = attributes.containsKey("checksums") ? attributes.get("checksums") : attributes.get("checksum");
+    if (!(raw instanceof Map<?, ?> checksums)) return null;
+    String digest = null;
+    for (var entry : checksums.entrySet()) {
+      String key = String.valueOf(entry.getKey());
+      if (!"sha256".equalsIgnoreCase(key) && !"sha-256".equalsIgnoreCase(key)) continue;
+      if (!(entry.getValue() instanceof String value) || !SHA256.matcher(value).matches()
+          || (digest != null && !digest.equalsIgnoreCase(value))) {
+        return null;
+      }
+      digest = value;
+    }
+    return digest == null ? null : new ExpectedContent(digest, record.size());
   }
 
   private List<AssetClaim> claim(long jobId, int limit) {

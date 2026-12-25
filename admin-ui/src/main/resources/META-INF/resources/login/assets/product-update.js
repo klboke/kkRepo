@@ -57,9 +57,10 @@
     if (!link || !version) return null;
 
     let inFlight = false;
+    let disabled = false;
     let latestDetails = null;
     async function check() {
-      if (inFlight) return false;
+      if (disabled || inFlight) return false;
       inFlight = true;
       try {
         const response = await windowRef.fetch(
@@ -71,8 +72,13 @@
         );
         if (!response.ok) return false;
         const payload = await response.json();
-        if (payload.status !== "ok") return false;
-        if (payload.updateAvailable === false) {
+        if (payload.enabled === false) {
+          disabled = true;
+          windowRef.clearInterval(intervalId);
+        } else if (payload.status !== "ok") {
+          return false;
+        }
+        if (disabled || payload.updateAvailable === false) {
           latestDetails = null;
           hide(link);
           return true;
@@ -89,10 +95,10 @@
       }
     }
 
-    const initialCheck = check();
     const intervalId = windowRef.setInterval(() => {
       void check();
     }, POLL_INTERVAL_MS);
+    const initialCheck = check();
     windowRef.addEventListener?.("kkrepo:i18n-change", () => {
       if (latestDetails) render(link, latestDetails, windowRef);
     });

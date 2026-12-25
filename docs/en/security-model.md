@@ -83,6 +83,7 @@ For the Nexus-compatible repository entrypoints, the baseline mapping is:
 | Generic repository `PUT` | `edit` |
 | Generic repository `DELETE` | `delete` |
 | Nexus Components API `POST /service/rest/v1/components` | repository `edit`; for Raw and Maven, `edit` on every destination path (see below) |
+| Nexus Assets API under `/service/rest/v1/assets` | `browse` for the list, `read` for one asset, `delete` for the deletion |
 | Manage repository configuration | repository administration privilege |
 | Manage users, roles, realms, blob stores | application/security/blob-store privileges |
 
@@ -268,6 +269,17 @@ Only allow internal upstream hosts when required. This helps reduce SSRF-style r
 for upstream requests from proxy repositories. A repository may use system settings, use its own
 proxy, or connect directly. Without a saved mode, an existing repository keeps its current route:
 a configured repository proxy is used and an unconfigured repository connects directly.
+
+The Nexus-compatible API has no outbound mode field. A new proxy repository created through
+that API inherits the system proxy if it is enabled at creation time. A later Nexus update
+preserves the saved route. With the internal API, omitting the mode and repository proxy
+keeps a new repository direct. This also supports the standalone `*` redirect option.
+
+Each replica can cache the ordered membership of a group without saving system proxy credentials.
+When a repository or group inherits the system proxy, one database read supplies the current
+settings for all inheriting members in that resolution. The next resolution sees changes to
+the proxy, bypass hosts or credentials without waiting for the repository cache to expire.
+
 The repository usage panel shows which repositories inherit the system proxy. Review the route
 preview before switching repositories in bulk. A bypass entry matches an exact hostname or
 subdomains such as `*.example.com`; it applies only to repositories using system settings and is

@@ -774,8 +774,10 @@ class RepositoryDataMigrationWriter {
       browseNodeDao.upsertPathAncestors(repository.id(), browsePath, persistedAsset.id(), componentId);
     }
     enqueueDerivedIndex(repository, source);
-    if (repository.format() == RepositoryFormat.NPM && assetMetadataCache != null) {
+    if (assetMetadataCache != null) {
       assetMetadataCache.evictAfterCommit(repository.id(), source.sourcePath());
+    }
+    if (repository.format() == RepositoryFormat.NPM && assetMetadataCache != null) {
       var packageId = new NpmPathParser().parse(source.sourcePath()).packageId();
       if (packageId != null) {
         npmGroupPackumentCache.invalidateMemberPackageAfterCommit(repository.id(), packageId.id());

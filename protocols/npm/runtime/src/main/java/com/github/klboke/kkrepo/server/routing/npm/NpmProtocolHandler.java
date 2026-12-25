@@ -30,7 +30,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
@@ -79,7 +78,7 @@ public final class NpmProtocolHandler implements RepositoryProtocolHandler {
       }
       case "PUT" -> put(runtime, rawPath, request);
       case "DELETE" -> delete(runtime, rawPath, request);
-      case "POST" -> post(parser.parse(rawPath));
+      case "POST" -> throw postRefusal(parser.parse(rawPath), request);
       default -> throw new RepositoryExceptions.MethodNotAllowed(
           context.method() + " is not supported for " + runtime.format() + " repositories");
     };
@@ -123,37 +122,15 @@ public final class NpmProtocolHandler implements RepositoryProtocolHandler {
     return http.toStreamingResponse(resp);
   }
 
-  private ResponseEntity<?> post(NpmPath path) {
-    if (path.kind() == NpmPath.Kind.ADVISORIES_BULK) {
-      return ResponseEntity.ok()
-          .contentType(MediaType.APPLICATION_JSON)
-          .body(Map.of());
+  private static RuntimeException postRefusal(NpmPath path, HttpServletRequest request) {
+    if (path.kind() == NpmPath.Kind.ADVISORIES_BULK
+        || path.kind() == NpmPath.Kind.AUDIT || path.kind() == NpmPath.Kind.AUDIT_QUICK) {
+      // An empty report tells the client that every dependency was checked and is safe.
+      // npm install sends these requests by default, so the refusal must not fill the log.
+      request.setAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL, true);
+      return new NpmExceptions.BadRequestException("npm audit is not supported by this repository");
     }
-    if (path.kind() == NpmPath.Kind.AUDIT || path.kind() == NpmPath.Kind.AUDIT_QUICK) {
-      return ResponseEntity.ok()
-          .contentType(MediaType.APPLICATION_JSON)
-          .body(emptyNpmAuditReport());
-    }
-    throw new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
-  }
-
-  private Map<String, Object> emptyNpmAuditReport() {
-    Map<String, Integer> severities = Map.of(
-        "info", 0,
-        "low", 0,
-        "moderate", 0,
-        "high", 0,
-        "critical", 0);
-    return Map.of(
-        "actions", List.of(),
-        "advisories", Map.of(),
-        "muted", List.of(),
-        "metadata", Map.of(
-            "vulnerabilities", severities,
-            "dependencies", 0,
-            "devDependencies", 0,
-            "optionalDependencies", 0,
-            "totalDependencies", 0));
+    return new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
   }
 
   private RepositoryResponse read(

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.*;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.mysql.support.MySqlIntegrationTestSupport;
@@ -13,8 +14,49 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
+  @Test
+  void siblingImportsReuseACompleteDirectoryAfterLosingAnInsertRace() {
+    long repo = insertRepository("migration-siblings", "yum");
+    var nodes = stores().browseNodes();
+    // Simulate the initial path lookup occurring before another worker committed
+    // the directory. Exercise InnoDB's real duplicate-key and locking reads.
+    var staleLookup = new JdbcTemplate(jdbc().getDataSource()) {
+      int updates;
+
+      @Override
+      public void query(String sql, RowCallbackHandler callback, Object... args) {
+        assertTrue(sql.contains("path_hash IN"));
+      }
+
+      @Override
+      public int update(String sql, Object... args) {
+        updates++;
+        return super.update(sql, args);
+      }
+    };
+    var importer = new JdbcBrowseNodeDao(staleLookup, dialect());
+    for (String file : List.of("repomd.xml", "primary.xml.gz", "other.xml.gz")) {
+      String path = "repodata/" + file;
+      long id = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.YUM,
+          path, HashColumns.pathHash(path), file, "METADATA", "application/xml", 42L, null, Instant.EPOCH, Map.of()));
+      if (file.equals("repomd.xml")) {
+        nodes.upsertPathAncestors(repo, path, id, null);
+      } else {
+        if (file.equals("other.xml.gz")) {
+          jdbc().update("UPDATE browse_node SET has_asset_subtree = false WHERE repository_id = ? AND depth = 0", repo);
+        }
+        inTransaction(() -> importer.upsertPathAncestors(repo, path, id, null));
+        assertEquals(file.equals("primary.xml.gz") ? 0 : 1, staleLookup.updates);
+      }
+      assertEquals(id, nodes.findNode(repo, path).orElseThrow().assetId());
+      assertTrue(nodes.findNode(repo, "repodata").orElseThrow().hasAssetSubtree());
+    }
+  }
+
   @Test
   void failedAssetCanBeRetriedAndClaimedAgainWithRealJsonAndLockingSql() {
     long repositoryId = insertRepository("migration-target", "maven2");

@@ -149,6 +149,20 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
+Admin 和 Browse 页面默认会检查 GitHub 上的新版本。使用发行包部署时，可在 `conf/application.properties` 中设置以下属性，关闭对 `api.github.com` 的版本检查请求。
+
+```properties
+kkrepo.version-update.enabled=false
+```
+
+也可以设置以下环境变量。环境变量优先于配置文件。请在所有副本上使用相同的值，修改后重启 kkRepo。
+
+```bash
+KKREPO_VERSION_UPDATE_ENABLED=false
+```
+
+关闭后，每个页面只向 kkRepo 查询一次版本检查状态，随后隐藏更新链接并停止轮询。GitHub 暂时不可用时，页面会继续重试。重新开启检查后，请刷新已打开的页面。
+
 ## 资源规格
 
 起步建议：
