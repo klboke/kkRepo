@@ -399,7 +399,8 @@ public class ArchService {
         }
       }
       case GROUP -> {
-        byte[] bytes = mergedDatabase(member, requestedName, files, resolving);
+        // The files database carries no desc record, so a nested group is always read as .db.
+        byte[] bytes = mergedDatabase(member, requestedName, false, resolving);
         yield database.parse(bytes, requestedName);
       }
     };
