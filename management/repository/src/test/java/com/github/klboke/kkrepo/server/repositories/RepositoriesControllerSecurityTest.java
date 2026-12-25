@@ -103,6 +103,37 @@ class RepositoriesControllerSecurityTest {
   }
 
   @Test
+  void renameNeedsEditOnTheRepositoryAndAddOnTheNewName() {
+    StubRepositoryService repositories = new StubRepositoryService();
+    repositories.repositories = List.of(repo("npm-old", RepositoryFormat.NPM));
+    String edit = "nexus:repository-admin:npm:npm-old:edit";
+    String add = "nexus:repository-admin:npm:npm-new:add";
+    var body = new RepositoriesController.RenameRequest("npm-new", null);
+    for (Set<String> granted : List.of(Set.<String>of(), Set.of(edit), Set.of(add))) {
+      var denied = controller(repositories, subject("editor"), new RecordingSecurityService(permission ->
+          granted.contains(permission) ? AccessDecision.allow() : AccessDecision.deny("missing permission")));
+      assertThrows(ResponseStatusException.class, () -> denied.rename("npm-old", body, request("POST", "/")));
+    }
+    assertEquals(null, repositories.renamed);
+
+    var allowed = controller(repositories, subject("editor"), new RecordingSecurityService(permission ->
+        Set.of(edit, add).contains(permission) ? AccessDecision.allow() : AccessDecision.deny("missing permission")));
+    allowed.rename("npm-old", body, request("POST", "/"));
+    assertEquals("npm-old>npm-new:true", repositories.renamed);
+    allowed.setTransactionRetry(new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(
+        org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class), 3, 1));
+    allowed.rename("npm-old", new RepositoriesController.RenameRequest("npm-new", false), request("POST", "/"));
+    assertEquals("npm-old>npm-new:false", repositories.renamed);
+    assertEquals(HttpStatus.CONFLICT, allowed.handleConcurrentChange(
+        new org.springframework.dao.CannotAcquireLockException("deadlock")).getStatusCode());
+
+    // Reading aliases is a separate permission from changing them.
+    assertThrows(ResponseStatusException.class, () -> allowed.aliases("npm-old", request("GET", "/")));
+    allowed.deleteAlias("npm-old", "former", request("DELETE", "/"));
+    assertEquals("npm-old/former", repositories.deletedAlias);
+  }
+
+  @Test
   void adminListOnlyReturnsRepositoriesWithRepositoryAdminReadPermission() {
     StubRepositoryService repositories = new StubRepositoryService();
     repositories.repositories = List.of(
@@ -508,6 +539,19 @@ class RepositoriesControllerSecurityTest {
     private CreateCommand created;
     private String updatedName;
     private String deletedName;
+    private String renamed;
+    private String deletedAlias;
+
+    @Override
+    public RepositoryView rename(String name, String newName, boolean keepAlias) {
+      renamed = name + ">" + newName + ":" + keepAlias;
+      return get(name);
+    }
+
+    @Override
+    public void deleteAlias(String name, String alias) {
+      deletedAlias = name + "/" + alias;
+    }
 
     private StubRepositoryService() {
       super(null, null, null, null, "/repository");

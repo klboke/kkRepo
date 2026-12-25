@@ -34,6 +34,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.RepositoryAlias;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
@@ -54,6 +55,7 @@ import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.OutboundProxyCommand;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
+import com.github.klboke.kkrepo.server.cache.CacheInvalidation;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CargoSettings;
@@ -73,6 +75,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.RawSettings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.UpdateCommand;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
+import com.github.klboke.kkrepo.server.security.RepositoryRenameSecurity;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;
 import com.github.klboke.kkrepo.protocol.alpine.AlpinePathParser;
@@ -379,6 +382,10 @@ public class RepositoryService implements RepositoryQueries {
     if (repositoryDao.existsByName(name)) {
       throw new RepositoryValidationException("Repository name already exists: " + name);
     }
+    // The insert checks again after taking the name, for a rename running on another replica.
+    repositoryDao.findByAlias(name).ifPresent(owner -> {
+      throw nameIsAlias(name, owner.name());
+    });
 
     boolean online = command.online() == null ? true : command.online();
     boolean strict = command.strictContentTypeValidation() == null
@@ -702,6 +709,119 @@ public class RepositoryService implements RepositoryQueries {
     refreshRepositoryCatalogAfterCommit();
     syncDockerConnectorsAfterCommit(existing.format());
     return get(name);
+  }
+
+  /**
+   * Rename a repository without moving any content: components, assets and blobs reference its ID.
+   *
+   * <p>Settings that name the repository change in the same transaction. Names and aliases share one
+   * namespace, arbitrated by the database, so concurrent renames and creations on other replicas
+   * have a single winner. Under MySQL, READ COMMITTED avoids gap locks between unrelated renames.
+   *
+   * @param keepAlias keep the old name resolving to this repository
+   */
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public RepositoryView rename(String name, String newName, boolean keepAlias) {
+    String target = requireName(newName);
+    RepositoryRecord existing = repositoryDao.lockByName(name)
+        .orElseThrow(() -> new RepositoryNotFoundException(name));
+    String current = existing.name();
+    if (current.equals(target)) {
+      throw new RepositoryValidationException("The repository already has this name: " + target);
+    }
+    repositoryDao.findByName(target).filter(owner -> !owner.id().equals(existing.id())).ifPresent(owner -> {
+      throw new RepositoryValidationException("Repository name already exists: " + target);
+    });
+    repositoryDao.findByAlias(target).filter(owner -> !owner.id().equals(existing.id())).ifPresent(owner -> {
+      throw nameIsAlias(target, owner.name());
+    });
+    keepAlpineKeyFilename(existing);
+    if (!repositoryDao.rename(existing.id(), current, target, keepAlias)) {
+      throw new RepositoryNotFoundException(name);
+    }
+    renameWritableMember(existing, target);
+    NexusRepositorySecurityContributor.renameRepositoryPrivileges(
+        securityDao, existing.format(), current, target);
+    boolean onlySpelling = repositoryDao.list().stream()
+        .noneMatch(other -> !other.id().equals(existing.id()) && other.name().equalsIgnoreCase(current));
+    RepositoryRenameSecurity.apply(securityDao, current, target, onlySpelling);
+
+    evictOutboundProxyClient(current, existing.attributes());
+    invalidateRuntimeCache(existing.id(), current);
+    invalidateNamesAfterCommit();
+    // Generated metadata may embed the name of this repository or of a group member.
+    invalidateNpmMemberAfterCommit(existing.format(), existing.id());
+    invalidatePypiMemberAfterCommit(existing.format(), existing.id());
+    invalidateGroupMemberMemberAfterCommit(existing.format(), existing.id());
+    invalidateRepositoryCacheTokensAfterCommit(existing.id());
+    invalidateAuthorizationCacheAfterCommit();
+    refreshRepositoryCatalogAfterCommit();
+    syncDockerConnectorsAfterCommit(existing.format());
+    return get(target);
+  }
+
+  @Transactional(readOnly = true)
+  public List<RepositoryAlias> aliases(String name) {
+    return repositoryDao.listAliases(requireRepository(name).id());
+  }
+
+  /** Stop resolving a former name. The name becomes available for another repository. */
+  @Transactional
+  public void deleteAlias(String name, String alias) {
+    RepositoryRecord repository = requireRepository(name);
+    if (repositoryDao.deleteAlias(repository.id(), alias) == 0) {
+      throw new RepositoryNotFoundException(alias);
+    }
+    invalidateNamesAfterCommit();
+    refreshRepositoryCatalogAfterCommit();
+  }
+
+  private RepositoryRecord requireRepository(String name) {
+    return repositoryDao.findByName(name).orElseThrow(() -> new RepositoryNotFoundException(name));
+  }
+
+  private static RepositoryValidationException nameIsAlias(String name, String owner) {
+    return new RepositoryValidationException(
+        "Repository name '" + name + "' is an alias of repository '" + owner + "'");
+  }
+
+  /** Clients trust the published key by file name, whose default derives from the repository name. */
+  private void keepAlpineKeyFilename(RepositoryRecord repository) {
+    if (repository.format() != RepositoryFormat.ALPINE) return;
+    Map<String, Object> attributes = new LinkedHashMap<>(
+        repository.attributes() == null ? Map.of() : repository.attributes());
+    attributes.put("alpine", alpineAttributes(readAlpineAttributes(repository)));
+    if (!attributes.equals(repository.attributes())) {
+      repositoryDao.update(withAttributes(repository, attributes));
+    }
+  }
+
+  private void renameWritableMember(RepositoryRecord member, String newName) {
+    if (member.format() != RepositoryFormat.DOCKER) return;
+    for (RepositoryRecord listed : repositoryDao.listGroupsContaining(member.id())) {
+      RepositoryRecord group = repositoryDao.lockByName(listed.name()).orElse(listed);
+      if (member.name().equals(RepositoryAttributes.dockerWritableMember(group.attributes()))) {
+        Map<String, Object> attributes = new LinkedHashMap<>(group.attributes());
+        attributes.put("group", Map.of("writableMember", newName));
+        repositoryDao.update(withAttributes(group, attributes));
+      }
+    }
+  }
+
+  private static RepositoryRecord withAttributes(RepositoryRecord repository, Map<String, Object> attributes) {
+    return new RepositoryRecord(
+        repository.id(), repository.name(), repository.format(), repository.type(), repository.recipeName(),
+        repository.online(), repository.blobStoreId(), repository.routingRuleId(), repository.proxyRemoteUrl(),
+        repository.versionPolicy(), repository.layoutPolicy(), repository.writePolicy(),
+        repository.strictContentTypeValidation(), attributes);
+  }
+
+  /**
+   * A name changes meaning only at commit. Flushing earlier would let a concurrent request cache the
+   * old mapping again. Other replicas flush on the repository catalog broadcast.
+   */
+  private void invalidateNamesAfterCommit() {
+    CacheInvalidation.afterCommit("repository-names", runtimeRegistry::invalidateAll);
   }
 
   @Transactional
@@ -2003,6 +2123,11 @@ public class RepositoryService implements RepositoryQueries {
       }
       if (member.format() != format) {
         badFormat.add(memberName);
+        continue;
+      }
+      if (memberName.equals(group.writableMember()) && repositoryDao.lockByName(memberName).isEmpty()) {
+        // The group stores this member by name. Its row lock keeps a concurrent rename out.
+        missing.add(memberName);
         continue;
       }
       if (memberName.equals(group.writableMember()) && member.type() != RepositoryType.HOSTED) {

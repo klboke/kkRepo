@@ -14,6 +14,7 @@ import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
@@ -30,15 +31,19 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.UpdateCommand;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService.UsageSnapshot;
 import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse;
+import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import com.github.klboke.kkrepo.server.statistics.StorageUsageResponse.RepositoryUsage;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.io.IOException;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
@@ -57,6 +62,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/repositories")
 @RegisterReflectionForBinding({
     RepositoriesController.MembersRequest.class,
+    RepositoriesController.RenameRequest.class,
+    RepositoriesController.AliasView.class,
     RepositoriesController.AptRebuildRequest.class,
     RepositoriesController.AptSigningKeyRequest.class,
     RepositoriesController.AlpineRebuildRequest.class,
@@ -227,6 +234,50 @@ public class RepositoriesController {
     RepositoryView existing = service.get(name);
     requireRepositoryAdmin(subject, existing.format(), existing.name(), "edit");
     return service.replaceMembers(name, body.memberNames());
+  }
+
+  private TransientTransactionRetry transactionRetry;
+
+  @Autowired
+  void setTransactionRetry(TransientTransactionRetry transactionRetry) {
+    this.transactionRetry = transactionRetry;
+  }
+
+  /** kkRepo extension: Nexus has no repository rename. */
+  @PostMapping("/{name}/rename")
+  public RepositoryView rename(
+      @PathVariable("name") String name, @RequestBody RenameRequest body, HttpServletRequest request) {
+    AuthenticatedSubject subject = requireAuthenticated(request);
+    RepositoryView existing = service.get(name);
+    requireRepositoryAdmin(subject, existing.format(), existing.name(), "edit");
+    // Taking a name needs the same permission as creating a repository with it.
+    requireRepositoryAdmin(subject, existing.format(), body.name(), "add");
+    boolean keepAlias = !Boolean.FALSE.equals(body.keepAlias());
+    request.setAttribute(RepositoryRequestAttributes.OPERATION_DETAILS, Map.of(
+        "operation", "repository_rename", "repository", existing.name(),
+        "newName", String.valueOf(body.name()), "keepAlias", keepAlias));
+    Supplier<RepositoryView> rename = () -> service.rename(existing.name(), body.name(), keepAlias);
+    return transactionRetry == null
+        ? rename.get() : transactionRetry.retryTransaction("repository-rename", rename);
+  }
+
+  @GetMapping("/{name}/aliases")
+  public List<AliasView> aliases(@PathVariable("name") String name, HttpServletRequest request) {
+    AuthenticatedSubject subject = requireAuthenticated(request);
+    RepositoryView existing = service.get(name);
+    requireRepositoryAdmin(subject, existing.format(), existing.name(), "read");
+    return service.aliases(existing.name()).stream()
+        .map(alias -> new AliasView(alias.alias(), alias.createdAt())).toList();
+  }
+
+  @DeleteMapping("/{name}/aliases/{alias}")
+  public ResponseEntity<Void> deleteAlias(
+      @PathVariable("name") String name, @PathVariable("alias") String alias, HttpServletRequest request) {
+    AuthenticatedSubject subject = requireAuthenticated(request);
+    RepositoryView existing = service.get(name);
+    requireRepositoryAdmin(subject, existing.format(), existing.name(), "edit");
+    service.deleteAlias(existing.name(), alias);
+    return ResponseEntity.noContent().build();
   }
 
   private OutboundProxyProbe outboundProxyProbe;
@@ -442,12 +493,25 @@ public class RepositoriesController {
         .body(Map.of("message", "Repository name or Docker connector port is already in use"));
   }
 
+  @ExceptionHandler(ConcurrencyFailureException.class)
+  public ResponseEntity<Map<String, String>> handleConcurrentChange(ConcurrencyFailureException e) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(Map.of("message", "The repository was changed concurrently. Try again."));
+  }
+
   @ExceptionHandler(RepositoryValidationException.class)
   public ResponseEntity<Map<String, String>> handleValidation(RepositoryValidationException e) {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", e.getMessage()));
   }
 
   public record MembersRequest(List<String> memberNames) {
+  }
+
+  /** @param keepAlias keep the old name working; defaults to true */
+  public record RenameRequest(String name, Boolean keepAlias) {
+  }
+
+  public record AliasView(String alias, Instant createdAt) {
   }
 
   public record AptRebuildRequest(String distribution) {

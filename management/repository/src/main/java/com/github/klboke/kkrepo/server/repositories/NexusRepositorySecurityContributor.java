@@ -41,6 +41,18 @@ final class NexusRepositorySecurityContributor {
     }
   }
 
+  /** Give the generated privileges the new name. Roles keep the grants they had. */
+  static void renameRepositoryPrivileges(
+      SecurityDao securityDao, RepositoryFormat format, String currentName, String newName) {
+    List<SecurityPrivilegeRecord> current = repositoryPrivileges(format, currentName);
+    List<SecurityPrivilegeRecord> renamed = repositoryPrivileges(format, newName);
+    for (int i = 0; i < current.size(); i++) {
+      securityDao.replacePrivilege(current.get(i).privilegeId(), renamed.get(i));
+    }
+    // Restores any generated privilege that an administrator had deleted, as creation does.
+    ensureRepositoryPrivileges(securityDao, format, newName);
+  }
+
   static void removeRepositoryPrivileges(SecurityDao securityDao, RepositoryFormat format, String repositoryName) {
     for (SecurityPrivilegeRecord record : repositoryPrivileges(format, repositoryName)) {
       securityDao.removePrivilegeReferences(record.privilegeId());

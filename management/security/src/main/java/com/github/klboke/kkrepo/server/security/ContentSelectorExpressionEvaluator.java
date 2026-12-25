@@ -31,6 +31,7 @@ final class ContentSelectorExpressionEvaluator {
       .expireAfterWrite(Duration.ofMinutes(10)).build();
   private static final Set<String> PATH_VARIABLES = Set.of("path", "name", "asset.name", "asset.path", "content.path");
   private static final Set<String> CSEL_VARIABLES = Set.of("path", "format");
+  private static final Set<String> REPOSITORY_VARIABLES = Set.of("repository", "repository.name");
   private static final Set<TokenType> COMPARISONS = Set.of(TokenType.EQ, TokenType.NE, TokenType.REGEX, TokenType.STARTS_WITH);
   private static final Set<String> VARIABLES = Set.of("path", "name", "asset.name", "asset.path",
       "content.path", "format", "component.format", "asset.format", "repository",
@@ -75,6 +76,56 @@ final class ContentSelectorExpressionEvaluator {
     } catch (RuntimeException e) {
       return AssetPathFilter.NONE;
     }
+  }
+
+  /**
+   * Rewrite a selector for a repository renamed from {@code from} to {@code to}, so that it keeps
+   * matching the same content. Equality tests on the repository name are rewritten in place.
+   *
+   * @throws IllegalArgumentException when a pattern on the repository name would change its result
+   */
+  static String renameRepository(String expression, String from, String to) {
+    if (expression == null || expression.isBlank()) return expression;
+    Lexer lexer = new Lexer(expression);
+    List<Token> tokens;
+    try {
+      new Parser(tokens(expression), false).parse();
+      tokens = lexer.lex();
+    } catch (RuntimeException invalid) {
+      return expression; // An invalid selector never matches, before or after the rename.
+    }
+    StringBuilder renamed = new StringBuilder(expression);
+    for (int i = tokens.size() - 1; i >= 0; i--) {
+      if (tokens.get(i).type() != TokenType.IDENTIFIER
+          || !REPOSITORY_VARIABLES.contains(tokens.get(i).value())) {
+        continue;
+      }
+      boolean left = COMPARISONS.contains(tokens.get(i + 1).type());
+      if (!left && (i < 2 || !COMPARISONS.contains(tokens.get(i - 1).type()))) {
+        continue; // A bare variable only tests that the name is not empty.
+      }
+      TokenType operator = tokens.get(left ? i + 1 : i - 1).type();
+      int operand = left ? i + 2 : i - 2;
+      Token literal = tokens.get(operand);
+      boolean equality = operator == TokenType.EQ || operator == TokenType.NE;
+      if (equality && literal.type() == TokenType.STRING) {
+        if (literal.value().equals(from)) {
+          int[] span = lexer.spans.get(operand);
+          renamed.replace(span[0] + 1, span[1] - 1, to); // Keep the quotes. Names need no escaping.
+        }
+      } else if (literal.type() == TokenType.IDENTIFIER
+          ? !REPOSITORY_VARIABLES.contains(literal.value())
+          : !equality && matchesName(operator, literal.value(), left, from)
+              != matchesName(operator, literal.value(), left, to)) {
+        throw new IllegalArgumentException("The selector matches the repository name with a pattern");
+      }
+    }
+    return renamed.toString();
+  }
+
+  private static boolean matchesName(TokenType operator, String literal, boolean nameOnLeft, String name) {
+    if (operator == TokenType.REGEX) return regex(literal).test(name);
+    return nameOnLeft ? name.startsWith(literal) : literal.startsWith(name);
   }
 
   private static Node compiled(String expression) {
@@ -190,6 +241,8 @@ final class ContentSelectorExpressionEvaluator {
 
   private static final class Lexer {
     private final String input;
+    /** Start and end offsets of each token. */
+    private final List<int[]> spans = new java.util.ArrayList<>();
     private int index;
 
     private Lexer(String input) {
@@ -200,6 +253,7 @@ final class ContentSelectorExpressionEvaluator {
       java.util.List<Token> tokens = new java.util.ArrayList<>();
       while (index < input.length()) {
         char c = input.charAt(index);
+        int start = index;
         if (Character.isWhitespace(c)) {
           index++;
         } else if (c == '(') {
@@ -236,6 +290,7 @@ final class ContentSelectorExpressionEvaluator {
         } else {
           throw new IllegalArgumentException("Unsupported CSEL token at " + index);
         }
+        if (tokens.size() > spans.size()) spans.add(new int[] {start, index});
       }
       tokens.add(new Token(TokenType.EOF, ""));
       return tokens;

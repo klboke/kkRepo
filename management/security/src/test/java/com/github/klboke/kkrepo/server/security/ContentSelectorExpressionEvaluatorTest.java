@@ -207,4 +207,30 @@ class ContentSelectorExpressionEvaluatorTest {
         "raw",
         "public/readme.txt"));
   }
+
+  @Test
+  void repositoryRenameRewritesOnlyNameEqualities() {
+    record Case(String expression, String renamed) {}
+    for (Case item : java.util.List.of(
+        new Case("repository == \"old\" and path =^ \"/old\"", "repository == \"new-name\" and path =^ \"/old\""),
+        new Case("'old' == repository.name || repository != 'old'", "'new-name' == repository.name || repository != 'new-name'"),
+        new Case("repository == \"other\"", "repository == \"other\""),
+        new Case("path == \"old\"", "path == \"old\""),
+        new Case("repository =^ \"o\" and path =^ \"/a\"", null),
+        new Case("repository =~ \"old|x\"", null),
+        new Case("repository == path", null),
+        new Case("repository =~ \".*\"", "repository =~ \".*\""),
+        new Case("repository =^ \"zzz\"", "repository =^ \"zzz\""),
+        new Case("repository == ((", "repository == (("))) {
+      if (item.renamed() == null) {
+        assertThrows(IllegalArgumentException.class, () ->
+            ContentSelectorExpressionEvaluator.renameRepository(item.expression(), "old", "new-name"), item.expression());
+      } else {
+        assertEquals(item.renamed(),
+            ContentSelectorExpressionEvaluator.renameRepository(item.expression(), "old", "new-name"));
+      }
+    }
+    assertNull(ContentSelectorExpressionEvaluator.renameRepository(null, "old", "new-name"));
+    assertEquals(" ", ContentSelectorExpressionEvaluator.renameRepository(" ", "old", "new-name"));
+  }
 }
