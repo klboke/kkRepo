@@ -361,8 +361,11 @@ KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUESTS=true
 KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUEST_EXCLUDED_STATUSES=477,488
 ```
 
-The refusal of an `npm audit` request without an advisory source is logged at DEBUG, because npm sends
-one such request for each install. The request still counts in the repository metrics.
+When no advisory source is available, kkRepo logs expected `npm audit` refusals at DEBUG.
+With auditing enabled, a single `npm install` or `npm ci` can send multiple audit requests.
+For example, npm 10 can fall back to Quick Audit when the Bulk Advisory endpoint returns `400`.
+Even with DEBUG disabled, `kkrepo_repository_requests_total` counts each audit request
+separately under `operation="npm_audit"`.
 
 Troubleshooting suggestions:
 
