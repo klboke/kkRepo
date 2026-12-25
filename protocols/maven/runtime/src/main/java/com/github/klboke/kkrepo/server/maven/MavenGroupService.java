@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.maven.MavenContentType;
 import com.github.klboke.kkrepo.protocol.maven.metadata.MavenMetadataMerger;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
@@ -26,9 +27,15 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -92,8 +99,11 @@ public class MavenGroupService {
     if (group.members().isEmpty()) {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
-    if (parser.isRepositoryMetadata(path)) {
-      return serveMergedMetadata(group, path, headOnly, dispatched);
+    // isRepositoryMetadata ignores every checksum suffix. Only the first one names a real document.
+    if (parser.isRepositoryMetadata(path) && !path.subordinateOf().isHash()) {
+      return path.isHash()
+          ? mergedMetadataChecksum(group, path, headOnly, dispatched)
+          : serveMergedMetadata(group, path, headOnly, dispatched);
     }
     return firstWin(group, path, headOnly, dispatched);
   }
@@ -215,6 +225,18 @@ public class MavenGroupService {
 
   private RepositoryResponse serveMergedMetadata(
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
+    MergedMetadata merged = mergedMetadata(group, path, dispatched);
+    return blobResponse(merged.blob(), merged.contentType(), merged.lastModified(), headOnly, path);
+  }
+
+  /** {@code written} has the digests of a document that this request wrote, else it is null. */
+  private record MergedMetadata(AssetBlobRecord blob, String contentType, Instant lastModified,
+      MavenAssetWriter.Digests written) {
+  }
+
+  /** Selects the current merged document, after the freshness, routing and read-policy checks. */
+  private MergedMetadata mergedMetadata(
+      RepositoryRuntime group, MavenPath path, DispatchedRepositories dispatched) {
     Instant now = Instant.now();
     int ttl = group.effectiveMetadataMaxAgeMinutesOrDefault();
     if (containsMinimumReleaseAgeProxy(group)) {
@@ -230,7 +252,11 @@ public class MavenGroupService {
             assetDao.findAssetByPath(group.id(), path.path()), assetDao));
     if (cached.isPresent()
         && isGroupCacheFresh(group, cached.get(), NexusCacheType.METADATA, ttl, now)) {
-      return serveCached(cached.get(), headOnly, path);
+      CachedAssetMetadata snapshot = cached.get();
+      AssetBlobRecord blob = snapshot.toBlobRecord();
+      if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
+      checkReadPolicy(snapshot.assetId(), blob, snapshot.repositoryId());
+      return new MergedMetadata(blob, snapshot.contentType(), snapshot.lastUpdatedAt(), null);
     }
     List<byte[]> members = collectMemberMetadata(group, path, dispatched);
     if (members.isEmpty()) {
@@ -248,18 +274,71 @@ public class MavenGroupService {
     MavenAssetWriter.Stored stored = writer.writeBytes(
         group, storage, blobStoreId, path, merged, MavenContentType.XML, "group", group.name());
     AssetRecord asset = stored.asset();
-    AssetBlobRecord blob = stored.blob();
+    checkReadPolicy(asset.id(), stored.blob(), asset.repositoryId());
+    return new MergedMetadata(
+        stored.blob(), asset.contentType(), asset.lastUpdatedAt(), stored.digests());
+  }
+
+  private void checkReadPolicy(long assetId, AssetBlobRecord blob, long repositoryId) {
     if (downloadPolicy != null) {
-      downloadPolicy.beforeReadFromRepository(asset.id(), blob.id(), asset.repositoryId());
+      downloadPolicy.beforeReadFromRepository(assetId, blob.id(), repositoryId);
     }
-    if (headOnly) {
-      return RepositoryResponse.noBody(200, blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
+  }
+
+  /**
+   * A member's checksum describes the member's document, not the merged one, so it can be neither
+   * forwarded nor merged. Derive it from the metadata this group serves.
+   */
+  private RepositoryResponse mergedMetadataChecksum(
+      RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
+    MavenPath metadata = path.subordinateOf();
+    MergedMetadata merged = mergedMetadata(group, metadata, dispatched);
+    String checksum = knownDigest(merged, path.hashType());
+    if (checksum == null) {
+      checksum = computeDigest(merged.blob(), path.hashType(), metadata);
     }
-    return RepositoryResponse.ok(
-        () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
-            BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
-        blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
+    byte[] body = checksum.getBytes(StandardCharsets.US_ASCII);
+    return RepositoryResponse.bytes(200, body, "text/plain",
+        HexFormat.of().formatHex(messageDigest(HashType.SHA1).digest(body)), merged.lastModified(), headOnly);
+  }
+
+  private static String knownDigest(MergedMetadata merged, HashType type) {
+    AssetBlobRecord blob = merged.blob();
+    MavenAssetWriter.Digests written = merged.written();
+    if (written != null) {
+      return switch (type) {
+        case MD5 -> written.md5();
+        case SHA1 -> written.sha1();
+        case SHA256 -> written.sha256();
+        case SHA512 -> written.sha512();
+      };
+    }
+    String digest = switch (type) {
+      case MD5 -> blob.md5();
+      case SHA1 -> blob.sha1();
+      case SHA256 -> blob.sha256();
+      case SHA512 -> blob.attributes() == null ? null : text(blob.attributes().get("sha512"));
+    };
+    return digest == null || digest.isBlank() ? null : digest;
+  }
+
+  /** Rows written by an older version can lack a digest. */
+  private String computeDigest(AssetBlobRecord blob, HashType type, MavenPath path) {
+    MessageDigest digest = messageDigest(type);
+    try (InputStream body = new DigestInputStream(openBlob(blob, path), digest)) {
+      body.transferTo(OutputStream.nullOutputStream());
+    } catch (IOException e) {
+      throw new IllegalStateException("Failed to compute the " + type.ext() + " of " + path.path(), e);
+    }
+    return HexFormat.of().formatHex(digest.digest());
+  }
+
+  private static MessageDigest messageDigest(HashType type) {
+    try {
+      return MessageDigest.getInstance(type.javaAlgorithm());
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   private static boolean containsMinimumReleaseAgeProxy(RepositoryRuntime runtime) {
@@ -304,16 +383,6 @@ public class MavenGroupService {
     return result;
   }
 
-  private RepositoryResponse serveCached(CachedAssetMetadata snapshot, boolean headOnly, MavenPath path) {
-    AssetBlobRecord blob = snapshot.toBlobRecord();
-    if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
-    if (downloadPolicy != null) {
-      downloadPolicy.beforeReadFromRepository(
-          snapshot.assetId(), blob.id(), snapshot.repositoryId());
-    }
-    return cachedResponse(snapshot, blob, headOnly, path);
-  }
-
   private RepositoryResponse serveGroupCached(
       long entryRepositoryId,
       CachedAssetMetadata snapshot,
@@ -334,24 +403,22 @@ public class MavenGroupService {
           blob.size(),
           entryRepositoryId));
     }
-    return cachedResponse(snapshot, blob, headOnly, path);
+    return blobResponse(blob, snapshot.contentType(), snapshot.lastUpdatedAt(), headOnly, path);
   }
 
-  private RepositoryResponse cachedResponse(
-      CachedAssetMetadata snapshot,
-      AssetBlobRecord blob,
-      boolean headOnly,
-      MavenPath path) {
-    String etag = blob.sha1();
-    Instant lastModified = snapshot.lastUpdatedAt();
+  private RepositoryResponse blobResponse(
+      AssetBlobRecord blob, String contentType, Instant lastModified, boolean headOnly, MavenPath path) {
     if (headOnly) {
-      return RepositoryResponse.noBody(200, blob.size(), snapshot.contentType(), etag, lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, blob.sha1(), lastModified);
     }
     return RepositoryResponse.ok(
-        () -> blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
-            BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
-            .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
-        blob.size(), snapshot.contentType(), etag, lastModified);
+        () -> openBlob(blob, path), blob.size(), contentType, blob.sha1(), lastModified);
+  }
+
+  private InputStream openBlob(AssetBlobRecord blob, MavenPath path) {
+    return blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(
+        BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path()));
   }
 
   /**

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -216,6 +217,107 @@ class MavenRepositoryBlackBoxCompatibilityTest {
       cleanup(config.nexusRelease(), fixture);
       cleanup(config.nexusPlusRelease(), fixture);
     }
+  }
+
+  @Test
+  void groupMetadataChecksumsDescribeTheMergedDocumentLikeNexusWhenConfigured() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured(),
+        "Set NEXUS_COMPAT_BASE_URL and KKREPO_COMPAT_BASE_URL to run black-box compatibility");
+    assumeTrue(config.writeEnabled(),
+        "Set COMPAT_WRITE_ENABLED=true to run write/delete compatibility against disposable repos");
+
+    String name = "group-checksum-" + System.nanoTime();
+    for (Endpoint server : List.of(config.nexus(), config.nexusPlus())) {
+      Endpoint first = server.withRepository(name + "-a");
+      Endpoint second = server.withRepository(name + "-b");
+      Endpoint group = server.withRepository(name);
+      try {
+        for (Endpoint member : List.of(first, second)) {
+          assertCreated(admin(server, "/service/rest/v1/repositories/maven/hosted", "POST", """
+              {"name":"%s","online":true,
+               "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+               "maven":{"versionPolicy":"RELEASE","layoutPolicy":"PERMISSIVE"}}
+              """.formatted(member.repository())));
+        }
+        assertCreated(admin(server, "/service/rest/v1/repositories/maven/group", "POST", """
+            {"name":"%s","online":true,
+             "storage":{"blobStoreName":"default","strictContentTypeValidation":false},
+             "group":{"memberNames":["%s","%s"]}}
+            """.formatted(name, first.repository(), second.repository())));
+
+        String metadata = "org/acme/demo/maven-metadata.xml";
+        putMemberMetadata(first, metadata, "1.0");
+        putMemberMetadata(second, metadata, "2.0");
+        // The checksum is requested before the document, as a strict client can do.
+        assertGroupChecksums(server.name() + " cold", group, metadata, "1.0", "2.0");
+        assertGroupChecksums(server.name() + " warm", group, metadata, "1.0", "2.0");
+        putMemberMetadata(second, metadata, "3.0");
+        assertGroupChecksums(server.name() + " after a member update", group, metadata, "1.0", "3.0");
+
+        for (String suffix : List.of(".sha1.sha1", ".md5.sha256")) {
+          assertEquals(404, get(group, metadata + suffix).status(), server.name() + " GET " + suffix);
+          assertEquals(404, head(group, metadata + suffix).status(), server.name() + " HEAD " + suffix);
+        }
+      } finally {
+        for (Endpoint repository : List.of(group, first, second)) {
+          admin(server, "/service/rest/v1/repositories/" + repository.repository(), "DELETE", null);
+        }
+      }
+    }
+  }
+
+  private static void putMemberMetadata(Endpoint member, String path, String version) throws Exception {
+    byte[] body = ("<metadata><groupId>org.acme</groupId><artifactId>demo</artifactId><versioning>"
+        + "<versions><version>" + version + "</version></versions></versioning></metadata>")
+        .getBytes(StandardCharsets.UTF_8);
+    assertCreated(put(member, path, body, "application/xml"));
+    for (var algorithm : CHECKSUMS.entrySet()) {
+      assertCreated(put(member, path + "." + algorithm.getKey(),
+          hex(algorithm.getValue(), body).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+    }
+  }
+
+  private static final Map<String, String> CHECKSUMS = Map.of(
+      "md5", "MD5", "sha1", "SHA-1", "sha256", "SHA-256", "sha512", "SHA-512");
+
+  private static void assertGroupChecksums(
+      String label, Endpoint group, String path, String... versions) throws Exception {
+    Map<String, String> served = new java.util.LinkedHashMap<>();
+    for (String extension : CHECKSUMS.keySet()) {
+      Exchange head = head(group, path + "." + extension);
+      Exchange get = get(group, path + "." + extension);
+      assertEquals(200, head.status(), label + " HEAD ." + extension);
+      assertEquals(200, get.status(), label + " GET ." + extension);
+      served.put(extension, new String(get.body(), StandardCharsets.US_ASCII).trim());
+    }
+    byte[] merged = get(group, path).body();
+    String xml = new String(merged, StandardCharsets.UTF_8);
+    for (String version : versions) {
+      assertTrue(xml.contains("<version>" + version + "</version>"), label + ": " + xml);
+    }
+    for (var checksum : served.entrySet()) {
+      assertEquals(hex(CHECKSUMS.get(checksum.getKey()), merged), checksum.getValue(),
+          label + " ." + checksum.getKey());
+    }
+  }
+
+  private static String hex(String algorithm, byte[] body) throws Exception {
+    return java.util.HexFormat.of().formatHex(
+        java.security.MessageDigest.getInstance(algorithm).digest(body));
+  }
+
+  private static void assertCreated(Exchange exchange) {
+    assertTrue(exchange.status() >= 200 && exchange.status() < 300,
+        "HTTP " + exchange.status() + " " + new String(exchange.body(), StandardCharsets.UTF_8));
+  }
+
+  private static Exchange admin(Endpoint server, String path, String method, String json) throws Exception {
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(server.baseUrl().orElseThrow() + path))
+        .header("Content-Type", "application/json");
+    server.addAuth(builder);
+    return send(builder.method(method, json == null ? HttpRequest.BodyPublishers.noBody()
+        : HttpRequest.BodyPublishers.ofString(json)));
   }
 
   @Test
