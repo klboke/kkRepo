@@ -833,6 +833,54 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void migratedHostedWildcardStaysVisibleAndCanBeRepairedWithoutCreatingAStarSuite() {
+    StubRepositoryDao repositories = new StubRepositoryDao(repository(1L), importedAptHosted("*"));
+    AptRegistryDao registry = mock(AptRegistryDao.class);
+    RepositoryService service = service(repositories);
+    service.setAptRegistry(registry);
+
+    assertEquals(2, service.list().size());
+    assertEquals(2, service.summaries().size());
+    assertEquals(2, service.settings().size());
+    assertFalse(service.get("imported").online());
+    assertEquals("*", service.get("imported").apt().distribution());
+    RepositoryView saved = service.update("imported", new UpdateCommand(
+        false, null, null, null, null, null, null, null, null,
+        new AptSettings("*", null, null, null, null, null, null, "archive", null)));
+    assertEquals("archive", saved.apt().origin());
+    assertEquals("*", service(repositories).get("imported").apt().distribution());
+    org.mockito.Mockito.verifyNoInteractions(registry);
+
+    service.update("imported", aptDistribution("bookworm"));
+    assertEquals("bookworm", service(repositories).get("imported").apt().distribution());
+    verify(registry).ensureSuite(eq(63L), eq("bookworm"), any());
+    verify(registry).markSuiteDirty(eq(63L), eq("bookworm"), any());
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution("*")));
+  }
+
+  @Test
+  void invalidImportedDistributionDoesNotBlockOtherRepositoriesOrBypassWriteValidation() {
+    RepositoryService service = service(new StubRepositoryDao(repository(1L), importedAptHosted("bad/suite")));
+    assertEquals(2, service.list().size());
+    assertEquals("bad/suite", service.get("imported").apt().distribution());
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution(null)));
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution("book*")));
+    assertEquals("stable", service.update("imported", aptDistribution("stable")).apt().distribution());
+  }
+
+  private static RepositoryRecord importedAptHosted(String distribution) {
+    return new RepositoryRecord(
+        63L, "imported", RepositoryFormat.APT, RepositoryType.HOSTED, "apt-hosted",
+        false, 1L, null, null, null, null, "ALLOW", true,
+        Map.of("apt", Map.of("distribution", distribution, "enforceDistribution", true)));
+  }
+
+  private static UpdateCommand aptDistribution(String distribution) {
+    return new UpdateCommand(false, null, null, null, null, null, null, null, null,
+        new AptSettings(distribution, null, null, null, null, null, null, null, null));
+  }
+
+  @Test
   void aptUpdatesMergeSettingsAndMarkOnlyLocallySignedSuitesDirty() {
     StubRepositoryDao hostedRepositories = new StubRepositoryDao(
         aptRepository(60L, "apt-hosted", RepositoryType.HOSTED, "RESIGN", true));

@@ -1243,6 +1243,28 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
+  void aptHostedWildcardSurvivesMigrationOfflineWithAnActionableWarning() {
+    var repositories = new FakeRepositoryDao();
+    var service = service(new FakeBlobStoreDao(), repositories);
+    var inventory = new NexusInventory(List.of(Map.of("name", "default")),
+        List.of(repository("legacy", "apt", "hosted", Map.of(
+            "storage", storage("default"), "apt", Map.of("distribution", "*")))),
+        NexusSecurityExport.empty(), List.of());
+    var request = request("https://old-nexus.example");
+
+    var preflight = service.preflight(inventory, request.targetBlobStore());
+    assertTrue(preflight.warnings().stream().anyMatch(warning ->
+        warning.contains("legacy") && warning.contains("named distribution")));
+    service.migrateConfig(inventory, request);
+
+    var migrated = repositories.required("legacy");
+    assertFalse(migrated.online());
+    var apt = (Map<?, ?>) migrated.attributes().get("apt");
+    assertEquals("*", apt.get("distribution"));
+    assertEquals(true, apt.get("enforceDistribution"));
+  }
+
+  @Test
   void aptProxyWildcardDoesNotImplyEnforcementWhenTheSourceOmitsTheFlag() {
     var repositories = new FakeRepositoryDao();
     var service = service(new FakeBlobStoreDao(), repositories);
