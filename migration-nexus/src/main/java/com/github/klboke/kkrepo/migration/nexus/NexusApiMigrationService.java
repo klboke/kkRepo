@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.migration.nexus;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -595,7 +596,8 @@ public class NexusApiMigrationService {
       Object yum = value(document, "yum");
       if (!(yum instanceof Map<?, ?>)) yum = nested(value(document, "attributes"), "yum");
       Object depth = nested(yum, "repodataDepth");
-      attributes.put("yum", Map.of("repodataDepth", depth == null ? 0 : depth));
+      attributes.put("yum", Map.of("repodataDepth", depth == null ? 0 : depth,
+          "deployPolicy", RepositoryAttributes.normalizeYumDeployPolicy(nested(yum, "deployPolicy"))));
     }
     if (recipe.format().name().equals("RAW")) {
       attributes.put("raw", Map.of("contentDisposition", "ATTACHMENT"));
