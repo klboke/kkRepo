@@ -108,7 +108,7 @@ public class MavenSnapshotCleanupService {
       Subject subject = subject(build, family, rows, references.token());
       if (!matches(criteria, subject, cutoff)) { keep(kept, "age_or_download"); continue; }
       CleanupProtection protection = protection(repository.id(), subject, rows, cutoff);
-      Map<String, Object> reason = new LinkedHashMap<>(criteria.matchReason(null));
+      Map<String, Object> reason = new LinkedHashMap<>(criteria.matchReason(subject, null));
       reason.remove("versionRank");
       reason.put("unit", "snapshot-build");
       reason.put("baseVersion", family.baseVersion());
@@ -208,8 +208,7 @@ public class MavenSnapshotCleanupService {
 
   private boolean matches(CleanupCriteria criteria, Subject subject, Instant cutoff) {
     return criteria.matchesPublishedAt(subject.publishedAt(), cutoff)
-        && criteria.matchesLastDownloadedAt(subject.lastDownloadedAt() == null
-            ? subject.publishedAt() : subject.lastDownloadedAt(), cutoff.minus(properties.getUsage().getSafetyLag()));
+        && criteria.matchesDownloadAge(subject, cutoff.minus(properties.getUsage().getSafetyLag()));
   }
 
   private String safety(long repositoryId, CleanupCriteria criteria, Instant cutoff) {

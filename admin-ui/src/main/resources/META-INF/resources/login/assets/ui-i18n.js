@@ -6,7 +6,7 @@
   const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
   const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
   const DICTIONARY_BASE = "/login/assets/i18n/";
-  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261121-block-outbound";
+  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261224-cleanup-download";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";
   const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -26,6 +26,11 @@
   const originalTitle = document.title;
 
   const zh = {
+    "Last updated": "最后更新",
+    "Last downloaded": "最后下载",
+    "No recorded download": "无下载记录",
+    "Use the last update when no download is recorded": "无下载记录时使用最后更新时间",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "仅统计已授权且成功的 GET 请求。HEAD 请求不计入下载。完整观察期和安全延迟结束后才会清理。",
     "Release type": "版本类型",
     "All versions": "所有版本",
     "Stable releases": "正式版",
@@ -675,6 +680,12 @@
     "Anonymous": "匿名",
     "Unauthenticated requests use this account’s repository read permissions.": "未登录请求使用此账号的仓库读取权限。",
     "Turning off anonymous reads keeps the account settings below.": "关闭匿名读取后，下方的账号配置会保留。",
+    "Allowed IPs and CIDRs": "允许的 IP 地址和 CIDR 网段",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "仅限制匿名账号的访问来源，账号原有权限仍然生效。",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "每行填写一个 IPv4、IPv6 地址或 CIDR 网段。留空表示允许所有来源。",
+    "Remove all source restrictions?": "移除所有来源限制？",
+    "When anonymous access is enabled, this account will be available from any IP address.": "开启匿名访问后，任何 IP 地址都可以使用此账号。",
+    "This change applies to all repositories.": "此变更对所有仓库生效。",
     "Anonymous identity": "匿名身份",
     "Identifies anonymous requests. Permissions come from the local account.": "用于标识匿名请求。访问权限来自本地账号。",
     "Use an active local account.": "使用已启用的本地账号。",

@@ -73,6 +73,10 @@
                       <label class="cleanup-policy-field"><span class="field-label">Published older than (days) <span class="field-help" tabindex="0" role="note" aria-label="Only artifacts published before this age are eligible. Leave empty to ignore publication age." data-tooltip="Only artifacts published before this age are eligible. Leave empty to ignore publication age."><span class="lucide-icon icon-info" aria-hidden="true"></span></span></span><input id="cleanup-policy-published-days" type="number" min="0" max="36500"></label>
                       <label class="cleanup-policy-field"><span class="field-label">Last downloaded older than (days) <span class="field-help" id="cleanup-policy-downloaded-help" tabindex="0" role="note"><span class="lucide-icon icon-info" aria-hidden="true"></span></span></span><input id="cleanup-policy-downloaded-days" type="number" min="0" max="36500"></label>
                       <label class="cleanup-policy-field"><span class="field-label"><span id="cleanup-policy-retain-label">Keep newest versions</span> <span class="field-help" id="cleanup-policy-retain-help" tabindex="0" role="note"><span class="lucide-icon icon-info" aria-hidden="true"></span></span></span><input id="cleanup-policy-retain-count" type="number" min="0" max="10000"></label>
+                      <label class="checkbox-field" id="cleanup-policy-download-fallback-field" hidden>
+                        <input id="cleanup-policy-download-fallback" type="checkbox" checked>
+                        <span>Use the last update when no download is recorded</span>
+                      </label>
                     </div>
                   </fieldset>
 

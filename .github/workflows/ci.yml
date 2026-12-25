@@ -43,13 +43,14 @@ jobs:
           docker compose -f docker-compose.quickstart-postgresql.yml config
 
       - name: Run server tests
-        run: mvn -B -ntp -T 4 -pl server,scanner-adapter -am '-Dsurefire.excludes=**/DatabaseServerSmokeTest.java' -Dsurefire.failIfNoSpecifiedTests=false verify
+        # The smoke, persistence contract and V29 jobs run these suites with coverage.
+        run: >-
+          mvn -B -ntp -T 4 -pl server,scanner-adapter,protocols/ohpm/spec -am
+          '-Dsurefire.excludes=**/DatabaseServerSmokeTest.java,**/MySqlPersistenceApiContractTest.java,**/PostgreSqlPersistenceApiContractTest.java,**/MySqlV29MigrationCompatibilityTest.java'
+          -Dsurefire.failIfNoSpecifiedTests=false verify
 
       - name: Run non-live compatibility tests
         run: mvn -B -ntp -pl compat-test -am -Dtest=MavenMetadataMergeCompatibilityTest,MavenWritePolicyCompatibilityTest,NpmProtocolCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false verify
-
-      - name: Run OHPM protocol tests
-        run: mvn -B -ntp -pl protocols/ohpm/spec -am verify
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
@@ -90,10 +91,18 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - run: mvn -B -ntp -pl ${{ matrix.module }} -am -Dtest=${{ matrix.test }} -Dsurefire.failIfNoSpecifiedTests=false test
+      - name: Run ${{ matrix.test }} with coverage
+        run: python3 scripts/ci/run-persistence-suite.py ${{ matrix.module }} ${{ matrix.test }}
       - name: Test Docker catalog and tag pagination on PostgreSQL 16
         if: matrix.database == 'postgresql'
         run: mvn -B -ntp -pl persistence/postgresql -am -Dkkrepo.test.postgresql.image=postgres:16 -Dtest=DockerRegistryDaoPostgreSqlIntegrationTest#catalogSupportsCursorPagination+tagsSupportCursorPagination -Dsurefire.failIfNoSpecifiedTests=false test
+      - name: Upload ${{ matrix.test }} coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          directory: .
+          flags: persistence-contract-${{ matrix.database }}
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   server-smoke:
     name: server-smoke (${{ matrix.database }})
@@ -132,7 +141,15 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - run: mvn -B -ntp -pl persistence/mysql -am -Dtest=MySqlV29MigrationCompatibilityTest -Dsurefire.failIfNoSpecifiedTests=false test
+      - name: Run MySqlV29MigrationCompatibilityTest with coverage
+        run: python3 scripts/ci/run-persistence-suite.py persistence/mysql MySqlV29MigrationCompatibilityTest
+      - name: Upload MySqlV29MigrationCompatibilityTest coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          directory: .
+          flags: mysql-v29-upgrade-compatibility
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   flyway-version-parity:
     name: flyway-version-parity

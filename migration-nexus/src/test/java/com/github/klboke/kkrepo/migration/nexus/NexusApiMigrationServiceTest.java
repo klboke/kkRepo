@@ -1241,6 +1241,35 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
+  void aptProxyWildcardDoesNotImplyEnforcementWhenTheSourceOmitsTheFlag() {
+    var repositories = new FakeRepositoryDao();
+    var service = service(new FakeBlobStoreDao(), repositories);
+    var proxy = Map.of("remoteUrl", "https://deb.example.invalid/");
+    var inventory = new NexusInventory(List.of(Map.of("name", "default")),
+        List.of(
+            repository("multi", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "attributes", Map.of("apt", Map.of("distribution", "*")))),
+            repository("enforced", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "apt", Map.of("distribution", "*", "enforceDistribution", true))),
+            repository("single", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "apt", Map.of("distribution", "stable")))),
+        NexusSecurityExport.empty(), List.of());
+
+    service.migrateConfig(inventory, request("https://old-nexus.example"));
+
+    var multi = (Map<?, ?>) repositories.required("multi").attributes().get("apt");
+    assertEquals("*", multi.get("distribution"));
+    assertEquals(false, multi.get("enforceDistribution"));
+    for (String name : List.of("enforced", "single")) {
+      var apt = (Map<?, ?>) repositories.required(name).attributes().get("apt");
+      assertEquals(true, apt.get("enforceDistribution"));
+    }
+  }
+
+  @Test
   void requiresExplicitAptSigningKeyImportAndKeepsAffectedRepositoriesOffline() {
     FakeBlobStoreDao blobStores = new FakeBlobStoreDao();
     FakeRepositoryDao repositories = new FakeRepositoryDao();

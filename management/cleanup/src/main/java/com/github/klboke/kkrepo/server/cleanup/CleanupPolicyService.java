@@ -197,7 +197,7 @@ public class CleanupPolicyService implements RepositoryCleanupBindings {
     if (command.revision() != existing.revision()) {
       throw new CleanupRevisionConflictException(policyId, existing.revision());
     }
-    ValidatedCommand validated = validate(command, policyId);
+    ValidatedCommand validated = validate(command, existing);
     List<Long> previousTargets = cleanupDao.listTargets(policyId).stream()
         .map(TargetRepository::id).sorted().toList();
     List<Long> nextTargets = validated.repositoryIds().stream().sorted().toList();
@@ -331,7 +331,7 @@ public class CleanupPolicyService implements RepositoryCleanupBindings {
     return value == null ? clock.instant() : value;
   }
 
-  private ValidatedCommand validate(PolicyCommand command, Long policyId) {
+  private ValidatedCommand validate(PolicyCommand command, CleanupPolicy existing) {
     if (command == null) {
       throw new CleanupValidationException("request body is required");
     }
@@ -345,13 +345,22 @@ public class CleanupPolicyService implements RepositoryCleanupBindings {
     if (!capabilities.supportsExecute(command.format())) {
       throw new CleanupValidationException("Automatic cleanup is not supported for format " + command.format());
     }
-    Map<String, Object> criteria = command.criteria() == null
-        ? Map.of()
-        : Collections.unmodifiableMap(new java.util.LinkedHashMap<>(command.criteria()));
+    Map<String, Object> criteria = new LinkedHashMap<>(
+        command.criteria() == null ? Map.of() : command.criteria());
     if (criteria.containsKey("includeNeverDownloaded")) {
       throw new CleanupValidationException("unsupported cleanup criterion: includeNeverDownloaded");
     }
-    criteria = CleanupCriteria.forFormat(criteria, command.format(), capabilities).storedRules(criteria);
+    // Only new policies default to the fallback. An omitted flag on edit preserves the saved
+    // behavior, including legacy policies and requests from an older admin console.
+    if (criteria.get("lastDownloadedOlderThanDays") != null
+        && !criteria.containsKey(CleanupCriteria.DOWNLOAD_FALLBACK)
+        && (existing == null || Boolean.TRUE.equals(existing.criteria().get(CleanupCriteria.DOWNLOAD_FALLBACK)))) {
+      criteria.put(CleanupCriteria.DOWNLOAD_FALLBACK, true);
+    }
+    CleanupCriteria parsed = CleanupCriteria.forFormat(criteria, command.format(), capabilities);
+    // Preserve the exact representation of unchanged legacy policies so their schedules stay active.
+    criteria.remove(CleanupCriteria.DOWNLOAD_FALLBACK, false);
+    criteria = parsed.storedRules(Collections.unmodifiableMap(criteria));
     int scanLimit = command.scanLimitPerRepository() == null
         ? DEFAULT_SCAN_LIMIT
         : CleanupCriteria.executionLimit(command.scanLimitPerRepository(), MAX_SCAN_LIMIT, "scanLimitPerRepository");
@@ -396,7 +405,7 @@ public class CleanupPolicyService implements RepositoryCleanupBindings {
         scanLimit,
         deleteLimit,
         schedule,
-        policyId);
+        existing == null ? null : existing.id());
   }
 
   private ScheduleCommand validateSchedule(ScheduleCommand schedule) {

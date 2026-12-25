@@ -254,7 +254,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       authenticated = !explicitCredential
               && !isSwiftLogin(repository.get(), target)
               && !isConanCredentialRoute(repository.get(), target)
-          ? authenticationService.authenticateAnonymous()
+          ? authenticationService.authenticateAnonymous(request)
           : Optional.empty();
       authenticatedAnonymously = authenticated.isPresent();
       if (authenticated.isEmpty()) {
