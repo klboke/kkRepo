@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
@@ -140,6 +141,7 @@ class MavenGroupServiceTest {
     RepositoryResponse response = service.get(group(), path, false);
 
     assertEquals(200, response.status());
+    assertEquals("sha1-900", response.etag());
     assertEquals("cached-group", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
   }
 
@@ -303,6 +305,26 @@ class MavenGroupServiceTest {
     assertTrue(merged.contains("<version>1.0</version>") && merged.contains("<version>2.0</version>"), merged);
     // The writer stored the digests with the document, so no request opened the document.
     verify(fixture.storage, never()).get(any());
+  }
+
+  @Test
+  void mergedMetadataExposesItsOwnSha1InTheNexusEtagWithoutReadingTheBlob() throws Exception {
+    for (boolean stored : new boolean[] {true, false}) {
+      var fixture = new MergedMetadataFixture(stored);
+      var fresh = fixture.service.get(group(), fixture.metadata, false);
+      String etag = "{SHA1{" + fixture.expected(HashType.SHA1) + "}}";
+      assertEquals(etag, fresh.etag()); // Even if the writer reused a legacy row.
+      fixture.cached();
+      for (boolean headOnly : new boolean[] {true, false}) {
+        var cached = fixture.service.get(group(), fixture.metadata, headOnly);
+        if (stored) {
+          assertEquals(etag, cached.etag());
+        } else {
+          assertNull(cached.etag());
+        }
+      }
+      verify(fixture.storage, never()).get(any());
+    }
   }
 
   @Test

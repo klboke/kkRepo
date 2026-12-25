@@ -246,7 +246,8 @@ public class MavenProxyService {
    */
   private RepositoryResponse applyMinimumReleaseAge(
       RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
-    if (parser.isRepositoryMetadata(path)) {
+    // Repeated suffixes refer to explicit upstream files. Never synthesize them from the XML.
+    if (parser.isDirectRepositoryMetadata(path)) {
       return filteredMetadata(runtime, path, headOnly);
     }
     Coordinates coordinates = path.main().coordinates();

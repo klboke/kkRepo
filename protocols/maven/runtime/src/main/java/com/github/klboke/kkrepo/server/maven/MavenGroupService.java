@@ -99,8 +99,7 @@ public class MavenGroupService {
     if (group.members().isEmpty()) {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
-    // isRepositoryMetadata ignores every checksum suffix. Only the first one names a real document.
-    if (parser.isRepositoryMetadata(path) && !path.subordinateOf().isHash()) {
+    if (parser.isDirectRepositoryMetadata(path)) {
       return path.isHash()
           ? mergedMetadataChecksum(group, path, headOnly, dispatched)
           : serveMergedMetadata(group, path, headOnly, dispatched);
@@ -226,7 +225,11 @@ public class MavenGroupService {
   private RepositoryResponse serveMergedMetadata(
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     MergedMetadata merged = mergedMetadata(group, path, dispatched);
-    return blobResponse(merged.blob(), merged.contentType(), merged.lastModified(), headOnly, path);
+    // Maven Resolver recognizes the Nexus group ETag and can validate this exact response
+    // without a second request that might reach a replica with a different cached merge.
+    String sha1 = knownDigest(merged, HashType.SHA1);
+    String etag = sha1 == null ? null : "{SHA1{" + sha1 + "}}";
+    return blobResponse(merged.blob(), merged.contentType(), etag, merged.lastModified(), headOnly, path);
   }
 
   /** {@code written} has the digests of a document that this request wrote, else it is null. */
@@ -403,16 +406,16 @@ public class MavenGroupService {
           blob.size(),
           entryRepositoryId));
     }
-    return blobResponse(blob, snapshot.contentType(), snapshot.lastUpdatedAt(), headOnly, path);
+    return blobResponse(blob, snapshot.contentType(), blob.sha1(), snapshot.lastUpdatedAt(), headOnly, path);
   }
 
   private RepositoryResponse blobResponse(
-      AssetBlobRecord blob, String contentType, Instant lastModified, boolean headOnly, MavenPath path) {
+      AssetBlobRecord blob, String contentType, String etag, Instant lastModified, boolean headOnly, MavenPath path) {
     if (headOnly) {
-      return RepositoryResponse.noBody(200, blob.size(), contentType, blob.sha1(), lastModified);
+      return RepositoryResponse.noBody(200, blob.size(), contentType, etag, lastModified);
     }
     return RepositoryResponse.ok(
-        () -> openBlob(blob, path), blob.size(), contentType, blob.sha1(), lastModified);
+        () -> openBlob(blob, path), blob.size(), contentType, etag, lastModified);
   }
 
   private InputStream openBlob(AssetBlobRecord blob, MavenPath path) {
