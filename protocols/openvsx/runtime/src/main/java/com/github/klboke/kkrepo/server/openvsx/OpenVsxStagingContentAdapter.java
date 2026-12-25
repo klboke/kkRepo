@@ -136,9 +136,7 @@ final class OpenVsxStagingContentAdapter implements StagingContentAdapter {
             "VSIX identity does not match the staged path");
       }
       if (assets.find(runtime, logicalPath).isPresent()) {
-        throw new RepositoryExceptions.BadRequestException(
-            "Extension version already exists: " + inspected.namespace() + "."
-                + inspected.name() + "@" + inspected.version());
+        throw OpenVsxHostedService.alreadyPublished(inspected);
       }
       ComponentRecord component = new OpenVsxComponentFactory().component(
           runtime, inspected, logicalPath, digests.sha1(), digests.sha256(), digests.size(),

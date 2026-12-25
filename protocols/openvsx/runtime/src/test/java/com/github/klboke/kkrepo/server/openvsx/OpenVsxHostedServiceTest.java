@@ -179,7 +179,10 @@ class OpenVsxHostedServiceTest {
 
     RepositoryResponse latest = service.get(hosted,
         path(OpenVsxPath.Kind.VSCODE_LATEST, "acme", "demo"), query(), BASE, REPOSITORY, false);
-    assertEquals("1.0.0", objectMapper.readValue(latest.body(), Map.class).get("version"));
+    Map<?, ?> gallery = objectMapper.readValue(latest.body(), Map.class);
+    assertEquals("demo", gallery.get("extensionName"));
+    assertEquals("1.0.0",
+        ((Map<?, ?>) ((List<?>) gallery.get("versions")).getFirst()).get("version"));
 
     RepositoryResponse reviews = service.get(hosted, path(OpenVsxPath.Kind.REVIEWS), query(),
         BASE, REPOSITORY, false);
@@ -311,8 +314,11 @@ class OpenVsxHostedServiceTest {
   void publishRejectsDuplicatesAndLosingTheStorageRace() throws Exception {
     when(components.findByCoordinateHash(eq(1L), any()))
         .thenReturn(Optional.of(component("acme", "demo", "1.2.3")));
-    assertThrows(RepositoryExceptions.BadRequestException.class, () -> service.publish(hosted,
-        new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+    RepositoryExceptions.BadRequestException duplicate = assertThrows(
+        RepositoryExceptions.BadRequestException.class, () -> service.publish(hosted,
+            new ByteArrayInputStream(vsix(PACKAGE_JSON)), "alice", "127.0.0.1", BASE, REPOSITORY));
+    // ovsx publish --skip-duplicate tests the end of the message.
+    assertTrue(duplicate.getMessage().endsWith("is already published."));
 
     when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
     when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
@@ -505,5 +511,31 @@ class OpenVsxHostedServiceTest {
     return new AssetRecord(1L, 1L, 1L, 1L,
         com.github.klboke.kkrepo.core.RepositoryFormat.OPENVSX, path, new byte[] {1}, "demo.vsix",
         "file", "application/octet-stream", 10L, null, java.time.Instant.EPOCH, Map.of());
+  }
+
+  @Test
+  void publishLocationNamesThePublishedPlatform() throws Exception {
+    when(components.findByCoordinateHash(eq(1L), any())).thenReturn(Optional.empty());
+    when(components.listByName(1L, "platform")).thenReturn(List.of(
+        component("acme", "platform", "1.0.0", "linux-x64", Map.of()),
+        component("acme", "platform", "1.0.0", "win32-x64", Map.of())));
+    when(assets.storeHosted(eq(hosted), any(), any(), any(), any(), any(), anyLong(), any(), any()))
+        .thenReturn(true);
+
+    OpenVsxHostedService.Published published = service.publish(hosted,
+        new ByteArrayInputStream(vsixWithManifest("win32-x64")), "alice", "127.0.0.1", BASE,
+        REPOSITORY);
+
+    assertEquals(BASE + "/" + REPOSITORY + "/api/acme/platform/win32-x64/1.0.0",
+        published.response().headers().get("Location"));
+  }
+
+  @Test
+  void deletionDoesNotAcceptAVersionAlias() {
+    when(components.listByName(1L, "demo")).thenReturn(List.of(component("acme", "demo", "1.0.0")));
+
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.deleteExtension(
+        hosted, "acme", "demo", "latest", null, "demo-1.0.0.vsix", true));
+    verify(assets, never()).delete(any(), any());
   }
 }

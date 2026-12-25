@@ -72,7 +72,8 @@ record OpenVsxExtensionView(
     }
     return new OpenVsxExtensionView(
         component.namespace(),
-        component.name(),
+        // The component name is normalized for lookups; clients expect the published spelling.
+        string(attributes.get("openvsxExtension"), component.name()),
         version,
         targetPlatform,
         Boolean.TRUE.equals(attributes.get("openvsxPrerelease"))
@@ -102,6 +103,27 @@ record OpenVsxExtensionView(
 
   String extensionId() {
     return OpenVsxCoordinates.extensionId(namespace, name);
+  }
+
+  /**
+   * Gallery UUID of an extension. Derived from the identity so that every replica, repository and
+   * group answers with the same value without storing it.
+   */
+  static String galleryId(String namespace, String name) {
+    return uuid("extension:" + namespace + "." + name);
+  }
+
+  static String publisherId(String namespace) {
+    return uuid("publisher:" + namespace);
+  }
+
+  private static String uuid(String identity) {
+    return java.util.UUID.nameUUIDFromBytes(("openvsx:" + identity.toLowerCase(java.util.Locale.ROOT))
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+  }
+
+  boolean universal() {
+    return targetPlatform == null || targetPlatform.isBlank() || "universal".equals(targetPlatform);
   }
 
   String versionKey() {

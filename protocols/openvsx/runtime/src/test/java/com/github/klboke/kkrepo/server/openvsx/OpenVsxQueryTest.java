@@ -62,6 +62,11 @@ class OpenVsxQueryTest {
     assertTrue(byId.matches("acme", "demo", "1.0.0"));
     assertFalse(byId.matches("acme", "other", "1.0.0"));
 
+    OpenVsxQuery byUuid = galleryQuery("{\"filterType\":4,\"value\":\""
+        + OpenVsxExtensionView.galleryId("acme", "demo") + "\"}");
+    assertTrue(byUuid.matches("acme", "demo", "1.0.0"));
+    assertFalse(byUuid.matches("other", "demo", "1.0.0"));
+
     OpenVsxQuery byNameAndVersion = new OpenVsxQuery(null, null, null, 18, 0, null, null, false,
         null, List.of("demo"), "1.0.0", null);
     assertFalse(byNameAndVersion.matches("acme", "demo", "2.0.0"));

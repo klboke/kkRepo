@@ -128,7 +128,7 @@ class OpenVsxMetadataProjectionTest {
     assertEquals(2, json.get("totalSize"));
     List<?> references = (List<?>) json.get("versions");
     assertEquals("linux-x64", ((Map<?, ?>) references.get(0)).get("targetPlatform"));
-    assertEquals("", ((Map<?, ?>) references.get(1)).get("targetPlatform"));
+    assertEquals("universal", ((Map<?, ?>) references.get(1)).get("targetPlatform"));
   }
 
   @Test
@@ -136,7 +136,7 @@ class OpenVsxMetadataProjectionTest {
   void vscodeQueryJsonDefaultsThePlatformAndDisplayName() {
     OpenVsxExtensionView view = view("acme", "demo", "1.0.0", null);
     Map<String, Object> body =
-        metadata.vscodeQueryJson(BASE, REPO, List.of(view), 0, 10);
+        metadata.vscodeQueryJson(BASE, REPO, List.of(view), OpenVsxTestFixtures.query(null, null, null, 10, 0));
 
     List<Map<String, Object>> results = (List<Map<String, Object>>) body.get("results");
     Map<String, Object> extension =
@@ -146,7 +146,8 @@ class OpenVsxMetadataProjectionTest {
     assertEquals("universal", version.get("targetPlatform"));
     assertEquals("demo", extension.get("displayName"));
 
-    Map<String, Object> empty = metadata.vscodeQueryJson(BASE, REPO, List.of(), 0, 10);
+    Map<String, Object> empty = metadata.vscodeQueryJson(
+        BASE, REPO, List.of(), OpenVsxTestFixtures.query(null, null, null, 10, 0));
     assertEquals(0, ((List<?>) ((Map<?, ?>) ((List<?>) empty.get("results")).get(0))
         .get("extensions")).size());
   }

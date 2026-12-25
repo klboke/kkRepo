@@ -20,6 +20,9 @@ import org.springframework.stereotype.Component;
 /** Builds Open VSX registry JSON from the durable component projection. */
 @Component
 final class OpenVsxMetadata {
+  private static final String LATEST = "latest";
+  private static final String PRE_RELEASE = "pre-release";
+
   private final ObjectMapper objectMapper;
 
   OpenVsxMetadata(ObjectMapper objectMapper) {
@@ -71,6 +74,11 @@ final class OpenVsxMetadata {
       String targetPlatform) {
     if (selected == null) return null;
     Map<String, Object> body = new LinkedHashMap<>(selected.packageFields());
+    for (String key : List.of("dependencies", "bundledExtensions")) {
+      if (body.get(key) instanceof List<?> references) {
+        body.put(key, localReferences(baseUrl, repository, references));
+      }
+    }
     body.put("namespace", selected.namespace());
     body.put("name", selected.name());
     body.put("namespaceDisplayName", selected.namespace());
@@ -78,9 +86,7 @@ final class OpenVsxMetadata {
     body.put("reviewsUrl", baseUrl + "/" + repository + "/api/" + selected.namespace() + "/"
         + selected.name() + "/reviews");
     body.put("version", selected.version());
-    if (selected.targetPlatform() != null && !selected.targetPlatform().isBlank()) {
-      body.put("targetPlatform", selected.targetPlatform());
-    }
+    body.put("targetPlatform", platform(selected));
     body.put("preRelease", selected.prerelease());
     body.put("publishedBy", Map.of(
         "loginName", selected.namespace(),
@@ -97,6 +103,23 @@ final class OpenVsxMetadata {
         + selected.name() + "/versions");
     body.put("versionAlias", aliases(allVersions));
     return body;
+  }
+
+  /** Points the extension references of upstream metadata at this repository. */
+  private static List<Object> localReferences(
+      String baseUrl, String repository, List<?> references) {
+    List<Object> local = new ArrayList<>();
+    for (Object reference : references) {
+      if (reference instanceof Map<?, ?> map && map.containsKey("url")) {
+        Map<Object, Object> copy = new LinkedHashMap<>(map);
+        copy.put("url", baseUrl + "/" + repository + "/api/" + map.get("namespace") + "/"
+            + map.get("extension"));
+        local.add(copy);
+      } else {
+        local.add(reference);
+      }
+    }
+    return local;
   }
 
   Map<String, Object> itemJson(
@@ -210,7 +233,7 @@ final class OpenVsxMetadata {
     for (OpenVsxExtensionView view : ordered.subList(from, to)) {
       references.add(Map.of(
           "version", view.version(),
-          "targetPlatform", view.targetPlatform() == null ? "" : view.targetPlatform(),
+          "targetPlatform", platform(view),
           "url", versionUrl(baseUrl, repository, view),
           "timestamp", view.timestamp().toString()));
     }
@@ -221,61 +244,176 @@ final class OpenVsxMetadata {
     return body;
   }
 
-  /** Minimal VS Code gallery query response sufficient for extension discovery/install. */
+  /**
+   * VS Code gallery query response. The filters select extensions by their latest version; each
+   * selected extension then lists every version, or the latest one per target platform, because
+   * the client itself picks the version its platform, engine and release channel can run.
+   */
   Map<String, Object> vscodeQueryJson(
-      String baseUrl, String repository, List<OpenVsxExtensionView> views, int offset, int size) {
-    int from = Math.max(0, Math.min(offset, views.size()));
-    int to = Math.max(from, Math.min(views.size(), from + Math.max(0, size)));
+      String baseUrl, String repository, List<OpenVsxExtensionView> views, OpenVsxQuery query) {
+    Map<String, List<OpenVsxExtensionView>> byExtension = new LinkedHashMap<>();
+    for (OpenVsxExtensionView view : views) {
+      byExtension.computeIfAbsent(extensionKey(view), ignored -> new ArrayList<>()).add(view);
+    }
+    List<List<OpenVsxExtensionView>> matching = byExtension.values().stream()
+        .filter(versions -> {
+          OpenVsxExtensionView latest = latest(versions, null);
+          return latest != null && !OpenVsxFilters.apply(List.of(latest), query).isEmpty();
+        })
+        .toList();
+    int from = Math.max(0, Math.min(query.offset(), matching.size()));
+    int to = Math.max(from, Math.min(matching.size(), from + Math.max(0, query.size())));
     List<Map<String, Object>> extensions = new ArrayList<>();
-    for (OpenVsxExtensionView view : views.subList(from, to)) {
-      Map<String, Object> version = new LinkedHashMap<>();
-      version.put("version", view.version());
-      version.put("targetPlatform", view.targetPlatform() == null ? "universal"
-          : view.targetPlatform());
-      version.put("lastUpdated", view.timestamp().toString());
-      String assetUri = baseUrl + "/" + repository + "/vscode/asset/" + view.namespace()
-          + "/" + view.name() + "/" + view.version();
-      version.put("assetUri", assetUri);
-      version.put("fallbackAssetUri", assetUri);
-      List<Map<String, Object>> assets = new ArrayList<>();
-      assets.add(Map.of("assetType", "Microsoft.VisualStudio.Services.VSIXPackage",
-          "source", assetUri + "/Microsoft.VisualStudio.Services.VSIXPackage"));
-      assets.add(Map.of("assetType", "Microsoft.VisualStudio.Code.Manifest",
-          "source", assetUri + "/Microsoft.VisualStudio.Code.Manifest"));
-      version.put("files", assets);
-      String engine = engine(view);
-      if (engine != null) {
-        version.put("properties", List.of(Map.of(
-            "key", "Microsoft.VisualStudio.Code.Engine", "value", engine)));
-      }
-      Map<String, Object> extension = new LinkedHashMap<>();
-      extension.put("publisherName", view.namespace());
-      // The VS Code client dereferences rawGalleryExtension.publisher.publisherName and treats
-      // `publisher.publisherName + "." + extensionName` as the stable extension ID used by
-      // subsequent ExtensionId queries.
-      extension.put("publisher", Map.of(
-          "publisherName", view.namespace(),
-          "displayName", view.namespace()));
-      extension.put("extensionName", view.name());
-      extension.put("displayName", view.displayName() == null ? view.name() : view.displayName());
-      extension.put("shortDescription", view.description());
-      extension.put("versions", List.of(version));
-      extension.put("statistics", List.of(Map.of("statisticName", "install", "value", 0)));
-      extensions.add(extension);
+    for (List<OpenVsxExtensionView> versions : matching.subList(from, to)) {
+      List<OpenVsxExtensionView> ordered = ordered(versions);
+      extensions.add(galleryExtension(baseUrl, repository, versions,
+          query.galleryAllVersions() ? ordered : firstPerPlatform(ordered)));
     }
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("results", List.of(Map.of(
         "extensions", extensions,
         "resultMetadata", List.of(Map.of(
             "metadataType", "ResultCount",
-            "metadataItems", List.of(Map.of("name", "TotalCount", "count", views.size())))))));
+            "metadataItems", List.of(Map.of("name", "TotalCount", "count", matching.size())))))));
     return body;
+  }
+
+  /**
+   * Answer of {@code vscode/gallery/{publisher}/{name}/latest}: one gallery extension with the
+   * latest release and the latest pre-release of each target platform.
+   */
+  Map<String, Object> vscodeLatestJson(
+      String baseUrl, String repository, List<OpenVsxExtensionView> views) {
+    if (views.isEmpty()) return null;
+    List<OpenVsxExtensionView> ordered = ordered(views);
+    List<OpenVsxExtensionView> latest = new ArrayList<>(
+        firstPerPlatform(ordered.stream().filter(view -> !view.prerelease()).toList()));
+    latest.addAll(firstPerPlatform(
+        ordered.stream().filter(OpenVsxExtensionView::prerelease).toList()));
+    return galleryExtension(baseUrl, repository, views, ordered(latest));
+  }
+
+  private static List<OpenVsxExtensionView> firstPerPlatform(List<OpenVsxExtensionView> ordered) {
+    Map<String, OpenVsxExtensionView> latest = new LinkedHashMap<>();
+    for (OpenVsxExtensionView view : ordered) {
+      latest.putIfAbsent(view.universal() ? "" : view.targetPlatform(), view);
+    }
+    return List.copyOf(latest.values());
+  }
+
+  /** The VS Code client requires {@code extensionId}, {@code publisher} and {@code flags}. */
+  private Map<String, Object> galleryExtension(
+      String baseUrl, String repository, List<OpenVsxExtensionView> all,
+      List<OpenVsxExtensionView> versions) {
+    OpenVsxExtensionView latest = latest(all, null);
+    if (latest == null) latest = versions.getFirst();
+    Instant first = all.stream().map(OpenVsxExtensionView::timestamp)
+        .min(Comparator.naturalOrder()).orElse(Instant.EPOCH);
+    Instant last = all.stream().map(OpenVsxExtensionView::timestamp)
+        .max(Comparator.naturalOrder()).orElse(Instant.EPOCH);
+    Map<String, Object> packageJson = latest.packageJson();
+    Map<String, Object> extension = new LinkedHashMap<>();
+    extension.put("extensionId",
+        OpenVsxExtensionView.galleryId(latest.namespace(), latest.name()));
+    extension.put("extensionName", latest.name());
+    extension.put("displayName",
+        latest.displayName() == null ? latest.name() : latest.displayName());
+    extension.put("shortDescription", latest.description());
+    extension.put("publisherName", latest.namespace());
+    extension.put("publisher", Map.of(
+        "publisherId", OpenVsxExtensionView.publisherId(latest.namespace()),
+        "publisherName", latest.namespace(),
+        "displayName", latest.namespace()));
+    extension.put("versions", versions.stream()
+        .map(view -> galleryVersion(baseUrl, repository, view)).toList());
+    extension.put("statistics", List.of(Map.of("statisticName", "install", "value", 0)));
+    extension.put("tags",
+        strings(packageJson.get(packageJson.containsKey("tags") ? "tags" : "keywords")));
+    extension.put("releaseDate", first.toString());
+    extension.put("publishedDate", first.toString());
+    extension.put("lastUpdated", last.toString());
+    extension.put("categories", OpenVsxFilters.categories(latest));
+    extension.put("flags", Boolean.TRUE.equals(packageJson.get("preview")) ? "preview" : "");
+    return extension;
+  }
+
+  private Map<String, Object> galleryVersion(
+      String baseUrl, String repository, OpenVsxExtensionView view) {
+    Map<String, Object> version = new LinkedHashMap<>();
+    version.put("version", view.version());
+    version.put("targetPlatform", platform(view));
+    version.put("lastUpdated", view.timestamp().toString());
+    // The client appends "/<asset type>?targetPlatform=<platform>" to these.
+    String assetUri = baseUrl + "/" + repository + "/vscode/asset/" + view.namespace()
+        + "/" + view.name() + "/" + view.version();
+    version.put("assetUri", assetUri);
+    version.put("fallbackAssetUri", assetUri);
+    Map<String, String> links = files(baseUrl, repository, view);
+    List<Map<String, Object>> assets = new ArrayList<>();
+    addAsset(assets, "Microsoft.VisualStudio.Services.VSIXPackage", links.get("download"));
+    addAsset(assets, "Microsoft.VisualStudio.Code.Manifest", links.get("manifest"));
+    if (!view.files().isEmpty()) {
+      addAsset(assets, "Microsoft.VisualStudio.Services.Content.Details", links.get("readme"));
+      addAsset(assets, "Microsoft.VisualStudio.Services.Content.Changelog",
+          links.get("changelog"));
+      addAsset(assets, "Microsoft.VisualStudio.Services.Content.License", links.get("license"));
+      addAsset(assets, "Microsoft.VisualStudio.Services.Icons.Default", links.get("icon"));
+    }
+    version.put("files", assets);
+    Map<String, Object> packageJson = view.packageJson();
+    List<Map<String, Object>> properties = new ArrayList<>();
+    addProperty(properties, "Microsoft.VisualStudio.Code.Engine", engine(view));
+    addProperty(properties, "Microsoft.VisualStudio.Code.ExtensionDependencies",
+        extensionIds(packageJson, "extensionDependencies", "dependencies"));
+    addProperty(properties, "Microsoft.VisualStudio.Code.ExtensionPack",
+        extensionIds(packageJson, "extensionPack", "bundledExtensions"));
+    Object source = packageJson.get("repository") instanceof Map<?, ?> map
+        ? map.get("url") : packageJson.get("repository");
+    addProperty(properties, "Microsoft.VisualStudio.Services.Links.Source",
+        source == null ? null : source.toString());
+    if (view.prerelease()) {
+      addProperty(properties, "Microsoft.VisualStudio.Code.PreRelease", "true");
+    }
+    version.put("properties", properties);
+    return version;
+  }
+
+  private static void addAsset(List<Map<String, Object>> assets, String type, String source) {
+    if (source != null) assets.add(Map.of("assetType", type, "source", source));
+  }
+
+  private static void addProperty(
+      List<Map<String, Object>> properties, String key, String value) {
+    if (value != null && !value.isBlank()) properties.add(Map.of("key", key, "value", value));
+  }
+
+  /** Extension IDs from package.json, or from the reference lists of registry metadata. */
+  private static String extensionIds(
+      Map<String, Object> metadata, String packageKey, String registryKey) {
+    if (metadata.get(packageKey) instanceof List<?>) {
+      return String.join(",", strings(metadata.get(packageKey)));
+    }
+    List<String> ids = new ArrayList<>();
+    if (metadata.get(registryKey) instanceof List<?> references) {
+      for (Object reference : references) {
+        if (reference instanceof Map<?, ?> map
+            && map.get("namespace") != null && map.get("extension") != null) {
+          ids.add(map.get("namespace") + "." + map.get("extension"));
+        }
+      }
+    }
+    return String.join(",", ids);
+  }
+
+  private static List<String> strings(Object value) {
+    if (!(value instanceof List<?> list)) return List.of();
+    return list.stream().filter(java.util.Objects::nonNull).map(Object::toString).toList();
   }
 
   List<OpenVsxExtensionView> ordered(List<OpenVsxExtensionView> views) {
     return views.stream()
         .sorted(Comparator.comparing(OpenVsxExtensionView::version, OpenVsxVersions.DESCENDING)
-            .thenComparing(view -> view.targetPlatform() == null ? "" : view.targetPlatform()))
+            .thenComparing(view -> view.universal() ? "" : view.targetPlatform()))
         .toList();
   }
 
@@ -314,6 +452,14 @@ final class OpenVsxMetadata {
   OpenVsxExtensionView findVersion(
       List<OpenVsxExtensionView> views, String version, String targetPlatform) {
     if (version == null || version.isBlank()) return null;
+    // The aliases advertised as versionAlias are valid version segments.
+    if (LATEST.equals(version)) return latest(views, targetPlatform);
+    if (PRE_RELEASE.equals(version)) {
+      List<OpenVsxExtensionView> newest = ordered(
+          views.stream().filter(OpenVsxExtensionView::prerelease).toList());
+      return newest.isEmpty() ? null
+          : findVersion(newest, newest.getFirst().version(), targetPlatform);
+    }
     List<OpenVsxExtensionView> matching = views.stream()
         .filter(view -> version.equals(view.version()))
         .toList();
@@ -337,7 +483,7 @@ final class OpenVsxMetadata {
   List<OpenVsxExtensionView> latestPerExtension(List<OpenVsxExtensionView> views) {
     Map<String, List<OpenVsxExtensionView>> byName = new LinkedHashMap<>();
     for (OpenVsxExtensionView view : views) {
-      byName.computeIfAbsent(view.namespace() + "." + view.name(), ignored -> new ArrayList<>())
+      byName.computeIfAbsent(extensionKey(view), ignored -> new ArrayList<>())
           .add(view);
     }
     List<OpenVsxExtensionView> latest = new ArrayList<>();
@@ -346,6 +492,10 @@ final class OpenVsxMetadata {
       if (selected != null) latest.add(selected);
     }
     return latest;
+  }
+
+  static boolean versionAlias(String version) {
+    return LATEST.equals(version) || PRE_RELEASE.equals(version);
   }
 
   private static String engine(OpenVsxExtensionView view) {
@@ -357,12 +507,16 @@ final class OpenVsxMetadata {
     return null;
   }
 
+  private static String platform(OpenVsxExtensionView view) {
+    return view.universal() ? "universal" : view.targetPlatform();
+  }
+
   private static String platformSegment(String targetPlatform) {
     return targetPlatform == null || targetPlatform.isBlank()
         || "universal".equals(targetPlatform) ? "" : targetPlatform + "/";
   }
 
-  private static String versionUrl(
+  static String versionUrl(
       String baseUrl, String repository, OpenVsxExtensionView view) {
     return baseUrl + "/" + repository + "/api/" + view.namespace() + "/" + view.name() + "/"
         + platformSegment(view.targetPlatform()) + view.version();
@@ -414,9 +568,9 @@ final class OpenVsxMetadata {
     List<String> aliases = new ArrayList<>();
     String latest = OpenVsxVersions.latest(
         allVersions.stream().map(OpenVsxExtensionView::version).distinct().toList());
-    if (latest != null) aliases.add("latest");
+    if (latest != null) aliases.add(LATEST);
     if (allVersions.stream().anyMatch(OpenVsxExtensionView::prerelease)) {
-      aliases.add("pre-release");
+      aliases.add(PRE_RELEASE);
     }
     return aliases;
   }

@@ -115,24 +115,22 @@ public class OpenVsxProxyService {
           metadata.versionReferencesJson(baseUrl, repository,
               refresh(runtime, path.namespace(), path.extension()), query.offset(), query.size()),
           headOnly);
-      case SEARCH, QUERY, VSCODE_QUERY -> {
+      case VSCODE_QUERY -> metadata.json(
+          metadata.vscodeQueryJson(baseUrl, repository, refreshAll(runtime), query), headOnly);
+      case SEARCH, QUERY -> {
         List<OpenVsxExtensionView> views = filter(refreshAll(runtime), query);
         List<OpenVsxExtensionView> latest = metadata.latestPerExtension(views);
-        Object body = path.kind() == OpenVsxPath.Kind.VSCODE_QUERY
-            ? metadata.vscodeQueryJson(baseUrl, repository, latest, query.offset(), query.size())
-            : path.kind() == OpenVsxPath.Kind.SEARCH
-                ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
-                    query.includeAllVersions(), views)
-                : metadata.queryJson(baseUrl, repository, views, query.offset(), query.size(),
-                    views);
+        Object body = path.kind() == OpenVsxPath.Kind.SEARCH
+            ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
+                query.includeAllVersions(), views)
+            : metadata.queryJson(baseUrl, repository, views, query.offset(), query.size(), views);
         yield metadata.json(body, headOnly);
       }
       case VSCODE_LATEST -> {
         List<OpenVsxExtensionView> views = refresh(runtime, path.namespace(), path.extension());
-        OpenVsxExtensionView selected = metadata.latest(views, query.targetPlatform());
-        if (selected == null) throw notFound(path.rawPath());
-        yield metadata.json(
-            metadata.extensionJson(baseUrl, repository, views, selected, null), headOnly);
+        Map<String, Object> latest = metadata.vscodeLatestJson(baseUrl, repository, views);
+        if (latest == null) throw notFound(path.rawPath());
+        yield metadata.json(latest, headOnly);
       }
       case REVIEWS -> metadata.json(
           Map.of("reviews", List.of(), "offset", 0, "totalSize", 0), headOnly);

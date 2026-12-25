@@ -72,17 +72,13 @@ public class OpenVsxHostedService {
       Optional<ComponentRecord> existing =
           components.findByCoordinateHash(runtime.id(), hash);
       if (existing.isPresent()) {
-        throw new RepositoryExceptions.BadRequestException(
-            "Extension version already exists: " + inspected.namespace() + "."
-                + inspected.name() + "@" + inspected.version());
+        throw alreadyPublished(inspected);
       }
       String path = OpenVsxComponentFactory.storagePath(inspected);
       boolean created = assets.storeHosted(runtime, inspected, temp, path, digests.sha1(),
           digests.sha256(), digests.size(), actor, ip);
       if (!created) {
-        throw new RepositoryExceptions.BadRequestException(
-            "Extension version already exists: " + inspected.namespace() + "."
-                + inspected.name() + "@" + inspected.version());
+        throw alreadyPublished(inspected);
       }
       try {
         List<OpenVsxExtensionView> views = views(runtime, inspected.namespace(), inspected.name());
@@ -97,8 +93,7 @@ public class OpenVsxHostedService {
         if (json == null) {
           return new Published(RepositoryResponse.created(), path);
         }
-        String location = baseUrl + "/" + repository + "/api/" + inspected.namespace() + "/"
-            + OpenVsxCoordinates.normalizeName(inspected.name()) + "/" + inspected.version();
+        String location = OpenVsxMetadata.versionUrl(baseUrl, repository, selected);
         return new Published(
             metadata.json(json, false).withStatus(201).withHeader("Location", location), path);
       } catch (RuntimeException error) {
@@ -169,15 +164,12 @@ public class OpenVsxHostedService {
           metadata.queryJson(baseUrl, repository, filter(runtime, query), query.offset(),
               query.size(), filter(runtime, query)), headOnly);
       case VSCODE_QUERY -> metadata.json(
-          metadata.vscodeQueryJson(baseUrl, repository,
-              metadata.latestPerExtension(filter(runtime, query)), query.offset(),
-              query.size()), headOnly);
+          metadata.vscodeQueryJson(baseUrl, repository, views(runtime), query), headOnly);
       case VSCODE_LATEST -> {
         List<OpenVsxExtensionView> views = views(runtime, path.namespace(), path.extension());
-        OpenVsxExtensionView selected = metadata.latest(views, query.targetPlatform());
-        if (selected == null) throw notFound(path.rawPath());
-        yield metadata.json(
-            metadata.extensionJson(baseUrl, repository, views, selected, null), headOnly);
+        Map<String, Object> latest = metadata.vscodeLatestJson(baseUrl, repository, views);
+        if (latest == null) throw notFound(path.rawPath());
+        yield metadata.json(latest, headOnly);
       }
       case REVIEWS -> metadata.json(
           Map.of("reviews", List.of(), "offset", 0, "totalSize", 0), headOnly);
@@ -247,7 +239,7 @@ public class OpenVsxHostedService {
     OpenVsxExtensionView view = requireView(runtime, namespace, extension, version, targetPlatform);
     String storedPlatform = normalizePlatform(view.targetPlatform());
     String requestedPlatform = normalizePlatform(targetPlatform);
-    if (!storedPlatform.equals(requestedPlatform)) {
+    if (!storedPlatform.equals(requestedPlatform) || !view.version().equals(version)) {
       throw new RepositoryExceptions.NotFoundException(
           namespace + "/" + extension + "/" + version);
     }
@@ -418,6 +410,15 @@ public class OpenVsxHostedService {
 
   private static RepositoryExceptions.NotFoundException notFound(String path) {
     return new RepositoryExceptions.NotFoundException(path);
+  }
+
+  /** The ovsx option --skip-duplicate recognizes this error by the end of its message. */
+  static RepositoryExceptions.BadRequestException alreadyPublished(
+      OpenVsxVsixInspector.Inspected inspected) {
+    return new RepositoryExceptions.BadRequestException(
+        "Extension " + inspected.namespace() + "." + inspected.name() + " " + inspected.version()
+            + (inspected.targetPlatform() == null ? "" : " (" + inspected.targetPlatform() + ")")
+            + " is already published.");
   }
 
   private static void requireHosted(RepositoryRuntime runtime) {

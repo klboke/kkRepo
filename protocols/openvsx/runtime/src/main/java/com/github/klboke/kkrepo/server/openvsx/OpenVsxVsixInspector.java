@@ -102,15 +102,16 @@ final class OpenVsxVsixInspector {
       }
       String targetPlatform = firstNonBlank(
           string(parsed.get("targetPlatform")), string(parsed.get("targetPlatformName")));
+      org.w3c.dom.Document manifest = parseManifest(vsixManifest);
       if (targetPlatform == null || targetPlatform.isBlank()) {
-        targetPlatform = manifestPlatform(vsixManifest);
+        targetPlatform = manifestPlatform(manifest);
       }
       if (!OpenVsxCoordinates.validTargetPlatform(targetPlatform)) {
         targetPlatform = null;
       }
       Map<String, String> files = resourceFiles(manifestPath, parsed, resourceEntries);
-      boolean prerelease = Boolean.TRUE.equals(parsed.get("preview"))
-          || version.contains("-");
+      // vsce --pre-release records the state in the manifest; "preview" is only a gallery label.
+      boolean prerelease = manifestPrerelease(manifest) || version.contains("-");
       String platformSuffix = targetPlatform == null || targetPlatform.isBlank()
           || "universal".equals(targetPlatform) ? "" : "-" + targetPlatform;
       String fileName = submittedFileName == null || submittedFileName.isBlank()
@@ -159,7 +160,7 @@ final class OpenVsxVsixInspector {
     return null;
   }
 
-  private static String manifestPlatform(byte[] xml) {
+  private static org.w3c.dom.Document parseManifest(byte[] xml) {
     if (xml == null || xml.length == 0) return null;
     try {
       DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -168,19 +169,32 @@ final class OpenVsxVsixInspector {
       factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
       factory.setXIncludeAware(false);
       factory.setExpandEntityReferences(false);
-      org.w3c.dom.Document document = factory.newDocumentBuilder()
-          .parse(new ByteArrayInputStream(xml));
-      org.w3c.dom.NodeList identities = document.getElementsByTagName("Identity");
-      if (identities.getLength() == 0) return null;
-      org.w3c.dom.Node item = identities.item(0);
-      if (item instanceof org.w3c.dom.Element element) {
-        String value = element.getAttribute("TargetPlatform");
-        return value == null || value.isBlank() ? null : value.trim();
-      }
+      return factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml));
     } catch (Exception ignored) {
       // A malformed optional manifest must not reject an otherwise valid package.
+      return null;
+    }
+  }
+
+  private static String manifestPlatform(org.w3c.dom.Document manifest) {
+    if (manifest != null
+        && manifest.getElementsByTagName("Identity").item(0) instanceof org.w3c.dom.Element identity) {
+      String value = identity.getAttribute("TargetPlatform");
+      return value.isBlank() ? null : value.trim();
     }
     return null;
+  }
+
+  private static boolean manifestPrerelease(org.w3c.dom.Document manifest) {
+    if (manifest == null) return false;
+    org.w3c.dom.NodeList properties = manifest.getElementsByTagName("Property");
+    for (int i = 0; i < properties.getLength(); i++) {
+      if (properties.item(i) instanceof org.w3c.dom.Element property
+          && "Microsoft.VisualStudio.Code.PreRelease".equals(property.getAttribute("Id"))) {
+        return "true".equalsIgnoreCase(property.getAttribute("Value").trim());
+      }
+    }
+    return false;
   }
 
   private static void validateEntryName(String name) {

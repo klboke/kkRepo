@@ -133,4 +133,32 @@ class OpenVsxVsixInspectorTest {
     }
     return bytes.toByteArray();
   }
+
+  @Test
+  void preReleaseComesFromTheManifestAndNotFromThePreviewLabel() throws Exception {
+    String packageJson = """
+        {"publisher":"acme","name":"demo","version":"1.1.0","preview":%s}
+        """;
+    String manifest = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <PackageManifest Version="2.0.0"
+            xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+          <Metadata><Properties>
+            <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.80.0" />
+            <Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="%s" />
+          </Properties></Metadata>
+        </PackageManifest>
+        """;
+    for (boolean prerelease : new boolean[] {true, false}) {
+      Path archive = tempDir.resolve("prerelease-" + prerelease + ".vsix");
+      Files.write(archive, zip(Map.of(
+          "extension/package.json",
+          packageJson.formatted(!prerelease).getBytes(StandardCharsets.UTF_8),
+          "extension.vsixmanifest",
+          manifest.formatted(prerelease).getBytes(StandardCharsets.UTF_8))));
+
+      assertEquals(prerelease,
+          new OpenVsxVsixInspector(new ObjectMapper()).inspect(archive, null).prerelease());
+    }
+  }
 }

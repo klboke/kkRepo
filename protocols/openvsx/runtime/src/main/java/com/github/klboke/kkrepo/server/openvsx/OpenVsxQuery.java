@@ -21,7 +21,19 @@ public record OpenVsxQuery(
     List<String> namespaceNames,
     List<String> extensionNames,
     String extensionVersion,
-    List<String> extensionIds) {
+    List<String> extensionIds,
+    int galleryFlags) {
+  private static final int INCLUDE_VERSIONS = 0x1;
+  private static final int INCLUDE_VERSION_PROPERTIES = 0x10;
+  private static final int INCLUDE_LATEST_VERSION_ONLY = 0x200;
+
+  public OpenVsxQuery(
+      String query, String category, String targetPlatform, int size, int offset, String sortBy,
+      String sortOrder, boolean includeAllVersions, List<String> namespaceNames,
+      List<String> extensionNames, String extensionVersion, List<String> extensionIds) {
+    this(query, category, targetPlatform, size, offset, sortBy, sortOrder, includeAllVersions,
+        namespaceNames, extensionNames, extensionVersion, extensionIds, 0);
+  }
 
   public OpenVsxQuery {
     namespaceNames = namespaceNames == null ? List.of() : List.copyOf(namespaceNames);
@@ -58,7 +70,8 @@ public record OpenVsxQuery(
    * <p>VS Code sends filter 7 as a publisher-qualified name ({@code acme.demo}) when looking up an
    * extension without a UUID (see {@code extensionGalleryService.ts}); the name filter therefore
    * matches both the bare extension name and the qualified {@code namespace.name} identifier, so
-   * two publishers that both publish {@code demo} can be told apart.
+   * two publishers that both publish {@code demo} can be told apart. Filter 4 carries the UUID
+   * returned as {@code extensionId}; the qualified name is accepted there too.
    */
   public OpenVsxQuery withVscodeBody(byte[] body, ObjectMapper objectMapper) {
     if (body == null || body.length == 0) return this;
@@ -101,7 +114,7 @@ public record OpenVsxQuery(
       }
       return new OpenVsxQuery(parsedQuery, parsedCategory, targetPlatform, parsedSize,
           parsedOffset, sortBy, sortOrder, includeAllVersions, parsedNamespaces, parsedNames,
-          extensionVersion, parsedIds);
+          extensionVersion, parsedIds, root.path("flags").asInt(0));
     } catch (IOException | RuntimeException invalid) {
       throw new IllegalArgumentException("Invalid VS Code gallery query", invalid);
     }
@@ -119,10 +132,19 @@ public record OpenVsxQuery(
     return text == null || text.isBlank() ? null : text;
   }
 
+  /** Whether the gallery client asked for every version rather than the latest per platform. */
+  boolean galleryAllVersions() {
+    return (galleryFlags & INCLUDE_LATEST_VERSION_ONLY) == 0
+        && (galleryFlags & (INCLUDE_VERSIONS | INCLUDE_VERSION_PROPERTIES)) != 0;
+  }
+
   boolean matches(String namespace, String name, String version) {
-    if (!extensionIds.isEmpty()
-        && extensionIds.stream().noneMatch(id -> id.equalsIgnoreCase(namespace + "." + name))) {
-      return false;
+    if (!extensionIds.isEmpty()) {
+      String galleryId = OpenVsxExtensionView.galleryId(namespace, name);
+      if (extensionIds.stream().noneMatch(id -> id.equalsIgnoreCase(namespace + "." + name)
+          || id.equalsIgnoreCase(galleryId))) {
+        return false;
+      }
     }
     if (!namespaceNames.isEmpty()
         && namespaceNames.stream().noneMatch(candidate -> candidate.equalsIgnoreCase(namespace))) {

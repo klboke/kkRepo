@@ -82,25 +82,24 @@ public class OpenVsxGroupService {
           metadata.versionReferencesJson(baseUrl, repository,
               viewsForGroup(runtime, path.namespace(), path.extension(), new HashSet<>()),
               query.offset(), query.size()), headOnly);
-      case SEARCH, QUERY, VSCODE_QUERY -> {
+      case VSCODE_QUERY -> metadata.json(
+          metadata.vscodeQueryJson(baseUrl, repository, all, query), headOnly);
+      case SEARCH, QUERY -> {
         List<OpenVsxExtensionView> filtered = filter(all, query);
         List<OpenVsxExtensionView> latest = metadata.latestPerExtension(filtered);
-        Object body = path.kind() == OpenVsxPath.Kind.VSCODE_QUERY
-            ? metadata.vscodeQueryJson(baseUrl, repository, latest, query.offset(), query.size())
-            : path.kind() == OpenVsxPath.Kind.SEARCH
-                ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
-                    query.includeAllVersions(), filtered)
-                : metadata.queryJson(baseUrl, repository, filtered, query.offset(), query.size(),
-                    filtered);
+        Object body = path.kind() == OpenVsxPath.Kind.SEARCH
+            ? metadata.searchJson(baseUrl, repository, latest, query.offset(), query.size(),
+                query.includeAllVersions(), filtered)
+            : metadata.queryJson(baseUrl, repository, filtered, query.offset(), query.size(),
+                filtered);
         yield metadata.json(body, headOnly);
       }
       case VSCODE_LATEST -> {
         List<OpenVsxExtensionView> views = viewsForGroup(
             runtime, path.namespace(), path.extension(), new HashSet<>());
-        OpenVsxExtensionView selected = metadata.latest(views, query.targetPlatform());
-        if (selected == null) throw notFound(path.rawPath());
-        yield metadata.json(metadata.extensionJson(baseUrl, repository, views, selected, null),
-            headOnly);
+        Map<String, Object> latest = metadata.vscodeLatestJson(baseUrl, repository, views);
+        if (latest == null) throw notFound(path.rawPath());
+        yield metadata.json(latest, headOnly);
       }
       case REVIEWS -> metadata.json(
           Map.of("reviews", List.of(), "offset", 0, "totalSize", 0), headOnly);
@@ -176,7 +175,7 @@ public class OpenVsxGroupService {
           continue;
         }
         for (OpenVsxExtensionView view : views) {
-          merged.putIfAbsent(view.namespace() + "." + view.name() + "@" + view.versionKey(), view);
+          merged.putIfAbsent(mergeKey(view), view);
         }
       }
     } finally {
@@ -203,13 +202,17 @@ public class OpenVsxGroupService {
           continue;
         }
         for (OpenVsxExtensionView view : views) {
-          merged.putIfAbsent(view.namespace() + "." + view.name() + "@" + view.versionKey(), view);
+          merged.putIfAbsent(mergeKey(view), view);
         }
       }
     } finally {
       resolving.remove(group.id());
     }
     return List.copyOf(merged.values());
+  }
+
+  private static String mergeKey(OpenVsxExtensionView view) {
+    return view.extensionId().toLowerCase(java.util.Locale.ROOT) + "@" + view.versionKey();
   }
 
   private static List<OpenVsxExtensionView> filter(

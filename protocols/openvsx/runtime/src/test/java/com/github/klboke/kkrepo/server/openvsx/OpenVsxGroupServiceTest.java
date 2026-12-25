@@ -150,7 +150,10 @@ class OpenVsxGroupServiceTest {
 
     RepositoryResponse latest = service.get(group,
         path(OpenVsxPath.Kind.VSCODE_LATEST, "acme", "demo"), query(), BASE, REPOSITORY, false);
-    assertEquals("1.0.0", objectMapper.readValue(latest.body(), Map.class).get("version"));
+    Map<?, ?> gallery = objectMapper.readValue(latest.body(), Map.class);
+    assertEquals("demo", gallery.get("extensionName"));
+    assertEquals("1.0.0",
+        ((Map<?, ?>) ((List<?>) gallery.get("versions")).getFirst()).get("version"));
 
     RepositoryResponse reviews = service.get(group, path(OpenVsxPath.Kind.REVIEWS), query(),
         BASE, REPOSITORY, false);

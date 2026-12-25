@@ -28,6 +28,7 @@ class OpenVsxMetadataTest {
     assertEquals("acme", json.get("namespace"));
     assertEquals("demo", json.get("name"));
     assertEquals("1.2.3", json.get("version"));
+    assertEquals("universal", json.get("targetPlatform"));
     assertEquals("https://repo.test/openvsx-hosted/api/acme/demo/1.2.3/file/acme.demo-1.2.3.vsix",
         ((Map<?, ?>) json.get("files")).get("download"));
     assertTrue(((Map<?, ?>) json.get("allVersions")).containsKey("1.2.3"));
@@ -83,7 +84,7 @@ class OpenVsxMetadataTest {
         "acme/demo/1.1.0/acme.demo-1.1.0-linux-x64.vsix", 10, "s1", "s2");
 
     Map<String, Object> body = metadata.vscodeQueryJson(
-        "https://repo.test", "openvsx-hosted", List.of(view), 0, 18);
+        "https://repo.test", "openvsx-hosted", List.of(view), OpenVsxTestFixtures.query(null, null, null, 18, 0));
 
     Map<String, Object> extension = ((List<Map<String, Object>>) ((List<Map<String, Object>>) body.get("results"))
         .get(0).get("extensions")).get(0);
@@ -212,7 +213,8 @@ class OpenVsxMetadataTest {
   @SuppressWarnings("unchecked")
   void galleryQueryResponseCarriesThePublisherIdentityAndStableExtensionId() {
     Map<String, Object> body = metadata.vscodeQueryJson(
-        "https://repo.test", "openvsx-hosted", List.of(view("1.2.3", null)), 0, 18);
+        "https://repo.test", "openvsx-hosted", List.of(view("1.2.3", null)),
+        OpenVsxTestFixtures.query(null, null, null, 18, 0));
 
     List<Map<String, Object>> results = (List<Map<String, Object>>) body.get("results");
     List<Map<String, Object>> extensions =
@@ -222,6 +224,11 @@ class OpenVsxMetadataTest {
     // stable extension ID as publisher.publisherName + "." + extensionName.
     Map<String, Object> publisher = (Map<String, Object>) extension.get("publisher");
     assertEquals("acme", publisher.get("publisherName"));
+    // The client calls flags.indexOf(...) and uses extensionId as the UUID of later queries.
+    assertEquals("", extension.get("flags"));
+    String extensionId = (String) extension.get("extensionId");
+    assertEquals(extensionId, java.util.UUID.fromString(extensionId).toString());
+    assertEquals(extensionId, OpenVsxExtensionView.galleryId("Acme", "Demo"));
     assertEquals("acme", extension.get("publisherName"));
     assertEquals("demo", extension.get("extensionName"));
   }
@@ -253,5 +260,129 @@ class OpenVsxMetadataTest {
         files.get("license"));
     assertEquals("https://repo.test/openvsx-hosted/api/acme/demo/1.2.3/file/extension/CHANGELOG.md",
         files.get("changelog"));
+  }
+
+  @Test
+  void galleryListsTheLatestVersionOfEveryPlatformOrAllVersionsOnRequest() {
+    List<OpenVsxExtensionView> views = List.of(
+        view("1.0.0", null), view("1.0.0", "win32-x64"), view("1.1.0", "win32-x64"),
+        view("1.1.0", "linux-x64"));
+
+    assertEquals(List.of("1.1.0@linux-x64", "1.1.0@win32-x64", "1.0.0@universal"),
+        galleryVersions(views, 0x200 | 0x10));
+    assertEquals(
+        List.of("1.1.0@linux-x64", "1.1.0@win32-x64", "1.0.0@universal", "1.0.0@win32-x64"),
+        galleryVersions(views, 0x1));
+  }
+
+  @Test
+  void galleryFiltersApplyToTheLatestVersionOnly() {
+    OpenVsxExtensionView old = OpenVsxExtensionView.fromComponent(OpenVsxTestFixtures.component(
+        "acme", "demo", "1.0.0", null, Map.of("categories", List.of("Themes"))));
+    OpenVsxExtensionView latest = OpenVsxExtensionView.fromComponent(
+        OpenVsxTestFixtures.component(
+            "acme", "demo", "2.0.0", null, Map.of("categories", List.of("Other"))));
+
+    assertEquals(0, gallery(List.of(old, latest),
+        OpenVsxTestFixtures.query(null, "Themes", null)).size());
+    assertEquals(1, gallery(List.of(old, latest),
+        OpenVsxTestFixtures.query(null, "Other", null)).size());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void galleryVersionCarriesDependenciesReleaseChannelAndPlatformAssets() {
+    OpenVsxExtensionView hosted = new OpenVsxExtensionView(
+        "acme", "demo", "1.1.0", "linux-x64", true, "acme.demo-1.1.0-linux-x64.vsix", "Demo",
+        "desc", Map.of("preview", true, "keywords", List.of("bee"),
+            "repository", Map.of("url", "https://example.test/demo.git"),
+            "dependencies", Map.of("lodash", "^4"),
+            "extensionDependencies", List.of("acme.base", "acme.other")),
+        Instant.EPOCH, "path", 10, "s1", "s2",
+        Map.of("manifest", "extension/package.json", "readme", "extension/readme.md"));
+
+    Map<String, Object> extension =
+        gallery(List.of(hosted), OpenVsxTestFixtures.query()).getFirst();
+    assertEquals("preview", extension.get("flags"));
+    assertEquals(List.of("bee"), extension.get("tags"));
+    Map<String, Object> version =
+        ((List<Map<String, Object>>) extension.get("versions")).getFirst();
+    assertEquals("acme.base,acme.other",
+        property(version, "Microsoft.VisualStudio.Code.ExtensionDependencies"));
+    assertEquals("true", property(version, "Microsoft.VisualStudio.Code.PreRelease"));
+    assertEquals("https://example.test/demo.git",
+        property(version, "Microsoft.VisualStudio.Services.Links.Source"));
+    assertTrue(((List<Map<String, Object>>) version.get("files")).contains(Map.of(
+        "assetType", "Microsoft.VisualStudio.Services.Content.Details",
+        "source", "https://repo.test/openvsx-hosted/api/acme/demo/linux-x64/1.1.0/file/"
+            + "extension/readme.md")));
+
+    OpenVsxExtensionView proxied = new OpenVsxExtensionView(
+        "acme", "demo", "1.1.0", null, false, "demo.vsix", "Demo", "desc",
+        Map.of("bundledExtensions", List.of(
+            Map.of("namespace", "acme", "extension", "base", "url", "https://up.test/acme/base"))),
+        Instant.EPOCH, "path", 10, "s1", "s2");
+    version = ((List<Map<String, Object>>) gallery(List.of(proxied), OpenVsxTestFixtures.query())
+        .getFirst().get("versions")).getFirst();
+    assertEquals("acme.base", property(version, "Microsoft.VisualStudio.Code.ExtensionPack"));
+    Map<String, Object> json = metadata.extensionJson(
+        "https://repo.test", "openvsx-proxy", List.of(proxied), proxied, null);
+    assertEquals("https://repo.test/openvsx-proxy/api/acme/base",
+        ((List<Map<String, Object>>) json.get("bundledExtensions")).getFirst().get("url"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void galleryLatestOffersTheReleaseAndThePreRelease() {
+    OpenVsxExtensionView release = view("1.0.0", null);
+    OpenVsxExtensionView prerelease = new OpenVsxExtensionView(
+        "acme", "demo", "1.1.0", null, true, "demo.vsix", "Demo", "desc", Map.of(), Instant.EPOCH,
+        "path", 1, "s1", "s256");
+
+    Map<String, Object> json = metadata.vscodeLatestJson(
+        "https://repo.test", "openvsx-hosted", List.of(view("0.9.0", null), release, prerelease));
+
+    assertEquals(List.of("1.1.0", "1.0.0"),
+        ((List<Map<String, Object>>) json.get("versions")).stream()
+            .map(version -> version.get("version")).toList());
+    assertNull(metadata.vscodeLatestJson("https://repo.test", "openvsx-hosted", List.of()));
+  }
+
+  @Test
+  void advertisedVersionAliasesResolve() {
+    OpenVsxExtensionView release = view("1.0.0", null);
+    OpenVsxExtensionView prerelease = view("2.0.0-rc.1", null);
+
+    assertEquals("1.0.0",
+        metadata.findVersion(List.of(release, prerelease), "latest", null).version());
+    assertEquals("2.0.0-rc.1",
+        metadata.findVersion(List.of(release, prerelease), "pre-release", null).version());
+    assertNull(metadata.findVersion(List.of(release), "pre-release", null));
+  }
+
+  private List<String> galleryVersions(List<OpenVsxExtensionView> views, int flags) {
+    OpenVsxQuery query = OpenVsxTestFixtures.query().withVscodeBody(
+        ("{\"filters\":[{\"criteria\":[]}],\"flags\":" + flags + "}")
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8), new ObjectMapper());
+    return ((List<?>) gallery(views, query).getFirst().get("versions")).stream()
+        .map(Map.class::cast)
+        .map(version -> version.get("version") + "@" + version.get("targetPlatform"))
+        .toList();
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<Map<String, Object>> gallery(
+      List<OpenVsxExtensionView> views, OpenVsxQuery query) {
+    Map<String, Object> body =
+        metadata.vscodeQueryJson("https://repo.test", "openvsx-hosted", views, query);
+    return (List<Map<String, Object>>) ((List<Map<String, Object>>) body.get("results"))
+        .getFirst().get("extensions");
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Object property(Map<String, Object> version, String key) {
+    return ((List<Map<String, Object>>) version.get("properties")).stream()
+        .filter(property -> key.equals(property.get("key")))
+        .map(property -> property.get("value")).findFirst().orElse(null);
   }
 }
