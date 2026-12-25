@@ -339,9 +339,13 @@ public class AlpineService implements PackageRepository {
     AlpineRepositorySettings.Settings settings = repositorySettings.get(runtime);
     AlpineSigningService.SigningMaterial key = signing.active(runtime);
     Instant createdAt = Instant.now();
+    java.util.Set<String> hidden = new java.util.HashSet<>();
+    if (deletedPaths != null) hidden.addAll(deletedPaths);
+    staged.forEach(row -> hidden.add(row.path()));
     byte[] bytes = indexBuilder.render(settings, key, createdAt, visitor -> {
-      registry.visitPackages(runtime.id(), parts[0], parts[1], parts[2], row -> {
-        if (deletedPaths == null || !deletedPaths.contains(row.path())) {
+      // Published rows are keyed by the full {branch}/{channel}/{arch} namespace.
+      registry.visitPackages(runtime.id(), namespace, parts[1], parts[2], row -> {
+        if (!hidden.contains(row.path())) {
           visitor.accept(row);
         }
       });
