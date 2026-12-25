@@ -31,6 +31,9 @@ import org.springframework.stereotype.Service;
 public class OpenVsxProxyService {
   private static final int MAX_METADATA_BYTES = 16 * 1024 * 1024;
   private static final int MAX_PROJECTED_VERSIONS = 100;
+  private static final Set<String> EXTENSION_FIELDS = Set.of(
+      "url", "allVersions", "allVersionsUrl", "allTargetPlatformVersions", "versionAlias",
+      "downloads", "downloadSizes", "downloadCount", "reviewCount", "averageRating");
 
   private final RawProxyService proxy;
   private final ComponentDao components;
@@ -84,17 +87,10 @@ public class OpenVsxProxyService {
       }
       case EXTENSION_VERSION, PLATFORM_VERSION -> {
         List<OpenVsxExtensionView> views = refresh(runtime, path.namespace(), path.extension());
-        OpenVsxExtensionView selected = metadata.findVersion(views, path.version(),
-            path.targetPlatform());
-        if (selected != null && !isAuthoritative(runtime, selected)) {
-          String platform = path.targetPlatform() == null
-              ? selected.targetPlatform() : path.targetPlatform();
-          fetchVersionMetadata(runtime, selected.namespace(), selected.name(),
-              selected.version(), platform);
-          views = views(runtime, path.namespace(), path.extension());
-          selected = metadata.findVersion(views, path.version(), path.targetPlatform());
-        }
+        OpenVsxExtensionView selected = resolveVersion(runtime, views, path.namespace(),
+            path.extension(), path.version(), path.targetPlatform());
         if (selected == null) throw notFound(path.rawPath());
+        views = views(runtime, path.namespace(), path.extension());
         yield metadata.json(
             metadata.extensionJson(baseUrl, repository, views, selected,
                 path.targetPlatform()), headOnly);
@@ -226,20 +222,100 @@ public class OpenVsxProxyService {
     String metadataPath = metadataCachePath(namespace, extension);
     Map<String, Object> latest = fetchJson(runtime, metadataPath,
         remoteBase + "api/" + namespace + "/" + extension);
-    project(runtime, namespace, extension, latest, null);
+    // Requests may use any case; keep one set of rows under the upstream spelling.
+    String publisher = spelling(latest.get("namespace"), namespace);
+    String name = spelling(latest.get("name"), extension);
 
-    Object allVersions = latest.get("allVersions");
-    String latestVersion = string(latest.get("version"), null);
-    if (allVersions instanceof Map<?, ?> map) {
-      int projected = 0;
-      for (Object key : map.keySet()) {
-        if (projected++ >= MAX_PROJECTED_VERSIONS) break;
-        String version = key.toString();
-        if (!OpenVsxCoordinates.validVersion(version) || version.equals(latestVersion)) continue;
-        projectSynthetic(runtime, namespace, extension, latest, version);
+    Map<String, Map<String, Object>> versions = new LinkedHashMap<>();
+    Map<String, Object> page = fetchOptionalJson(runtime, metadataPath + "/-/versions",
+        remoteBase + "api/v2/-/query?namespaceName=" + encodePathSegments(publisher)
+            + "&extensionName=" + encodePathSegments(name)
+            + "&includeAllVersions=true&size=" + MAX_PROJECTED_VERSIONS);
+    if (page.get("extensions") instanceof List<?> entries) {
+      for (Object entry : entries) {
+        if (!(entry instanceof Map<?, ?> map)
+            || !publisher.equalsIgnoreCase(string(map.get("namespace"), null))
+            || !name.equalsIgnoreCase(string(map.get("name"), null))) {
+          continue;
+        }
+        Map<String, Object> version = new LinkedHashMap<>();
+        map.forEach((key, value) -> version.put(String.valueOf(key), value));
+        versions.putIfAbsent(versionKey(version), version);
+        if (versions.size() >= MAX_PROJECTED_VERSIONS) break;
       }
     }
-    return views(runtime, namespace, extension);
+    boolean listed = !versions.isEmpty();
+    versions.putIfAbsent(versionKey(latest), latest);
+    versions.values().forEach(version -> project(runtime, publisher, name, version, null));
+
+    if (!listed) {
+      projectVersionNames(runtime, publisher, name, latest);
+    } else if (page.get("totalSize") instanceof Number total
+        && total.longValue() > versions.size()) {
+      projectLatestReleases(runtime, publisher, name, latest, versions.keySet());
+    }
+    return views(runtime, publisher, name);
+  }
+
+  /** Upstreams without the version query only name their versions in the latest metadata. */
+  private void projectVersionNames(
+      RepositoryRuntime runtime, String namespace, String extension, Map<String, Object> latest) {
+    if (!(latest.get("allVersions") instanceof Map<?, ?> map)) return;
+    int projected = 0;
+    for (Object key : map.keySet()) {
+      if (projected++ >= MAX_PROJECTED_VERSIONS) break;
+      String version = key.toString();
+      if (!OpenVsxCoordinates.validVersion(version) || OpenVsxMetadata.versionAlias(version)
+          || version.equals(latest.get("version"))) {
+        continue;
+      }
+      projectSynthetic(runtime, namespace, extension, latest, version,
+          string(latest.get("targetPlatform"), null), version.contains("-"));
+    }
+  }
+
+  /**
+   * Frequent pre-releases can fill the whole version page. The latest release of each platform is
+   * what an editor installs by default, so it is taken from the upstream gallery in that case.
+   */
+  private void projectLatestReleases(
+      RepositoryRuntime runtime, String namespace, String extension, Map<String, Object> latest,
+      Set<String> known) {
+    Map<String, Object> gallery = fetchOptionalJson(runtime,
+        metadataCachePath(namespace, extension) + "/-/latest",
+        remoteBase(runtime) + "vscode/gallery/" + namespace + "/" + extension + "/latest");
+    if (!(gallery.get("versions") instanceof List<?> entries)) return;
+    for (Object entry : entries) {
+      if (!(entry instanceof Map<?, ?> map)) continue;
+      String version = string(map.get("version"), null);
+      String platform = string(map.get("targetPlatform"), null);
+      if (!OpenVsxCoordinates.validVersion(version)
+          || known.contains(OpenVsxComponentFactory.versionKey(version, platform))) {
+        continue;
+      }
+      projectSynthetic(runtime, namespace, extension, latest, version, platform,
+          "true".equals(property(map, "Microsoft.VisualStudio.Code.PreRelease")));
+    }
+  }
+
+  private static String property(Map<?, ?> galleryVersion, String key) {
+    if (galleryVersion.get("properties") instanceof List<?> properties) {
+      for (Object property : properties) {
+        if (property instanceof Map<?, ?> map && key.equals(map.get("key"))) {
+          return string(map.get("value"), null);
+        }
+      }
+    }
+    return null;
+  }
+
+  private static String versionKey(Map<String, Object> metadata) {
+    return OpenVsxComponentFactory.versionKey(
+        string(metadata.get("version"), ""), string(metadata.get("targetPlatform"), null));
+  }
+
+  private static String spelling(Object upstream, String requested) {
+    return requested.equalsIgnoreCase(string(upstream, null)) ? upstream.toString() : requested;
   }
 
   private void projectSynthetic(
@@ -247,12 +323,42 @@ public class OpenVsxProxyService {
       String namespace,
       String extension,
       Map<String, Object> latest,
-      String version) {
+      String version,
+      String targetPlatform,
+      boolean prerelease) {
     Map<String, Object> synthetic = new LinkedHashMap<>(latest);
     synthetic.put("version", version);
     synthetic.remove("files");
-    synthetic.put("preRelease", version.contains("-"));
+    synthetic.put("targetPlatform", targetPlatform);
+    synthetic.put("preRelease", prerelease);
     project(runtime, namespace, extension, synthetic, version, false);
+  }
+
+  /**
+   * Finds one version with its own upstream metadata. The version list is bounded and an upstream
+   * may only name versions, so a missing platform or version is looked up before giving up.
+   */
+  private OpenVsxExtensionView resolveVersion(
+      RepositoryRuntime runtime, List<OpenVsxExtensionView> views, String namespace, String name,
+      String version, String targetPlatform) {
+    OpenVsxExtensionView view = metadata.findVersion(views, version, targetPlatform);
+    if (OpenVsxMetadata.versionAlias(version)) return view;
+    boolean exact = view != null && (targetPlatform == null || targetPlatform.isBlank()
+        || view.versionKey().equals(
+            OpenVsxComponentFactory.versionKey(version, targetPlatform)));
+    if (exact && isAuthoritative(runtime, view)) return view;
+    try {
+      fetchVersionMetadata(runtime,
+          view == null ? namespace : view.namespace(), view == null ? name : view.name(), version,
+          targetPlatform == null && view != null ? view.targetPlatform() : targetPlatform);
+    } catch (RepositoryExceptions.NotFoundException missing) {
+      return view;
+    } catch (RepositoryExceptions.BadUpstreamException unavailable) {
+      // An outage must not hide the already known universal package of this version.
+      if (view == null || exact) throw unavailable;
+      return view;
+    }
+    return metadata.findVersion(views(runtime, namespace, name), version, targetPlatform);
   }
 
   private void project(
@@ -307,7 +413,7 @@ public class OpenVsxProxyService {
         || version.contains("-"));
     attributes.put("openvsxFileName", fileName);
     attributes.put("openvsxPath", path);
-    attributes.put("openvsxPackageJson", metadata);
+    attributes.put("openvsxPackageJson", versionFields(metadata));
     attributes.put("openvsxTimestamp", string(metadata.get("timestamp"), Instant.EPOCH.toString()));
     attributes.put("openvsxSize", 0L);
     attributes.put("openvsxDisplayName", string(metadata.get("displayName"), null));
@@ -334,7 +440,22 @@ public class OpenVsxProxyService {
         OpenVsxCoordinates.normalizeName(extension), versionKey,
         OpenVsxComponentFactory.KIND, coordinateHash,
         java.util.Collections.unmodifiableMap(attributes), Instant.now());
-    components.upsertReturningId(component);
+    if (existing.isPresent()) {
+      // The upsert only touches an existing row, it never replaces its attributes.
+      components.updateAttributes(existing.get().id(), component.attributes(), Instant.now());
+    } else {
+      components.upsertReturningId(component);
+    }
+  }
+
+  /**
+   * Drops the fields that describe the whole extension or change with every download. They would
+   * rewrite unchanged versions, and the download maps would send clients past the proxy.
+   */
+  private static Map<String, Object> versionFields(Map<String, Object> metadata) {
+    Map<String, Object> fields = new LinkedHashMap<>(metadata);
+    fields.keySet().removeAll(EXTENSION_FIELDS);
+    return fields;
   }
 
   private static Map<String, String> proxyFiles(Map<String, Object> metadata) {
@@ -394,10 +515,12 @@ public class OpenVsxProxyService {
       throw new RepositoryExceptions.NotFoundException(member);
     }
     view = ensureVersionProjected(runtime, view);
+    // Each target platform is a separate archive with its own members.
+    String version = (view.universal() ? "" : view.targetPlatform() + "/") + view.version();
     String remote = remoteBase(runtime) + "api/" + view.namespace() + "/" + view.name() + "/"
-        + view.version() + "/file/" + encodePathSegments(member);
+        + version + "/file/" + encodePathSegments(member);
     String cachePath = ".openvsx/files/" + view.namespace() + "/" + view.name() + "/"
-        + view.version() + "/" + member;
+        + version + "/" + member;
     return proxy.getPinnedAssetFromUrlUnindexed(runtime, cachePath, remote, headOnly);
   }
 
@@ -459,7 +582,7 @@ public class OpenVsxProxyService {
     List<OpenVsxExtensionView> views = refresh(runtime, namespace, name);
     OpenVsxExtensionView view = version == null
         ? metadata.latest(views, targetPlatform)
-        : metadata.findVersion(views, version, targetPlatform);
+        : resolveVersion(runtime, views, namespace, name, version, targetPlatform);
     if (view == null) throw notFound(namespace + "/" + name + "/" + version);
     return view;
   }
@@ -498,6 +621,16 @@ public class OpenVsxProxyService {
       return objectMapper.readValue(bytes, new TypeReference<LinkedHashMap<String, Object>>() {});
     } catch (IOException error) {
       throw new RepositoryExceptions.BadUpstreamException("Invalid Open VSX upstream metadata", error);
+    }
+  }
+
+  private Map<String, Object> fetchOptionalJson(
+      RepositoryRuntime runtime, String cachePath, String remoteUrl) {
+    try {
+      return fetchJson(runtime, cachePath, remoteUrl);
+    } catch (RepositoryExceptions.NotFoundException
+        | RepositoryExceptions.BadUpstreamException unavailable) {
+      return Map.of();
     }
   }
 

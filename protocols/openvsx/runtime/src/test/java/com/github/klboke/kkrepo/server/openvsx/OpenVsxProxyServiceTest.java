@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -51,7 +52,14 @@ class OpenVsxProxyServiceTest {
           + "\"files\":{\"download\":\"https://open-vsx.org/api/acme/demo/1.2.3/file/custom.vsix\"},"
           + "\"allVersions\":{\"1.0.0\":{},\"bad/version\":{}}}";
 
-  private final RawProxyService rawProxy = mock(RawProxyService.class);
+  // Unstubbed upstream documents do not exist; stubbing calls pass null arguments.
+  private final RawProxyService rawProxy = mock(RawProxyService.class, invocation -> {
+    if (invocation.getMethod().getName().equals("getMetadataFromUrlHidden")
+        && invocation.getArgument(1) != null) {
+      throw new RepositoryExceptions.NotFoundException(invocation.getArgument(1));
+    }
+    return null;
+  });
   private final ComponentDao components = mock(ComponentDao.class);
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final SharedCache sharedCache = new InMemorySharedCache();
@@ -373,22 +381,7 @@ class OpenVsxProxyServiceTest {
     String simple = "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.2.3\","
         + "\"timestamp\":\"2026-01-01T00:00:00Z\"}";
     metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo", simple);
-    java.util.Map<String, ComponentRecord> stored = new java.util.LinkedHashMap<>();
-    when(components.findByCoordinateHash(eq(1L), any())).thenAnswer(invocation -> {
-      Object key = invocation.getArgument(1);
-      for (ComponentRecord record : stored.values()) {
-        if (java.util.Arrays.equals(record.coordinateHash(), (byte[]) key)) {
-          return Optional.of(jdbcCopy(record));
-        }
-      }
-      return Optional.empty();
-    });
-    when(components.upsertReturningId(any())).thenAnswer(invocation -> {
-      ComponentRecord record = invocation.getArgument(0);
-      stored.put(record.version(), record);
-      return 1L;
-    });
-    when(components.listByName(1L, "demo")).thenReturn(List.of());
+    java.util.Map<String, ComponentRecord> stored = persistedComponents();
 
     service.get(proxy,
         path(OpenVsxPath.Kind.EXTENSION_VERSIONS, "acme", "demo"), query(), BASE, REPOSITORY,
@@ -412,23 +405,7 @@ class OpenVsxProxyServiceTest {
         + "\"engines\":{\"vscode\":\"^1.60.0\"},\"timestamp\":\"2025-01-01T00:00:00Z\"}";
     metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo", latest);
     metadataResponse(".openvsx/meta/acme/demo/1.0.0", REMOTE + "api/acme/demo/1.0.0", older);
-    java.util.Map<String, ComponentRecord> stored = new java.util.LinkedHashMap<>();
-    when(components.findByCoordinateHash(eq(1L), any())).thenAnswer(invocation -> {
-      Object key = invocation.getArgument(1);
-      for (ComponentRecord record : stored.values()) {
-        if (java.util.Arrays.equals(record.coordinateHash(), (byte[]) key)) {
-          return Optional.of(jdbcCopy(record));
-        }
-      }
-      return Optional.empty();
-    });
-    when(components.upsertReturningId(any())).thenAnswer(invocation -> {
-      ComponentRecord record = invocation.getArgument(0);
-      stored.put(record.version(), record);
-      return 1L;
-    });
-    when(components.listByName(1L, "demo")).thenAnswer(invocation ->
-        stored.values().stream().map(OpenVsxProxyServiceTest::withId).toList());
+    java.util.Map<String, ComponentRecord> stored = persistedComponents();
 
     RepositoryResponse version = service.get(proxy,
         path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "1.0.0", null, null, null),
@@ -461,20 +438,40 @@ class OpenVsxProxyServiceTest {
         .get("extensions")).size());
   }
 
-  private static ComponentRecord jdbcCopy(ComponentRecord record) {
+  private static ComponentRecord jdbcCopy(ComponentRecord record, long id) {
     Map<String, Object> attributes = new LinkedHashMap<>(record.attributes());
     if (attributes.get("openvsxSize") instanceof Number size) {
       attributes.put("openvsxSize", size.intValue());
     }
-    return new ComponentRecord(1L, record.repositoryId(), record.format(), record.namespace(),
+    return new ComponentRecord(id, record.repositoryId(), record.format(), record.namespace(),
         record.name(), record.version(), record.kind(), record.coordinateHash(),
         java.util.Collections.unmodifiableMap(attributes), record.lastUpdatedAt());
   }
 
-  private static ComponentRecord withId(ComponentRecord record) {
-    return new ComponentRecord(1L, record.repositoryId(), record.format(), record.namespace(),
-        record.name(), record.version(), record.kind(), record.coordinateHash(),
-        record.attributes(), record.lastUpdatedAt());
+  /** Mirrors JdbcComponentDao: an upsert never replaces the attributes of an existing row. */
+  private Map<String, ComponentRecord> persistedComponents() {
+    Map<String, ComponentRecord> stored = new LinkedHashMap<>();
+    when(components.findByCoordinateHash(eq(1L), any())).thenAnswer(invocation ->
+        stored.values().stream()
+            .filter(record -> java.util.Arrays.equals(
+                record.coordinateHash(), (byte[]) invocation.getArgument(1)))
+            .findFirst());
+    when(components.upsertReturningId(any())).thenAnswer(invocation -> {
+      ComponentRecord record = invocation.getArgument(0);
+      stored.putIfAbsent(record.version(), jdbcCopy(record, stored.size() + 1L));
+      return stored.get(record.version()).id();
+    });
+    when(components.updateAttributes(anyLong(), any(), any())).thenAnswer(invocation -> {
+      long id = invocation.getArgument(0);
+      stored.replaceAll((version, record) -> record.id() != id ? record
+          : jdbcCopy(new ComponentRecord(id, record.repositoryId(), record.format(),
+              record.namespace(), record.name(), record.version(), record.kind(),
+              record.coordinateHash(), invocation.getArgument(1), record.lastUpdatedAt()), id));
+      return 1;
+    });
+    when(components.listByName(eq(1L), any())).thenAnswer(
+        invocation -> List.copyOf(stored.values()));
+    return stored;
   }
 
   private void stubRefreshFor(RepositoryRuntime runtime, OpenVsxExtensionView view) {
@@ -506,5 +503,121 @@ class OpenVsxProxyServiceTest {
   private static ComponentRecord componentFor(OpenVsxExtensionView view) {
     return component(view.namespace(), view.name(), view.version(), view.targetPlatform(),
         view.packageJson());
+  }
+
+  private static final String VERSION_QUERY = REMOTE
+      + "api/v2/-/query?namespaceName=acme&extensionName=demo&includeAllVersions=true&size=100";
+
+  private static String version(String version, String platform, boolean prerelease) {
+    String root = REMOTE + "api/acme/demo/" + (platform.equals("universal") ? "" : platform + "/")
+        + version + "/file/";
+    return "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"" + version
+        + "\",\"targetPlatform\":\"" + platform + "\",\"preRelease\":" + prerelease
+        + ",\"description\":\"" + version + " on " + platform
+        + "\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"engines\":{\"vscode\":\"^1.80.0\"},"
+        + "\"files\":{\"download\":\"" + root + "acme.demo-" + version + "@" + platform
+        + ".vsix\",\"readme\":\"" + root + "readme.md\"}}";
+  }
+
+  @Test
+  void versionAliasesOfTheUpstreamAreNotVersions() throws Exception {
+    persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        "{\"namespace\":\"acme\",\"name\":\"demo\",\"version\":\"1.2.3\",\"allVersions\":{"
+            + "\"latest\":\"u\",\"pre-release\":\"u\",\"1.2.3\":\"u\",\"1.0.0\":\"u\"}}");
+
+    Map<?, ?> json = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE, REPOSITORY, false)
+        .body(), Map.class);
+
+    assertEquals("1.2.3", json.get("version"));
+    assertEquals(java.util.Set.of("1.2.3", "1.0.0"), ((Map<?, ?>) json.get("allVersions")).keySet());
+  }
+
+  @Test
+  void everyUpstreamPlatformIsProjectedWithItsOwnFiles() throws Exception {
+    Map<String, ComponentRecord> stored = persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("1.1.0", "win32-x64", false));
+    metadataResponse(".openvsx/meta/acme/demo/-/versions", VERSION_QUERY,
+        "{\"totalSize\":3,\"extensions\":[" + version("1.1.0", "win32-x64", false) + ","
+            + version("1.1.0", "linux-x64", false) + "," + version("1.0.0", "universal", false)
+            + "]}");
+
+    Map<?, ?> json = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.PLATFORM_VERSION, "acme", "demo", "1.1.0", "linux-x64", null, null),
+        query(), BASE, REPOSITORY, false).body(), Map.class);
+    assertEquals("1.1.0 on linux-x64", json.get("description"));
+    assertEquals(java.util.Set.of("1.1.0@win32-x64", "1.1.0@linux-x64", "1.0.0"),
+        stored.keySet());
+
+    service.get(proxy, path(OpenVsxPath.Kind.VSCODE_ASSET, "acme", "demo", "1.1.0", null, null,
+        "Microsoft.VisualStudio.Services.Content.Details"), query(null, null, "linux-x64"), BASE,
+        REPOSITORY, false);
+    verify(rawProxy).getPinnedAssetFromUrlUnindexed(eq(proxy),
+        eq(".openvsx/files/acme/demo/linux-x64/1.1.0/readme.md"),
+        eq(REMOTE + "api/acme/demo/linux-x64/1.1.0/file/readme.md"), eq(false));
+  }
+
+  @Test
+  void aVersionOutsideTheListIsLookedUpUpstream() throws Exception {
+    persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("1.1.0", "universal", false));
+    metadataResponse(".openvsx/meta/acme/demo/linux-x64/0.9.0",
+        REMOTE + "api/acme/demo/linux-x64/0.9.0", version("0.9.0", "linux-x64", false));
+
+    Map<?, ?> json = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.PLATFORM_VERSION, "acme", "demo", "0.9.0", "linux-x64", null, null),
+        query(), BASE, REPOSITORY, false).body(), Map.class);
+    assertEquals("0.9.0 on linux-x64", json.get("description"));
+    assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION_VERSION, "acme", "demo", "0.8.0", null, null, null),
+        query(), BASE, REPOSITORY, false));
+    // The universal package answers for a platform the upstream does not list.
+    json = objectMapper.readValue(service.get(proxy,
+        path(OpenVsxPath.Kind.PLATFORM_VERSION, "acme", "demo", "1.1.0", "linux-x64", null, null),
+        query(), BASE, REPOSITORY, false).body(), Map.class);
+    assertEquals("1.1.0 on universal", json.get("description"));
+  }
+
+  @Test
+  void theLatestReleaseSurvivesAPageFullOfPreReleases() throws Exception {
+    Map<String, ComponentRecord> stored = persistedComponents();
+    metadataResponse(".openvsx/meta/acme/demo", REMOTE + "api/acme/demo",
+        version("2.1.0", "universal", true));
+    metadataResponse(".openvsx/meta/acme/demo/-/versions", VERSION_QUERY,
+        "{\"totalSize\":900,\"extensions\":[" + version("2.1.0", "universal", true) + "]}");
+    metadataResponse(".openvsx/meta/acme/demo/-/latest",
+        REMOTE + "vscode/gallery/acme/demo/latest",
+        "{\"versions\":[{\"version\":\"2.1.0\",\"targetPlatform\":\"universal\",\"properties\":["
+            + "{\"key\":\"Microsoft.VisualStudio.Code.PreRelease\",\"value\":\"true\"}]},"
+            + "{\"version\":\"2.0.0\",\"targetPlatform\":\"universal\"}]}");
+
+    service.get(proxy, path(OpenVsxPath.Kind.EXTENSION, "acme", "demo"), query(), BASE,
+        REPOSITORY, false);
+
+    assertEquals(java.util.Set.of("2.1.0", "2.0.0"), stored.keySet());
+    assertEquals(false, stored.get("2.0.0").attributes().get("openvsxPrerelease"));
+  }
+
+  @Test
+  void requestsInAnyCaseShareTheUpstreamSpellingAndHideItsUrls() throws Exception {
+    Map<String, ComponentRecord> stored = persistedComponents();
+    String upstream = "{\"namespace\":\"Acme\",\"name\":\"CamelCase\",\"version\":\"1.0.0\","
+        + "\"downloads\":{\"universal\":\"" + REMOTE + "api/x.vsix\"},"
+        + "\"dependencies\":[{\"namespace\":\"acme\",\"extension\":\"base\",\"url\":\"" + REMOTE
+        + "api/acme/base\"}]}";
+    metadataResponse(".openvsx/meta/acme/camelcase", REMOTE + "api/acme/camelcase", upstream);
+
+    String body = new String(service.get(proxy,
+        path(OpenVsxPath.Kind.EXTENSION, "acme", "camelcase"), query(), BASE, REPOSITORY, false)
+        .body().readAllBytes(), StandardCharsets.UTF_8);
+
+    Map<?, ?> json = objectMapper.readValue(body, Map.class);
+    assertEquals("Acme", json.get("namespace"));
+    assertEquals("CamelCase", json.get("name"));
+    assertEquals("camelcase", stored.get("1.0.0").name());
+    assertFalse(body.contains(REMOTE), body);
   }
 }
