@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.persistence.jdbc.internal;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.github.klboke.kkrepo.core.security.EncryptionSecrets;
 import com.github.klboke.kkrepo.core.security.SecretCipher;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
@@ -31,6 +32,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao {
+  private static final TypeReference<List<String>> SOURCES = new TypeReference<>() {};
   private static final String INSERT_API_KEY = """
       INSERT INTO api_key
         (domain, owner_source, owner_user_id, display_name, status, api_key_hash,
@@ -112,7 +114,8 @@ public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdb
         rs.getBoolean("enabled"),
         rs.getString("user_source"),
         rs.getString("user_id"),
-        rs.getString("realm_name"));
+        rs.getString("realm_name"),
+        jsonColumns.readValue(rs.getString("allowed_sources_json"), SOURCES));
     this.apiKeyRowMapper = (rs, rowNum) -> new ApiKeyRecord(
         rs.getLong("id"),
         rs.getString("domain"),
@@ -510,26 +513,55 @@ public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdb
         .findFirst();
   }
 
+  @Override
+  public Optional<SecurityUserRecord> findUserForAnonymousAccount(
+      String source, String userId, SecurityAnonymousConfigRecord expected) {
+    // Fetch only the identity columns next to the live user. Compare in Java so a case-insensitive
+    // database collation cannot mix a previous catalog policy with a different account.
+    return jdbcTemplate.query("""
+        SELECT u.*, a.user_source AS anonymous_source, a.user_id AS anonymous_id, a.realm_name AS anonymous_realm
+        FROM security_user u
+        JOIN security_anonymous_config a ON a.id = 1 AND a.enabled = TRUE
+        WHERE u.source = ? AND u.user_id = ?
+        """, rs -> {
+          if (!rs.next() || !expected.matchesEnabledAccount(
+              rs.getString("anonymous_source"), rs.getString("anonymous_id"), rs.getString("anonymous_realm"))) {
+            return Optional.empty();
+          }
+          return Optional.ofNullable(userRowMapper.mapRow(rs, 0));
+        }, source, userId);
+  }
+
   public void upsertAnonymousConfig(SecurityAnonymousConfigRecord record) {
-    upsertAnonymous(record, """
-        UPDATE security_anonymous_config SET enabled = ?, user_source = ?, user_id = ?, realm_name = ? WHERE id = 1
-        """, record.enabled(), record.userSource(), record.userId(), record.realmName());
+    upsertAnonymous(record, false);
   }
 
   @Override
   public void upsertAnonymousAccount(SecurityAnonymousConfigRecord record) {
-    upsertAnonymous(record, "UPDATE security_anonymous_config SET enabled = ?, user_id = ? WHERE id = 1",
-        record.enabled(), record.userId());
+    upsertAnonymous(record, true);
   }
 
-  private void upsertAnonymous(SecurityAnonymousConfigRecord record, String updateSql, Object... updateArguments) {
-    JdbcUpserts.updateThenInsert(jdbcTemplate, updateSql, updateArguments,
+  private void upsertAnonymous(SecurityAnonymousConfigRecord record, boolean accountOnly) {
+    // An older client, Nexus settings update or migration omits allowedSources. Preserve the
+    // existing value atomically, even when a different replica is editing the network list.
+    Object sources = record.allowedSources() == null ? null
+        : jsonColumns.serializedParameter(jsonColumns.writeValue(record.allowedSources()));
+    String update = accountOnly ? """
+        UPDATE security_anonymous_config SET enabled = ?, user_id = ?,
+          allowed_sources_json = COALESCE(?, allowed_sources_json) WHERE id = 1
+        """ : """
+        UPDATE security_anonymous_config SET enabled = ?, user_source = ?, user_id = ?, realm_name = ?,
+          allowed_sources_json = COALESCE(?, allowed_sources_json) WHERE id = 1
+        """;
+    Object[] fields = {record.enabled(), record.userSource(), record.userId(), record.realmName(), sources};
+    JdbcUpserts.updateThenInsert(
+        jdbcTemplate, update,
+        accountOnly ? new Object[]{record.enabled(), record.userId(), sources} : fields,
         """
         INSERT INTO security_anonymous_config
-          (id, enabled, user_source, user_id, realm_name)
-        VALUES (1, ?, ?, ?, ?)
-        """,
-        new Object[]{record.enabled(), record.userSource(), record.userId(), record.realmName()});
+          (id, enabled, user_source, user_id, realm_name, allowed_sources_json)
+        VALUES (1, ?, ?, ?, ?, ?)
+        """, fields);
   }
 
   public List<SecurityRepositoryTargetRecord> listRepositoryTargets() {

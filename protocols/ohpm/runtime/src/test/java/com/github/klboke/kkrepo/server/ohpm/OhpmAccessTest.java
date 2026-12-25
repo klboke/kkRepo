@@ -123,7 +123,7 @@ class OhpmAccessTest {
     var response = new MockHttpServletResponse();
     assertFalse(access.authorize(request, response, repository, "pkg"));
     assertEquals(401, response.getStatus());
-    verify(authentication, never()).authenticateAnonymousFresh();
+    verify(authentication, never()).authenticateAnonymousFresh(any());
     verifyNoInteractions(permissions);
   }
 
@@ -139,7 +139,7 @@ class OhpmAccessTest {
 
   @Test
   void anonymousReadStillRequiresReadPermission() throws Exception {
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.of(subject));
+    when(authentication.authenticateAnonymousFresh(any())).thenReturn(Optional.of(subject));
     var response = new MockHttpServletResponse();
     assertFalse(access.authorize(request("GET"), response, repository, "pkg"));
     assertEquals(401, response.getStatus());

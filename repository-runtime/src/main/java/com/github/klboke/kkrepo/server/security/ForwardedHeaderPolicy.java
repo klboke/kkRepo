@@ -1,8 +1,10 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -12,12 +14,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class ForwardedHeaderPolicy {
   private final Set<String> trustedProxies;
-  private final List<TrustedNetwork> trustedNetworks;
+  private final List<IpNetwork> trustedNetworks;
 
   public ForwardedHeaderPolicy(
       @Value("${kkrepo.security.forwarded-headers.trusted-proxies:}") String trustedProxies) {
     Set<String> addresses = new HashSet<>();
-    List<TrustedNetwork> networks = new ArrayList<>();
+    List<IpNetwork> networks = new ArrayList<>();
     if (trustedProxies != null) {
       for (String value : trustedProxies.split(",")) {
         String entry = value.trim();
@@ -25,7 +27,12 @@ public class ForwardedHeaderPolicy {
           continue;
         }
         if (entry.contains("/")) {
-          networks.add(TrustedNetwork.parse(entry));
+          try {
+            networks.add(IpNetwork.parse(entry));
+          } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                "Invalid CIDR in kkrepo.security.forwarded-headers.trusted-proxies: " + entry, e);
+          }
         } else {
           addresses.add(normalize(entry));
         }
@@ -54,36 +61,45 @@ public class ForwardedHeaderPolicy {
   }
 
   private boolean trusted(InetAddress address) {
-    if (trustedProxies.contains(address.getHostAddress())) return true;
+    if (!trustedProxies.isEmpty() && trustedProxies.contains(address.getHostAddress())) return true;
+    if (trustedNetworks.isEmpty()) return false;
     byte[] bytes = address.getAddress();
-    return trustedNetworks.stream().anyMatch(network -> network.matches(bytes));
+    for (IpNetwork network : trustedNetworks) {
+      if (network.matches(bytes)) return true;
+    }
+    return false;
   }
 
   /** Walk from the trusted peer to the first untrusted hop, ignoring client-supplied prefixes. */
   public String clientAddress(HttpServletRequest request) {
+    return resolveClient(request).address();
+  }
+
+  public ClientAddress resolveClient(HttpServletRequest request) {
     String remote = request.getRemoteAddr();
-    if (!trusted(request)) return remote;
+    if (!trusted(request)) return new ClientAddress(remote, true);
     var headers = request.getHeaders("X-Forwarded-For");
-    if (headers == null) return remote;
-    List<String> chain = new ArrayList<>();
-    while (headers.hasMoreElements()) {
-      // Multiple field lines form one ordered chain. Preserve empty elements to reject broken hops.
-      chain.addAll(List.of(headers.nextElement().split(",", -1)));
-    }
+    if (headers == null) return new ClientAddress(remote, false);
+    // Read repeated fields from the right. Stop before splitting any untrusted prefix.
+    List<String> lines = Collections.list(headers);
     String client = remote;
-    for (int i = chain.size() - 1; i >= 0; i--) {
-      String hop = chain.get(i).trim();
-      if (hop.isEmpty() || hop.contains("%")) return remote;
-      try {
-        // Validate literals without DNS. Stop before parsing any untrusted prefix.
-        InetAddress address = InetAddress.ofLiteral(hop);
-        client = hop;
-        if (!trusted(address)) return client;
-      } catch (IllegalArgumentException invalid) {
-        return remote;
+    for (int i = lines.size() - 1; i >= 0; i--) {
+      String line = lines.get(i);
+      int end = line.length();
+      while (end >= 0) {
+        int comma = line.lastIndexOf(',', end - 1);
+        client = line.substring(comma + 1, end).trim();
+        try {
+          InetAddress address = IpNetwork.literal(client);
+          if (!trusted(address)) return new ClientAddress(client, true, address);
+        } catch (IllegalArgumentException invalid) {
+          return new ClientAddress(remote, false);
+        }
+        end = comma;
       }
     }
-    return client;
+    // Preserve the audit address, but a missing or proxy-only chain cannot identify a client.
+    return new ClientAddress(client, false);
   }
 
   public String serverBaseUrl(HttpServletRequest request) {
@@ -130,47 +146,6 @@ public class ForwardedHeaderPolicy {
       return InetAddress.getByName(value).getHostAddress();
     } catch (Exception ignored) {
       return value;
-    }
-  }
-
-  private record TrustedNetwork(byte[] address, int prefixLength) {
-    private static TrustedNetwork parse(String entry) {
-      try {
-        int slash = entry.indexOf('/');
-        String literal = entry.substring(0, slash);
-        String prefix = entry.substring(slash + 1);
-        if (literal.contains("%") || !prefix.matches("[0-9]{1,3}")) {
-          throw new IllegalArgumentException("expected an unscoped IP address and decimal prefix length");
-        }
-        byte[] address = InetAddress.ofLiteral(literal).getAddress();
-        // The JDK normalizes mapped IPv6 to IPv4; do not reinterpret its 128-bit prefix as IPv4.
-        if (literal.contains(":") && address.length == 4) {
-          throw new IllegalArgumentException("use an IPv4 CIDR for IPv4-mapped addresses");
-        }
-        int bits = Integer.parseInt(prefix);
-        if (bits > address.length * Byte.SIZE) {
-          throw new IllegalArgumentException("prefix length exceeds address size");
-        }
-        return new TrustedNetwork(address, bits);
-      } catch (IllegalArgumentException e) {
-        throw new IllegalArgumentException(
-            "Invalid CIDR in kkrepo.security.forwarded-headers.trusted-proxies: " + entry, e);
-      }
-    }
-
-    private boolean matches(byte[] remote) {
-      if (remote.length != address.length) {
-        return false;
-      }
-      int fullBytes = prefixLength / Byte.SIZE;
-      for (int i = 0; i < fullBytes; i++) {
-        if (remote[i] != address[i]) {
-          return false;
-        }
-      }
-      int remainingBits = prefixLength % Byte.SIZE;
-      int mask = 0xff << (Byte.SIZE - remainingBits);
-      return remainingBits == 0 || (remote[fullBytes] & mask) == (address[fullBytes] & mask);
     }
   }
 

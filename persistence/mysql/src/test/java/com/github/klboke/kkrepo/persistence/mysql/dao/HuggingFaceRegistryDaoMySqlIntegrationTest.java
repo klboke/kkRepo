@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class HuggingFaceRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
@@ -42,10 +43,15 @@ class HuggingFaceRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSup
     HuggingFaceRegistryDao.RevisionRef first = dao.upsertRef(
         new HuggingFaceRegistryDao.RevisionRef(
             repositoryId, repoId, "main", commitA, 0, now.plusSeconds(60), now, now));
+    List<Long> page = new java.util.ArrayList<>(java.util.Collections.nCopies(500, componentId + 1));
+    page.add(componentId);
+    assertEquals(Set.of(componentId), dao.protectedRevisionComponentIds(repositoryId, page));
+    assertTrue(dao.protectedRevisionComponentIds(repositoryId + 1, page).isEmpty());
     HuggingFaceRegistryDao.RevisionRef moved = dao.upsertRef(
         new HuggingFaceRegistryDao.RevisionRef(
             repositoryId, repoId, "main", commitB, 0, now.plusSeconds(120), now, now));
     assertEquals(first.generation() + 1, moved.generation());
+    assertTrue(dao.protectedRevisionComponentIds(repositoryId, page).isEmpty());
 
     HuggingFaceRegistryDao.ModelFile file = dao.upsertFileMetadata(
         new HuggingFaceRegistryDao.ModelFile(
@@ -59,6 +65,7 @@ class HuggingFaceRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSup
     assertTrue(dao.tryAcquireLease(
         repositoryId, fetchKey, "owner-2", now.plusSeconds(60)).isEmpty());
     assertTrue(dao.markFileFetching(file.id(), lease.fencingToken(), now));
+    assertEquals(Set.of(componentId), dao.protectedRevisionComponentIds(repositoryId, page));
 
     long assetId = stores().assets().insertAsset(new AssetRecord(
         null, repositoryId, componentId, null, RepositoryFormat.HUGGINGFACE,
@@ -71,6 +78,7 @@ class HuggingFaceRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSup
     assertTrue(dao.markFileReady(
         file.id(), lease.fencingToken(), assetId, componentId, "e".repeat(64),
         "application/octet-stream", now));
+    assertTrue(dao.protectedRevisionComponentIds(repositoryId, page).isEmpty());
     assertEquals(HuggingFaceRegistryDao.FILE_READY,
         dao.findFile(repositoryId, repoId, commitA, "model.safetensors").orElseThrow().state());
     assertEquals(List.of(file.id()), dao.listRevisionFiles(revision.id(), 0, 10).stream()

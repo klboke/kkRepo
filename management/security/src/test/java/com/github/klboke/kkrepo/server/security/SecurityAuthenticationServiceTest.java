@@ -57,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class SecurityAuthenticationServiceTest {
 
@@ -1102,7 +1103,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     SecurityAuthenticationService service = service(dao);
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertEquals("Local", authenticated.get().source());
@@ -1121,20 +1122,21 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     var catalog = mock(SecurityCatalogCache.SecurityCatalog.class);
     org.mockito.Mockito.when(catalog.anonymousConfig()).thenReturn(enabled);
+    org.mockito.Mockito.when(catalog.anonymousSources()).thenReturn(AnonymousSources.compile(enabled));
     org.mockito.Mockito.when(catalog.anonymousUser()).thenReturn(user);
     org.mockito.Mockito.when(catalog.userRoleIds("Local", "anonymous")).thenReturn(List.of("nx-anonymous"));
     var cache = mock(SecurityCatalogCache.class);
     org.mockito.Mockito.when(cache.current()).thenReturn(Optional.of(catalog));
     var service = new SecurityAuthenticationService(dao, OBJECT_MAPPER,
         "X-Nexus-Plus-Token", "nx-anonymous", cache);
-    assertTrue(service.authenticateAnonymous().isPresent());
-    assertTrue(service.authenticateAnonymousFresh().isPresent());
+    assertTrue(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
+    assertTrue(service.authenticateAnonymousFresh(new MockHttpServletRequest()).isPresent());
     dao.anonymous(new SecurityAnonymousConfigRecord(false, "Local", "anonymous", "NexusAuthorizingRealm"));
-    assertTrue(service.authenticateAnonymous().isPresent(), "Cached replica still has its previous public settings");
-    assertTrue(service.authenticateAnonymousFresh().isEmpty());
+    assertTrue(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent(), "Cached replica still has its previous public settings");
+    assertTrue(service.authenticateAnonymousFresh(new MockHttpServletRequest()).isEmpty());
     dao.anonymous(enabled);
     dao.roles(3L);
-    assertFalse(service.authenticateAnonymousFresh().orElseThrow().permissionSubject().groupIds().contains("nx-anonymous"));
+    assertFalse(service.authenticateAnonymousFresh(new MockHttpServletRequest()).orElseThrow().permissionSubject().groupIds().contains("nx-anonymous"));
   }
 
   @Test
@@ -1148,7 +1150,7 @@ class SecurityAuthenticationServiceTest {
     dao.user(user(3L, "Local", "anonymous", null));
     SecurityAuthenticationService service = service(dao, "authenticated-default");
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertFalse(authenticated.get().permissionSubject().groupIds().contains("authenticated-default"));
@@ -1168,7 +1170,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(4L, "directory-reader");
     SecurityAuthenticationService service = service(dao);
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertEquals("Local", authenticated.get().source());
@@ -1490,7 +1492,7 @@ class SecurityAuthenticationServiceTest {
     dao.user(user(3L, "Local", "anonymous", null));
     SecurityAuthenticationService service = service(dao);
 
-    assertFalse(service.authenticateAnonymous().isPresent());
+    assertFalse(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
   }
 
   @Test
@@ -1500,7 +1502,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     SecurityAuthenticationService service = service(dao);
 
-    assertFalse(service.authenticateAnonymous().isPresent());
+    assertFalse(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
   }
 
   @Test

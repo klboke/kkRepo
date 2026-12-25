@@ -9,5 +9,5 @@ public interface RepositoryAuthentication {
 
   Optional<AuthenticatedSubject> authenticateFresh(HttpServletRequest request);
 
-  Optional<AuthenticatedSubject> authenticateAnonymousFresh();
+  Optional<AuthenticatedSubject> authenticateAnonymousFresh(HttpServletRequest request);
 }

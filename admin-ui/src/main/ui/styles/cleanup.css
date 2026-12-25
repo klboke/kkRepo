@@ -178,6 +178,7 @@
   border-radius: 8px;
 }
 
+#cleanup-policy-download-fallback-field,
 .cleanup-schedule-preview,
 .cleanup-policy-execute-help {
   grid-column: 1 / -1;
