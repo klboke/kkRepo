@@ -62,6 +62,12 @@ public interface SecurityDao {
 
   void removePrivilegeReferences(String privilegeId);
 
+  /**
+   * Replace a privilege, identifier included, and keep every role grant. Runs in the caller's
+   * transaction and merges with an existing privilege that already uses the new identifier.
+   */
+  void replacePrivilege(String privilegeId, SecurityPrivilegeRecord replacement);
+
   void assignRole(long userNumericId, String roleId);
 
   void replaceUserRoles(long userNumericId, List<String> roleIds);

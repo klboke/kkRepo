@@ -41,6 +41,28 @@ public interface RepositoryDao {
 
   boolean existsByName(String name);
 
+  /** A former repository name that still resolves to its repository. */
+  record RepositoryAlias(String alias, long repositoryId, Instant createdAt) {
+  }
+
+  /** The repository a former name points to. Callers look up the exact name first. */
+  Optional<RepositoryRecord> findByAlias(String alias);
+
+  /** Aliases of one repository, oldest first. */
+  List<RepositoryAlias> listAliases(long repositoryId);
+
+  int deleteAlias(long repositoryId, String alias);
+
+  /**
+   * Rename a repository in the caller's transaction. Names and aliases form one namespace, and the
+   * database arbitrates concurrent claims: taking a name or an alias owned by another repository
+   * raises {@link org.springframework.dao.DuplicateKeyException}. Renaming to one of the
+   * repository's own aliases consumes that alias. Pending data migrations follow the new name.
+   *
+   * @return false when the repository no longer carries {@code currentName}
+   */
+  boolean rename(long repositoryId, String currentName, String newName, boolean keepAlias);
+
   void addMember(long groupRepositoryId, long memberRepositoryId, int sortOrder);
 
   List<RepositoryRecord> listMembers(long groupRepositoryId);

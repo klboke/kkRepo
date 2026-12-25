@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -123,8 +124,69 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
       ps.setBoolean(12, record.strictContentTypeValidation());
       jsonColumns.bind(ps, 13, storageAttributes(record.attributes()));
     });
+    requireNameNotAliased(record.name(), id);
     insertDockerBindings(id, record);
     return id;
+  }
+
+  /**
+   * Checked after the name row is written. A rename that frees this name records its alias in the
+   * same transaction, and our write waited for that transaction on the unique name index. The
+   * locking read then sees the committed alias, even from a REPEATABLE READ snapshot.
+   */
+  private void requireNameNotAliased(String name, long repositoryId) {
+    for (Long owner : jdbcTemplate.queryForList(
+        "SELECT repository_id FROM repository_alias WHERE alias = ? FOR UPDATE", Long.class, name)) {
+      if (owner != repositoryId) {
+        throw new DuplicateKeyException("Repository name is an alias of another repository: " + name);
+      }
+    }
+  }
+
+  @Override
+  public Optional<RepositoryRecord> findByAlias(String alias) {
+    return jdbcTemplate.query("""
+        SELECT r.* FROM repository_alias a JOIN repository r ON r.id = a.repository_id
+        WHERE a.alias = ?
+        """, rowMapper, alias).stream().findFirst();
+  }
+
+  @Override
+  public List<RepositoryAlias> listAliases(long repositoryId) {
+    return jdbcTemplate.query("""
+        SELECT alias, repository_id, created_at FROM repository_alias
+        WHERE repository_id = ? ORDER BY created_at, alias
+        """, (rs, rowNum) -> new RepositoryAlias(rs.getString("alias"), rs.getLong("repository_id"),
+            nullableInstant(rs, "created_at")), repositoryId);
+  }
+
+  @Override
+  public int deleteAlias(long repositoryId, String alias) {
+    return jdbcTemplate.update(
+        "DELETE FROM repository_alias WHERE repository_id = ? AND alias = ?", repositoryId, alias);
+  }
+
+  @Override
+  @Transactional
+  public boolean rename(long repositoryId, String currentName, String newName, boolean keepAlias) {
+    String stored = jdbcTemplate.queryForList(
+        "SELECT name FROM repository WHERE id = ? FOR UPDATE", String.class, repositoryId)
+        .stream().findFirst().orElse(null);
+    if (!currentName.equals(stored)) return false;
+    deleteAlias(repositoryId, newName);
+    jdbcTemplate.update("UPDATE repository SET name = ? WHERE id = ?", newName, repositoryId);
+    if (keepAlias) {
+      // MySQL compares aliases case-insensitively. Replace an older spelling of the same name.
+      deleteAlias(repositoryId, currentName);
+      jdbcTemplate.update(
+          "INSERT INTO repository_alias (alias, repository_id) VALUES (?, ?)", currentName, repositoryId);
+    }
+    requireNameNotAliased(newName, repositoryId);
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET target_repository_name = ?
+        WHERE target_repository_id = ?
+        """, newName, repositoryId);
+    return true;
   }
 
   public Optional<RepositoryRecord> findById(long id) {

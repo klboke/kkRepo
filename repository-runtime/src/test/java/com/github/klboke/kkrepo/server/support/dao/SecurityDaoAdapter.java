@@ -287,4 +287,11 @@ public class SecurityDaoAdapter implements SecurityDao {
   public void upsertRole(SecurityRoleRecord arg0) {
     throw new UnsupportedOperationException();
   }
+
+  @Override
+  public void replacePrivilege(
+      String privilegeId,
+      com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord replacement) {
+    throw new UnsupportedOperationException();
+  }
 }

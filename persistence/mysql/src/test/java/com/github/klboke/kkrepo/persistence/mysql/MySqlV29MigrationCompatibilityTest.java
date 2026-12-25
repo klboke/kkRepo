@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 /** Guards the frozen V1-V29 chain and validates repeat startup after newer migrations. */
 class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 80;
+  private static final int LATEST_MIGRATION = 89;
   private static final Map<String, String> V29_SHA256 = checksums();
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -40,7 +40,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       if (afterBackfill) jdbc().execute(sql.substring(sql.indexOf(';') + 1));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 65, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(65), resumed.migrate().migrationsExecuted);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM docker_connector_binding", Integer.class));
@@ -59,7 +59,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 63, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(63), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(3, jdbc().queryForObject("""
@@ -79,7 +79,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 60, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(60), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
@@ -99,7 +99,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 61, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(61), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
@@ -119,7 +119,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
     }
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 58, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(58), resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertEquals(2, jdbc().queryForObject("""
@@ -140,7 +140,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
       jdbc().execute(sql.substring(0, sql.indexOf(';')));
 
       Flyway resumed = migration(null);
-      assertEquals(LATEST_MIGRATION - 69, resumed.migrate().migrationsExecuted);
+      assertEquals(migrationsAfter(69), resumed.migrate().migrationsExecuted);
       assertEquals(0, resumed.migrate().migrationsExecuted);
       assertTrue(resumed.validateWithResult().validationSuccessful);
       assertEquals(0L, jdbc().queryForObject(
@@ -165,7 +165,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
     }
 
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 71, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(71), resumed.migrate().migrationsExecuted);
     assertEquals(0, resumed.migrate().migrationsExecuted);
     assertTrue(resumed.validateWithResult().validationSuccessful);
     assertEquals(2, jdbc().queryForObject("""
@@ -248,7 +248,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
 
     Flyway resumed = migration(null);
     resumed.repair();
-    assertEquals(LATEST_MIGRATION - 35, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(35), resumed.migrate().migrationsExecuted);
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         resumed.info().current().getVersion().getVersion());
@@ -285,7 +285,7 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
         """);
 
     Flyway resumed = migration(null);
-    assertEquals(LATEST_MIGRATION - 39, resumed.migrate().migrationsExecuted);
+    assertEquals(migrationsAfter(39), resumed.migrate().migrationsExecuted);
     assertEquals(
         Integer.toString(LATEST_MIGRATION),
         resumed.info().current().getVersion().getVersion());
@@ -418,5 +418,17 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
     values.put("V28__pub_upload_session.sql", "903646bd97ae9910bd633637f367069d92d6a6f2ef21682a4331774f9ddb1a73");
     values.put("V29__disable_anonymous_for_uninitialized_installations.sql", "c3523c38f5ffc32debaf99b6501b599e9927e7951027a4ba7fe6b8368d431051");
     return Map.copyOf(values);
+  }
+
+  /** Count the scripts on the classpath: version numbers may have gaps left by parallel changes. */
+  private static int migrationsAfter(int version) {
+    try {
+      var scripts = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+          .getResources("classpath*:db/migration/mysql/V*__*.sql");
+      return (int) java.util.Arrays.stream(scripts).map(script -> script.getFilename())
+          .filter(name -> Integer.parseInt(name.substring(1, name.indexOf("__"))) > version).count();
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
   }
 }

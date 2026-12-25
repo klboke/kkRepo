@@ -14,6 +14,17 @@ public class RepositoryDaoAdapter implements RepositoryDao {
   public java.util.Map<Long, java.util.List<Long>> findParentGroupIds(java.util.List<Long> ids) {
     throw new UnsupportedOperationException();
   }
+  /** No fake repository has a former name unless the test says so. */
+  @Override
+  public Optional<RepositoryRecord> findByAlias(String alias) { return Optional.empty(); }
+  @Override
+  public List<RepositoryAlias> listAliases(long repositoryId) { return List.of(); }
+  @Override
+  public int deleteAlias(long repositoryId, String alias) { throw new UnsupportedOperationException(); }
+  @Override
+  public boolean rename(long repositoryId, String currentName, String newName, boolean keepAlias) {
+    throw new UnsupportedOperationException();
+  }
   @Override
   public Optional<RepositoryRecord> lockByName(String name) { return findByName(name); }
 

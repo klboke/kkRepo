@@ -334,6 +334,23 @@ public class JdbcSecurityDao implements com.github.klboke.kkrepo.persistence.jdb
     jdbcTemplate.update("DELETE FROM security_role_privilege WHERE privilege_id = ?", privilegeId);
   }
 
+  @Override
+  public void replacePrivilege(String privilegeId, SecurityPrivilegeRecord replacement) {
+    // Lock the parent row first: a concurrent grant either commits before the roles are read, or
+    // fails its foreign key. It can never be dropped silently.
+    if (jdbcTemplate.queryForList("SELECT privilege_id FROM security_privilege WHERE privilege_id = ? FOR UPDATE",
+        String.class, privilegeId).isEmpty()) {
+      return;
+    }
+    List<String> roles = jdbcTemplate.queryForList(
+        "SELECT role_id FROM security_role_privilege WHERE privilege_id = ? FOR UPDATE", String.class, privilegeId);
+    // Delete before inserting. The identifiers may differ only by case, which MySQL treats as equal.
+    removePrivilegeReferences(privilegeId);
+    deletePrivilege(privilegeId);
+    upsertPrivilege(replacement);
+    for (String roleId : roles) grantPrivilege(roleId, replacement.privilegeId());
+  }
+
   public void assignRole(long userNumericId, String roleId) {
     securityDialect.assignRoleIfAbsent(jdbcTemplate, userNumericId, roleId);
   }

@@ -710,6 +710,7 @@ public abstract class PersistenceApiContract {
         "r_snapshot",
         "r_suite_state",
         "repository",
+        "repository_alias",
         "repository_cleanup_policy",
         "repository_data_migration_asset",
         "repository_data_migration_repository",
