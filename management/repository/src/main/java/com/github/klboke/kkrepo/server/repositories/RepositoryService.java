@@ -442,7 +442,7 @@ public class RepositoryService implements RepositoryQueries {
           versionPolicy = (String) options.get("versionPolicy");
           layoutPolicy = (String) options.get("layoutPolicy");
         }
-        ProxySettings proxy = proxyConfiguration.requireProxy(
+        ProxySettings proxy = proxyConfiguration.requireNewProxy(
             command.proxy(), recipe.format(), outboundProxySettings);
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
