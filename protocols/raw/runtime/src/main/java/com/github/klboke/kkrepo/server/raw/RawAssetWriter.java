@@ -205,8 +205,7 @@ class RawAssetWriter {
         "Link existing unindexed blob " + runtime.name() + "/" + path,
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
-            createdBy, createdByIp, ComponentBinding.none(), Map.of(), null, null,
-            OnConflict.REPLACE));
+            createdBy, createdByIp, ComponentBinding.none(), Map.of(), null, null, OnConflict.REPLACE));
   }
 
   private AssetBlobRecord persistStagedBlob(

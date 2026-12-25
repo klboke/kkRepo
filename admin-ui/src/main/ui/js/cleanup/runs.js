@@ -352,6 +352,17 @@ async function loadCleanupRunDetails(runId) {
   return response.json();
 }
 
+function cleanupDecisionReason(item) {
+  if (item.errorSummary) return escapeHtml(item.errorSummary);
+  const { downloadAgeSource, downloadAgeAt, ...rules } = item.reason || {};
+  if (!downloadAgeAt || !["LAST_DOWNLOADED", "LAST_UPDATED"].includes(downloadAgeSource)) {
+    return escapeHtml(JSON.stringify(item.reason || {}));
+  }
+  const source = downloadAgeSource === "LAST_UPDATED" ? "Last updated" : "Last downloaded";
+  return `<strong>${source}</strong> ${escapeHtml(formatDateTime(downloadAgeAt))}
+    <div class="muted">${escapeHtml(JSON.stringify(rules))}</div>`;
+}
+
 function cleanupRunRuleSnapshot(criteria = {}) {
   const snapshot = criteria.mode === "MAVEN_SNAPSHOT_BUILDS";
   criteria = snapshot ? (criteria.snapshot || {}) : criteria;
@@ -366,6 +377,8 @@ function cleanupRunRuleSnapshot(criteria = {}) {
       ${criteria.protectedTagPattern ? `<div><dt>Protected tag pattern</dt><dd>${escapeHtml(criteria.protectedTagPattern)}</dd></div>` : ""}
       <div><dt>Published age</dt><dd>${criteria.publishedOlderThanDays == null ? "Not configured" : `Older than ${escapeHtml(criteria.publishedOlderThanDays)} days`}</dd></div>
       <div><dt>Download activity</dt><dd>${criteria.lastDownloadedOlderThanDays == null ? "Not configured" : `Last downloaded more than ${escapeHtml(criteria.lastDownloadedOlderThanDays)} days ago`}</dd></div>
+      ${!snapshot && criteria.lastDownloadedOlderThanDays != null
+        ? `<div><dt>Use the last update when no download is recorded</dt><dd>${criteria.useLastUpdatedForMissingDownloads ? "Enabled" : "Disabled"}</dd></div>` : ""}
       <div><dt>Version retention</dt><dd>${criteria.retainCount == null ? "Not configured" : `Keep newest ${escapeHtml(criteria.retainCount)} ${snapshot ? "builds per SNAPSHOT" : "versions per family"}`}</dd></div>
     </dl>`;
 }
@@ -435,7 +448,7 @@ async function renderCleanupRun(view, options = {}) {
         <td>${escapeHtml(item.displayName)}</td>
         <td>${escapeHtml(item.version || "-")}</td>
         <td><span class="state-badge compact ${item.decision === "DELETED" ? "ok" : item.decision === "FAILED" ? "bad" : "warn"}">${escapeHtml(item.decision)}</span></td>
-        <td>${escapeHtml(item.errorSummary || JSON.stringify(item.reason || {}))}</td>
+        <td>${cleanupDecisionReason(item)}</td>
       </tr>`);
   });
   const policy = cleanupPolicyView(run.policyId)?.policy;

@@ -94,6 +94,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     try {
       bearerAuthentication = bearer(request)
           .flatMap(token -> authService.authenticateBearer(
+              request,
               token,
               runtime.id(),
               target.repository(),
@@ -112,7 +113,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     if (subject.isEmpty()
         && ("pull".equals(action) || "catalog".equals(action))
         && !authenticationService.hasPresentedCredentials(request)) {
-      subject = authenticationService.authenticateAnonymous();
+      subject = authenticationService.authenticateAnonymous(request);
     }
     if (subject.isEmpty()) {
       authenticationRequired(request, response, challenge(request, target, action));
@@ -145,7 +146,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
 
   private boolean authenticateBase(HttpServletRequest request, HttpServletResponse response) throws IOException {
     Optional<AuthenticatedSubject> subject = bearer(request)
-        .flatMap(authService::authenticateBearer);
+        .flatMap(token -> authService.authenticateBearer(request, token));
     if (subject.isEmpty()) {
       subject = authenticationService.authenticate(request);
     }
@@ -179,6 +180,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private static void unauthorized(HttpServletResponse response, String challenge) throws IOException {
     response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
     response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
+    // Filter failures do not reach DockerErrorAdvice. Avoid container HTML error dispatches.
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     response.setContentType("application/json");
     response.getWriter().write(

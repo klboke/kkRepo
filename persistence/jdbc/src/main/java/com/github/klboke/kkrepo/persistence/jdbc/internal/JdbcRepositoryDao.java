@@ -149,6 +149,7 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
         distinct.toArray());
   }
 
+  @Override
   public Map<String, RepositoryRecord> findByNames(List<String> names) {
     Map<String, RepositoryRecord> result = new LinkedHashMap<>();
     for (int offset = 0; offset < names.size(); offset += 200) {

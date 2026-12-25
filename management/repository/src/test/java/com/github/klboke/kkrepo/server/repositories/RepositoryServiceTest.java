@@ -801,6 +801,33 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void aptProxyWildcardSurvivesListingAndUpdatesWithoutRegisteringALiteralSuite() {
+    StubRepositoryDao repositories = new StubRepositoryDao(repository(1L));
+    AptRegistryDao registry = mock(AptRegistryDao.class);
+    RepositoryService service = service(repositories);
+    service.setAptRegistry(registry);
+    RepositoryView created = service.create(new CreateCommand(
+        "apt-proxy", "apt-proxy", true, "default", true, null,
+        new ProxySettings("https://deb.debian.org/debian/", 60, 30, true),
+        null, null, null, null,
+        new AptSettings(" * ", null, null, false, null, null, null, null, null)));
+    assertEquals("*", created.apt().distribution());
+    assertFalse(created.apt().enforceDistribution());
+
+    RepositoryService replica = service(repositories);
+    replica.setAptRegistry(registry);
+    assertEquals(2, replica.list().size());
+    assertEquals(2, replica.settings().size());
+    assertEquals(created.apt(), replica.get("apt-proxy").apt());
+    RepositoryView updated = replica.update("apt-proxy", new UpdateCommand(
+        true, null, null, null, null, null, null, null, null,
+        new AptSettings(null, null, null, null, true, "RESIGN", null, null, null)));
+    assertEquals("*", updated.apt().distribution());
+    assertTrue(updated.apt().enforceDistribution());
+    org.mockito.Mockito.verifyNoInteractions(registry);
+  }
+
+  @Test
   void aptUpdatesMergeSettingsAndMarkOnlyLocallySignedSuitesDirty() {
     StubRepositoryDao hostedRepositories = new StubRepositoryDao(
         aptRepository(60L, "apt-hosted", RepositoryType.HOSTED, "RESIGN", true));
@@ -840,6 +867,12 @@ class RepositoryServiceTest {
 
   @Test
   void aptSettingsRejectUnsafeOrIncompatibleConfigurations() {
+    assertInvalidApt(RepositoryType.HOSTED,
+        new AptSettings("*", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("book*", "main", List.of("amd64"), false, false, null, null, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("*", "*", List.of("amd64"), false, false, null, null, "o", "l"));
     assertInvalidApt(RepositoryType.HOSTED,
         new AptSettings(" ", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
     assertInvalidApt(RepositoryType.PROXY,

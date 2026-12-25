@@ -239,7 +239,8 @@ async function verifyCleanupPolicyEditor(page) {
 async function verifyAnonymousEditor(page) {
   const endpoint = "**/internal/security/anonymous";
   const accountEndpoint = "**/internal/security/anonymous/account";
-  let settings = { enabled: true, userSource: "Local", userId: "guest-reader", realmName: "ImportedRealm" };
+  let settings = { enabled: true, userSource: "Local", userId: "guest-reader", realmName: "ImportedRealm",
+    allowedSources: ["192.0.2.0/24"] };
   let settingsUnavailable = true;
   const writes = [];
   let finishSave;
@@ -277,15 +278,21 @@ async function verifyAnonymousEditor(page) {
     await expect(user).toHaveValue("guest-reader");
     await expect(realm).toHaveText("ImportedRealm");
     await expect(view.getByRole("combobox")).toHaveCount(0);
-    await expect(view.getByRole("textbox")).toHaveCount(1);
+    const sources = view.getByRole("textbox", { name: "Allowed IPs and CIDRs" });
+    await expect(view.getByRole("textbox")).toHaveCount(2);
+    await expect(sources).toHaveText("192.0.2.0/24");
     await expect(save).toBeDisabled();
     await toggle.press("Space");
     await expect(status).toHaveText("Save to apply changes.");
+    await expect(sources).toHaveAttribute("aria-multiline", "true");
+    await expect(sources).toHaveAttribute("contenteditable", "plaintext-only");
+    await sources.fill("::1");
     await user.fill(" ");
     await save.click();
     await expect(user).toHaveAttribute("aria-invalid", "true");
     await expect(user).toBeFocused();
     await discard.click();
+    await expect(sources).toHaveText("192.0.2.0/24");
     await expect(user).toHaveValue("guest-reader");
     await expect(toggle).toBeChecked();
     await expect(save).toBeDisabled();
@@ -300,6 +307,7 @@ async function verifyAnonymousEditor(page) {
     await user.fill("guest-preview");
     await save.click();
     await expect(toggle).toBeDisabled();
+    await expect(sources).toHaveAttribute("aria-disabled", "true");
     await expect.poll(() => writes.length).toBe(2);
     await view.locator("form").evaluate(form => form.requestSubmit());
     assert.equal(writes.length, 2);
@@ -308,7 +316,27 @@ async function verifyAnonymousEditor(page) {
     await expect(save).toBeDisabled();
     assert.deepEqual(writes[1], { enabled: false, userId: "guest-preview" });
     await expect(realm).toHaveText("LdapRealm");
-    assert.deepEqual(settings, { enabled: false, userSource: "Local", userId: "guest-preview", realmName: "LdapRealm" });
+    assert.deepEqual(settings, { enabled: false, userSource: "Local", userId: "guest-preview",
+      realmName: "LdapRealm", allowedSources: ["192.0.2.0/24"] });
+    await sources.fill(" 127.0.0.1 ");
+    await sources.press("End");
+    await sources.press("Enter");
+    await sources.press("Enter");
+    await sources.pressSequentially("2001:db8::/48");
+    await expect(view.locator("#security-anonymous-source-count")).toHaveText("2 / 256");
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect(sources).toHaveText("127.0.0.1\n2001:db8::/48");
+    assert.deepEqual(writes[2].allowedSources, ["127.0.0.1", "2001:db8::/48"]);
+    await sources.fill("");
+    await save.click();
+    const dialog = page.getByRole("dialog", { name: "Remove all source restrictions?" });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(writes.length, 3);
+    await save.click();
+    await dialog.getByRole("button", { name: "Remove all" }).click();
+    await expect.poll(() => writes.length).toBe(4);
+    assert.deepEqual(writes[3].allowedSources, []);
     await page.reload();
     await expect(toggle).not.toBeChecked();
     await expect(user).toHaveValue("guest-preview");
@@ -635,6 +663,7 @@ try {
     await page.unroute(cacheEndpoint);
   }
   await page.setViewportSize({ width: 1024, height: 620 });
+  const providerFields = [];
   for (const realm of ["ldap", "oidc"]) {
     await page.goto(origin + "/admin/#admin/security/" + realm);
     const form = page.locator("#security-" + realm + "-form");
@@ -642,6 +671,11 @@ try {
     const requiredField = form.locator(realm === "ldap" ? "#security-ldap-url" : "#security-oidc-issuer");
     await expect(enabled).toBeEnabled();
     await expect(page.locator("#security-" + realm + "-json-editor")).toHaveValue(/"enabled"\s*:/);
+    await form.locator(".security-provider-advanced summary").click();
+    const fields = form.locator('input:not([type="checkbox"]):visible, .picker-trigger:visible, .security-provider-source-value:visible');
+    providerFields.push(...await fields.evaluateAll(nodes => nodes.map(node => ({
+      name: node.id || node.className, height: node.getBoundingClientRect().height
+    }))));
     const savedEnabled = await enabled.isChecked();
     await enabled.check();
     await expect(requiredField).toHaveAttribute("aria-required", "true");
@@ -653,6 +687,10 @@ try {
   await page.goto(origin + "/admin/#admin/system/proxy-settings");
   const systemProxy = page.getByRole("switch", { name: "Enable system proxy" });
   await expect(systemProxy).toBeEnabled();
+  const proxyHost = await page.locator("#system-proxy-host").boundingBox();
+  for (const { name, height } of providerFields) {
+    assert.equal(height, proxyHost.height, name + " matches the standard form field height");
+  }
   const savedProxyEnabled = await systemProxy.isChecked();
   await systemProxy.press("Space");
   await expect(page.locator("#system-proxy-pending")).toBeVisible();

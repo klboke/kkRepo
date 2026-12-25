@@ -414,7 +414,8 @@ public class BrowseController {
       request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, authenticated.get());
       return authenticated;
     }
-    return authenticationService.authenticateAnonymous();
+    return authenticationService.hasPresentedCredentials(request)
+        ? Optional.empty() : authenticationService.authenticateAnonymous(request);
   }
 
   private Optional<AuthenticatedSubject> currentSubject(HttpServletRequest request) {

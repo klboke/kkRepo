@@ -448,7 +448,7 @@ public class RepositoryService implements RepositoryQueries {
       }
       case GROUP -> {
         validateGroupWriteTarget(name, recipe.format(), command.group());
-        attributes.put("group", groupAttributes(command.group()));
+        attributes.put("group", groupAttributes(command.group(), attributes.get("group")));
       }
     }
 
@@ -460,7 +460,7 @@ public class RepositoryService implements RepositoryQueries {
     long id = repositoryDao.insert(toInsert);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
-        && apt != null && apt.distribution() != null && !apt.distribution().isBlank()) {
+        && apt != null && hasConcreteAptDistribution(apt.distribution())) {
       aptRegistry.ensureSuite(id, apt.distribution(), java.time.Instant.now());
     }
     ensureConfiguredAlpineNamespaces(id, alpine);
@@ -644,7 +644,7 @@ public class RepositoryService implements RepositoryQueries {
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
       AptSettings settings = readAptAttributes(toUpdate);
-      if (settings.distribution() != null && !settings.distribution().isBlank()) {
+      if (hasConcreteAptDistribution(settings.distribution())) {
         aptRegistry.ensureSuite(existing.id(), settings.distribution(), java.time.Instant.now());
         if (existing.type() == RepositoryType.HOSTED
             || "RESIGN".equals(settings.metadataMode())) {
@@ -668,15 +668,14 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
-      GroupSettings currentGroup = new GroupSettings(List.of(), null, readGroupWriteRepository(existing));
       GroupSettings mergedGroup = new GroupSettings(
           command.group().memberNames(),
-          command.group().writableMember(),
           command.group().writeRepository() == null
-              ? currentGroup.writeRepository() : command.group().writeRepository());
+              ? readGroupWriteRepository(existing) : command.group().writeRepository(),
+          command.group().writableMember());
       List<Long> memberIds = resolveMemberIds(name, recipe.format(), mergedGroup);
       validateGroupWriteTarget(name, recipe.format(), mergedGroup);
-      attributes.put("group", groupAttributes(mergedGroup));
+      attributes.put("group", groupAttributes(mergedGroup, attributes.get("group")));
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -820,9 +819,8 @@ public class RepositoryService implements RepositoryQueries {
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    GroupSettings settings = new GroupSettings(memberNames,
-        RepositoryAttributes.dockerWritableMember(existing.attributes()),
-        readGroupWriteRepository(existing));
+    GroupSettings settings = new GroupSettings(memberNames, readGroupWriteRepository(existing),
+        RepositoryAttributes.dockerWritableMember(existing.attributes()));
     validateGroupWriteTarget(name, existing.format(), settings);
     List<Long> memberIds = resolveMemberIds(name, existing.format(), settings);
     repositoryDao.replaceMembers(existing.id(), memberIds);
@@ -1462,8 +1460,8 @@ public class RepositoryService implements RepositoryQueries {
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
       case GROUP -> group = new GroupSettings(
           groupMemberNames == null ? List.of() : groupMemberNames,
-          RepositoryAttributes.dockerWritableMember(record.attributes()),
-          readGroupWriteRepository(record));
+          readGroupWriteRepository(record),
+          RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
     return new RepositoryView(
@@ -1612,6 +1610,11 @@ public class RepositoryService implements RepositoryQueries {
     return normalizePypi(new PypiSettings(indexPath == null ? null : indexPath.toString()));
   }
 
+  // Nexus proxies can store "*" for multiple distributions. Only named suites have metadata.
+  private static boolean hasConcreteAptDistribution(String distribution) {
+    return distribution != null && !distribution.isBlank() && !"*".equals(distribution);
+  }
+
   private static AptSettings normalizeApt(AptSettings input, RepositoryType type) {
     boolean hosted = type == RepositoryType.HOSTED;
     AptSettings source = input == null
@@ -1652,7 +1655,9 @@ public class RepositoryService implements RepositoryQueries {
       throw new RepositoryValidationException(
           "apt.distribution is required when apt.enforceDistribution is enabled");
     }
-    if (!distribution.isBlank()) requireAptSegment("distribution", distribution, 128);
+    if (type != RepositoryType.PROXY || hasConcreteAptDistribution(distribution)) {
+      requireAptSegment("distribution", distribution, 128);
+    }
     requireAptSegment("component", component, 128);
     if (hosted && flat) {
       throw new RepositoryValidationException("apt.flat is only supported for proxy repositories");
@@ -1970,13 +1975,16 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
-  private static Map<String, Object> groupAttributes(GroupSettings group) {
+  private static Map<String, Object> groupAttributes(GroupSettings group, Object dockerGroup) {
     Map<String, Object> attributes = new LinkedHashMap<>();
-    if (group != null && group.writableMember() != null) {
-      attributes.put("writableMember", group.writableMember());
+    if (dockerGroup instanceof Map<?, ?> docker && !docker.isEmpty()) {
+      for (Map.Entry<?, ?> entry : docker.entrySet()) {
+        attributes.put(String.valueOf(entry.getKey()), entry.getValue());
+      }
     }
-    if (group != null && group.writeRepository() != null) {
-      attributes.put("writeRepository", group.writeRepository());
+    if (group != null && group.writeRepository() != null
+        && !group.writeRepository().isBlank()) {
+      attributes.put("writeRepository", group.writeRepository().trim());
     }
     return Map.copyOf(attributes);
   }

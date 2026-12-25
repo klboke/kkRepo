@@ -37,6 +37,25 @@
                   </div>
                 </div>
               </section>
+              <section class="anonymous-panel anonymous-sources" aria-labelledby="security-anonymous-sources-title">
+                <div class="anonymous-identity-heading">
+                  <div class="field-label">
+                    <h2 id="security-anonymous-sources-title">Allowed IPs and CIDRs</h2>
+                    <span class="field-help" tabindex="0" role="note" aria-label="Allowed IPs and CIDRs"
+                      data-tooltip="This restriction applies only to the anonymous account. Its existing permissions still apply."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
+                  </div>
+                  <span class="anonymous-source-count" id="security-anonymous-source-count" data-i18n-skip></span>
+                </div>
+                <div class="anonymous-source-editor" dir="ltr" data-i18n-skip>
+                  <span id="security-anonymous-lines" aria-hidden="true"></span>
+                  <div id="security-anonymous-sources" role="textbox" aria-multiline="true"
+                    aria-labelledby="security-anonymous-sources-title" aria-describedby="security-anonymous-sources-help security-anonymous-source-error"
+                    contenteditable="plaintext-only" spellcheck="false" autocapitalize="off" autocorrect="off"
+                    data-example="192.168.1.0/24&#10;2001:db8::/48"></div>
+                </div>
+                <small id="security-anonymous-source-error" role="alert" hidden></small>
+                <small class="anonymous-help" id="security-anonymous-sources-help">Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.</small>
+              </section>
             </fieldset>
             <div class="settings-actions">
               <span id="security-anonymous-edit-status" role="status" tabindex="-1"></span>

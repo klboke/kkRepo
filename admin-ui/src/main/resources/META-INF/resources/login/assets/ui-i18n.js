@@ -6,7 +6,7 @@
   const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
   const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
   const DICTIONARY_BASE = "/login/assets/i18n/";
-  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261121-block-outbound";
+  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261224-cleanup-download";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";
   const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -26,6 +26,11 @@
   const originalTitle = document.title;
 
   const zh = {
+    "Last updated": "最后更新",
+    "Last downloaded": "最后下载",
+    "No recorded download": "无下载记录",
+    "Use the last update when no download is recorded": "无下载记录时使用最后更新时间",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "仅统计已授权且成功的 GET 请求。HEAD 请求不计入下载。完整观察期和安全延迟结束后才会清理。",
     "Release type": "版本类型",
     "All versions": "所有版本",
     "Stable releases": "正式版",
@@ -181,45 +186,6 @@
     "Loading routing rules…": "正在加载路由规则…",
     "Loading rules…": "正在加载规则…",
     "One Java regular expression per line. Match the entire path, starting with /. Any matching expression activates the rule. Query parameters are included.": "每行输入一个 Java 正则表达式，匹配以 / 开头的完整路径（包含查询参数）。任意表达式匹配即触发规则。",
-
-    "Staging": "暂存",
-    "Stage content across repositories, preflight the session, and promote one reviewed change set": "跨仓库暂存内容，预检会话后推广一个经过审核的变更集",
-    "Create session": "创建会话",
-    "Create staging session": "创建暂存会话",
-    "Filter sessions": "筛选会话",
-    "All states": "全部状态",
-    "State": "状态",
-    "Items": "条目",
-    "Expires": "过期时间",
-    "Metrics": "指标",
-    "Open": "打开",
-    "Frozen": "已冻结",
-    "Preflighted": "已预检",
-    "Promoting": "推广中",
-    "Promoted": "已推广",
-    "Cancelled": "已取消",
-    "Session details": "会话详情",
-    "Close details": "关闭详情",
-    "Repositories in this session": "此会话中的仓库",
-    "Staged items": "暂存条目",
-    "Group membership changes": "组成员变更",
-    "Preflight and promotion": "预检与推广",
-    "Advanced: raw API payload": "高级：原始 API 载荷",
-    "Preflight": "预检",
-    "Re-preflight": "重新预检",
-    "Approve": "批准",
-    "Promote": "推广",
-    "Compensate": "补偿",
-    "Retention (days)": "保留天数",
-    "Comma-separated repository names. Content staged for these repositories stays isolated until promotion.": "逗号分隔的仓库名称。暂存到这些仓库的内容在推广前保持隔离。",
-    "Require approval before promotion": "推广前需要批准",
-    "Stage content with the X-KkRepo-Staging header, then preflight and promote. Nothing reaches the live repositories before promotion.": "使用 X-KkRepo-Staging 请求头暂存内容，然后预检并推广。推广前不会写入正式仓库。",
-    "No staging sessions match the filter.": "没有符合筛选条件的暂存会话。",
-    "No staged items.": "没有暂存条目。",
-    "No repositories attached.": "没有关联仓库。",
-    "No group membership changes.": "没有组成员变更。",
-    "No preflight or promotion report yet. Preflight a session to validate it against the live repositories.": "尚无预检或推广报告。先预检会话以对照正式仓库进行校验。",
-    "The report has no rows.": "报告没有数据行。",
 
     "Updated": "更新时间",
     "No matching repositories.": "没有匹配的仓库。",
@@ -714,6 +680,12 @@
     "Anonymous": "匿名",
     "Unauthenticated requests use this account’s repository read permissions.": "未登录请求使用此账号的仓库读取权限。",
     "Turning off anonymous reads keeps the account settings below.": "关闭匿名读取后，下方的账号配置会保留。",
+    "Allowed IPs and CIDRs": "允许的 IP 地址和 CIDR 网段",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "仅限制匿名账号的访问来源，账号原有权限仍然生效。",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "每行填写一个 IPv4、IPv6 地址或 CIDR 网段。留空表示允许所有来源。",
+    "Remove all source restrictions?": "移除所有来源限制？",
+    "When anonymous access is enabled, this account will be available from any IP address.": "开启匿名访问后，任何 IP 地址都可以使用此账号。",
+    "This change applies to all repositories.": "此变更对所有仓库生效。",
     "Anonymous identity": "匿名身份",
     "Identifies anonymous requests. Permissions come from the local account.": "用于标识匿名请求。访问权限来自本地账号。",
     "Use an active local account.": "使用已启用的本地账号。",

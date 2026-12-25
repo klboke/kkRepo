@@ -8,7 +8,7 @@
             <button class="create-button" id="staging-create" type="button"><span class="lucide-icon icon-plus" aria-hidden="true"></span> Create session</button>
             <button class="create-button secondary" id="staging-refresh" type="button"><span class="lucide-icon icon-refresh-cw" aria-hidden="true"></span> Refresh</button>
             <label class="filter-box"><input id="staging-filter" type="search" placeholder="Filter sessions" aria-label="Filter staging sessions"></label>
-            <label class="staging-state-filter"><span>State</span><select id="staging-state"><option value="">All states</option><option value="OPEN">Open</option><option value="FROZEN">Frozen</option><option value="PREFLIGHTED">Preflighted</option><option value="PROMOTING">Promoting</option><option value="PROMOTED">Promoted</option><option value="FAILED">Failed</option><option value="CANCELLED">Cancelled</option></select></label>
+            <label class="staging-state-filter"><span>State</span><kk-picker><select id="staging-state" hidden><option value="">All states</option><option value="OPEN">Open</option><option value="FROZEN">Frozen</option><option value="PREFLIGHTED">Preflighted</option><option value="PROMOTING">Promoting</option><option value="PROMOTED">Promoted</option><option value="FAILED">Failed</option><option value="CANCELLED">Cancelled</option></select></kk-picker></label>
           </div>
           <p class="form-note">Stage content with the <code>X-KkRepo-Staging</code> header, then preflight and promote. Nothing reaches the live repositories before promotion.</p>
           <p id="staging-status" role="status" aria-live="polite"></p>
