@@ -8801,7 +8801,7 @@ public abstract class PersistenceApiContract {
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
     String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
     return new RepositoryDataMigrationAssetRecord(
-          null, repo, "source-asset-" + index, "source-component", path, sha256(path),
+          null, repo, "source-asset-" + index, "source-component", path, PersistenceHashes.pathHash(path),
           RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,
