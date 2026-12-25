@@ -152,6 +152,15 @@ Existing tarballs and other immutable asset paths are detected and skipped. npm 
 exists on the target. This refreshes the version list and dist-tags without copying existing tarballs
 again. Completed items remain completed when resuming the same job.
 
+The Maven and Yum indexes are refreshed in the same way: `maven-metadata.xml` of Maven and Yum
+repositories, and `repodata/` of Yum repositories. In a Yum repository, the MD5, SHA-1, SHA-256 and
+SHA-512 files next to `maven-metadata.xml` are made from the document on the target, in lowercase, and
+are stored together with it. No file is added that the source and the target do not have. A source that
+publishes during the migration thus cannot leave such a file with a digest that does not match. A
+checksum file is copied with its source bytes if its suffix is not lowercase, if it contains more than
+the digest (for example a line break), or if the target has no `maven-metadata.xml` next to it. To repair a target that has an outdated index or checksum, start a **new** `Sync metadata`
+job with `Metadata since` unset, then run `Sync packages`.
+
 To repair an npm repository whose Browse tree contains versions missing from its packument, upgrade
 to a version containing the npm migration refresh fix, start a **new** `Sync metadata` job with
 `Metadata since` unset, then run `Sync packages`. There is no need to delete the target repository.

@@ -274,6 +274,22 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     return matches;
   }
 
+  @Override
+  public Map<String, Long> findDiscoveredAssetSizes(long repositoryJobId, Collection<String> sourcePaths) {
+    if (sourcePaths.isEmpty()) return Map.of();
+    List<Object> args = new ArrayList<>(sourcePaths.size() + 1);
+    args.add(repositoryJobId);
+    sourcePaths.forEach(path -> args.add(HashColumns.pathHash(path)));
+    Map<String, Long> sizes = new LinkedHashMap<>();
+    jdbcTemplate.query("""
+        SELECT source_path, size FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND source_path_hash IN (%s)
+        """.formatted(parameters(sourcePaths.size())), rs -> {
+      sizes.put(rs.getString("source_path"), nullableLong(rs, "size"));
+    }, args.toArray());
+    return sizes;
+  }
+
   public void upsertDiscoveredAssets(
       long repositoryJobId,
       List<RepositoryDataMigrationAssetRecord> assets,

@@ -1,9 +1,12 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import org.junit.jupiter.api.Test;
 
@@ -41,6 +44,27 @@ class RepositoryDataMigrationPathsTest {
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad/-/left-pad-1.0.0.tgz"));
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0.jar"));
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, "el9/app-1.0-1.noarch.rpm"));
+  }
+
+  @Test
+  void onlyBareDigestsWithLowercaseSuffixesCanBeGeneratedForYum() {
+    String xml = "org/acme/dist/maven-metadata.xml";
+    var lengths = java.util.Map.of(HashType.MD5, 32L, HashType.SHA1, 40L, HashType.SHA256, 64L, HashType.SHA512, 128L);
+    lengths.forEach((type, length) -> {
+      String path = xml + "." + type.ext();
+      assertEquals(new RepositoryDataMigrationPaths.YumMetadataChecksum(xml, type),
+          RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, length));
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, length + 1));
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, null));
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.MAVEN2, path, length));
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
+          xml + "." + type.ext().toUpperCase(java.util.Locale.ROOT), length));
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
+          "org/acme/dist/dist-1.0.rpm." + type.ext(), length));
+    });
+    assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, xml, 40L));
+    assertTrue(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, xml));
+    assertFalse(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, "a/my-maven-metadata.xml"));
   }
 
   @Test

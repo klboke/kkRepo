@@ -52,6 +52,9 @@ public interface RepositoryDataMigrationDao {
   Map<ByteBuffer, TargetAssetRef> findMatchingTargetAssets(
       long targetRepositoryId, Map<ByteBuffer, ExpectedContent> expected);
 
+  /** Returns the discovered paths of one repository job with their source size, which can be null. */
+  Map<String, Long> findDiscoveredAssetSizes(long repositoryJobId, Collection<String> sourcePaths);
+
   void upsertDiscoveredAssets(
       long repositoryJobId,
       List<RepositoryDataMigrationAssetRecord> assets,

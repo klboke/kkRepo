@@ -640,13 +640,16 @@ blob store, and scripting enabled on the Nexus reference. Set `YUM_MIGRATION_SOU
 if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The test creates
 temporary permissive Yum repositories on a reference that exports blob sizes and SHA-256.
 It imports two same-length versions of `maven-metadata.xml`, repeats the unchanged import,
-then replaces one target checksum. It expects 5, 5, 0 and 1 pending transfers respectively
-and verifies all four downloaded checksums against the XML after each import.
+then replaces one target checksum. Next, it publishes a new XML before discovery and another one
+before the transfer, without their checksums, and completes that publication before the last import.
+It expects 5, 5, 0, 1, 1 and 0 pending transfers respectively and verifies all four downloaded
+checksums against the XML after each import. The second test checks that a checksum file with an
+uppercase suffix, a line break or no XML next to it keeps its source bytes.
 
 ```bash
 COMPAT_WRITE_ENABLED=true COMPAT_EXTENDED_SETUP_ENABLED=true COMPAT_YUM_MIGRATION_ENABLED=true \
 mvn -pl compat-test -am -Dsurefire.failIfNoSpecifiedTests=false \
-  -Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#repeatedYumMigrationRefreshesMavenMetadataChecksums test
+  '-Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#*umMigration*' test
 ```
 
 ## Hosted Write Compatibility

@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.migration;
 import static com.github.klboke.kkrepo.protocol.maven.MavenConstants.METADATA_FILENAME;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
@@ -49,6 +50,39 @@ final class RepositoryDataMigrationPaths {
     int suffixStart = nameStart + METADATA_FILENAME.length();
     return path.length() == suffixStart
         || MAVEN_CHECKSUM_SUFFIXES.contains(path.substring(suffixStart).toLowerCase(Locale.ROOT));
+  }
+
+  static boolean isYumMavenMetadataDocument(RepositoryFormat format, String path) {
+    return format == RepositoryFormat.YUM && path.substring(path.lastIndexOf('/') + 1).equals(METADATA_FILENAME);
+  }
+
+  /**
+   * The document and algorithm of a Yum checksum file that generation reproduces, otherwise null.
+   * Another spelling of the suffix, or a length other than the bare digest, must be copied verbatim.
+   * Generation writes the digest in lowercase, also if the source file has uppercase digits.
+   */
+  static YumMetadataChecksum yumMetadataChecksum(RepositoryFormat format, String path, Long size) {
+    if (size == null) return null;
+    for (HashType type : HashType.values()) {
+      String suffix = "." + type.ext();
+      if (path.endsWith(suffix) && size == hexLength(type)) {
+        String document = path.substring(0, path.length() - suffix.length());
+        return isYumMavenMetadataDocument(format, document) ? new YumMetadataChecksum(document, type) : null;
+      }
+    }
+    return null;
+  }
+
+  private static int hexLength(HashType type) {
+    return switch (type) {
+      case MD5 -> 32;
+      case SHA1 -> 40;
+      case SHA256 -> 64;
+      case SHA512 -> 128;
+    };
+  }
+
+  record YumMetadataChecksum(String documentPath, HashType type) {
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

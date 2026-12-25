@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -24,6 +25,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -34,6 +36,7 @@ import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -414,6 +417,121 @@ class RepositoryDataMigrationWorkerTest {
     }
   }
 
+  private static final String YUM_XML = "org/acme/dist/maven-metadata.xml";
+
+  @Test
+  void yumChecksumIsWrittenFromTheTargetDocumentWithoutADownload() {
+    Fixture fixture = fixture();
+    try {
+      // Also the item of a job that an older version discovered, or that did not discover the document.
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".sha1", 40L);
+      NexusRestClient client = mock(NexusRestClient.class);
+      when(fixture.writer.writeYumMetadataChecksum(1L, claim.asset(),
+          new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1)))
+          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException())
+          .thenReturn(Optional.of(new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object")));
+      migrate(fixture, claim, client);
+      verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
+      org.mockito.Mockito.verifyNoInteractions(client);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void yumChecksumFailsAfterTheTargetDocumentKeepsChanging() {
+    Fixture fixture = fixture();
+    try {
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".sha1", 40L);
+      when(fixture.writer.writeYumMetadataChecksum(anyLong(), any(), any()))
+          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException());
+      migrate(fixture, claim, mock(NexusRestClient.class));
+      verify(fixture.writer, org.mockito.Mockito.times(5)).writeYumMetadataChecksum(anyLong(), any(), any());
+      verify(fixture.migrationDao).markAssetFailed(eq(claim), eq(5), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void yumChecksumKeepsItsSourceBytesWhenGenerationDoesNotCoverIt() throws Exception {
+    record Case(String path, long size, String absentDocument) {}
+    for (Case item : List.of(
+        new Case(YUM_XML + ".SHA1", 40, null),
+        new Case(YUM_XML + ".sha1", 41, null),
+        // The target has no document yet, thus the write checks that it stays absent.
+        new Case(YUM_XML + ".sha1", 40, YUM_XML))) {
+      Fixture fixture = fixture();
+      try {
+        AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, item.path(), item.size());
+        NexusRestClient client = okClient(item.path());
+        var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(null, null);
+        var written = new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object");
+        when(fixture.writer.captureNpmPackument(1L, item.path())).thenReturn(before);
+        when(fixture.writer.writeYumMetadataChecksum(anyLong(), any(), any())).thenReturn(Optional.empty());
+        when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before)))
+            .thenReturn(written);
+        when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before),
+            eq(Set.of()), eq(YUM_XML))).thenReturn(written);
+        migrate(fixture, claim, client);
+        verify(client).getRepositoryAsset("source", item.path());
+        if (item.absentDocument() == null) {
+          verify(fixture.writer, never()).writeYumMetadataChecksum(anyLong(), any(), any());
+          verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before));
+        } else {
+          verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before),
+              eq(Set.of()), eq(YUM_XML));
+        }
+        verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
+      } finally {
+        fixture.worker.shutdown();
+      }
+    }
+  }
+
+  @Test
+  void yumDocumentIsWrittenWithTheBareChecksumFilesOfTheSourceAndTheTarget() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML, 12L);
+      var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(20L, 30L);
+      var discovered = new java.util.HashMap<String, Long>();
+      discovered.put(YUM_XML + ".sha1", 40L);
+      discovered.put(YUM_XML + ".sha256", 65L);
+      discovered.put(YUM_XML + ".sha512", null);
+      when(fixture.migrationDao.findDiscoveredAssetSizes(eq(10L), any())).thenReturn(discovered);
+      // Older than the start date of the job, thus not discovered. The source wins where it was.
+      when(fixture.writer.findAssetSizes(eq(1L), any())).thenReturn(
+          Map.of(YUM_XML + ".md5", 32L, YUM_XML + ".sha256", 64L));
+      when(fixture.writer.captureNpmPackument(1L, YUM_XML)).thenReturn(before);
+      when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(false), eq(before),
+          eq(Set.of(HashType.MD5, HashType.SHA1)), org.mockito.ArgumentMatchers.isNull()))
+          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(null, 20L, 31L, "object"));
+      NexusRestClient client = okClient(YUM_XML);
+      migrate(fixture, claim, client);
+      verify(client).getRepositoryAsset("source", YUM_XML);
+      verify(fixture.migrationDao).markAssetMigrated(claim, null, 20L, 31L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  private static void migrate(Fixture fixture, AssetClaim claim, NexusRestClient client) {
+    invoke(fixture.worker, "migrateOne", new Class<?>[] {AssetClaim.class, NexusRestClient.class, boolean.class},
+        claim, client, true);
+  }
+
+  private static NexusRestClient okClient(String path) throws Exception {
+    NexusRestClient client = mock(NexusRestClient.class);
+    @SuppressWarnings("unchecked")
+    HttpResponse<InputStream> response = mock(HttpResponse.class);
+    when(response.statusCode()).thenReturn(200);
+    when(response.headers()).thenReturn(HttpHeaders.of(Map.of(), (a, b) -> true));
+    when(response.body()).thenReturn(new ByteArrayInputStream(new byte[0]));
+    when(client.getRepositoryAsset("source", path)).thenReturn(response);
+    return client;
+  }
+
   @Test
   void migrateOneMarksHttpFailureAndSkipsDerivedCargoConfig() throws Exception {
     Fixture fixture = fixture();
@@ -547,6 +665,11 @@ class RepositoryDataMigrationWorkerTest {
       long migrationJobId,
       RepositoryFormat format,
       String path) {
+    return claim(repositoryJobId, migrationJobId, format, path, 1L);
+  }
+
+  private static AssetClaim claim(
+      long repositoryJobId, long migrationJobId, RepositoryFormat format, String path, Long size) {
     RepositoryDataMigrationAssetRecord asset = new RepositoryDataMigrationAssetRecord(
         repositoryJobId + 1000,
         repositoryJobId,
@@ -560,7 +683,7 @@ class RepositoryDataMigrationWorkerTest {
         "1.0",
         "artifact",
         "application/octet-stream",
-        1L,
+        size,
         null,
         null,
         null,

@@ -141,6 +141,12 @@ job resume/idempotency，以及具备第二目标副本时的跨副本读取。
 重新拉取，即使目标端已存在同一路径，也会刷新版本列表和 dist-tags，而不重复复制已有 tarball。
 续跑同一个任务时，已经完成的条目仍保持完成状态。
 
+Maven 和 Yum 索引也按同样方式刷新：Maven 与 Yum 仓库的 `maven-metadata.xml`，以及 Yum 仓库的 `repodata/`。
+在 Yum 仓库中，`maven-metadata.xml` 旁的 MD5、SHA-1、SHA-256 和 SHA-512 文件由目标端的文档生成（小写摘要），并与文档一起保存；
+不会新增源端和目标端都没有的文件。因此源端在迁移期间发布新版本时，这些文件不会留下不匹配的摘要。如果校验和文件的后缀不是小写、内容不只是摘要（例如带有换行符），
+或者目标端没有对应的 `maven-metadata.xml`，则按源端字节原样复制。
+如果目标端的索引或校验和已过期，清空 `Metadata since`，通过 `Sync metadata` **新建任务**，然后执行 `Sync packages`。
+
 如果 npm 仓库的 Browse 中存在某个版本，但 packument 中缺失该版本，升级到包含 npm 迁移刷新修复的版本后，
 清空 `Metadata since`，通过 `Sync metadata` **新建任务**，然后执行 `Sync packages`。无需删除目标仓库。
 完成后检查 `/repository/<repo>/<package>` 中的缺失版本、dist-tags，并运行 `npm pack <package>@<version>`。
