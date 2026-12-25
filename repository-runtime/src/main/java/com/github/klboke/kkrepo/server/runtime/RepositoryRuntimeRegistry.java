@@ -440,7 +440,8 @@ public class RepositoryRuntimeRegistry {
         record.blobStoreId(),
         record.writePolicy(),
         record.versionPolicy(),
-        record.layoutPolicy(),
+        record.format() == RepositoryFormat.YUM && record.type() == RepositoryType.HOSTED
+            ? RepositoryAttributes.yumDeployPolicy(attrs) : record.layoutPolicy(),
         record.strictContentTypeValidation(),
         record.proxyRemoteUrl(),
         contentMaxAge,

@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -462,6 +463,92 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         head(config.nexus.repository(repository, path)), head(config.nexusPlus.repository(repository, path)));
     assertBodyMatches("repeated Yum RPM", get(config.nexus.repository(repository, path)),
         get(config.nexusPlus.repository(repository, path)), expected);
+  }
+
+  @Test
+  void yumHostedRpmRangesMatchNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum range checks");
+    byte[] rpm = download(config.yumFixtureUrl());
+    int start = rpm.length - 32;
+    byte[] tail = Arrays.copyOfRange(rpm, start, rpm.length);
+    String repository = "yum-range-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"STRICT"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      assert2xx(endpoint.name() + " create Yum repository",
+          post(endpoint.raw(collection), settings, "application/json"));
+      try {
+        for (String file : List.of("standard-1-1.noarch.rpm", "upper-1-1.noarch.RPM",
+            "source-1-1.src.srpm", "delta-1-1.noarch.drpm")) {
+          String path = "Packages/" + file;
+          String label = endpoint.name() + " " + path;
+          assertEquals(200, put(endpoint.repository(repository, path), rpm, "application/x-rpm").status(), label);
+          try {
+            Exchange range = get(endpoint.repository(repository, path).header("Range", "bytes=" + start + "-"));
+            assertEquals(206, range.status(), label);
+            assertEquals("bytes " + start + "-" + (rpm.length - 1) + "/" + rpm.length,
+                range.contentRange().orElseThrow(), label);
+            assertEquals(Integer.toString(tail.length), range.contentLength().orElseThrow(), label);
+            assertArrayEquals(tail, range.body(), label);
+          } finally {
+            send(endpoint.repository(repository, path).DELETE());
+          }
+        }
+      } finally {
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  @Test
+  void yumHostedDeployPolicyMatchesNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum policy checks");
+    String repository = "yum-policy-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    String resource = collection + "/" + repository;
+    String path = "org/acme/demo/maven-metadata.xml";
+    byte[] first = "<metadata/>".getBytes(StandardCharsets.UTF_8);
+    byte[] second = "<metadata><version>2</version></metadata>".getBytes(StandardCharsets.UTF_8);
+    String template = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"%s"}}
+        """;
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      try {
+        for (String policy : List.of("STRICT", "PERMISSIVE")) {
+          boolean strict = "STRICT".equals(policy);
+          HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString(template.formatted(repository, policy));
+          HttpRequest.Builder request = endpoint.raw(strict ? collection : resource)
+              .header("Content-Type", "application/json");
+          assert2xx(endpoint.name() + " " + policy, send(strict ? request.POST(body) : request.PUT(body)));
+          Exchange settings = get(endpoint.raw(resource));
+          assertEquals(200, settings.status());
+          assertEquals(policy, MAPPER.readTree(settings.body()).path("yum").path("deployPolicy").asText());
+          assertEquals(strict ? 400 : 200, put(endpoint.repository(repository, path), first,
+              "application/xml").status(), endpoint.name() + " " + policy);
+          if (strict) {
+            assertEquals(404, get(endpoint.repository(repository, path)).status());
+            assertEquals(200, put(endpoint.repository(repository, "repodata/comps.xml"),
+                "<comps/>".getBytes(StandardCharsets.UTF_8), "application/xml").status());
+          }
+        }
+        assertEquals(200, put(endpoint.repository(repository, path), second, "application/xml").status());
+        assertArrayEquals(second, get(endpoint.repository(repository, path)).body());
+      } finally {
+        send(endpoint.repository(repository, path).DELETE());
+        send(endpoint.repository(repository, "repodata/comps.xml").DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
   }
 
   @Test
@@ -1080,7 +1167,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         response.statusCode(),
         response.body(),
         response.headers().firstValue("content-type"),
-        response.headers().firstValue("content-length"));
+        response.headers().firstValue("content-length"),
+        response.headers().firstValue("content-range"));
   }
 
   private static void assertSameStatus(String label, Exchange reference, Exchange candidate) {
@@ -1517,7 +1605,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       int status,
       byte[] body,
       Optional<String> contentType,
-      Optional<String> contentLength) {
+      Optional<String> contentLength,
+      Optional<String> contentRange) {
     String bodyText() {
       return new String(body, StandardCharsets.UTF_8);
     }
