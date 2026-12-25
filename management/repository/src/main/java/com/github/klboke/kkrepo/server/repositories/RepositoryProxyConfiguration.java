@@ -35,29 +35,13 @@ final class RepositoryProxyConfiguration {
     this.outboundPolicy = outboundPolicy;
   }
 
-  /**
-   * Settings for a repository that does not exist yet. Clients of the Nexus API cannot send an
-   * outbound mode. When the administrator enabled the system proxy, such a repository must use it
-   * and not connect to the internet directly. An explicit mode or repository proxy still wins.
-   */
-  ProxySettings requireNewProxy(ProxySettings settings, RepositoryFormat format,
+  ProxySettings requireProxy(ProxySettings settings, RepositoryFormat format,
       OutboundProxySettings outboundProxySettings) {
-    String defaultRemote = defaultRemoteUrl(format);
-    if (settings == null && defaultRemote != null) {
-      settings = new ProxySettings(defaultRemote, null, null, null);
-    }
-    if (settings != null && settings.outboundProxyMode() == null
-        && effectiveMode(settings) == Mode.DIRECT && outboundProxySettings != null) {
-      OutboundProxyConfig system = outboundProxySettings.runtimeProxy();
-      if (system != null && system.enabled()) {
-        settings = withOutboundProxyMode(settings, Mode.INHERIT);
-      }
-    }
-    return requireProxy(settings, format, outboundProxySettings);
+    return requireProxy(settings, format, outboundProxySettings, false);
   }
 
   ProxySettings requireProxy(ProxySettings settings, RepositoryFormat format,
-      OutboundProxySettings outboundProxySettings) {
+      OutboundProxySettings outboundProxySettings, boolean nexusCreate) {
     String defaultRemote = defaultRemoteUrl(format);
     if (settings == null && defaultRemote != null) {
       settings = new ProxySettings(defaultRemote, null, null, null);
@@ -75,9 +59,18 @@ final class RepositoryProxyConfiguration {
     if (format == RepositoryFormat.ANSIBLEGALAXY) {
       settings = withRemoteUrl(settings, normalizeAnsibleGalaxyRemoteUrl(settings.remoteUrl()));
     }
-    settings = withAllowedRedirectHosts(
-        settings, normalizeAllowedRedirectHosts(settings.allowedRedirectHosts()));
-    validateProxy(settings, format, outboundProxySettings);
+    // Only Nexus POST lacks a route selector. Native clients may omit the mode for a direct
+    // repository (including standalone "*" redirects). PUT always preserves the saved route.
+    Mode mode = settings.outboundProxyMode();
+    boolean useDefault = nexusCreate && mode == null && effectiveMode(settings) == Mode.DIRECT
+        && outboundProxySettings != null;
+    OutboundProxyConfig system = useDefault || mode == Mode.INHERIT
+        ? outboundProxySettings.runtimeProxy() : null;
+    if (useDefault && system != null && system.enabled()) {
+      mode = Mode.INHERIT;
+    }
+    settings = withRouting(settings, normalizeAllowedRedirectHosts(settings.allowedRedirectHosts()), mode);
+    validateProxy(settings, format, system);
     return normalizeOutboundProxyType(settings);
   }
 
@@ -159,31 +152,8 @@ final class RepositoryProxyConfiguration {
         settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections());
   }
 
-  private static ProxySettings withOutboundProxyMode(ProxySettings settings, Mode mode) {
-    return new ProxySettings(
-        settings.remoteUrl(),
-        settings.contentMaxAgeMinutes(),
-        settings.metadataMaxAgeMinutes(),
-        settings.autoBlock(),
-        settings.remoteUsername(),
-        settings.remotePassword(),
-        settings.remotePasswordConfigured(),
-        settings.remoteBearerToken(),
-        settings.remoteBearerTokenConfigured(),
-        settings.outboundProxyType(),
-        settings.outboundProxyHost(),
-        settings.outboundProxyPort(),
-        settings.outboundProxyUsername(),
-        settings.outboundProxyPassword(),
-        settings.outboundProxyPasswordConfigured(),
-        settings.minimumReleaseAgeMinutes(),
-        settings.allowedRedirectHosts(),
-        settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
-        settings.streamingEnabled(), mode, settings.blockOutboundConnections());
-  }
-
-  private static ProxySettings withAllowedRedirectHosts(
-      ProxySettings settings, List<String> allowedRedirectHosts) {
+  private static ProxySettings withRouting(
+      ProxySettings settings, List<String> allowedRedirectHosts, Mode mode) {
     return new ProxySettings(
         settings.remoteUrl(),
         settings.contentMaxAgeMinutes(),
@@ -203,11 +173,11 @@ final class RepositoryProxyConfiguration {
         settings.minimumReleaseAgeMinutes(),
         allowedRedirectHosts,
         settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
-        settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections());
+        settings.streamingEnabled(), mode, settings.blockOutboundConnections());
   }
 
   private void validateProxy(ProxySettings settings, RepositoryFormat format,
-      OutboundProxySettings outboundProxySettings) {
+      OutboundProxyConfig system) {
     if (settings.remoteUrl() == null || settings.remoteUrl().isBlank()) {
       throw new RepositoryValidationException("proxy.remoteUrl is required");
     }
@@ -239,7 +209,7 @@ final class RepositoryProxyConfiguration {
     }
     OutboundProxyConfig outboundProxy = switch (mode) {
       case DIRECT -> null;
-      case INHERIT -> outboundProxySettings.runtimeProxy();
+      case INHERIT -> system;
       case OVERRIDE -> storedProxy;
     };
     try {

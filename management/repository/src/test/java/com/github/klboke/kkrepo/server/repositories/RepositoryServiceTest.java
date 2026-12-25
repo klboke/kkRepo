@@ -1753,7 +1753,7 @@ class RepositoryServiceTest {
   }
 
   @Test
-  void newProxyRepositoryUsesTheEnabledSystemProxyUnlessItsRouteIsExplicit() throws Exception {
+  void internalProxyCreationKeepsLegacyRoutesIncludingPublicHttpsRedirects() throws Exception {
     var service = service(new StubRepositoryDao(repository(1L)));
     var settings = mock(OutboundProxySettings.class);
     service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
@@ -1764,7 +1764,9 @@ class RepositoryServiceTest {
     record Case(OutboundProxyConfig system, String extra, Mode expected) {}
     int index = 0;
     for (var test : List.of(
-        new Case(enabled, "", Mode.INHERIT),
+        new Case(enabled, "", Mode.DIRECT),
+        new Case(enabled, ",\"allowedRedirectHosts\":[\"*\"]", Mode.DIRECT),
+        new Case(enabled, ",\"outboundProxyMode\":\"INHERIT\"", Mode.INHERIT),
         new Case(enabled, ",\"outboundProxyMode\":\"DIRECT\"", Mode.DIRECT),
         new Case(enabled, ",\"outboundProxyType\":\"HTTP\",\"outboundProxyHost\":\"own.example\",\"outboundProxyPort\":3128",
             Mode.OVERRIDE),
@@ -1775,6 +1777,22 @@ class RepositoryServiceTest {
           null, null, null, null));
       assertEquals(test.expected(), created.proxy().outboundProxyMode(), test.toString());
     }
+    verify(settings).runtimeProxy();
+  }
+
+  @Test
+  void explicitInheritanceCannotBypassTheStandaloneStarRestriction() throws Exception {
+    var service = service(new StubRepositoryDao(repository(1L)));
+    var settings = mock(OutboundProxySettings.class);
+    service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
+    when(settings.runtimeProxy()).thenReturn(new OutboundProxyConfig(
+        OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 3128, null, null));
+    var proxy = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
+        {"remoteUrl":"https://registry.npmjs.org","outboundProxyMode":"INHERIT","allowedRedirectHosts":["*"]}
+        """, ProxySettings.class);
+    var failure = assertThrows(RepositoryValidationException.class, () -> service.create(
+        new CreateCommand("conflict", "npm-proxy", true, "default", true, null, proxy, null, null, null, null)));
+    assertEquals("Standalone * requires direct outbound transport", failure.getMessage());
   }
 
   @Test
