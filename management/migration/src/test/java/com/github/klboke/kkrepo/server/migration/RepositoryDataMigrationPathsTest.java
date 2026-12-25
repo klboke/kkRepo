@@ -44,6 +44,23 @@ class RepositoryDataMigrationPathsTest {
   }
 
   @Test
+  void yumRefreshesMetadataAndItsDirectChecksumFiles() {
+    for (String xml : new String[] {"maven-metadata.xml", "org/acme/dist/maven-metadata.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, xml));
+      for (String suffix : new String[] {".md5", ".sha1", ".sha256", ".sha512", ".SHA256"}) {
+        String checksum = xml + suffix;
+        assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(RepositoryFormat.YUM, checksum));
+        assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, checksum));
+        assertFalse(RepositoryDataMigrationPaths.shouldDiscoverAsset(RepositoryFormat.MAVEN2, checksum));
+      }
+    }
+    for (String other : new String[] {"pkg.rpm.sha1", "org/other-maven-metadata.xml.sha1",
+        "org/maven-metadata.xml.asc", "org/maven-metadata.xml.sha1.md5", "org/maven-metadata.xml/child"}) {
+      assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, other), other);
+    }
+  }
+
+  @Test
   void dockerDiscoveryOnlyKeepsMigratableManifestAndBlobAssets() {
     assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(
         RepositoryFormat.DOCKER, "v2/team/app/manifests/latest"));

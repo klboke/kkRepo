@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import static com.github.klboke.kkrepo.protocol.maven.MavenConstants.METADATA_FILENAME;
+
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
@@ -15,12 +17,11 @@ import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.swift.SwiftRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.terraform.TerraformRepositoryDataMigrationWriter;
+import java.util.List;
 import java.util.Locale;
 
 final class RepositoryDataMigrationPaths {
-  private static final String[] MAVEN_CHECKSUM_SUFFIXES = {
-      ".md5", ".sha1", ".sha256", ".sha512"
-  };
+  private static final List<String> MAVEN_CHECKSUM_SUFFIXES = List.of(".md5", ".sha1", ".sha256", ".sha512");
 
   private RepositoryDataMigrationPaths() {
   }
@@ -32,11 +33,22 @@ final class RepositoryDataMigrationPaths {
     // packages that it adds stay invisible to version ranges, snapshots and dnf.
     return switch (format) {
       case NPM -> new NpmPathParser().parse(path).kind() == NpmPath.Kind.PACKAGE_ROOT;
-      case MAVEN2 -> path.endsWith("/maven-metadata.xml");
-      case YUM -> path.endsWith("/maven-metadata.xml")
-          || path.startsWith("repodata/") || path.contains("/repodata/");
+      case MAVEN2 -> path.endsWith("/" + METADATA_FILENAME);
+      case YUM -> path.startsWith("repodata/") || path.contains("/repodata/") || isYumMavenMetadata(path);
       default -> false;
     };
+  }
+
+  // Permissive Yum repositories store the source checksum files verbatim.
+  // Only MAVEN2 regenerates them when the XML is imported.
+  private static boolean isYumMavenMetadata(String path) {
+    int nameStart = path.lastIndexOf('/') + 1;
+    if (!path.startsWith(METADATA_FILENAME, nameStart)) {
+      return false;
+    }
+    int suffixStart = nameStart + METADATA_FILENAME.length();
+    return path.length() == suffixStart
+        || MAVEN_CHECKSUM_SUFFIXES.contains(path.substring(suffixStart).toLowerCase(Locale.ROOT));
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

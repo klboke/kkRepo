@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.compat;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -504,6 +505,99 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
       }
     }
+  }
+
+  @Test
+  void repeatedYumMigrationRefreshesMavenMetadataChecksums() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.writeEnabled() && config.setupEnabled() && Boolean.parseBoolean(
+        setting("compat.yum.migration.enabled", "COMPAT_YUM_MIGRATION_ENABLED").orElse("false")),
+        "Enable Yum migration checks with a script-enabled Nexus reference");
+    assumeLiveEndpoints(config);
+    String repository = "yum-migration-" + Long.toUnsignedString(System.nanoTime());
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+         "yum":{"repodataDepth":0,"deployPolicy":"PERMISSIVE"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    String path = "org/acme/dist/maven-metadata.xml";
+    Map<String, String> checksums = Map.of(
+        ".md5", "MD5", ".sha1", "SHA-1", ".sha256", "SHA-256", ".sha512", "SHA-512");
+    List<Endpoint> created = new ArrayList<>();
+    try {
+      for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+        assert2xx("create " + endpoint.name(), post(endpoint.raw(collection), settings, "application/json"));
+        created.add(endpoint);
+      }
+      byte[] request = MAPPER.writeValueAsBytes(Map.of(
+          "sourceBaseUrl", setting("compat.yum.migration.sourceUrl", "YUM_MIGRATION_SOURCE_URL")
+              .orElse(config.nexus.baseUrl().orElseThrow()),
+          "sourceUsername", config.nexus.username().orElseThrow(),
+          "sourcePassword", config.nexus.password().orElseThrow(),
+          "repositories", List.of(repository), "checksumValidation", true));
+      // Same paths and lengths on both passes. Read every target file before the next import.
+      for (int pass = 1; pass <= 2; pass++) {
+        byte[] xml = ("<metadata><version>" + pass + "</version></metadata>").getBytes(StandardCharsets.UTF_8);
+        assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
+        for (var checksum : checksums.entrySet()) {
+          String file = path + checksum.getKey();
+          assert2xx("upload " + file, put(config.nexus.repository(repository, file),
+              checksumBytes(checksum.getValue(), xml), "text/plain"));
+        }
+
+        String api = "/internal/migration/nexus/repository-data";
+        Exchange started = post(config.nexusPlus.raw(api + "/start"), request, "application/json");
+        assert2xx("start migration", started);
+        long jobId = MAPPER.readTree(started.body()).path("jobId").asLong();
+        assertTrue(jobId > 0);
+        String job = api + "/jobs/" + jobId;
+        awaitYumMigration(config.nexusPlus, job, false);
+        assert2xx("start package transfer", send(config.nexusPlus.raw(job + "/packages/start")
+            .POST(HttpRequest.BodyPublishers.noBody())));
+        awaitYumMigration(config.nexusPlus, job, true);
+
+        Exchange migrated = get(config.nexusPlus.repository(repository, path));
+        assertBodyMatches("XML pass " + pass, get(config.nexus.repository(repository, path)), migrated, xml);
+        assertAll("checksums for pass " + pass, checksums.entrySet().stream().map(checksum -> () -> {
+          String file = path + checksum.getKey();
+          assertBodyMatches(file, get(config.nexus.repository(repository, file)),
+              get(config.nexusPlus.repository(repository, file)), checksumBytes(checksum.getValue(), migrated.body()));
+        }));
+      }
+    } finally {
+      for (Endpoint endpoint : created) {
+        for (String suffix : checksums.keySet()) {
+          send(endpoint.repository(repository, path + suffix).DELETE());
+        }
+        send(endpoint.repository(repository, path).DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  private static byte[] checksumBytes(String algorithm, byte[] xml) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance(algorithm).digest(xml))
+        .getBytes(StandardCharsets.US_ASCII);
+  }
+
+  private static void awaitYumMigration(Endpoint target, String job, boolean packages) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+    do {
+      Exchange response = get(target.raw(job));
+      assert2xx("migration status", response);
+      JsonNode status = MAPPER.readTree(response.body());
+      assertEquals(0, status.path("failedAssets").asLong(), "asset migration failed");
+      String state = status.path("repositoryJobs").path(0).path("status").asText();
+      assertFalse(state.equals("failed"), "metadata migration failed");
+      boolean discovered = status.path("discoveredAssets").asLong() > 0
+          && !state.equals("discovering") && !state.equals("pending");
+      if (packages ? "finished".equals(status.path("status").asText()) : discovered) {
+        return;
+      }
+      Thread.sleep(250);
+    } while (System.nanoTime() < deadline);
+    throw new AssertionError("Timed out waiting for Yum migration " + job);
   }
 
   @Test

@@ -166,20 +166,29 @@ class RepositoryDataMigrationWorkerTest {
 
   @Test
   void discoveryDoesNotTreatExistingNpmPackumentsAsCompleted() {
+    assertOnlyPackageCanBeSkipped(RepositoryFormat.NPM, "demo", "@scope/demo", "@scope/demo/-/demo-1.0.0.tgz");
+  }
+
+  @Test
+  void discoveryRefreshesYumMetadataAndChecksumsButReusesExistingRpms() {
+    String xml = "org/acme/dist/maven-metadata.xml";
+    assertOnlyPackageCanBeSkipped(RepositoryFormat.YUM, xml, xml + ".sha1", "packages/demo-1.0.noarch.rpm");
+  }
+
+  private static void assertOnlyPackageCanBeSkipped(
+      RepositoryFormat format, String first, String second, String packagePath) {
     Fixture fixture = fixture();
     try {
-      var repository = repositoryJob(RepositoryFormat.NPM, Map.of());
-      String tarball = "@scope/demo/-/demo-1.0.0.tgz";
-      var page = new RepositoryAssetPage("npm", null, tarball, true,
-          List.of(metadata("demo", "2026-01-03T00:00:00Z"),
-              metadata("@scope/demo", "2026-01-03T00:00:00Z"),
-              metadata(tarball, "2026-01-03T00:00:00Z")), List.of());
-      var tarballHash = java.nio.ByteBuffer.wrap(
-          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(tarball));
-      var existing = Map.of(tarballHash, new RepositoryDataMigrationDao.TargetAssetRef(1L, 2L, 3L));
+      var repository = repositoryJob(format, Map.of());
+      var paths = List.of(first, second, packagePath);
+      var page = new RepositoryAssetPage("source", null, packagePath, true,
+          paths.stream().map(path -> metadata(path, "2026-01-03T00:00:00Z")).toList(), List.of());
+      var packageHash = java.nio.ByteBuffer.wrap(
+          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(packagePath));
+      var existing = Map.of(packageHash, new RepositoryDataMigrationDao.TargetAssetRef(1L, 2L, 3L));
       when(fixture.migrationDao.findTargetAssetsByPathHash(eq(9L), any())).thenAnswer(invocation -> {
         List<byte[]> hashes = invocation.getArgument(1);
-        assertEquals(List.of(tarballHash), hashes.stream().map(java.nio.ByteBuffer::wrap).toList());
+        assertEquals(List.of(packageHash), hashes.stream().map(java.nio.ByteBuffer::wrap).toList());
         return existing;
       });
       invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
@@ -187,9 +196,9 @@ class RepositoryDataMigrationWorkerTest {
       }, repository, page, null, null, false);
       @SuppressWarnings("unchecked")
       ArgumentCaptor<List<RepositoryDataMigrationAssetRecord>> records = ArgumentCaptor.forClass(List.class);
-      verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq(tarball),
+      verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq(packagePath),
           eq(true), eq(false), records.capture(), eq(existing));
-      assertEquals(List.of("demo", "@scope/demo", tarball),
+      assertEquals(paths,
           records.getValue().stream().map(RepositoryDataMigrationAssetRecord::sourcePath).toList());
     } finally {
       fixture.worker.shutdown();
