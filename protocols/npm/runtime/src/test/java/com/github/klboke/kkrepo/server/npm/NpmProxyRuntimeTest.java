@@ -491,6 +491,21 @@ class NpmProxyRuntimeTest {
   }
 
   @Test
+  void refusedPathIsNotFoundAndDoesNotBlockTheRepository() throws Exception {
+    for (int minimumReleaseAge : List.of(0, 60)) {
+      RepositoryRuntime runtime = runtime(1, 7L, minimumReleaseAge);
+      Fixture packageRoot = fixture();
+      when(packageRoot.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.empty());
+      respond(packageRoot.fetcher, new HttpRemoteFetcher.Result(403, Map.of(), InputStream.nullInputStream()));
+      assertThrows(NpmExceptions.NpmNotFoundException.class,
+          () -> packageRoot.service.getPackage(runtime, PACKAGE, "base", false));
+      verify(packageRoot.proxyStateDao).recordSuccess(eq(10L), any());
+      verify(packageRoot.proxyStateDao, never()).recordFailure(anyLong(), anyLong(), any(), any());
+      verify(packageRoot.negativeCache, never()).rememberNotFound(any(), any(), any());
+    }
+  }
+
+  @Test
   void validatesNegativeCacheRuntimeKindContentAndBlobStore() throws Exception {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(1, 7L);

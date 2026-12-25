@@ -415,7 +415,9 @@ public class NpmProxyService {
               stored.lastModified(),
               now, true);
         }
-        if (status == 404 || status == 410) {
+        // 403 refuses one path, for example a package that the upstream quarantines. As in Nexus, the client
+        // gets 404 and the repository stays open for all other paths.
+        if (status == 404 || status == 410 || status == 403) {
           proxyStateDao.recordSuccess(runtime.id(), now);
           if (cached.isPresent()) {
             return alreadyLoadedPolicy == null
@@ -813,7 +815,7 @@ public class NpmProxyService {
           CachedPackage stored = persistPackage(runtime, packageId, result, now);
           return new PackageFetch(packageResponse(packageId, repositoryBaseUrl, stored, headOnly, variant), true);
         }
-        if (status == 404 || status == 410) {
+        if (status == 404 || status == 410 || status == 403) {
           proxyStateDao.recordSuccess(runtime.id(), now);
           if (cached.isPresent()) {
             return new PackageFetch(hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant), false);
@@ -988,7 +990,7 @@ public class NpmProxyService {
           return tarballResponseFromStored(
               persistTarball(runtime, packageId, tarballName, result, sourceHash, !headOnly, now), headOnly);
         }
-        if (status == 404 || status == 410) {
+        if (status == 404 || status == 410 || status == 403) {
           proxyStateDao.recordSuccess(runtime.id(), now);
           if (cached.isPresent()) {
             return null;
