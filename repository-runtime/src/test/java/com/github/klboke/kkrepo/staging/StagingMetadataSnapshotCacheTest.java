@@ -153,4 +153,22 @@ class StagingMetadataSnapshotCacheTest {
     return new String(
         snapshot.files().get("repodata/repomd.xml").body(), StandardCharsets.UTF_8);
   }
+
+  @Test
+  void aDisabledCacheOrARevisionLostDuringTheRenderAlwaysRebuilds() {
+    AtomicInteger loads = new AtomicInteger();
+    StagingMetadataSnapshotCache disabled =
+        new StagingMetadataSnapshotCache(watermark, assetMetadata, false, 60, 100);
+    disabled.find(key, () -> snapshot("first", loads));
+    disabled.find(key, () -> snapshot("second", loads));
+    assertEquals(2, loads.get());
+
+    // The revision is readable before the render but not after it: nothing may be cached.
+    when(assetMetadata.currentRepositoryVersion(3L)).thenReturn(1L)
+        .thenThrow(new IllegalStateException("database unavailable")).thenReturn(1L);
+    assertEquals("third", body(cache.find(key, () -> snapshot("third", loads)).orElseThrow()));
+    assertEquals("fourth", body(cache.find(key, () -> snapshot("fourth", loads)).orElseThrow()));
+    assertTrue(cache.find(new StagingMetadataSnapshotCache.Key(8L, 3L, "yum:"),
+        Optional::empty).isEmpty());
+  }
 }
