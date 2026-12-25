@@ -166,8 +166,8 @@ public class RepositoryProtocolDispatcher {
   private record RegistrationKey(String pathPattern, int order) {}
 
   /**
-   * Plugins add routes; they never replace a built-in one, whatever their order. Only the
-   * compatibility catch-all may be overlapped.
+   * Plugins add routes; they never take requests from a built-in one, whatever their order or
+   * specificity. Only the compatibility catch-all may be overlapped.
    */
   private static void rejectPluginReplacements(RouteKey key, List<RegisteredRoute> registrations) {
     for (RegisteredRoute plugin : registrations) {
@@ -175,13 +175,15 @@ public class RepositoryProtocolDispatcher {
       for (RegisteredRoute builtin : registrations) {
         if (builtin.handler() instanceof PluginProtocolDispatcher
             || builtin.handler().compatibilityFallback()
-            || !builtin.route().pathPattern().equals(plugin.route().pathPattern())) {
+            || !RoutePatterns.overlap(
+                builtin.route().pathPattern(), plugin.route().pathPattern())) {
           continue;
         }
         throw new IllegalStateException(
             "Plugin repository protocol route " + key.format() + "/" + key.type() + " "
                 + key.method() + " " + plugin.route().pathPattern()
-                + " would replace the built-in handler " + builtin.handler().getClass().getName());
+                + " would replace the built-in handler " + builtin.handler().getClass().getName()
+                + " on its route " + builtin.route().pathPattern());
       }
     }
   }

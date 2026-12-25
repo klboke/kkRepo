@@ -87,6 +87,7 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
           throw new IllegalStateException("Duplicate plugin repository protocol route " + key + ": "
               + owner.getClass().getName() + " and " + handler.getClass().getName());
         }
+        rejectOverlap(route, handler, collected);
         collected.add(new Registration(route, handler));
         converted.add(toLegacyRoute(route, handler));
       }
@@ -94,6 +95,26 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
     collected.sort(ROUTE_ORDER);
     this.registrations = List.copyOf(collected);
     this.routes = List.copyOf(converted);
+  }
+
+  /** A handler may nest its own patterns, but never take requests another plugin handler owns. */
+  private static void rejectOverlap(
+      com.github.klboke.kkrepo.plugin.api.RepositoryProtocolRoute route,
+      RepositoryProtocolHandler handler,
+      List<Registration> registered) {
+    for (Registration other : registered) {
+      if (other.handler() == handler
+          || !other.route().format().equals(route.format())
+          || other.route().type() != route.type()
+          || !other.route().method().equals(route.method())
+          || !RoutePatterns.overlap(other.route().pathPattern(), route.pathPattern())) {
+        continue;
+      }
+      throw new IllegalStateException("Overlapping plugin repository protocol routes "
+          + route.format() + "/" + route.type() + " " + route.method() + ": "
+          + other.route().pathPattern() + " of " + other.handler().getClass().getName() + " and "
+          + route.pathPattern() + " of " + handler.getClass().getName());
+    }
   }
 
   /**
