@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.terraform;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -145,5 +146,85 @@ class TerraformStagingContentAdapterTest {
         1L, 1L, 1L, RepositoryFormat.TERRAFORM, path, new byte[32], "ADD", "STAGED",
         1L, 1L, "application/zip", 1L, "2".repeat(64), "3".repeat(32), "1".repeat(40),
         path, null, null, Map.of(), Instant.now(), Instant.now());
+  }
+
+  @Test
+  void promotionPublishesTheProtocolsDeclaredWhileStaging() throws Exception {
+    String providerPath = "v1/providers/acme/demo/1.0.0/package/linux/"
+        + "terraform-provider-demo_1.0.0_linux_amd64.zip";
+    when(hosted.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+    var request = new org.springframework.mock.web.MockHttpServletRequest();
+    request.setContent(new byte[] {1});
+    request.addHeader(TerraformService.PROVIDER_PROTOCOLS_HEADER, "6.0");
+    var upload = adapter.stageRequest(
+        runtime, providerPath, request, "alice", "127.0.0.1").orElseThrow();
+    StagingItemRecord item = new StagingItemRecord(
+        1L, 1L, 1L, RepositoryFormat.TERRAFORM, upload.logicalPath(), new byte[32], "ADD",
+        "STAGED", 1L, 1L, "application/zip", 1L, "2".repeat(64), "3".repeat(32),
+        "1".repeat(40), null, null, null, upload.attributes(), Instant.now(), Instant.now());
+
+    adapter.promote(runtime, item, () -> new ByteArrayInputStream(new byte[] {1}),
+        "alice", "127.0.0.1");
+
+    verify(terraformHosted).put(eq(runtime), any(), any(), any(), any(), eq("6.0"),
+        eq("alice"), eq("127.0.0.1"));
+  }
+
+  @Test
+  void aStagedPlatformNeverAnswersForAnotherArchitecture() {
+    when(staging.listItems(2L)).thenReturn(List.of(providerItem()));
+    for (String platform : List.of("1.0.0/download/linux/arm64", "1.0.0/download/darwin/amd64",
+        "2.0.0/download/linux/amd64",
+        "2.0.0/staging/terraform-provider-demo_2.0.0_SHA256SUMS")) {
+      assertTrue(adapter.generatedMetadata(runtime, 2L, "v1/providers/acme/demo/" + platform,
+          false, "https://repo.example").isEmpty(), platform);
+    }
+    // Download documents need absolute links.
+    assertTrue(adapter.generatedMetadata(runtime, 2L,
+        "v1/providers/acme/demo/1.0.0/download/linux/amd64", false, null).isEmpty());
+    org.mockito.Mockito.verifyNoInteractions(terraformHosted);
+  }
+
+  @Test
+  void onlyStagedProvidersOfThisRepositoryGenerateMetadata() {
+    StagingItemRecord foreign = mock(StagingItemRecord.class);
+    when(foreign.repositoryId()).thenReturn(2L);
+    when(staging.listItems(2L)).thenReturn(List.of(foreign, item()));
+    for (String request : List.of("v1/providers/acme/demo/versions", "nope",
+        "v1/modules/acme/network/aws/versions")) {
+      assertTrue(adapter.generatedMetadata(
+          runtime, 2L, request, false, "https://repo.example").isEmpty(), request);
+    }
+    when(staging.listItems(2L)).thenReturn(List.of(providerItem()));
+    assertTrue(adapter.generatedMetadata(runtime, 2L,
+        "v1/providers/acme/demo/1.0.0/package/linux/terraform-provider-demo_1.0.0_linux_amd64.zip",
+        false, "https://repo.example").isEmpty());
+  }
+
+  @Test
+  void modulesAreStagedAsPlainArchivesAndBrokenUploadsAreRefused() {
+    when(hosted.storeStagedBlob(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+    var upload = adapter.stage(runtime, path, new ByteArrayInputStream(new byte[] {1}),
+        "application/zip", "alice", "127.0.0.1");
+    assertEquals(Map.of(), upload.attributes());
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> adapter.stage(runtime, "v1/providers/acme/demo/1.0.0/package/linux/"
+            + "terraform-provider-demo_1.0.0_linux_amd64.zip", brokenStream(), "application/zip",
+            "alice", "127.0.0.1"));
+    verify(hosted, org.mockito.Mockito.never())
+        .storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  /** A blob whose object-store connection breaks while the replay finishes reading it. */
+  private static java.io.InputStream brokenStream() {
+    return new java.io.ByteArrayInputStream(new byte[] {1}) {
+      @Override
+      public void close() throws java.io.IOException {
+        throw new java.io.IOException("connection reset");
+      }
+    };
   }
 }
