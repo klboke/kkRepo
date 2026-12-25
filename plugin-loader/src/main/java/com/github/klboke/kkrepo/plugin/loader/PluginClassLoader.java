@@ -8,9 +8,10 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Child-first classloader for one plugin JAR. The plugin API and the JDK are parent-first; the
- * plugin's own packages are loaded from the JAR so two plugins may ship different versions of the
- * same library.
+ * Child-first classloader for one plugin JAR. The plugin API, the shared core types and the JDK are
+ * parent-first, so a plugin that packages a copy of a core interface such as {@code
+ * BlobStoreProvider} still implements the host's. The plugin's own packages are loaded from the JAR
+ * so two plugins may ship different versions of the same library.
  */
 public final class PluginClassLoader extends URLClassLoader {
   private static final List<String> PARENT_FIRST = List.of(
@@ -19,7 +20,8 @@ public final class PluginClassLoader extends URLClassLoader {
       "jdk.",
       "sun.",
       "com.fasterxml.",
-      "com.github.klboke.kkrepo.plugin.api.");
+      "com.github.klboke.kkrepo.plugin.api.",
+      "com.github.klboke.kkrepo.core.");
 
   public PluginClassLoader(Path jar, ClassLoader parent) throws PluginException {
     super(new URL[] {url(jar)}, parent);

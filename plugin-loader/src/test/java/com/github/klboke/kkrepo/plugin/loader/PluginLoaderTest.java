@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.plugin.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,6 +13,8 @@ import com.example.kkrepo.test.TestNullDescriptorPlugin;
 import com.example.kkrepo.test.TestRejectingPlugin;
 import com.example.kkrepo.test.TestSignedPlugin;
 import com.example.kkrepo.test.TestThrowingPlugin;
+import com.example.kkrepo.test.TestBlobStorePlugin;
+import com.github.klboke.kkrepo.core.blobstore.BlobStoreProvider;
 import com.github.klboke.kkrepo.plugin.api.KkRepoPlugin;
 import com.github.klboke.kkrepo.plugin.api.PluginException;
 import java.io.InputStream;
@@ -20,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -131,6 +135,25 @@ class PluginLoaderTest {
 
     try (LoadedPlugins loaded = loader(fixture).load()) {
       assertEquals(1, loaded.plugins().size());
+    }
+  }
+
+  @Test
+  void loadsSharedCoreTypesFromTheHostEvenWhenThePluginJarCopiesThem(@TempDir Path temp)
+      throws Exception {
+    Fixture fixture = fixture(temp);
+    Map<String, byte[]> entries = new HashMap<>(pluginEntries(TestBlobStorePlugin.class,
+        descriptor("1.0", TestBlobStorePlugin.class.getName())));
+    entries.put(BlobStoreProvider.class.getName().replace('.', '/') + ".class",
+        classBytes(BlobStoreProvider.class));
+    createJar(fixture.plugins().resolve("shaded-core.jar"), true, fixture.keystore(), entries);
+
+    try (LoadedPlugins loaded = loader(fixture).load()) {
+      BlobStoreProvider provider = loaded.blobStoreProviders().getFirst();
+      assertEquals("test-blob", provider.type());
+      ClassLoader plugin = provider.getClass().getClassLoader();
+      assertSame(loaded.classLoaders().getFirst(), plugin);
+      assertSame(BlobStoreProvider.class, plugin.loadClass(BlobStoreProvider.class.getName()));
     }
   }
 
