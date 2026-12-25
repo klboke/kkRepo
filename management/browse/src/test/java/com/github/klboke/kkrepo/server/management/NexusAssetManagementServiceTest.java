@@ -383,6 +383,20 @@ class NexusAssetManagementServiceTest {
     when(assetDao.findAssetById(22L)).thenReturn(Optional.of(stored(22L, npm, null, "a").asset()));
     assertThrows(UnsupportedAssetDeleteException.class,
         () -> service.delete(codec.encodeAssetId(npm.name(), 22L), request));
+
+    RepositoryRecord pypi = repository(RepositoryFormat.PYPI, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(pypi.name())).thenReturn(Optional.of(pypi));
+    when(assetDao.findAssetById(23L)).thenReturn(Optional.of(stored(23L, pypi, 7L, "a.whl").asset()));
+    assertThrows(UnsupportedAssetDeleteException.class,
+        () -> service.delete(codec.encodeAssetId(pypi.name(), 23L), request));
+
+    RepositoryRecord readOnly = new RepositoryRecord(7L, "read-only", RepositoryFormat.YUM,
+        RepositoryType.HOSTED, "yum-hosted", true, 1L, null, null, null, null, "DENY", true, Map.of());
+    when(repositoryDao.findByName(readOnly.name())).thenReturn(Optional.of(readOnly));
+    when(assetDao.findAssetById(24L)).thenReturn(Optional.of(stored(24L, readOnly, null, "a.rpm").asset()));
+    assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+        () -> service.delete(codec.encodeAssetId(readOnly.name(), 24L), request)).getStatusCode());
+    verifyNoInteractions(deletion);
   }
 
   @Test
