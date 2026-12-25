@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -313,6 +314,14 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
     }
     RepositoryType type = RepositoryType.valueOf(route.type().name());
     HttpMethod method = HttpMethod.valueOf(route.method());
+    if (!RepositoryProtocolRoute.SERVED_METHODS.contains(method)) {
+      throw new IllegalStateException(
+          "Plugin protocol handler " + handler.getClass().getName() + " registers "
+              + route.method() + " " + route.pathPattern() + " for " + route.format() + "/"
+              + route.type() + ", but repository URLs only serve "
+              + RepositoryProtocolRoute.SERVED_METHODS.stream().map(HttpMethod::name)
+                  .collect(Collectors.joining(", ")));
+    }
     return new RepositoryProtocolRoute(
         format, type, method, route.pathPattern(), route.order());
   }
