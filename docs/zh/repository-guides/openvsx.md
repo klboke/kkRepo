@@ -27,10 +27,15 @@ VS Code 兼容编辑器可配置自定义 Gallery：
 {
   "extensionsGallery": {
     "serviceUrl": "https://nexus.example.com/repository/openvsx-group/vscode/gallery",
-    "itemUrl": "https://nexus.example.com/repository/openvsx-group/vscode/item"
+    "itemUrl": "https://nexus.example.com/repository/openvsx-group/vscode/item",
+    "latestUrlTemplate": "https://nexus.example.com/repository/openvsx-group/vscode/gallery/{publisher}/{name}/latest"
   }
 }
 ```
+
+`latestUrlTemplate` 可省略。Gallery 返回每个目标平台的最新版本，编辑器请求时返回全部版本，因此支持
+`--install-extension publisher.name@version`、平台专用包以及 `--pre-release`。预发布版本指使用
+`vsce package --pre-release` 构建的包。
 
 ## 发布
 
@@ -58,6 +63,10 @@ Content-Type: application/octet-stream
 - hosted 的扩展版本坐标不可变；重复发布会被拒绝。
 - proxy 会缓存上游元数据和 VSIX，并把元数据中的 `files`、`allVersions`、`namespaceUrl`
   改写到当前仓库。
+- `open-vsx.org` 会把 VSIX 下载重定向到 `openvsx.eclipsecontent.org`。请将该主机加入 proxy 的重定向
+  允许列表（`proxy.allowedRedirectHosts`），否则只能读取元数据，下载会被拒绝。
+- proxy 列出每个扩展最新的 100 个包（版本与目标平台的组合）；如果列表被预发布版本占满，还会补充各平台的
+  最新正式版。更早的版本仍可通过明确的版本号访问。
 - group 按成员顺序合并版本，第一个成员优先；支持嵌套 group 和循环检测。
 - VSIX 会被纳入制品扫描；Browse/Search 展示扩展、版本、校验和与大小。
 

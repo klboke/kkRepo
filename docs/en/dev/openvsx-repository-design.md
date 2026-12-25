@@ -38,7 +38,7 @@ The route table below is derived from the Open VSX OpenAPI document at
 | `POST api/-/publish?token=...` | Hosted VSIX publication |
 | `POST api/{namespace}/{extension}/delete` | Not implemented in v1; deletion is available through `DELETE` on a concrete package/file path and the admin APIs |
 | `GET`/`POST vscode/gallery/extensionquery` | Gallery query shape; URL parameters and the POST body criteria/page fields are interpreted |
-| `GET vscode/gallery/{namespace}/{extension}/latest` | Latest metadata |
+| `GET vscode/gallery/{namespace}/{extension}/latest` | Gallery extension with the latest release and pre-release of each platform |
 | `GET vscode/gallery/publishers/{namespace}/vsextensions/{extension}/{version}/vspackage` | VSIX download |
 | `GET vscode/asset/{namespace}/{extension}/{version}/{assetType}/**` | Maps marketplace asset types to package members |
 | `GET vscode/unpkg/{namespace}/{extension}/{version}/**` | Member extraction or directory listing |
@@ -92,9 +92,11 @@ The VSIX coordinate is immutable. Re-publishing the same version/target platform
 ## Proxy behavior
 
 - `api/<namespace>/<extension>` is fetched through `RawProxyService` with the metadata TTL.
-- The upstream latest metadata is projected into components. Other versions listed in
-  `allVersions` are projected lazily with the latest package fields so metadata paging works
-  without a request per version.
+- The upstream latest metadata and one page of `api/v2/-/query?includeAllVersions=true` (100
+  packages) are projected into components, so each version and target platform keeps its own
+  metadata. If pre-releases fill the page, the latest releases come from the upstream
+  `vscode/gallery/.../latest`. Without the version query, the versions named in `allVersions` are
+  projected with the latest package fields.
 - A concrete version request fetches the version metadata once and updates the component.
 - VSIX downloads use `files.download`, are cached through the shared proxy cache, and are bound to
   the component so Browse/Search and scanning see them.

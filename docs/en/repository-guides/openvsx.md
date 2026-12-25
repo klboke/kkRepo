@@ -41,10 +41,16 @@ Editors that support a custom VS Code gallery can point at the repository URL:
 {
   "extensionsGallery": {
     "serviceUrl": "https://nexus.example.com/repository/openvsx-group/vscode/gallery",
-    "itemUrl": "https://nexus.example.com/repository/openvsx-group/vscode/item"
+    "itemUrl": "https://nexus.example.com/repository/openvsx-group/vscode/item",
+    "latestUrlTemplate": "https://nexus.example.com/repository/openvsx-group/vscode/gallery/{publisher}/{name}/latest"
   }
 }
 ```
+
+`latestUrlTemplate` is optional. The gallery lists the latest version of every target platform, or
+all versions when the editor asks for them, so `--install-extension publisher.name@version`,
+platform packages and `--pre-release` work. Pre-releases are the packages built with
+`vsce package --pre-release`.
 
 kkRepo serves `vscode/gallery/extensionquery`, `vscode/gallery/publishers/.../vsextensions/.../vspackage`,
 `vscode/asset/...`, and `vscode/unpkg/...` so the standard install/download flow resolves local
@@ -90,6 +96,12 @@ field containing a `.vsix` file.
 
 ## Proxy behavior
 
+- `open-vsx.org` redirects VSIX downloads to `openvsx.eclipsecontent.org`. Add that host to the
+  redirect allowlist of the proxy (`proxy.allowedRedirectHosts`); without it metadata works but
+  downloads are refused.
+- The newest 100 packages (version and target platform) of an extension are listed, plus the latest
+  release of each platform when pre-releases fill that list. Older versions remain available by
+  explicit version.
 - Upstream `api/<namespace>/<extension>` metadata is cached under a hidden `.openvsx/meta/...` path
   with the repository metadata TTL.
 - VSIX files are fetched from the upstream `files.download` URL, verified by size, and cached under
