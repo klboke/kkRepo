@@ -58,6 +58,11 @@ registry. Run `npm pack --dry-run` before publication to inspect the tarball con
 - Hosted publication stores package metadata, tarballs, integrity values, and dist-tags together.
 - Proxy responses rewrite upstream tarball URLs to the kkRepo endpoint and cache metadata and
   content independently.
+- If the upstream returns HTTP 403 for package metadata or a tarball, the proxy can still serve
+  a cached copy subject to release age checks. A cache miss returns 404. With negative caching
+  enabled, each replica waits 30 seconds before retrying that path. A valid `Retry-After`
+  overrides this delay for up to 30 minutes. Refused search queries still return 502.
+  None of these refusals change the repository's automatic block state.
 - Group reads preserve member priority and keep metadata/tarball resolution on the selected source.
 - npm audit compatibility is exposed for supported client workflows; policy enforcement remains a
   separate kkRepo security-scanning concern.

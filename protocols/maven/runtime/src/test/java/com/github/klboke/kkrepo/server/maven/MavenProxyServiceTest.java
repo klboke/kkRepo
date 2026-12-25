@@ -102,8 +102,26 @@ class MavenProxyServiceTest {
     assertEquals(
         REMOTE + "/org/gradle/kotlin/missing/missing-1.0.jar",
         fetcher.request.url());
-    assertEquals(1, proxyState.successCount);
+    assertEquals(upstreamStatus == 403 ? 0 : 1, proxyState.successCount);
     assertEquals(0, proxyState.failureCount);
+  }
+
+  @Test
+  void refusedHeadDoesNotHideGetAndRepeatedRefusalsLeaveHealthAlone() {
+    var fetcher = new SequencedFetcher(
+        new HttpRemoteFetcher.Result(403, Map.of(), InputStream.nullInputStream()),
+        new HttpRemoteFetcher.Result(403, Map.of("retry-after", "120"), InputStream.nullInputStream()));
+    var state = new RecordingProxyStateDao();
+    var service = new MavenProxyService(new EmptyAssetDao(), null, new FailingWriter(), state, fetcher,
+        new ProxyNegativeCache(new InMemorySharedCache(), true, 5),
+        new AssetMetadataCache(new InMemorySharedCache(), false, 0, 0), null, null);
+    var file = path("org/sample/test/1.0/test-1.0.pom");
+    for (boolean head : List.of(true, true, false, false)) {
+      assertThrows(RepositoryExceptions.NotFoundException.class, () -> service.get(runtime(), file, head));
+    }
+    assertEquals(2, fetcher.calls);
+    assertEquals(0, state.successCount);
+    assertEquals(0, state.failureCount);
   }
 
   @Test

@@ -58,6 +58,10 @@ POM、制品及所需 checksum。
 
 - Hosted 写入会校验 Maven 路径，并在事务中更新 release 或 snapshot metadata。
 - Proxy 会缓存上游制品、metadata、checksum、validator 和 negative lookup。
+- 上游对制品请求返回 HTTP 403 时，代理仍可返回符合策略的缓存副本。没有副本时返回 404，
+  仓库自动阻断状态保持不变。启用负缓存后，每个副本默认等待 30 秒再重试该路径。
+  有效的 `Retry-After` 可调整等待时间，最长 30 分钟。HEAD 被拒绝不会阻止后续 GET，
+  制品最小发布时长检查仍然生效。
 - Group 只读并按成员顺序解析；内部坐标需要优先时，把私有 hosted 放在公共 proxy 前面。
 - Browse 与 Search 展示坐标和资产，生成 metadata 不作为唯一事实来源。
 
