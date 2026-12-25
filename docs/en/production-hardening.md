@@ -149,6 +149,12 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
+The sign-in and Browse pages compare the running version with the latest GitHub release. On a network without internet access, stop this request to `api.github.com`:
+
+```bash
+KKREPO_VERSION_UPDATE_ENABLED=false
+```
+
 ## Resource Sizing
 
 Starting point:
