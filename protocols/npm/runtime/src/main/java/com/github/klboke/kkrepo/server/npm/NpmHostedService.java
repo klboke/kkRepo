@@ -376,6 +376,39 @@ public class NpmHostedService {
     return List.copyOf(deleted);
   }
 
+  /**
+   * Deletes the version of one stored tarball. The ID is checked under the package lock, because
+   * the same path can hold a new tarball by then. A package without versions is removed, as in Nexus.
+   */
+  public int deleteTarballAsset(
+      RepositoryRuntime runtime, long assetId, String rawPath, String actorId) {
+    enforceHosted(runtime);
+    NpmPath path = new NpmPathParser().parse(rawPath);
+    if (!path.isTarball() || path.packageId() == null) {
+      throw new IllegalArgumentException("npm deletion subject must be a package tarball path");
+    }
+    NpmPackageId packageId = path.packageId();
+    return mutatePackageRoot(runtime, packageId, existing -> {
+      AssetRecord tarball = assetDao.findAssetByIdForUpdate(assetId)
+          .filter(asset -> asset.repositoryId() == runtime.id() && asset.path().equals(rawPath))
+          .orElse(null);
+      if (tarball == null) {
+        return 0;
+      }
+      BlobStorage storage = blobStorageRegistry.forBlobStoreId(requireBlobStore(runtime));
+      writer.deleteLockedAsset(storage, tarball);
+      if (existing.isPresent()
+          && removeVersionsForTarballs(existing.get(), List.of(path.readTarballName()))) {
+        if (NpmMetadata.versions(existing.get()).isEmpty()) {
+          writer.deletePath(runtime, storage, packageId.id());
+        } else {
+          savePackageRoot(runtime, packageId, existing.get(), actorId, null);
+        }
+      }
+      return 1;
+    });
+  }
+
   public RepositoryResponse putDistTag(
       RepositoryRuntime runtime,
       NpmPackageId packageId,
