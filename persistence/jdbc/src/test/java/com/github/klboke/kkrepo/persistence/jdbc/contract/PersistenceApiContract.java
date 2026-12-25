@@ -379,6 +379,20 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void ossRoleSelectionRoundTripsWithoutThePreviousStaticCredentials() {
+    var dao = stores().blobStores();
+    String endpoint = "https://oss-cn-hangzhou.aliyuncs.com";
+    long id = dao.insert(new BlobStoreRecord(null, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "",
+        Map.of("engine", "oss-native", "accessKey", "test-ak", "secretKey", "test-sk")));
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      Map<String, Object> attributes = Map.of("engine", "oss-native", "credentialSource", role,
+          "accessKey", "", "secretKey", "");
+      dao.updateById(new BlobStoreRecord(id, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "", attributes));
+      assertEquals(attributes, dao.findById(id).orElseThrow().attributes());
+    }
+  }
+
+  @Test
   void concurrentSelectorCreationNeverOverwritesTheWinningExpression() throws Exception {
     CyclicBarrier ready = new CyclicBarrier(2);
     List<Callable<String>> attempts = List.of("path =^ '/one/'", "path =^ '/two/'").stream()

@@ -414,6 +414,38 @@ class BlobStorageRegistryTest {
   }
 
   @Test
+  void ossIdentityChangeReplacesWrappersOnBothReplicasWithoutRequiringNewKeys() {
+    var dao = new InMemoryBlobStoreDao();
+    var defaults = new S3StorageProperties();
+    var broadcaster = new InMemoryBroadcaster();
+    var factory = mock(S3BlobStorageFactory.class);
+    when(factory.forStore(any())).thenAnswer(invocation -> mock(BlobStorage.class));
+    var first = registry(dao, factory, null, defaults, true, broadcaster);
+    var second = registry(dao, factory, null, defaults, true, broadcaster);
+    try {
+      dao.put(ossRoleStore("ecs-ram-role"));
+      first.warmUpBlobStoreCatalog();
+      second.warmUpBlobStoreCatalog();
+      var firstEcs = first.forBlobStoreId(1);
+      var secondEcs = second.forBlobStoreId(1);
+      dao.put(ossRoleStore("oidc-role-arn"));
+      first.refreshAllAndBroadcast();
+      assertNotSame(firstEcs, first.forBlobStoreId(1));
+      assertNotSame(secondEcs, second.forBlobStoreId(1));
+      assertEquals("oidc-role-arn", second.descriptorFor(1).attributes().get("credentialSource"));
+    } finally {
+      first.shutdown();
+      second.shutdown();
+    }
+  }
+
+  private static BlobStoreRecord ossRoleStore(String role) {
+    return new BlobStoreRecord(1L, "oss", "s3", "https://oss-cn-hangzhou.aliyuncs.com",
+        "cn-hangzhou", "bucket", "", Map.of("engine", "oss-native", "credentialSource", role,
+            "accessKey", "", "secretKey", ""));
+  }
+
+  @Test
   void defaultCredentialSelectionPropagatesAcrossReplicasWithoutGlobalKeyFallback() {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     dao.put(s3Store(1, "default", "bucket"));
