@@ -22,7 +22,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 
@@ -77,12 +76,11 @@ class NpmProtocolHandlerTest {
   }
 
   @Test
-  void auditAndAdvisoryPostsKeepTheirDistinctResponseShapes() throws Exception {
-    String prefix = "-/npm/v1/security/";
-    assertEquals(Map.of(), handler.handle(request(local, POST, prefix + "advisories/bulk")).getBody());
-    var expected = handler.handle(request(local, POST, prefix + "audits")).getBody();
-    assertEquals(List.of(), ((Map<?, ?>) expected).get("actions"));
-    assertEquals(expected, handler.handle(request(local, POST, prefix + "audits/quick")).getBody());
+  void auditPostsFailInsteadOfReportingThatNothingIsVulnerable() {
+    for (String path : List.of("advisories/bulk", "audits", "audits/quick")) {
+      assertThrows(NpmExceptions.BadRequestException.class,
+          () -> handler.handle(request(local, POST, "-/npm/v1/security/" + path)));
+    }
   }
 
   @Test

@@ -66,6 +66,11 @@ public class S3BlobStoreProvider implements BlobStoreProvider {
   }
 
   public S3BlobStoreConfig configFor(BlobStoreDescriptor descriptor) {
+    return configFor(descriptor, fallback);
+  }
+
+  /** Admin probes and the repository runtime must resolve the same credentials and client key. */
+  public static S3BlobStoreConfig configFor(BlobStoreDescriptor descriptor, S3StorageProperties fallback) {
     return new S3BlobStoreConfig(
         descriptor.id(),
         descriptor.name(),
@@ -76,6 +81,7 @@ public class S3BlobStoreProvider implements BlobStoreProvider {
         descriptor.prefix(),
         S3BlobStoreConfig.credentialAttribute(descriptor.attributes(), "accessKey", fallback.getAccessKey()),
         S3BlobStoreConfig.credentialAttribute(descriptor.attributes(), "secretKey", fallback.getSecretKey()),
+        S3CredentialSource.parse(descriptor.stringAttr("credentialSource", "")),
         descriptor.boolAttr("pathStyleAccess", fallback.isPathStyleAccess()),
         descriptor.intAttr("maxConnections", fallback.getMaxConnections()),
         descriptor.intAttr("connectionTimeoutMs", fallback.getConnectionTimeoutMs()),

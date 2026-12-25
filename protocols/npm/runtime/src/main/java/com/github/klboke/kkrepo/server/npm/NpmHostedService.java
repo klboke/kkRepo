@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMetadata;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
+import com.github.klboke.kkrepo.protocol.npm.NpmVersions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
@@ -374,6 +375,46 @@ public class NpmHostedService {
           null);
     }
     return List.copyOf(deleted);
+  }
+
+  /**
+   * Deletes the version of one stored tarball. The ID is checked under the package lock, because
+   * the same path can hold a new tarball by then. A package without versions is removed, as in Nexus.
+   */
+  public int deleteTarballAsset(
+      RepositoryRuntime runtime, long assetId, String rawPath, String actorId) {
+    enforceHosted(runtime);
+    NpmPath path = new NpmPathParser().parse(rawPath);
+    if (!path.isTarball() || path.packageId() == null) {
+      throw new IllegalArgumentException("npm deletion subject must be a package tarball path");
+    }
+    NpmPackageId packageId = path.packageId();
+    return mutatePackageRoot(runtime, packageId, existing -> {
+      AssetRecord tarball = assetDao.findAssetByIdForUpdate(assetId)
+          .filter(asset -> asset.repositoryId() == runtime.id() && asset.path().equals(rawPath))
+          .orElse(null);
+      if (tarball == null) {
+        return 0;
+      }
+      BlobStorage storage = blobStorageRegistry.forBlobStoreId(requireBlobStore(runtime));
+      writer.deleteLockedAsset(storage, tarball);
+      if (existing.isEmpty()) return 1;
+      Map<String, Object> root = existing.get();
+      Map<String, Object> tags = NpmMetadata.distTags(root);
+      boolean hadLatest = tags.containsKey("latest");
+      if (!removeVersionsForTarballs(root, List.of(path.readTarballName()))) return 1;
+      Map<String, Object> versions = NpmMetadata.versions(root);
+      if (versions.isEmpty()) {
+        writer.deletePath(runtime, storage, packageId.id());
+      } else {
+        // Nexus reassigns only a deleted latest tag. Keep any deliberately pinned target.
+        if (hadLatest && !tags.containsKey("latest")) {
+          NpmVersions.latestAfterDeletion(versions.keySet()).ifPresent(version -> tags.put("latest", version));
+        }
+        savePackageRoot(runtime, packageId, root, actorId, null);
+      }
+      return 1;
+    });
   }
 
   public RepositoryResponse putDistTag(

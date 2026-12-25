@@ -436,18 +436,20 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
-  void preservesYumRepodataDepthFromRestAndLegacyExportConfigurations() {
+  void preservesYumSettingsFromRestAndLegacyExportConfigurations() {
     FakeRepositoryDao repositories = new FakeRepositoryDao();
     NexusApiMigrationService service = service(new FakeBlobStoreDao(), repositories);
     NexusInventory inventory = new NexusInventory(List.of(Map.of("name", "default")), List.of(
         repository("yum-rest", "yum", "hosted", Map.of("storage", storage("default"),
-            "yum", Map.of("repodataDepth", 1))),
+            "yum", Map.of("repodataDepth", 1, "deployPolicy", "STRICT"))),
         repository("yum-export", "yum", "hosted", Map.of("storage", storage("default"),
             "attributes", Map.of("yum", Map.of("repodataDepth", 2))))),
         NexusSecurityExport.empty(), List.of());
     service.migrateConfig(inventory, request("https://old-nexus.example"));
-    assertEquals(Map.of("repodataDepth", 1), repositories.required("yum-rest").attributes().get("yum"));
-    assertEquals(Map.of("repodataDepth", 2), repositories.required("yum-export").attributes().get("yum"));
+    assertEquals(Map.of("repodataDepth", 1, "deployPolicy", "STRICT"),
+        repositories.required("yum-rest").attributes().get("yum"));
+    assertEquals(Map.of("repodataDepth", 2, "deployPolicy", "PERMISSIVE"),
+        repositories.required("yum-export").attributes().get("yum"));
   }
 
   @Test
@@ -1238,6 +1240,28 @@ class NexusApiMigrationServiceTest {
     assertEquals("github-bot", maskedProxy.get("remoteUsername"));
     assertFalse(maskedProxy.containsKey("remotePassword"));
     assertFalse(missingProxy.containsKey("remoteBearerToken"));
+  }
+
+  @Test
+  void aptHostedWildcardSurvivesMigrationOfflineWithAnActionableWarning() {
+    var repositories = new FakeRepositoryDao();
+    var service = service(new FakeBlobStoreDao(), repositories);
+    var inventory = new NexusInventory(List.of(Map.of("name", "default")),
+        List.of(repository("legacy", "apt", "hosted", Map.of(
+            "storage", storage("default"), "apt", Map.of("distribution", "*")))),
+        NexusSecurityExport.empty(), List.of());
+    var request = request("https://old-nexus.example");
+
+    var preflight = service.preflight(inventory, request.targetBlobStore());
+    assertTrue(preflight.warnings().stream().anyMatch(warning ->
+        warning.contains("legacy") && warning.contains("named distribution")));
+    service.migrateConfig(inventory, request);
+
+    var migrated = repositories.required("legacy");
+    assertFalse(migrated.online());
+    var apt = (Map<?, ?>) migrated.attributes().get("apt");
+    assertEquals("*", apt.get("distribution"));
+    assertEquals(true, apt.get("enforceDistribution"));
   }
 
   @Test
