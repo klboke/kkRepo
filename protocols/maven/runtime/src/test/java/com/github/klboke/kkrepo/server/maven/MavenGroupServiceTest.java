@@ -1,7 +1,9 @@
 package com.github.klboke.kkrepo.server.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
@@ -12,6 +14,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache.Loaded;
@@ -282,51 +285,133 @@ class MavenGroupServiceTest {
 
   @Test
   void metadataChecksumDescribesTheMergedDocumentEvenWhenRequestedFirst() throws Exception {
-    MavenPath metadata = PARSER.parsePath("org/acme/demo/maven-metadata.xml");
-    var releases = hosted();
-    var hosted = mock(MavenHostedService.class);
-    when(hosted.get(releases, metadata, false)).thenAnswer(call -> xml("1.0"));
-    var proxies = mock(MavenProxyService.class);
-    when(proxies.get(any(), eq(metadata), eq(false))).thenAnswer(call -> xml("2.0"));
-    var written = new java.util.concurrent.atomic.AtomicReference<byte[]>();
-    var writer = mock(MavenAssetWriter.class);
-    when(writer.writeBytes(any(), any(), anyLong(), eq(metadata), any(), any(), any(), any()))
-        .thenAnswer(call -> {
-          written.set(call.getArgument(4));
-          var stored = snapshot(101L, 1L, metadata.path(), blob(900L));
-          return new MavenAssetWriter.Stored(
-              stored.toAssetRecord(), stored.toBlobRecord(), null, true, null);
-        });
-    var storage = mock(BlobStorage.class);
-    when(storage.get(any())).thenAnswer(call -> Optional.of(new ByteArrayInputStream(written.get())));
-    var registry = mock(BlobStorageRegistry.class);
-    when(registry.forBlobStoreId(1L)).thenReturn(storage);
-    var service = new MavenGroupService(hosted, proxies, new EmptyAssetDao(), registry, writer,
-        new AssetMetadataCache(new InMemorySharedCache(), true, 120, 5), null, null, id -> false);
+    MergedMetadataFixture fixture = new MergedMetadataFixture(true);
 
-    for (var type : com.github.klboke.kkrepo.protocol.maven.path.HashType.values()) {
-      var response = service.get(group(), metadata.hash(type), false);
-      String expected = java.util.HexFormat.of().formatHex(
-          java.security.MessageDigest.getInstance(type.javaAlgorithm()).digest(written.get()));
-      assertEquals(expected, new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
-      assertEquals(expected.length(), response.contentLength());
-      assertEquals("text/plain", response.contentType());
+    for (var type : HashType.values()) {
+      for (boolean headOnly : new boolean[] {false, true}) {
+        var response = fixture.service.get(group(), fixture.metadata.hash(type), headOnly);
+        String expected = fixture.expected(type);
+        assertEquals(expected.length(), response.contentLength());
+        assertEquals("text/plain", response.contentType());
+        if (!headOnly) {
+          assertEquals(expected, new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
+        }
+      }
     }
-    when(storage.get(any())).thenAnswer(call -> Optional.of(new java.io.InputStream() {
+
+    String merged = new String(fixture.written.get(), StandardCharsets.UTF_8);
+    assertTrue(merged.contains("<version>1.0</version>") && merged.contains("<version>2.0</version>"), merged);
+    // The writer stored the digests with the document, so no request opened the document.
+    verify(fixture.storage, never()).get(any());
+  }
+
+  @Test
+  void warmMetadataChecksumUsesTheStoredDigestAndTheReadPolicy() throws Exception {
+    MergedMetadataFixture fixture = new MergedMetadataFixture(true);
+    fixture.service.get(group(), fixture.metadata, true);
+    fixture.cached();
+
+    var response = fixture.service.get(group(), fixture.metadata.hash(HashType.SHA512), false);
+
+    assertEquals(fixture.expected(HashType.SHA512),
+        new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
+    verify(fixture.writer, times(1)).writeBytes(
+        any(), any(), anyLong(), any(), any(), any(), any(), any());
+    verify(fixture.storage, never()).get(any());
+    verify(fixture.policy, times(2)).beforeReadFromRepository(101L, 900L, 1L);
+  }
+
+  @Test
+  void metadataChecksumIsComputedWhenAnOldRowHasNoDigest() throws Exception {
+    MergedMetadataFixture fixture = new MergedMetadataFixture(false);
+
+    for (var type : HashType.values()) {
+      var response = fixture.service.get(group(), fixture.metadata.hash(type), false);
+      assertEquals(fixture.expected(type),
+          new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    when(fixture.storage.get(any())).thenAnswer(call -> Optional.of(new java.io.InputStream() {
       @Override
       public int read() throws java.io.IOException {
         throw new java.io.IOException("storage is gone");
       }
     }));
-    var unreadable = metadata.hash(com.github.klboke.kkrepo.protocol.maven.path.HashType.SHA1);
-    var failure = org.junit.jupiter.api.Assertions.assertThrows(
-        IllegalStateException.class, () -> service.get(group(), unreadable, false));
-    org.junit.jupiter.api.Assertions.assertInstanceOf(java.io.IOException.class, failure.getCause());
-    String merged = new String(written.get(), StandardCharsets.UTF_8);
-    org.junit.jupiter.api.Assertions.assertTrue(
-        merged.contains("<version>1.0</version>") && merged.contains("<version>2.0</version>"), merged);
-    verify(writer, never()).writeBytes(
-        any(), any(), anyLong(), argThat(MavenPath::isHash), any(), any(), any(), any());
+    var failure = assertThrows(IllegalStateException.class,
+        () -> fixture.service.get(group(), fixture.metadata.hash(HashType.MD5), false));
+    assertInstanceOf(java.io.IOException.class, failure.getCause());
+  }
+
+  @Test
+  void repeatedMetadataChecksumSuffixesAreNotFound() {
+    MergedMetadataFixture fixture = new MergedMetadataFixture(true);
+
+    for (String suffix : List.of(".sha1.sha1", ".md5.sha256", ".sha512.md5.sha1")) {
+      MavenPath path = PARSER.parsePath(fixture.metadata.path() + suffix);
+      for (boolean headOnly : new boolean[] {false, true}) {
+        assertThrows(RepositoryExceptions.NotFoundException.class,
+            () -> fixture.service.get(group(), path, headOnly), suffix);
+      }
+    }
+  }
+
+  /** A group with a hosted member (version 1.0) and a proxy member (version 2.0). */
+  private static final class MergedMetadataFixture {
+    final MavenPath metadata = PARSER.parsePath("org/acme/demo/maven-metadata.xml");
+    final java.util.concurrent.atomic.AtomicReference<byte[]> written =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    final MavenAssetWriter writer = mock(MavenAssetWriter.class);
+    final BlobStorage storage = mock(BlobStorage.class);
+    final RepositoryReadPolicy policy = mock(RepositoryReadPolicy.class);
+    final AssetMetadataCache cache = new AssetMetadataCache(new InMemorySharedCache(), true, 120, 5);
+    final boolean digests;
+    final MavenGroupService service;
+
+    MergedMetadataFixture(boolean digests) {
+      this.digests = digests;
+      var hosted = mock(MavenHostedService.class);
+      when(hosted.get(any(), any(), anyBoolean())).thenAnswer(call -> member(call.getArgument(1), "1.0"));
+      var proxies = mock(MavenProxyService.class);
+      when(proxies.get(any(), any(), anyBoolean())).thenAnswer(call -> member(call.getArgument(1), "2.0"));
+      when(writer.writeBytes(any(), any(), anyLong(), eq(metadata), any(), any(), any(), any()))
+          .thenAnswer(call -> {
+            written.set(call.getArgument(4));
+            return new MavenAssetWriter.Stored(
+                row().toAssetRecord(), row().toBlobRecord(), null, true, null);
+          });
+      when(storage.get(any())).thenAnswer(call -> Optional.of(new ByteArrayInputStream(written.get())));
+      var registry = mock(BlobStorageRegistry.class);
+      when(registry.forBlobStoreId(1L)).thenReturn(storage);
+      service = new MavenGroupService(
+          hosted, proxies, new EmptyAssetDao(), registry, writer, cache, null, policy, id -> false);
+    }
+
+    void cached() throws Exception {
+      cache.evict(group().id(), metadata.path());
+      warmCache(cache, group().id(), metadata.path(), row());
+    }
+
+    private RepositoryResponse member(MavenPath path, String version) {
+      if (!path.equals(metadata)) {
+        throw new RepositoryExceptions.NotFoundException(path.path());
+      }
+      return xml(version);
+    }
+
+    private CachedAssetMetadata row() throws Exception {
+      return snapshot(101L, 1L, metadata.path(), new AssetBlobRecord(
+          900L, 1L, "s3://bucket/objects/900", null, "objects/900", null,
+          digests ? expected(HashType.SHA1) : null,
+          digests ? expected(HashType.SHA256) : null,
+          digests ? expected(HashType.MD5) : null,
+          written.get().length, "application/xml", "group", null, Instant.EPOCH, Instant.EPOCH,
+          digests ? Map.of("sha512", expected(HashType.SHA512)) : Map.of()));
+    }
+
+    String expected(HashType type) throws Exception {
+      return java.util.HexFormat.of().formatHex(
+          java.security.MessageDigest.getInstance(type.javaAlgorithm()).digest(written.get()));
+    }
   }
 
   private static RepositoryResponse xml(String version) {
