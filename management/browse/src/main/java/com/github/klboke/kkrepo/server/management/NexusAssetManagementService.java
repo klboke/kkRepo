@@ -346,13 +346,14 @@ public class NexusAssetManagementService {
         .filter(candidate -> !authorizer.assetHiddenFromAnonymous(request, repository, candidate.path()))
         .orElseThrow(AssetNotFoundException::new);
     authorizer.requireRepositoryAction(request, repository, asset.path(), PermissionAction.DELETE);
+    if (repository.type() == RepositoryType.HOSTED
+        && !WritePolicy.parse(repository.writePolicy()).checkDeleteAllowed()) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Write policy forbids deletion");
+    }
     if (repository.format() == RepositoryFormat.GITLFS && repository.type() == RepositoryType.HOSTED) {
       return gitLfs.deleteById(repository.id(), asset.id());
     }
     if (repository.type() == RepositoryType.HOSTED && deletesThroughProtocol(repository, asset)) {
-      if (!WritePolicy.parse(repository.writePolicy()).checkDeleteAllowed()) {
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Write policy forbids deletion");
-      }
       int deleted = contentDeletion.deleteAsset(
           repository.name(), asset.id(), asset.path(), authorizer.requireUserId(request));
       return deleted == 0 ? 404 : 204;
