@@ -30,6 +30,20 @@ class RepositoryDataMigrationPathsTest {
   }
 
   @Test
+  void laterRunsCopyIndexesAgainButNotPackages() {
+    for (String path : new String[] {"com/acme/app/maven-metadata.xml", "com/acme/app/1-SNAPSHOT/maven-metadata.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, path));
+    }
+    for (String path : new String[] {"repodata/repomd.xml", "el9/repodata/repomd.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, path));
+    }
+    assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad/-/left-pad-1.0.0.tgz"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0.jar"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, "el9/app-1.0-1.noarch.rpm"));
+  }
+
+  @Test
   void dockerDiscoveryOnlyKeepsMigratableManifestAndBlobAssets() {
     assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(
         RepositoryFormat.DOCKER, "v2/team/app/manifests/latest"));
