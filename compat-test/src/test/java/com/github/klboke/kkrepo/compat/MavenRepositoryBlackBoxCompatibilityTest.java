@@ -259,6 +259,11 @@ class MavenRepositoryBlackBoxCompatibilityTest {
           assertEquals(404, get(group, metadata + suffix).status(), server.name() + " GET " + suffix);
           assertEquals(404, head(group, metadata + suffix).status(), server.name() + " HEAD " + suffix);
         }
+        // A repeated suffix can be a real file. Nexus serves the first member that contains it.
+        String explicit = metadata + ".sha1.sha1";
+        byte[] bytes = "abcdef0123456789abcdef0123456789abcdef01".getBytes(StandardCharsets.US_ASCII);
+        assertCreated(put(first, explicit, bytes, "text/plain"));
+        assertArrayEquals(bytes, get(group, explicit).body(), server.name());
       } finally {
         for (Endpoint repository : List.of(group, first, second)) {
           admin(server, "/service/rest/v1/repositories/" + repository.repository(), "DELETE", null);
@@ -291,7 +296,19 @@ class MavenRepositoryBlackBoxCompatibilityTest {
       assertEquals(200, get.status(), label + " GET ." + extension);
       served.put(extension, new String(get.body(), StandardCharsets.US_ASCII).trim());
     }
-    byte[] merged = get(group, path).body();
+    Exchange document = get(group, path);
+    assertEquals(200, document.status(), label);
+    byte[] merged = document.body();
+    String etag = "\"{SHA1{" + hex("SHA-1", merged) + "}}\"";
+    // Nexus 3.94 can omit the ETag on a warm hit. kkRepo can reuse the stored SHA-1.
+    if (document.etag().isPresent() || "kkrepo".equals(group.name())) {
+      assertEquals(etag, document.etag().orElse(null), label + " merged ETag");
+    }
+    if ("kkrepo".equals(group.name())) {
+      assertEquals(document.etag(), head(group, path).etag(), label + " HEAD ETag");
+      Exchange conditional = send(group.request(path).header("If-None-Match", etag).GET());
+      assertEquals(304, conditional.status(), label + " conditional GET");
+    }
     String xml = new String(merged, StandardCharsets.UTF_8);
     for (String version : versions) {
       assertTrue(xml.contains("<version>" + version + "</version>"), label + ": " + xml);
