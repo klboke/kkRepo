@@ -70,6 +70,16 @@ curl -u alice:"$KKREPO_PASSWORD" \
   https://nexus.example.com/repository/maven-releases/com/acme/app/1.0.0/app-1.0.0.jar
 ```
 
+### sbt、Ivy 和 Coursier
+
+这些客户端按 host 和 Basic challenge 的 realm 选择已保存的凭据。如果凭据文件是为 Nexus 编写的，请在所有 kkrepo 副本上保留 Nexus 的 realm：
+
+```bash
+KKREPO_COMPATIBILITY_BASIC_REALM="Sonatype Nexus Repository Manager"
+```
+
+默认 realm 为 `kkrepo`。
+
 ## npm
 
 项目级 `.npmrc`：
