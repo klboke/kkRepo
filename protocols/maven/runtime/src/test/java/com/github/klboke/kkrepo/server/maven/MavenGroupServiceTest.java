@@ -280,6 +280,52 @@ class MavenGroupServiceTest {
     assertEquals("maven-public:" + path.path() + ":3", writer.reference);
   }
 
+  @Test
+  void metadataChecksumDescribesTheMergedDocumentEvenWhenRequestedFirst() throws Exception {
+    MavenPath metadata = PARSER.parsePath("org/acme/demo/maven-metadata.xml");
+    var releases = hosted();
+    var hosted = mock(MavenHostedService.class);
+    when(hosted.get(releases, metadata, false)).thenAnswer(call -> xml("1.0"));
+    var proxies = mock(MavenProxyService.class);
+    when(proxies.get(any(), eq(metadata), eq(false))).thenAnswer(call -> xml("2.0"));
+    var written = new java.util.concurrent.atomic.AtomicReference<byte[]>();
+    var writer = mock(MavenAssetWriter.class);
+    when(writer.writeBytes(any(), any(), anyLong(), eq(metadata), any(), any(), any(), any()))
+        .thenAnswer(call -> {
+          written.set(call.getArgument(4));
+          var stored = snapshot(101L, 1L, metadata.path(), blob(900L));
+          return new MavenAssetWriter.Stored(
+              stored.toAssetRecord(), stored.toBlobRecord(), null, true, null);
+        });
+    var storage = mock(BlobStorage.class);
+    when(storage.get(any())).thenAnswer(call -> Optional.of(new ByteArrayInputStream(written.get())));
+    var registry = mock(BlobStorageRegistry.class);
+    when(registry.forBlobStoreId(1L)).thenReturn(storage);
+    var service = new MavenGroupService(hosted, proxies, new EmptyAssetDao(), registry, writer,
+        new AssetMetadataCache(new InMemorySharedCache(), true, 120, 5), null, null, id -> false);
+
+    for (var type : com.github.klboke.kkrepo.protocol.maven.path.HashType.values()) {
+      var response = service.get(group(), metadata.hash(type), false);
+      String expected = java.util.HexFormat.of().formatHex(
+          java.security.MessageDigest.getInstance(type.javaAlgorithm()).digest(written.get()));
+      assertEquals(expected, new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
+      assertEquals(expected.length(), response.contentLength());
+      assertEquals("text/plain", response.contentType());
+    }
+    String merged = new String(written.get(), StandardCharsets.UTF_8);
+    org.junit.jupiter.api.Assertions.assertTrue(
+        merged.contains("<version>1.0</version>") && merged.contains("<version>2.0</version>"), merged);
+    verify(writer, never()).writeBytes(
+        any(), any(), anyLong(), argThat(MavenPath::isHash), any(), any(), any(), any());
+  }
+
+  private static RepositoryResponse xml(String version) {
+    byte[] body = ("<metadata><groupId>org.acme</groupId><artifactId>demo</artifactId><versioning>"
+        + "<versions><version>" + version + "</version></versions></versioning></metadata>")
+        .getBytes(StandardCharsets.UTF_8);
+    return RepositoryResponse.ok(new ByteArrayInputStream(body), body.length, "application/xml", null, null);
+  }
+
   private static MavenGroupService uncached(MavenHostedService hosted, MavenProxyService proxy) {
     return new MavenGroupService(hosted, proxy, null, null, null, null, null, null, id -> false);
   }

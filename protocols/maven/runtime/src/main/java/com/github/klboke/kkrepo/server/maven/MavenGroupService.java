@@ -13,6 +13,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.maven.MavenContentType;
 import com.github.klboke.kkrepo.protocol.maven.metadata.MavenMetadataMerger;
+import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
@@ -26,9 +27,13 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -93,7 +98,9 @@ public class MavenGroupService {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
     if (parser.isRepositoryMetadata(path)) {
-      return serveMergedMetadata(group, path, headOnly, dispatched);
+      return path.isHash()
+          ? mergedMetadataChecksum(group, path, headOnly, dispatched)
+          : serveMergedMetadata(group, path, headOnly, dispatched);
     }
     return firstWin(group, path, headOnly, dispatched);
   }
@@ -260,6 +267,32 @@ public class MavenGroupService {
             BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
             .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path.path())),
         blob.size(), asset.contentType(), blob.sha1(), asset.lastUpdatedAt());
+  }
+
+  /**
+   * A member's checksum describes the member's document, not the merged one, so it can be neither
+   * forwarded nor merged. Derive it from the metadata this group serves.
+   */
+  private RepositoryResponse mergedMetadataChecksum(
+      RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
+    RepositoryResponse metadata = serveMergedMetadata(group, path.main(), false, dispatched);
+    try (InputStream body = metadata.body()) {
+      byte[] checksum = digest(path.hashType(), body.readAllBytes());
+      return RepositoryResponse.bytes(200, checksum, "text/plain",
+          new String(digest(HashType.SHA1, checksum), StandardCharsets.US_ASCII),
+          metadata.lastModified(), headOnly);
+    } catch (IOException e) {
+      throw new IllegalStateException("Failed reading merged metadata " + path.main().path(), e);
+    }
+  }
+
+  private static byte[] digest(HashType type, byte[] content) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance(type.javaAlgorithm()).digest(content))
+          .getBytes(StandardCharsets.US_ASCII);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   private static boolean containsMinimumReleaseAgeProxy(RepositoryRuntime runtime) {
