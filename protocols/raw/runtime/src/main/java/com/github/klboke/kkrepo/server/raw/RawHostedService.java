@@ -370,10 +370,22 @@ public class RawHostedService {
     if (policy == WritePolicy.DENY) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
     }
-    if (policy == WritePolicy.ALLOW_ONCE && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
+    if (policy == WritePolicy.ALLOW_ONCE && !isMavenMetadataInYum(runtime, path)
+        && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
     }
     return policy;
+  }
+
+  /**
+   * {@code mvn deploy} into a Yum repository rewrites {@code maven-metadata.xml} on every release.
+   * It is an index, not a package, so ALLOW_ONCE must not freeze it. Maven repositories have the
+   * same exception.
+   */
+  private static boolean isMavenMetadataInYum(RepositoryRuntime runtime, String path) {
+    return runtime.format() == RepositoryFormat.YUM
+        && path.substring(path.lastIndexOf('/') + 1)
+            .matches("maven-metadata\\.xml(\\.(md5|sha1|sha256|sha512))?");
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {
