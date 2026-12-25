@@ -833,6 +833,25 @@ class NpmRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void groupAuditRequestsFailLikeNexusWithoutAnAdvisorySourceWhenConfigured() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured(),
+        "Set NEXUS_COMPAT_BASE_URL and KKREPO_COMPAT_BASE_URL to run npm compatibility");
+
+    for (String route : List.of("advisories/bulk", "audits/quick", "audits")) {
+      String path = "-/npm/v1/security/" + route;
+      Exchange reference = postJson(config.nexusGroup(), path);
+      Exchange candidate = postJson(config.nexusPlusGroup(), path);
+
+      assertEquals(400, reference.status(), "Nexus " + route);
+      assertEquals(400, candidate.status(), "kkrepo " + route);
+      var error = MAPPER.readTree(candidate.body());
+      assertFalse(error.path("success").asBoolean(true), route);
+      assertTrue(error.path("error").asText().contains("npm audit is not supported"), route);
+    }
+  }
+
+  @Test
   void whoamiMatchesNexusWhenConfigured() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured(),
@@ -1093,6 +1112,12 @@ class NpmRepositoryBlackBoxCompatibilityTest {
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .header("npm-auth-type", "web")
+        .POST(HttpRequest.BodyPublishers.ofString("{}")));
+  }
+
+  private static Exchange postJson(Endpoint endpoint, String path) throws Exception {
+    return send(endpoint.request(path)
+        .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString("{}")));
   }
 

@@ -55,7 +55,9 @@ pnpm login --registry=https://nexus.example.com/repository/npm-hosted/
 - Hosted 发布会一起存储 package metadata、tarball、integrity 和 dist-tag。
 - Proxy 会把上游 tarball URL 重写为 kkRepo 地址，并分别缓存 metadata 与 content。
 - Group 按成员优先级读取，并保证 metadata/tarball 从选中的同一来源解析。
-- 支持客户端所需的 npm audit 兼容入口；策略执行仍属于 kkRepo 安全扫描能力。
+- kkRepo 未接入 npm audit 所需的漏洞公告来源。audit 接口返回 `400`，因此 `npm audit` 会失败，而不会
+  报告零漏洞。`npm install` 和 `npm ci` 仍可成功，但安装成功不代表依赖树已经过漏洞检查。策略执行仍属于
+  kkRepo 安全扫描能力。
 
 ## 运维与排障
 

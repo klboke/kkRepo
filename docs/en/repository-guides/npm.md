@@ -59,7 +59,9 @@ registry. Run `npm pack --dry-run` before publication to inspect the tarball con
 - Proxy responses rewrite upstream tarball URLs to the kkRepo endpoint and cache metadata and
   content independently.
 - Group reads preserve member priority and keep metadata/tarball resolution on the selected source.
-- npm audit compatibility is exposed for supported client workflows; policy enforcement remains a
+- kkRepo has no advisory source for npm audit. The audit endpoints return `400`, so `npm audit`
+  fails instead of reporting zero vulnerabilities. `npm install` and `npm ci` still succeed. A
+  successful install does not mean that the dependency tree was checked. Policy enforcement is a
   separate kkRepo security-scanning concern.
 
 ## Hosted Write Policy
