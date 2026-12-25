@@ -21,6 +21,7 @@ import {
 import { loadRepositories, renderRepositories } from "./list.js";
 import { bindMemberTransferEvents } from "./members.js";
 import { bindRepositoryRecipeCombobox } from "./recipes.js";
+import { bindRepositoryRename, showRenameForm } from "./rename.js";
 import {
   downloadAlpinePublicKey,
   generateAptSigningKey,
@@ -39,7 +40,8 @@ import { positionBlobStoreActionMenu } from "../storage/blob-stores.js";
 import { bindRepositoryRowActions } from "./row-actions.js";
 
 export function bindRepositoriesEvents() {
-  bindRepositoryRowActions(deleteRepository);
+  bindRepositoryRowActions(deleteRepository, showRenameForm);
+  bindRepositoryRename();
   document.getElementById("repository-filter").addEventListener("input", renderRepositories);
   document.getElementById("repository-store-filter").addEventListener("change", renderRepositories);
   document.getElementById("repository-usage-refresh").addEventListener("click", () => loadRepositories());

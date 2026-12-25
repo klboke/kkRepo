@@ -1,7 +1,7 @@
 import { placeAnchoredPanel } from "#ui-shared/anchored-panel.js";
 import { copyLocationValue } from "../controls/clipboard.js";
 
-export function bindRepositoryRowActions(removeRepository) {
+export function bindRepositoryRowActions(removeRepository, renameRepository) {
   const menu = document.getElementById("repository-actions");
   const table = document.getElementById("repository-table");
   const copy = menu.querySelector('[data-action="copy"]');
@@ -33,6 +33,7 @@ export function bindRepositoryRowActions(removeRepository) {
     const name = trigger.dataset.name;
     close(true);
     if (action === "copy") copyLocationValue(copy);
+    if (action === "rename") renameRepository(name);
     if (action === "delete") removeRepository(name);
   });
   menu.addEventListener("keydown", event => {

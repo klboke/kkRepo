@@ -28,3 +28,22 @@ export function persistRepository(name, payload) {
 export function removeRepository(name) {
   return repositoryRequest(`/internal/repositories/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
+
+export function renameRepository(name, newName, keepAlias) {
+  return repositoryRequest(`/internal/repositories/${encodeURIComponent(name)}/rename`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: newName, keepAlias }),
+  });
+}
+
+export async function listRepositoryAliases(name) {
+  const response = await repositoryRequest(
+    `/internal/repositories/${encodeURIComponent(name)}/aliases`, { cache: "no-store" });
+  return response.json();
+}
+
+export function removeRepositoryAlias(name, alias) {
+  return repositoryRequest(
+    `/internal/repositories/${encodeURIComponent(name)}/aliases/${encodeURIComponent(alias)}`, { method: "DELETE" });
+}
