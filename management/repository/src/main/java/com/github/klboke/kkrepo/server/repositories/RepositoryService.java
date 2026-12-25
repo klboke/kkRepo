@@ -369,11 +369,16 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView create(CreateCommand command) {
-    return create(command, Map.of(), null);
+    return create(command, Map.of(), null, false);
   }
 
   @Transactional
-  public RepositoryView create(CreateCommand command, Map<String, Object> options, List<String> policies) {
+  public RepositoryView createFromNexus(NexusRepositoryRequest input) {
+    return create(input.command(), input.options(), input.policies(), true);
+  }
+
+  private RepositoryView create(CreateCommand command, Map<String, Object> options,
+      List<String> policies, boolean nexusCreate) {
     String name = requireName(command.name());
     RepositoryRecipe recipe = requireRecipe(command.recipe());
     if (repositoryDao.existsByName(name)) {
@@ -442,8 +447,8 @@ public class RepositoryService implements RepositoryQueries {
           versionPolicy = (String) options.get("versionPolicy");
           layoutPolicy = (String) options.get("layoutPolicy");
         }
-        ProxySettings proxy = proxyConfiguration.requireNewProxy(
-            command.proxy(), recipe.format(), outboundProxySettings);
+        ProxySettings proxy = proxyConfiguration.requireProxy(
+            command.proxy(), recipe.format(), outboundProxySettings, nexusCreate);
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
