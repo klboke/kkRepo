@@ -471,4 +471,54 @@ class PypiStagingContentAdapterTest {
         "2".repeat(64), "3".repeat(32), 3L, "application/zip", "alice", "127.0.0.1",
         now, now, Map.of());
   }
+
+  @Test
+  void sourceDistributionsAreIdentifiedByTheirPkgInfoOrFilename() throws Exception {
+    PypiHostedService service = new PypiHostedService(
+        mock(AssetDao.class), mock(ComponentDao.class), mock(RepositoryIndexRebuildDao.class),
+        mock(BlobStorageRegistry.class), mock(PypiAssetWriter.class), mock(PypiAssetReader.class),
+        mock(AssetMetadataCache.class), 0);
+    Path sdist = Files.createTempFile("pypi-sdist-", ".tar.gz");
+    Path empty = Files.createTempFile("pypi-empty-", ".tar.gz");
+    Path emptyZip = Files.createTempFile("pypi-empty-", ".zip");
+    try {
+      tarGz(sdist, Map.of("Demo_Pkg-2.0/PKG-INFO",
+          "Metadata-Version: 2.1\nName: Demo_Pkg\nVersion: 2.0\n"));
+      tarGz(empty, Map.of("demo-1.0/setup.py", "setup()"));
+      try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(emptyZip))) {
+        zip.putNextEntry(new ZipEntry("demo/"));
+        zip.closeEntry();
+      }
+
+      assertEquals("packages/demo-pkg/2.0/Demo_Pkg-2.0.tar.gz",
+          service.planUpload(sdist, "Demo_Pkg-2.0.tar.gz", "application/gzip").packagePath());
+      assertEquals("packages/demo/1.0/demo-1.0.tar.gz",
+          service.planUpload(empty, "demo-1.0.tar.gz", "application/gzip").packagePath());
+      assertEquals("packages/demo/1.0/demo-1.0.zip",
+          service.planUpload(emptyZip, "demo-1.0.zip", "application/zip").packagePath());
+      org.junit.jupiter.api.Assertions.assertThrows(PypiExceptions.BadRequestException.class,
+          () -> service.planUpload(empty, "README.txt", "text/plain"));
+    } finally {
+      Files.deleteIfExists(sdist);
+      Files.deleteIfExists(empty);
+      Files.deleteIfExists(emptyZip);
+    }
+  }
+
+  private static void tarGz(Path file, Map<String, String> entries) throws Exception {
+    try (var tar = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(
+        new java.util.zip.GZIPOutputStream(Files.newOutputStream(file)))) {
+      var directory = new org.apache.commons.compress.archivers.tar.TarArchiveEntry("demo/");
+      tar.putArchiveEntry(directory);
+      tar.closeArchiveEntry();
+      for (Map.Entry<String, String> entry : entries.entrySet()) {
+        byte[] body = entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var header = new org.apache.commons.compress.archivers.tar.TarArchiveEntry(entry.getKey());
+        header.setSize(body.length);
+        tar.putArchiveEntry(header);
+        tar.write(body);
+        tar.closeArchiveEntry();
+      }
+    }
+  }
 }
