@@ -59,6 +59,7 @@ Swift 验证证据按层级区分。Nexus 3.94.x 对比覆盖 canonical JSON/`Li
 | --- | --- | --- |
 | 安全管理 API | Nexus 风格的用户、角色、权限、仓库引用、realm 类型名，以及部分 ExtDirect/UI contract | `SecurityAdminBlackBoxCompatibilityTest` |
 | 仓库权限模型 | Nexus 风格的 repository view、browse、read、edit、add、delete、component-create 语义 | server 安全测试和 live compatibility 测试 |
+| 仓库重命名 | kkRepo 扩展；Nexus 3 没有受支持的重命名方式。曾用名称在 `/repository/<name>/` 和 `/v2/<name>/` URL 中继续可用，权限与当前名称相同；见[重命名仓库](repository-rename.md) | `RepositoryRenameRuntimeTest`（双副本，MySQL 和 PostgreSQL） |
 | 组件上传 API | Nexus 风格 `/service/rest/v1/components` 上传规格和部分格式上传 | `ComponentUploadBlackBoxCompatibilityTest` |
 | Browse API | 仓库 browse 返回形态和权限过滤 | `SecurityAdminBlackBoxCompatibilityTest` 和 server browse 测试 |
 | 认证 realm | Local 用户、LDAP、OIDC bearer/auth-code、API key、session subject | server 安全测试 |

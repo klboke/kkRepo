@@ -97,6 +97,7 @@ erDiagram
 | `repository_member` | Member order for group repositories. Nexus group semantics depend on order, so it must be preserved. Group repositories also have a blob store |
 | `routing_rule` | proxy routing rule |
 | `cleanup_policy` | raw cleanup policy conditions |
+| `repository_alias` | Former repository names that still resolve |
 | `repository_cleanup_policy` | Binding between repository and cleanup policy |
 | `content_selector` | Early content selector configuration table. Runtime authorization currently uses CSEL/target definitions in `security_repository_target` |
 

@@ -97,6 +97,7 @@ erDiagram
 | `repository_member` | group 仓库成员顺序。Nexus group 语义依赖顺序，必须保留；group 仓库也有 blob store |
 | `routing_rule` | proxy routing rule |
 | `cleanup_policy` | cleanup policy 原始条件 |
+| `repository_alias` | 仍可解析的仓库曾用名称 |
 | `repository_cleanup_policy` | 仓库和 cleanup policy 绑定关系 |
 | `content_selector` | 早期 content selector 配置表；运行时授权当前以 `security_repository_target` 中的 CSEL/target 定义为准 |
 

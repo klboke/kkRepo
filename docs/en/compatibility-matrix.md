@@ -59,6 +59,7 @@ Swift evidence is intentionally separated by level. Nexus 3.94.x comparison cove
 | --- | --- | --- |
 | Security admin APIs | Nexus-like users, roles, privileges, repository references, realm type names, and selected ExtDirect/UI contracts | `SecurityAdminBlackBoxCompatibilityTest` |
 | Repository permission model | Nexus-style repository view, browse, read, edit, add, delete, and component-create semantics | Server security tests and live compatibility tests |
+| Repository rename | kkRepo extension; Nexus 3 has no supported rename. Former names keep working in `/repository/<name>/` and `/v2/<name>/` URLs with the permissions of the current name; see [Renaming a Repository](repository-rename.md) | `RepositoryRenameRuntimeTest` (two replicas, MySQL and PostgreSQL) |
 | Component upload API | Nexus-style `/service/rest/v1/components` upload specifications and selected format uploads | `ComponentUploadBlackBoxCompatibilityTest` |
 | Browse API | Repository browse shape and permission filtering | `SecurityAdminBlackBoxCompatibilityTest` and server browse tests |
 | Authentication realms | Local users, LDAP, OIDC bearer/auth-code flows, API keys, session subjects | Server security tests |

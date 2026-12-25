@@ -18,7 +18,7 @@ persistence/postgresql/src/main/resources/db/migration/postgresql/
 
 | 分组 | 代表表 | 用途 |
 | --- | --- | --- |
-| 仓库目录 | `blob_store`、`repository`、`repository_member`、`routing_rule`、`cleanup_policy` | 仓库配置和有序 group 成员 |
+| 仓库目录 | `blob_store`、`repository`、`repository_alias`、`repository_member`、`routing_rule`、`cleanup_policy` | 仓库配置和有序 group 成员 |
 | 内容 | `component`、`asset`、`asset_blob`、`browse_node`、`component_search` | 包元数据、blob 引用、浏览和 SQL 搜索 |
 | 安全 | `security_user`、`security_role`、`security_privilege`、映射表、`api_key` | 身份与 Nexus 兼容授权 |
 | 审计 | `security_audit_log` | 可搜索的安全与管理操作历史 |

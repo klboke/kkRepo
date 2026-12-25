@@ -9,6 +9,8 @@ and a **group** repository as a single ordered read endpoint when that recipe is
 [Compatibility Matrix](../compatibility-matrix.md#repository-format-matrix) is the source of truth for
 the recipe combinations and protocol boundaries supported by each format.
 
+To rename a repository without breaking its clients, see [Renaming a Repository](../repository-rename.md).
+
 ## Repository Formats
 
 | Format | Repository types | Client setup and usage | Repository guide |

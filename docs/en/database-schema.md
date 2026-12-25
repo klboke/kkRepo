@@ -18,7 +18,7 @@ From V30 onward, add a migration with the same version and description to both d
 
 | Group | Representative tables | Purpose |
 | --- | --- | --- |
-| Repository catalog | `blob_store`, `repository`, `repository_member`, `routing_rule`, `cleanup_policy` | Repository configuration and ordered group membership |
+| Repository catalog | `blob_store`, `repository`, `repository_alias`, `repository_member`, `routing_rule`, `cleanup_policy` | Repository configuration and ordered group membership |
 | Content | `component`, `asset`, `asset_blob`, `browse_node`, `component_search` | Package metadata, blob references, browsing, and SQL search |
 | Security | `security_user`, `security_role`, `security_privilege`, mapping tables, `api_key` | Identity and Nexus-compatible authorization |
 | Audit | `security_audit_log` | Searchable security and administration history |
