@@ -23,10 +23,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /** Staged Yum RPM publication replayed through the normal Yum writer. */
@@ -160,12 +162,8 @@ final class YumStagingContentAdapter extends PathReplayStagingAdapter {
   private Optional<StagingMetadataSnapshotCache.Snapshot> renderMetadata(
       RepositoryRuntime runtime, long sessionId, String root) {
     List<YumService.RpmAsset> assets = new ArrayList<>();
-    for (YumService.RpmAsset asset : yumHosted.liveAssets(runtime)) {
-      if (root.equals(YumMetadataDepth.root(asset.path(), runtime.yumRepodataDepth()))) {
-        assets.add(relative(asset, root));
-      }
-    }
-    boolean staged = false;
+    // Live packages replaced or deleted by the session must not stay in its repodata.
+    Set<String> hidden = new HashSet<>();
     for (StagingItemRecord item : staging.listItems(sessionId)) {
       if (item.repositoryId() != runtime.id() || item.format() != RepositoryFormat.YUM) {
         continue;
@@ -173,19 +171,29 @@ final class YumStagingContentAdapter extends PathReplayStagingAdapter {
       if (!root.equals(YumMetadataDepth.root(item.logicalPath(), runtime.yumRepodataDepth()))) {
         continue;
       }
+      if (StagingDao.ITEM_DELETE.equals(item.action())) {
+        hidden.add(item.logicalPath());
+        continue;
+      }
       RpmMetadata metadata = RpmMetadata.fromAttributes(
           mapValue(item.attributes().get(RPM_ATTRIBUTES)));
       if (metadata == null) {
         continue;
       }
-      staged = true;
+      hidden.add(item.logicalPath());
       assets.add(new YumService.RpmAsset(
           relativePath(item.logicalPath(), root), metadata,
           item.sha256(), item.size() == null ? 0L : item.size(),
           item.createdAt() == null ? java.time.Instant.now() : item.createdAt()));
     }
-    if (!staged) {
+    if (hidden.isEmpty()) {
       return Optional.empty();
+    }
+    for (YumService.RpmAsset asset : yumHosted.liveAssets(runtime)) {
+      if (!hidden.contains(asset.path())
+          && root.equals(YumMetadataDepth.root(asset.path(), runtime.yumRepodataDepth()))) {
+        assets.add(relative(asset, root));
+      }
     }
     assets.sort(java.util.Comparator.comparing(YumService.RpmAsset::path));
     YumService.MetadataFile primary = YumService.gzipMetadata(YumService.primaryXml(assets));
