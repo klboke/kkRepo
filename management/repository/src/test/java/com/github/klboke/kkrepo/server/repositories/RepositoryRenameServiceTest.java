@@ -89,6 +89,21 @@ class RepositoryRenameServiceTest {
   }
 
   @Test
+  void everyWriteTargetOfAGroupFollowsTheRenameAndOtherSettingsStay() {
+    given(record(1, "old", RepositoryFormat.RAW, RepositoryType.HOSTED, Map.of()), "new");
+    var group = record(2, "group", RepositoryFormat.RAW, RepositoryType.GROUP,
+        Map.of("group", Map.of("writeRepository", "old", "writableMember", "someone", "note", "old")));
+    when(repositories.listGroupsContaining(1)).thenReturn(List.of(group));
+    when(repositories.lockByName("group")).thenReturn(Optional.of(group));
+    service.rename("old", "new", true);
+    var updated = ArgumentCaptor.forClass(RepositoryRecord.class);
+    verify(repositories).update(updated.capture());
+    assertEquals(
+        Map.of("group", Map.of("writeRepository", "new", "writableMember", "someone", "note", "old")),
+        updated.getValue().attributes());
+  }
+
+  @Test
   void anAlpineRepositoryKeepsItsPublishedKeyFilename() {
     given(record(1, "old", RepositoryFormat.ALPINE, RepositoryType.HOSTED, Map.of()), "new");
     service.rename("old", "new", true);

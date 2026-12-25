@@ -739,7 +739,7 @@ public class RepositoryService implements RepositoryQueries {
     if (!repositoryDao.rename(existing.id(), current, target, keepAlias)) {
       throw new RepositoryNotFoundException(name);
     }
-    renameWritableMember(existing, target);
+    renameWriteTargets(existing, target);
     NexusRepositorySecurityContributor.renameRepositoryPrivileges(
         securityDao, existing.format(), current, target);
     boolean onlySpelling = repositoryDao.list().stream()
@@ -796,13 +796,21 @@ public class RepositoryService implements RepositoryQueries {
     }
   }
 
-  private void renameWritableMember(RepositoryRecord member, String newName) {
-    if (member.format() != RepositoryFormat.DOCKER) return;
+  /** Group settings that store a member by name. The other settings of the group are kept. */
+  private static final List<String> GROUP_MEMBER_NAME_KEYS = List.of("writableMember", "writeRepository");
+
+  private void renameWriteTargets(RepositoryRecord member, String newName) {
     for (RepositoryRecord listed : repositoryDao.listGroupsContaining(member.id())) {
       RepositoryRecord group = repositoryDao.lockByName(listed.name()).orElse(listed);
-      if (member.name().equals(RepositoryAttributes.dockerWritableMember(group.attributes()))) {
+      if (group.attributes() == null || !(group.attributes().get("group") instanceof Map<?, ?> settings)) {
+        continue;
+      }
+      Map<String, Object> renamed = new LinkedHashMap<>();
+      settings.forEach((key, value) -> renamed.put(String.valueOf(key),
+          GROUP_MEMBER_NAME_KEYS.contains(key) && member.name().equals(value) ? newName : value));
+      if (!renamed.equals(settings)) {
         Map<String, Object> attributes = new LinkedHashMap<>(group.attributes());
-        attributes.put("group", Map.of("writableMember", newName));
+        attributes.put("group", renamed);
         repositoryDao.update(withAttributes(group, attributes));
       }
     }
