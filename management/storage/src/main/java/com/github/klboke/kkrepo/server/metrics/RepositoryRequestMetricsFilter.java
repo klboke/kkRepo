@@ -327,11 +327,15 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
   private static String archOperation(String path, String method) {
     if (path.endsWith(".db") || path.endsWith(".db.tar.gz") || path.endsWith(".db.tar.xz")
         || path.endsWith(".db.tar.zst") || path.endsWith(".files")
-        || path.endsWith(".files.tar.gz")) return "arch_database";
+        || path.endsWith(".files.tar.gz") || path.endsWith(".files.tar.xz")
+        || path.endsWith(".files.tar.zst")) return "arch_database";
     if (path.endsWith(".sig")) return "arch_signature";
-    if (path.contains(".pkg.tar.")) {
-      return "PUT".equals(method) || "POST".equals(method)
-          ? "arch_package_publish" : "arch_package_download";
+    if (path.contains(".pkg.tar")) {
+      return switch (method) {
+        case "PUT", "POST" -> "arch_package_publish";
+        case "DELETE" -> "arch_package_delete";
+        default -> "arch_package_download";
+      };
     }
     return "arch_request";
   }
