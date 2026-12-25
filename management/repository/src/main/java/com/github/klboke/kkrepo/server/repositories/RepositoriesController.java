@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.conan.ConanManifestPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
@@ -440,9 +441,15 @@ public class RepositoriesController {
       throw new RepositoryValidationException(
           "Provide exactly one of generate=true or an Arch private key");
     }
-    return generate
-        ? arch().rotateGeneratedKey(archRuntime(name))
-        : arch().rotateKey(archRuntime(name), body.privateKey(), body.passphrase());
+    if (generate) {
+      return arch().rotateGeneratedKey(archRuntime(name));
+    }
+    try {
+      return arch().rotateKey(archRuntime(name), body.privateKey(), body.passphrase());
+    } catch (IllegalArgumentException unusable) {
+      // The signing service only reports what is wrong with the key, never its content.
+      throw new RepositoryValidationException(unusable.getMessage());
+    }
   }
 
   @GetMapping("/{name}/arch/public-key")
@@ -508,6 +515,12 @@ public class RepositoriesController {
 
   @ExceptionHandler(RepositoryNotFoundException.class)
   public ResponseEntity<Map<String, String>> handleNotFound(RepositoryNotFoundException e) {
+    return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
+  }
+
+  @ExceptionHandler(RepositoryExceptions.NotFoundException.class)
+  public ResponseEntity<Map<String, String>> handleMissingContent(
+      RepositoryExceptions.NotFoundException e) {
     return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
   }
 
