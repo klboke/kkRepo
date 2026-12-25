@@ -3,7 +3,9 @@ package com.github.klboke.kkrepo.server.management;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -31,6 +33,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetNotFoundException;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
+import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.UnsupportedAssetDeleteException;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -367,9 +371,9 @@ class NexusAssetManagementServiceTest {
       when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
       when(assetDao.findAssetById(21L)).thenReturn(
           Optional.of(stored(21L, hosted, npm ? 7L : null, "a/file").asset()));
-      when(deletion.deleteForCleanup(
-          hosted.name(), npm ? "COMPONENT" : "ASSET", npm ? 7L : 21L, "a/file", "cleaner")).thenReturn(1);
+      when(deletion.deleteAsset(hosted.name(), 21L, "a/file", "cleaner")).thenReturn(1, 0);
       assertEquals(204, service.delete(id, request));
+      assertEquals(404, service.delete(id, request), "the path has a newer asset");
 
       doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(authorizer)
           .requireRepositoryAction(request, hosted, "a/file", PermissionAction.DELETE);
@@ -397,6 +401,79 @@ class NexusAssetManagementServiceTest {
     assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
         () -> service.delete(codec.encodeAssetId(readOnly.name(), 24L), request)).getStatusCode());
     verifyNoInteractions(deletion);
+  }
+
+  @Test
+  void groupListsTheAssetsOfItsMembersPageByPageUnderItsOwnName() {
+    RepositoryRecord group = member(40L, "all", RepositoryType.GROUP);
+    RepositoryRecord nested = member(41L, "nested", RepositoryType.GROUP);
+    RepositoryRecord first = member(42L, "first", RepositoryType.HOSTED);
+    RepositoryRecord second = member(43L, "second", RepositoryType.PROXY);
+    when(repositoryDao.findByName("all")).thenReturn(Optional.of(group));
+    // The first member is also in the nested group, and the nested group contains its parent.
+    when(repositoryDao.listMembers(40L)).thenReturn(List.of(first, nested));
+    when(repositoryDao.listMembers(41L)).thenReturn(List.of(group, first, second));
+    when(authorizer.repositoryBrowseModes(request, List.of(group))).thenReturn(Map.of(40L,
+        com.github.klboke.kkrepo.server.security.SecurityManagementService.RepositoryAccessMode.FULL));
+    when(authorizer.repositoryActionAllowed(eq(request), eq(group), anyString(), eq(PermissionAction.BROWSE)))
+        .thenAnswer(call -> !call.<String>getArgument(2).startsWith("hidden"));
+    Map<Long, List<AssetWithBlob>> assets = Map.of(
+        42L, java.util.stream.LongStream.rangeClosed(1, 70)
+            .mapToObj(id -> stored(id, first, null, (id == 3 ? "hidden/" : "g/") + id)).toList(),
+        // The IDs of the second member are lower than the cursor of the first one.
+        43L, java.util.stream.LongStream.rangeClosed(1, 2)
+            .mapToObj(id -> stored(id, second, null, "p/" + id)).toList());
+    when(assetDao.listAssetWithBlobPage(anyLong(), anyLong(), anyInt())).thenAnswer(call ->
+        assets.get(call.<Long>getArgument(0)).stream()
+            .filter(row -> row.asset().id() > call.<Long>getArgument(1))
+            .limit(call.<Integer>getArgument(2)).toList());
+
+    List<String> paths = new java.util.ArrayList<>();
+    List<Integer> sizes = new java.util.ArrayList<>();
+    String token = null;
+    do {
+      AssetPage page = service.list("all", token, request);
+      sizes.add(page.items().size());
+      page.items().forEach(item -> {
+        assertEquals("all", item.repository());
+        assertTrue(item.downloadUrl().contains("/repository/all/"), item.downloadUrl());
+        paths.add(item.path());
+      });
+      token = page.continuationToken();
+    } while (token != null);
+
+    assertEquals(List.of(50, 21), sizes);
+    assertEquals(71, new java.util.HashSet<>(paths).size());
+    assertTrue(paths.stream().noneMatch(path -> path.contains("hidden")));
+    assertTrue(paths.getLast().endsWith("p/2"), paths.getLast());
+    assertThrows(InvalidSearchRequestException.class,
+        () -> service.list("all", codec.encodeContinuation(99L, 1L), request));
+  }
+
+  @Test
+  void idFromAGroupListingReadsTheAssetButCannotDeleteItFromTheMember() {
+    RepositoryRecord group = member(40L, "all", RepositoryType.GROUP);
+    RepositoryRecord hosted = member(42L, "first", RepositoryType.HOSTED);
+    var deletion = mock(com.github.klboke.kkrepo.server.browse.RepositoryContentDeletionService.class);
+    service.setContentDeletion(deletion);
+    when(repositoryDao.findByName("all")).thenReturn(Optional.of(group));
+    when(repositoryDao.listMembers(40L)).thenReturn(List.of(hosted));
+    AssetWithBlob stored = stored(5L, hosted, null, "g/5");
+    when(assetDao.findAssetWithBlobById(5L)).thenReturn(Optional.of(stored));
+    when(assetDao.findAssetById(5L)).thenReturn(Optional.of(stored.asset()));
+    String id = codec.encodeAssetId("all", 5L);
+
+    assertEquals("all", service.get(id, request).repository());
+    assertThrows(UnsupportedAssetDeleteException.class, () -> service.delete(id, request));
+    verifyNoInteractions(deletion);
+
+    when(repositoryDao.listMembers(40L)).thenReturn(List.of());
+    assertThrows(AssetNotFoundException.class, () -> service.get(id, request));
+  }
+
+  private static RepositoryRecord member(long id, String name, RepositoryType type) {
+    return new RepositoryRecord(id, name, RepositoryFormat.MAVEN2, type, "maven2-" + type, true, 1L,
+        null, null, null, null, "ALLOW", true, Map.of());
   }
 
   @Test

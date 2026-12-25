@@ -74,6 +74,25 @@ class CleanupRepositoryContentDeletionServiceTest {
 
     verify(npmHosted).deleteTarballForCleanup(
         runtime, "demo/-/demo-1.0.0.tgz", "cleanup");
+
+    when(npmHosted.deleteTarballAsset(runtime, 21L, "demo/-/demo-1.0.0.tgz", "alice")).thenReturn(1);
+    assertEquals(1, service.deleteAsset("npm-hosted", 21L, "demo/-/demo-1.0.0.tgz", "alice"));
+  }
+
+  @Test
+  void deletionOfOneAssetKeepsItsIdForTheOtherFormats() {
+    BrowseContentDeleteController browse = mock(BrowseContentDeleteController.class);
+    RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
+    RepositoryRuntime runtime = mock(RepositoryRuntime.class);
+    when(runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
+    when(runtimes.resolve("releases")).thenReturn(Optional.of(runtime));
+    when(browse.deleteForCleanup("releases", "ASSET", 21L, "a/x-1.jar", "alice")).thenReturn(1);
+    var service = new CleanupRepositoryContentDeletionService(browse, runtimes,
+        mock(DockerManifestStore.class), mock(NpmHostedService.class), mock(AptService.class));
+
+    assertEquals(1, service.deleteAsset("releases", 21L, "a/x-1.jar", "alice"));
+    assertThrows(CleanupValidationException.class,
+        () -> service.deleteAsset("missing", 21L, "a/x-1.jar", "alice"));
   }
 
   @Test

@@ -129,7 +129,74 @@ public class NexusAssetManagementService {
         == RepositoryAccessMode.DENIED) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Repository access denied");
     }
-    return page(repository, null, continuationToken, request);
+    return repository.type() == RepositoryType.GROUP
+        ? groupPage(repository, continuationToken, request)
+        : page(repository, null, continuationToken, request);
+  }
+
+  /**
+   * Like Nexus, a group lists the assets of its members, one member after the other, under the name
+   * and the URL of the group. The permissions of the group apply.
+   */
+  private AssetPage groupPage(
+      RepositoryRecord group, String continuationToken, HttpServletRequest request) {
+    List<RepositoryRecord> members = leafMembers(group);
+    int start = 0;
+    long cursor = 0;
+    if (continuationToken != null && !continuationToken.isBlank()) {
+      DecodedContinuation continuation = idCodec.decodeContinuation(continuationToken);
+      while (start < members.size() && members.get(start).id() != continuation.repositoryId()) {
+        start++;
+      }
+      if (start == members.size()) {
+        throw new InvalidSearchRequestException("continuationToken belongs to another repository");
+      }
+      cursor = continuation.lastAssetId();
+    }
+    List<AssetWithBlob> items = new ArrayList<>(PAGE_SIZE);
+    for (RepositoryRecord member : members.subList(start, members.size())) {
+      List<AssetWithBlob> batch;
+      do {
+        batch = loadPage(member, null, cursor);
+        for (AssetWithBlob candidate : batch) {
+          AssetRecord asset = candidate.asset();
+          cursor = asset.id();
+          if (!authorizer.repositoryActionAllowed(
+              request, group, asset.path(), PermissionAction.BROWSE)) {
+            continue;
+          }
+          if (items.size() == PAGE_SIZE) {
+            AssetRecord last = items.getLast().asset();
+            return new AssetPage(searchAssets(group, items, request),
+                idCodec.encodeContinuation(last.repositoryId(), last.id()));
+          }
+          items.add(candidate);
+        }
+      } while (batch.size() == FETCH_SIZE);
+      cursor = 0;
+    }
+    return new AssetPage(searchAssets(group, items, request), null);
+  }
+
+  /** Hosted and proxy repositories of a group, in member order, each one time. */
+  private List<RepositoryRecord> leafMembers(RepositoryRecord group) {
+    Map<Long, RepositoryRecord> leaves = new java.util.LinkedHashMap<>();
+    collectLeafMembers(group, leaves, new java.util.HashSet<>());
+    return List.copyOf(leaves.values());
+  }
+
+  private void collectLeafMembers(
+      RepositoryRecord group, Map<Long, RepositoryRecord> leaves, java.util.Set<Long> visited) {
+    if (!visited.add(group.id())) {
+      return;
+    }
+    for (RepositoryRecord member : repositoryDao.listMembers(group.id())) {
+      if (member.type() == RepositoryType.GROUP) {
+        collectLeafMembers(member, leaves, visited);
+      } else {
+        leaves.putIfAbsent(member.id(), member);
+      }
+    }
   }
 
   private AssetPage page(
@@ -259,7 +326,7 @@ public class NexusAssetManagementService {
         .orElseThrow(AssetNotFoundException::new);
     authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.READ);
     AssetWithBlob stored = assetDao.findAssetWithBlobById(decoded.assetId())
-        .filter(candidate -> belongsTo(candidate.asset(), repository))
+        .filter(candidate -> availableIn(candidate.asset(), repository))
         .filter(candidate -> !authorizer.assetHiddenFromAnonymous(request, repository, candidate.asset().path()))
         .orElseThrow(AssetNotFoundException::new);
     authorizer.requireRepositoryAction(
@@ -273,7 +340,7 @@ public class NexusAssetManagementService {
         .orElseThrow(AssetNotFoundException::new);
     authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.DELETE);
     AssetRecord asset = assetDao.findAssetById(decoded.assetId())
-        .filter(candidate -> belongsTo(candidate, repository))
+        .filter(candidate -> availableIn(candidate, repository))
         .filter(candidate -> !authorizer.assetHiddenFromAnonymous(request, repository, candidate.path()))
         .orElseThrow(AssetNotFoundException::new);
     authorizer.requireRepositoryAction(request, repository, asset.path(), PermissionAction.DELETE);
@@ -284,10 +351,8 @@ public class NexusAssetManagementService {
       if (!WritePolicy.parse(repository.writePolicy()).checkDeleteAllowed()) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Write policy forbids deletion");
       }
-      // An npm tarball and its packument entry are one version, so delete the component.
-      boolean npm = repository.format() == RepositoryFormat.NPM;
-      int deleted = contentDeletion.deleteForCleanup(repository.name(), npm ? "COMPONENT" : "ASSET",
-          npm ? asset.componentId() : asset.id(), asset.path(), authorizer.requireUserId(request));
+      int deleted = contentDeletion.deleteAsset(
+          repository.name(), asset.id(), asset.path(), authorizer.requireUserId(request));
       return deleted == 0 ? 404 : 204;
     }
     if (repository.format() != RepositoryFormat.RAW || repository.type() != RepositoryType.HOSTED) {
@@ -472,6 +537,12 @@ public class NexusAssetManagementService {
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value;
+  }
+
+  /** A group gives IDs of the assets of its members. */
+  private boolean availableIn(AssetRecord asset, RepositoryRecord repository) {
+    return belongsTo(asset, repository) || (repository.type() == RepositoryType.GROUP
+        && leafMembers(repository).stream().anyMatch(member -> belongsTo(asset, member)));
   }
 
   private static boolean belongsTo(AssetRecord asset, RepositoryRecord repository) {

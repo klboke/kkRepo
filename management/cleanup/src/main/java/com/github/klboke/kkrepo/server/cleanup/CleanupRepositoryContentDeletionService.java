@@ -119,6 +119,17 @@ public class CleanupRepositoryContentDeletionService
   }
 
   @Override
+  public int deleteAsset(String repository, long assetId, String path, String actorId) {
+    RepositoryRuntime runtime = runtimes.resolve(repository)
+        .orElseThrow(() -> new CleanupValidationException(
+            "cleanup repository runtime was not found: " + repository));
+    if (runtime.format() == RepositoryFormat.NPM && runtime.type() == RepositoryType.HOSTED) {
+      return npmHosted.deleteTarballAsset(runtime, assetId, path, actorId);
+    }
+    return deleteForCleanup(repository, "ASSET", assetId, path, actorId);
+  }
+
+  @Override
   public boolean deleteFlatRawDirectory(RepositoryRecord repository, long directoryId,
       List<AssetRecord> files, List<Long> componentIds) {
     RepositoryRuntime runtime = runtimes.resolve(repository.name())

@@ -215,6 +215,134 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     }
   }
 
+  /** A group lists the assets of its members under its own name, before anybody reads one. */
+  @Test
+  void populatedGroupListsMemberAssetsLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run group listing compatibility");
+    String name = "asset-group-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint())) {
+      List<String> members = List.of(name + "-a", name + "-b");
+      try {
+        for (String member : members) {
+          createRepository(endpoint, "maven/hosted", """
+              {"name":"%s","online":true,
+               "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+               "maven":{"versionPolicy":"RELEASE","layoutPolicy":"PERMISSIVE"}}
+              """.formatted(member));
+          putPoms(List.of(endpoint), member, "compat.group", List.of("shared", member));
+        }
+        createRepository(endpoint, "maven/group", """
+            {"name":"%s","online":true,
+             "storage":{"blobStoreName":"default","strictContentTypeValidation":false},
+             "group":{"memberNames":["%s","%s"]}}
+            """.formatted(name, members.get(0), members.get(1)));
+
+        List<String> poms = new ArrayList<>();
+        for (JsonNode item : listAssets(endpoint, name)) {
+          assertEquals(name, requiredText(item, "repository"));
+          assertTrue(requiredText(item, "downloadUrl").contains("/repository/" + name + "/"), item.toString());
+          assertEquals(200, send(endpoint.absolute(requiredText(item, "downloadUrl")).GET()).status());
+          assertEquals(200, send(endpoint.request(
+              "/service/rest/v1/assets/" + encodeSegment(requiredText(item, "id"))).GET()).status());
+          String path = comparablePath(endpoint, requiredText(item, "path"));
+          if (path.endsWith(".pom")) {
+            poms.add(path);
+          }
+        }
+        // A path that two members hold is listed for each of them.
+        assertEquals(java.util.stream.Stream.of("shared", "shared", members.get(0), members.get(1))
+                .map(artifact -> pomPath("compat.group", artifact)).sorted().toList(),
+            poms.stream().sorted().toList(), endpoint.baseUrl());
+      } finally {
+        deleteRepositories(endpoint, List.of(name, members.get(0), members.get(1)));
+      }
+    }
+  }
+
+  @Test
+  void deletionOfTheLastNpmVersionRemovesThePackageLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run npm asset deletion compatibility");
+    String repository = "asset-npm-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint())) {
+      try {
+        createRepository(endpoint, "npm/hosted", """
+            {"name":"%s","online":true,
+             "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"}}
+            """.formatted(repository));
+        for (String version : List.of("1.0.0", "2.0.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+
+        assertEquals(204, deleteTarball(endpoint, repository, "1.0.0"), endpoint.baseUrl());
+        Exchange packument = send(endpoint.request("/repository/" + repository + "/demo").GET());
+        assertEquals(200, packument.status(), endpoint.baseUrl());
+        assertEquals(List.of("2.0.0"), fieldNames(json(packument.body()).path("versions")), endpoint.baseUrl());
+        assertEquals(1, tarballs(endpoint, repository).size(), endpoint.baseUrl());
+
+        assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
+        assertEquals(404, send(endpoint.request("/repository/" + repository + "/demo").GET()).status(),
+            endpoint.baseUrl());
+        assertEquals(0, listAssets(endpoint, repository).size(), endpoint.baseUrl());
+      } finally {
+        deleteRepositories(endpoint, List.of(repository));
+      }
+    }
+  }
+
+  private static void publishNpm(Endpoint endpoint, String repository, String version) throws Exception {
+    byte[] content = ("tarball " + version).getBytes(StandardCharsets.UTF_8);
+    String file = "demo-" + version + ".tgz";
+    String body = """
+        {"_id":"demo","name":"demo","dist-tags":{"latest":"%1$s"},
+         "versions":{"%1$s":{"name":"demo","version":"%1$s","dist":{"shasum":"%2$s",
+           "tarball":"%3$s/repository/%4$s/demo/-/%5$s"}}},
+         "_attachments":{"%5$s":{"content_type":"application/octet-stream","data":"%6$s","length":%7$d}}}
+        """.formatted(version, digest("SHA-1", content), endpoint.baseUrl(), repository, file,
+        Base64.getEncoder().encodeToString(content), content.length);
+    Exchange published = send(endpoint.request("/repository/" + repository + "/demo")
+        .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body)));
+    assertEquals(2, published.status() / 100, "publish " + version + " at " + endpoint.baseUrl());
+  }
+
+  private static int deleteTarball(Endpoint endpoint, String repository, String version) throws Exception {
+    JsonNode tarball = tarballs(endpoint, repository).stream()
+        .filter(item -> item.path("path").asText().endsWith("-" + version + ".tgz")).findFirst().orElseThrow();
+    return send(endpoint.request(
+        "/service/rest/v1/assets/" + encodeSegment(requiredText(tarball, "id"))).DELETE()).status();
+  }
+
+  private static List<JsonNode> tarballs(Endpoint endpoint, String repository) throws Exception {
+    return listAssets(endpoint, repository).stream()
+        .filter(item -> item.path("path").asText().endsWith(".tgz")).toList();
+  }
+
+  private static List<JsonNode> listAssets(Endpoint endpoint, String repository) throws Exception {
+    Exchange response = send(endpoint.request(
+        "/service/rest/v1/assets?repository=" + query(repository)).GET());
+    assertEquals(200, response.status(), "asset list at " + endpoint.baseUrl());
+    List<JsonNode> items = new ArrayList<>();
+    json(response.body()).path("items").forEach(items::add);
+    return items;
+  }
+
+  private static List<String> fieldNames(JsonNode object) {
+    List<String> names = new ArrayList<>();
+    object.fieldNames().forEachRemaining(names::add);
+    return names;
+  }
+
+  private static void createRepository(Endpoint endpoint, String recipe, String body) throws Exception {
+    Exchange created = send(endpoint.request("/service/rest/v1/repositories/" + recipe)
+        .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+    assertEquals(201, created.status(), recipe + " at " + endpoint.baseUrl());
+  }
+
+  private static void deleteRepositories(Endpoint endpoint, List<String> names) throws Exception {
+    for (String name : names) {
+      send(endpoint.request("/service/rest/v1/repositories/" + encodeSegment(name)).DELETE());
+    }
+  }
+
   private static final List<String> KEYWORD_NAMES = List.of(
       "Tool", "tool", "toolbox", "acme", "acme-widget", "widget", "go", "alpha", "beta", "gamma");
 
