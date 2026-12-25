@@ -1,10 +1,38 @@
-# S3 credentials and IAM roles
+# S3 and OSS credentials
 
 For an `aws-s3` blob store, select **Default AWS credentials** in **Admin → Blob Stores** to leave both keys empty. kkRepo delegates authentication and temporary credential refresh to the AWS SDK default credentials provider chain. This supports EC2 instance profiles, EKS Pod Identity, IRSA, container credentials, and AWS environment credentials (including `AWS_SESSION_TOKEN`). The SDK checks system properties and environment credentials before workload roles; remove unintended static credentials from the deployment when selecting a role.
 
-Alternatively, select **Static access key / secret key** and supply both values. Existing static stores continue to work. `oss-native` still requires static keys. Endpoint, region, and bucket configuration are independent of the credential source; for example, use `https://s3.us-east-1.amazonaws.com`, `us-east-1`, and your existing bucket.
+Alternatively, select **Static access key / secret key** and supply both values. Both engines support existing static stores. Endpoint, region, and bucket configuration are independent of the credential source; for example, use `https://s3.us-east-1.amazonaws.com`, `us-east-1`, and your existing bucket.
 
-## Configuration and updates
+## Alibaba Cloud OSS roles
+
+In **Admin → Blob Stores**, select **OSS Native SDK** and the credential source for your deployment. Grant the role permission to list the bucket and read, write and delete objects under the store prefix, including multipart upload and cleanup operations.
+
+- **ECS RAM role** (`ecs-ram-role`) uses the role attached to each ECS instance. Allow access to the instance metadata service. The SDK discovers the role name, or you can set `ALIBABA_CLOUD_ECS_METADATA`. Set `ALIBABA_CLOUD_IMDSV1_DISABLED=true` to require IMDSv2.
+- **OIDC role ARN (RRSA)** (`oidc-role-arn`) uses the workload identity. Bind the RAM role to the kkRepo ServiceAccount in ACK and recreate the pods. Check that each replica has `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, a readable file at `ALIBABA_CLOUD_OIDC_TOKEN_FILE`, and network access to STS. Leave `ALIBABA_CLOUD_OIDC_TOKEN` unset so the SDK reads the rotated file on refresh.
+
+Example for `POST /internal/blob-stores` with the ACK role
+
+```json
+{
+  "name": "oss-artifacts",
+  "type": "s3",
+  "engine": "oss-native",
+  "endpoint": "https://oss-cn-hangzhou.aliyuncs.com",
+  "region": "cn-hangzhou",
+  "bucket": "my-artifact-bucket",
+  "credentialSource": "oidc-role-arn",
+  "pathStyleAccess": false
+}
+```
+
+Use the same fields with `PUT /internal/blob-stores/{id}` to switch modes. Selecting a role clears both stored keys. Omit the keys or leave them blank. Omitting the source on a subsequent edit preserves the role. Select `static` and supply both keys to switch back. New OSS stores without a role require a key pair.
+
+Each replica shares one temporary session per role source across its OSS stores. One request refreshes the session at the SDK deadline. Concurrent requests continue using the current session while it remains valid. The OSS connection pools stay open. A failed refresh backs off for five seconds and can reuse a session only until it expires. The database stores the mode, never the temporary credentials. Use **Check** to verify access on each replica.
+
+See [Alibaba Cloud OSS Java SDK V2](https://help.aliyun.com/en/oss/developer-reference/oss-sdk-for-java-2-0/) and [ACK RRSA setup](https://help.aliyun.com/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services).
+
+## AWS configuration and updates
 
 An API create request can omit both keys:
 
@@ -136,6 +164,6 @@ Use that ServiceAccount in the Deployment and recreate the pods. EKS injects `AW
 
 Select **Check** on the blob store to write, read, compare, and delete a temporary object. Then upload and download an artifact through a repository bound to the store. For role deployments, repeat after temporary credentials have refreshed and exercise every replica. If resolution fails, check the pod/instance identity, trust policy, projected token, network access, and any credentials earlier in the SDK chain.
 
-Automated tests exercise the real SDK against local S3, IMDSv2, container-credential, and STS fixtures, including session tokens, refresh, and independent client lifecycles. These fixtures do not validate AWS IAM trust policies or EKS admission/agent configuration; verify those in your AWS deployment.
+Automated tests use the AWS SDK with local S3, IMDSv2, container credential and STS fixtures. OSS tests use the OSS SDK with a local endpoint and simulated ECS metadata and STS responses. They cover concurrent access, projected token rotation and refresh failures. Verify IAM or RAM trust policies and any EKS or ACK identity injection in your deployment.
 
 References: [AWS default credentials chain](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials-chain.html), [Nexus S3 authentication](https://help.sonatype.com/en/aws-simple-storage-service--s3-.html).
