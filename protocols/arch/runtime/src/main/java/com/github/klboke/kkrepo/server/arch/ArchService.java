@@ -8,7 +8,6 @@ import com.github.klboke.kkrepo.protocol.arch.ArchDesc;
 import com.github.klboke.kkrepo.protocol.arch.ArchMediaTypes;
 import com.github.klboke.kkrepo.protocol.arch.ArchPackageFilename;
 import com.github.klboke.kkrepo.protocol.arch.ArchPath;
-import com.github.klboke.kkrepo.protocol.arch.ArchVersions;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
@@ -275,20 +274,19 @@ public class ArchService {
     }
     // A staged EDIT shadows the live projection it replaces: drop every live descriptor whose
     // coordinates or file name the staged bytes replace, so the preview holds one authoritative
-    // descriptor per path instead of appending the staged entry after the stale live one.
+    // descriptor per path instead of appending the staged entry after the stale live one. Other
+    // versions stay live after promotion, so they still compete for the newest one here.
     java.util.Set<String> stagedKeys = new java.util.HashSet<>();
     java.util.Set<String> stagedFileNames = new java.util.HashSet<>();
     for (com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord stagedComponent
         : staged) {
-      stagedKeys.add(stagedComponent.name() + "|" + String.valueOf(
-          stagedComponent.attributes().get("archArchitecture")));
+      stagedKeys.add(stagedComponent.name() + "|" + stagedComponent.version());
       Object stagedFileName = stagedComponent.attributes().get("archFileName");
       if (stagedFileName != null) {
         stagedFileNames.add(String.valueOf(stagedFileName));
       }
     }
-    merged.removeIf(component -> stagedKeys.contains(component.name() + "|"
-        + String.valueOf(component.attributes().get("archArchitecture")))
+    merged.removeIf(component -> stagedKeys.contains(component.name() + "|" + component.version())
         || stagedFileNames.contains(String.valueOf(component.attributes().get("archFileName"))));
     merged.addAll(staged);
     // Signature paths (.files.sig, .files.tar.gz.sig) sign the files database: derive the
@@ -345,7 +343,7 @@ public class ArchService {
       throw new RepositoryExceptions.BadUpstreamException("Arch Linux group cycle detected");
     }
     String memberDatabase = files ? dbAlias(requestedName) : requestedName;
-    Map<String, ArchDesc> merged = new LinkedHashMap<>();
+    Map<String, Map<String, ArchDesc>> merged = new LinkedHashMap<>();
     try {
       for (RepositoryRuntime member : group.members()) {
         if (!member.online() || member.format() != RepositoryFormat.ARCH) continue;
@@ -355,26 +353,26 @@ public class ArchService {
         } catch (RepositoryExceptions.NotFoundException | RepositoryExceptions.BadUpstreamException e) {
           continue;
         }
-        Map<String, ArchDesc> memberLatest = new LinkedHashMap<>();
-        for (ArchDesc desc : descs) {
-          if (desc.name() == null || desc.version() == null) continue;
-          // Resolve versions within each member with pacman-compatible ordering first: a member
-          // holding several versions of one package must advertise its current release before the
-          // first-member precedence below applies between members.
-          memberLatest.merge(descKey(desc), desc,
-              (left, right) -> ArchVersions.COMPARATOR.compare(right.version(), left.version()) > 0
-                  ? right : left);
+        // Resolve versions within each member first: a member holding several versions of one
+        // package must advertise its current release before the first-member precedence below
+        // applies between members.
+        for (ArchDesc desc : ArchDatabase.latest(descs)) {
+          Map<String, ArchDesc> builds =
+              merged.computeIfAbsent(desc.name(), ignored -> new LinkedHashMap<>());
+          String architecture = ArchDatabase.architecture(desc);
+          // pacman finds packages by name: an "any" package and a build for one machine
+          // architecture are the same package, so the first member wins between them too.
+          if (builds.isEmpty() || !ArchDatabase.ANY.equals(architecture)
+              && !builds.containsKey(ArchDatabase.ANY)) {
+            builds.putIfAbsent(architecture, desc);
+          }
         }
-        memberLatest.forEach(merged::putIfAbsent);
       }
     } finally {
       resolving.remove(group.id());
     }
-    return database.buildDescs(new ArrayList<>(merged.values()), files);
-  }
-
-  private static String descKey(ArchDesc desc) {
-    return desc.name() + "|" + (desc.architecture() == null ? "" : desc.architecture());
+    return database.buildDescs(
+        merged.values().stream().flatMap(builds -> builds.values().stream()).toList(), files);
   }
 
   private List<ArchDesc> memberDescriptions(

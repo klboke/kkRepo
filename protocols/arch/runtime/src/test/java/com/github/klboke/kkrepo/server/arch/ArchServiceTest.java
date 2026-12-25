@@ -102,9 +102,9 @@ class ArchServiceTest {
   @Test
   void stagedDatabaseReplacesLiveDescriptorsShadowedByTheStagedEdit() {
     com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord live =
-        archComponent("demo", "1.0-1", "x86_64", "demo-1.0-1-x86_64.pkg.tar.zst");
+        archComponent("demo", "1.0-1", "x86_64", "demo-1.0-1-x86_64.pkg.tar.xz");
     com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord staged =
-        archComponent("demo", "2.0-1", "x86_64", "demo-2.0-1-x86_64.pkg.tar.zst");
+        archComponent("demo", "1.0-1", "x86_64", "demo-1.0-1-x86_64.pkg.tar.zst");
     when(components.listByRepositoryId(1L)).thenReturn(List.of(live));
     when(database.build(any(), eq(false))).thenReturn(new byte[0]);
 
@@ -116,8 +116,7 @@ class ArchServiceTest {
     verify(database).build(merged.capture(), eq(false));
     // One authoritative descriptor for the staged bytes: the shadowed live projection is gone.
     org.junit.jupiter.api.Assertions.assertEquals(1, merged.getValue().size());
-    org.junit.jupiter.api.Assertions.assertEquals("2.0-1",
-        merged.getValue().get(0).attributes().get("archVersion"));
+    assertSame(staged, merged.getValue().get(0));
   }
 
   @Test

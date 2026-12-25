@@ -61,11 +61,27 @@ are rejected rather than silently imported.
 
 `ArchDatabase` builds a deterministic gzip tar:
 
+- only the newest version of each `(pkgname, arch)`, in `vercmp` order, is listed in `.db` and
+  `.files`; older package files stay in the repository and downloadable by their URL;
+- an `any` package competes with the builds for a machine architecture, so a package that moves from
+  `any` to `x86_64` (or back) has one entry; at the same version the machine build wins;
 - records are sorted by name, version descending, then architecture;
 - mtimes, ownership, and gzip timestamps are fixed;
 - entry names are `<pkgname>-<pkgver>-<pkgrel>/desc` or `/files`;
 - all metadata comes from the stored `archDesc` projection (or a bounded fallback from component
   attributes).
+
+pacman indexes a database by package name alone, and `repo-add` keeps one entry per name. Checked with
+pacman 7.1.0: when a name is listed twice, `pacman -Si` shows the newest version, but the record also
+carries the file name and checksum of an older one. pacman reports `database is inconsistent: version
+mismatch on package`, and `-S` and `-Syu` fail with `invalid or corrupted package`.
+
+For the same reason, builds of one package for several machine architectures (`x86_64` and `aarch64`)
+cannot share one flat database. kkrepo lists them all rather than hiding one, but pacman needs one
+hosted repository per machine architecture.
+
+A staging preview applies the same selection to live plus staged packages. Staging an older version
+therefore does not hide the newer live one, as after promotion.
 
 Because the output is a pure function of the package set, replicas produce identical bytes and
 ETags. No generated database blob is persisted, so there is no publication watermark to coordinate
@@ -108,8 +124,10 @@ For `<repo>.db`/`.files`:
 1. Resolve members in order; use `<repo>.db` for a `.files` request so descriptions can be parsed.
 2. Hosted members are read from components; proxy members fetch and parse the cached database;
    nested groups recurse with a cycle guard.
-3. Merge by `(pkgname, arch)` with first-member-wins.
-4. Rebuild one deterministic database.
+3. Keep the newest version within each member, as for a hosted database.
+4. Merge by `(pkgname, arch)` with first-member-wins, even when a later member has a newer version.
+   An `any` package and a machine build of the same name conflict, so the first member wins there too.
+5. Rebuild one deterministic database.
 
 For package/signature files: try members in order and return the first successful response.
 

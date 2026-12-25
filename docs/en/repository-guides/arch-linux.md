@@ -116,6 +116,8 @@ embed them in `%PGPSIG%`; pacman fetches the sibling `.sig` file normally.
 For hosted repositories kkrepo generates deterministic `<repo>.db`, `<repo>.db.tar.gz`,
 `<repo>.files`, and `<repo>.files.tar.gz` responses from the durable package projection:
 
+- only the newest version of each package is listed, in pacman `vercmp` order, whatever the upload
+  order; older versions stay downloadable by their URL, for example with `pacman -U <url>`;
 - entries are ordered by package name, version, and architecture;
 - gzip timestamps are epoch and ownership is fixed, so replicas generate identical bytes and ETags;
 - `%FILENAME%`, `%NAME%`, `%VERSION%`, `%DESC%`, `%CSIZE%`, `%ISIZE%`, `%MD5SUM%`, `%SHA256SUM%`,
@@ -147,6 +149,8 @@ cycle detection.
 
 ## Known limits
 
+- pacman finds packages by name only. Use one hosted repository per machine architecture: `x86_64` and
+  `aarch64` builds of the same package in one repository, or in one group, make pacman fail.
 - OpenPGP database signing and key import/generation are implemented; package signatures are served
   but not verified or embedded in database `%PGPSIG%` fields.
 - The `.files` database does not yet include package file lists.

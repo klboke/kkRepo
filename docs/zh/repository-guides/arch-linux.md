@@ -103,6 +103,8 @@ kkrepo 原样提供上传的 `.sig`，不校验、也不写入数据库 `%PGPSIG
 hosted 仓库按需生成确定性的 `<repo>.db`、`<repo>.db.tar.gz`、`<repo>.files`、
 `<repo>.files.tar.gz`：
 
+- 每个包只列出最新版本（按 pacman `vercmp` 顺序，与上传顺序无关）；旧版本仍可通过 URL 下载，
+  例如 `pacman -U <url>`；
 - 按包名、版本、架构排序；
 - gzip 时间戳为 epoch，文件属主固定，因此各副本生成相同字节和 ETag；
 - 文件列表数据库目前输出空 `%FILES%`，不影响正常 pacman 安装/升级。
@@ -115,6 +117,8 @@ hosted 仓库按需生成确定性的 `<repo>.db`、`<repo>.db.tar.gz`、`<repo>
 
 ## 已知限制
 
+- pacman 仅按包名查找。请为每种机器架构使用单独的 hosted 仓库：同一仓库或同一 group 中同时存在
+  同名包的 `x86_64` 和 `aarch64` 构建会导致 pacman 失败。
 - 已支持 OpenPGP 数据库签名和密钥导入/生成；包签名只提供下载，不校验，也不写入 `%PGPSIG%`。
 - `.files` 数据库暂不包含真实文件列表。
 - 不支持 `.pkg.tar.lz4/.lzo/.lrz/.lz` 上传解析（可通过 proxy 原样提供）。

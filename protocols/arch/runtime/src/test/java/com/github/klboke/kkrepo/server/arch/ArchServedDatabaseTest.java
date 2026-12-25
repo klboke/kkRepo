@@ -60,6 +60,76 @@ class ArchServedDatabaseTest {
   }
 
   @Test
+  void bothDatabasesListOnlyTheNewestVersionWhateverThePublicationOrder() throws Exception {
+    RepositoryRuntime hosted = runtime(1, RepositoryType.HOSTED);
+    RepositoryRuntime group = runtime(2, RepositoryType.GROUP, hosted);
+    List<ComponentRecord> published = new ArrayList<>(List.of(
+        component(1, "demo", "1.0-1", "any"), component(1, "demo", "2.0rc1-1", "any"),
+        component(1, "demo", "2.0-1", "any"), component(1, "epoch", "1:1.0-1", "any"),
+        component(1, "epoch", "9.0-1", "any")));
+    for (int order = 0; order < published.size(); order++) {
+      java.util.Collections.rotate(published, 1);
+      when(components.listByRepositoryId(1L)).thenReturn(List.copyOf(published));
+      for (RepositoryRuntime served : List.of(hosted, group)) {
+        assertEquals(List.of("demo-2.0-1/desc", "epoch-1:1.0-1/desc"), entries(served, "core.db"));
+        assertEquals(List.of("demo-2.0-1/files", "epoch-1:1.0-1/files"),
+            entries(served, "core.files"));
+      }
+    }
+  }
+
+  @Test
+  void aPackageThatChangesBetweenAnyAndAMachineArchitectureIsListedOnce() throws Exception {
+    RepositoryRuntime hosted = runtime(1, RepositoryType.HOSTED);
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component(1, "compiled", "1.0-1", "any"), component(1, "compiled", "2.0-1", "x86_64"),
+        component(1, "same", "1.0-1", "any"), component(1, "same", "1.0-1", "x86_64"),
+        component(1, "script", "1.0-1", "x86_64"), component(1, "script", "2.0-1", "any")));
+
+    assertEquals(List.of("compiled-2.0-1-x86_64", "same-1.0-1-x86_64", "script-2.0-1-any"),
+        packages(hosted));
+  }
+
+  @Test
+  void eachMachineArchitectureKeepsItsOwnNewestVersion() throws Exception {
+    RepositoryRuntime hosted = runtime(1, RepositoryType.HOSTED);
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component(1, "demo", "1.0-1", "aarch64"), component(1, "demo", "2.0-1", "aarch64"),
+        component(1, "demo", "1.0-1", "x86_64")));
+
+    assertEquals(List.of("demo-2.0-1-aarch64", "demo-1.0-1-x86_64"), packages(hosted));
+  }
+
+  @Test
+  void theFirstGroupMemberWinsBetweenAnyAndAMachineArchitecture() throws Exception {
+    RepositoryRuntime first = runtime(1, RepositoryType.HOSTED);
+    RepositoryRuntime second = runtime(2, RepositoryType.HOSTED);
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(
+        component(1, "demo", "1.0-1", "any"), component(1, "arm", "1.0-1", "aarch64")));
+    when(components.listByRepositoryId(2L)).thenReturn(List.of(
+        component(2, "demo", "2.0-1", "x86_64"), component(2, "arm", "1.0-1", "x86_64")));
+
+    assertEquals(List.of("arm-1.0-1-aarch64", "arm-1.0-1-x86_64", "demo-1.0-1-any"),
+        packages(runtime(3, RepositoryType.GROUP, first, second)));
+    assertEquals(List.of("arm-1.0-1-aarch64", "arm-1.0-1-x86_64", "demo-2.0-1-x86_64"),
+        packages(runtime(3, RepositoryType.GROUP, second, first)));
+  }
+
+  @Test
+  void theStagingPreviewMatchesTheDatabaseServedAfterPromotion() throws Exception {
+    RepositoryRuntime hosted = runtime(1, RepositoryType.HOSTED);
+    ComponentRecord older = component(1, "demo", "1.0-1", "any");
+    ComponentRecord newer = component(1, "demo", "2.0-1", "any");
+
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(newer));
+    assertEquals(List.of("demo-2.0-1/desc"), names(service.stagedDatabase(
+        hosted, paths.parse("core.db"), List.of(older), null, false)));
+    when(components.listByRepositoryId(1L)).thenReturn(List.of(older));
+    assertEquals(List.of("demo-2.0-1/desc"), names(service.stagedDatabase(
+        hosted, paths.parse("core.db"), List.of(newer), null, false)));
+  }
+
+  @Test
   void anUnusableUpstreamDatabaseLeavesTheOtherMembersServed() throws Exception {
     RepositoryRuntime oversized = runtime(1, RepositoryType.PROXY);
     RepositoryRuntime interrupted = runtime(2, RepositoryType.PROXY);
@@ -124,10 +194,20 @@ class ArchServedDatabaseTest {
         hosted, fileName, new ByteArrayInputStream(new byte[] {9}), "alice", "ip").path());
   }
 
+  private List<String> packages(RepositoryRuntime runtime) throws Exception {
+    byte[] served = service.get(runtime, paths.parse("core.db"), false).body().readAllBytes();
+    return database.parse(served, "core.db").stream()
+        .map(desc -> desc.directory() + "-" + desc.architecture()).toList();
+  }
+
   private List<String> entries(RepositoryRuntime runtime, String path) throws Exception {
+    return names(service.get(runtime, paths.parse(path), false));
+  }
+
+  private static List<String> names(RepositoryResponse database) throws Exception {
     List<String> names = new ArrayList<>();
-    try (TarArchiveInputStream tar = new TarArchiveInputStream(new GzipCompressorInputStream(
-        service.get(runtime, paths.parse(path), false).body()))) {
+    try (TarArchiveInputStream tar = new TarArchiveInputStream(
+        new GzipCompressorInputStream(database.body()))) {
       TarArchiveEntry entry;
       while ((entry = tar.getNextEntry()) != null) names.add(entry.getName());
     }
@@ -146,16 +226,26 @@ class ArchServedDatabaseTest {
   }
 
   private static ComponentRecord component(long repositoryId, String name) {
+    return component(repositoryId, name, "1.0-1", "any");
+  }
+
+  private static ComponentRecord component(
+      long repositoryId, String name, String version, String architecture) {
+    ArchDesc desc = desc(name, version, architecture);
     return new ComponentRecord(
-        null, repositoryId, RepositoryFormat.ARCH, null, name, "1.0-1@any",
-        ArchAssetSupport.KIND, new byte[32], Map.of("archDesc", desc(name).render()),
-        Instant.EPOCH);
+        null, repositoryId, RepositoryFormat.ARCH, null, name, version + "@" + architecture,
+        ArchAssetSupport.KIND, new byte[32],
+        Map.of("archDesc", desc.render(), "archFileName", desc.fileName()), Instant.EPOCH);
   }
 
   private static ArchDesc desc(String name) {
+    return desc(name, "1.0-1", "any");
+  }
+
+  private static ArchDesc desc(String name, String version, String architecture) {
     return new ArchDesc(
-        name + "-1.0-1-any.pkg.tar.zst", name, name, "1.0-1", "Demo", 1L, 2L, "md5", "sha256",
-        null, null, List.of("MIT"), "any", 1L, "packager", List.of(), List.of(), List.of(),
+        name + "-" + version + "-" + architecture + ".pkg.tar.zst", name, name, version, "Demo",
+        1L, 2L, "md5", "sha256", null, null, List.of("MIT"), architecture, 1L, "packager", List.of(), List.of(), List.of(),
         List.of(), List.of(), List.of(), List.of(), List.of());
   }
 

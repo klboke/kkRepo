@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -36,6 +37,8 @@ import org.springframework.stereotype.Component;
 final class ArchDatabase {
   private static final int MAX_RECORDS = 200_000;
   private static final int MAX_DESC_BYTES = 4 * 1024 * 1024;
+  /** Architecture of packages that install on every machine. */
+  static final String ANY = "any";
 
   byte[] build(List<ComponentRecord> components, boolean files) {
     List<ArchDesc> descs = components.stream()
@@ -43,7 +46,42 @@ final class ArchDatabase {
         .map(ArchDatabase::desc)
         .filter(java.util.Objects::nonNull)
         .toList();
-    return buildDescs(descs, files);
+    return buildDescs(latest(descs), files);
+  }
+
+  /**
+   * Keeps the newest version of each package and architecture. Older files stay downloadable.
+   *
+   * <p>pacman indexes a database by package name alone, and {@code repo-add} keeps one entry per
+   * name. When a name occurs twice, it mixes the
+   * records (the version of one, the file name and checksum of another) and the installation fails.
+   * An {@code any} package therefore also competes with the builds for one machine architecture: a
+   * package that moves from {@code any} to {@code x86_64}, or back, is listed once. At the same
+   * version, the build for the machine architecture wins.
+   */
+  static List<ArchDesc> latest(List<ArchDesc> descs) {
+    Map<String, Map<String, ArchDesc>> packages = new LinkedHashMap<>();
+    for (ArchDesc desc : descs) {
+      if (desc.name() == null || desc.version() == null) continue;
+      packages.computeIfAbsent(desc.name(), ignored -> new LinkedHashMap<>())
+          .merge(architecture(desc), desc, (left, right) ->
+              ArchVersions.compare(right.version(), left.version()) > 0 ? right : left);
+    }
+    List<ArchDesc> latest = new ArrayList<>();
+    for (Map<String, ArchDesc> builds : packages.values()) {
+      ArchDesc any = builds.remove(ANY);
+      if (any != null && builds.values().stream()
+          .allMatch(build -> ArchVersions.compare(any.version(), build.version()) > 0)) {
+        latest.add(any);
+      } else {
+        latest.addAll(builds.values());
+      }
+    }
+    return latest;
+  }
+
+  static String architecture(ArchDesc desc) {
+    return desc.architecture() == null ? "" : desc.architecture();
   }
 
   byte[] buildDescs(List<ArchDesc> descs, boolean files) {
@@ -52,7 +90,7 @@ final class ArchDatabase {
         .sorted(Comparator
             .comparing(ArchDesc::name)
             .thenComparing(ArchDesc::version, ArchVersions.COMPARATOR.reversed())
-            .thenComparing(desc -> desc.architecture() == null ? "" : desc.architecture()))
+            .thenComparing(ArchDatabase::architecture))
         .toList();
     try {
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
