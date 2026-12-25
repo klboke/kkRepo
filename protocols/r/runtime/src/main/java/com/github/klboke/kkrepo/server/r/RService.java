@@ -322,14 +322,24 @@ public class RService implements PackageRepository {
     if (path == null || path.kind() != RPath.Kind.PACKAGES_GZIP) {
       throw new RepositoryExceptions.NotFoundException(path == null ? "" : path.normalized());
     }
+    java.util.Set<String> hidden = new java.util.HashSet<>();
+    if (deletedPaths != null) hidden.addAll(deletedPaths);
+    staged.forEach(record -> hidden.add(record.path()));
     byte[] bytes = indexBuilder.render(visitor -> {
+      // The latest-only index needs every version of a package next to each other, so staged
+      // versions join the live rows of the same name and only new packages are appended.
+      java.util.Map<String, List<RRegistryDao.PackageRecord>> pending =
+          new java.util.TreeMap<>();
+      staged.forEach(record -> pending.computeIfAbsent(
+          record.packageName(), ignored -> new java.util.ArrayList<>()).add(record));
       registry.visitPackages(
           runtime.id(), SOURCE_NAMESPACE, COMPONENT, ARCHITECTURE, record -> {
-            if (deletedPaths == null || !deletedPaths.contains(record.path())) {
-              visitor.accept(record);
-            }
+            if (hidden.contains(record.path())) return;
+            List<RRegistryDao.PackageRecord> sameName = pending.remove(record.packageName());
+            if (sameName != null) sameName.forEach(visitor);
+            visitor.accept(record);
           });
-      staged.forEach(visitor);
+      pending.values().forEach(records -> records.forEach(visitor));
     });
     return headOnly
         ? RepositoryResponse.noBody(200, bytes.length, RMediaTypes.PACKAGES_GZIP, null, null)

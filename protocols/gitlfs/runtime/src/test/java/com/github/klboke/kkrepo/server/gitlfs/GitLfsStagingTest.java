@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.gitlfs;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -93,5 +95,59 @@ class GitLfsStagingTest {
         1L, 1L, "blob", new byte[32], "objects/blob", new byte[32], "1".repeat(40),
         sha256, "3".repeat(32), size, "application/octet-stream", "alice", "127.0.0.1",
         now, now, Map.of());
+  }
+
+  @Test
+  void rejectsMalformedUploadsBeforeReadingTheBody() {
+    MockHttpServletRequest unknownLength = new MockHttpServletRequest();
+    assertEquals(411, assertThrows(GitLfsException.class, () -> service.put(
+        runtime, oid, "staging-1", unknownLength, subject(), "127.0.0.1")).status());
+    assertEquals(422, assertThrows(GitLfsException.class, () -> service.put(
+        runtime, "not-an-oid", "staging-1", unknownLength, subject(), "127.0.0.1")).status());
+    org.mockito.Mockito.verifyNoInteractions(hosted, staging);
+  }
+
+  @Test
+  void onlyBatchUploadsCanStageLfsObjects() {
+    assertEquals("lfs/" + oid, adapter.normalizePath("/lfs/" + oid).orElseThrow());
+    for (String path : new String[] {null, "lfs/", "other/" + oid, "lfs/../" + oid}) {
+      assertTrue(adapter.normalizePath(path).isEmpty());
+    }
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> adapter.stage(
+        runtime, "lfs/" + oid, new java.io.ByteArrayInputStream(new byte[] {1}), null,
+        "alice", "127.0.0.1"));
+    assertThrows(RepositoryExceptions.MethodNotAllowed.class,
+        () -> adapter.delete(runtime, "lfs/" + oid));
+  }
+
+  @Test
+  void promotionNeedsTheObjectIdAndAReadableBlob() {
+    RepositoryRecord repository = mock(RepositoryRecord.class);
+    assertTrue(adapter.validateItem(repository, item("DELETE", Map.of("gitLfsOid", oid)), null)
+        .contains("deletions"));
+    assertNull(adapter.validateItem(repository, item("ADD", Map.of("gitLfsOid", oid)), null));
+    assertThrows(RepositoryExceptions.BadRequestException.class, () -> adapter.promote(
+        runtime, item("ADD", Map.of()), () -> new java.io.ByteArrayInputStream(new byte[] {1}),
+        "alice", "127.0.0.1"));
+    org.mockito.Mockito.verifyNoInteractions(gitLfsHosted);
+    assertThrows(java.io.UncheckedIOException.class, () -> adapter.promote(
+        runtime, item("ADD", Map.of("gitLfsOid", oid)), () -> brokenStream(), "alice", "127.0.0.1"));
+  }
+
+  private StagingItemRecord item(String action, Map<String, Object> attributes) {
+    return new StagingItemRecord(
+        1L, 1L, 1L, RepositoryFormat.GITLFS, "lfs/" + oid, new byte[32], action, "STAGED",
+        1L, 1L, "application/octet-stream", 3L, oid, "3".repeat(32), "1".repeat(40),
+        null, null, null, attributes, Instant.now(), Instant.now());
+  }
+
+  /** A blob whose object-store connection breaks while the replay finishes reading it. */
+  private static java.io.InputStream brokenStream() {
+    return new java.io.ByteArrayInputStream(new byte[] {1}) {
+      @Override
+      public void close() throws java.io.IOException {
+        throw new java.io.IOException("connection reset");
+      }
+    };
   }
 }

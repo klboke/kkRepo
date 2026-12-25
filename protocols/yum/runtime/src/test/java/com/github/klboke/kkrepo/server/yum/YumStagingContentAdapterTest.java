@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.yum;
 
 import com.github.klboke.kkrepo.staging.StagingMetadataSnapshotCache;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -230,5 +231,117 @@ class YumStagingContentAdapterTest {
         1L, 1L, "blob", new byte[32], "objects/blob", new byte[32], "1".repeat(40),
         "2".repeat(64), "3".repeat(32), 1L, "application/x-rpm", "alice", "127.0.0.1",
         now, now, Map.of());
+  }
+
+  @Test
+  void aStagedRpmKeepsItsHeaderAndSupersedesOrRemovesLivePackages() throws Exception {
+    when(hosted.storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(blob());
+    String staged = "packages/demo-1.2.3-4.x86_64.rpm";
+    var upload = adapter.stage(runtime, "/" + staged,
+        new ByteArrayInputStream(YumTestFixtures.rpmFixture()), "application/x-rpm",
+        "alice", "127.0.0.1");
+    assertEquals(staged, upload.logicalPath());
+    when(yumHosted.liveAssets(any())).thenReturn(List.of(
+        live(staged, "demo", "d"), live("packages/kept-1.0-1.x86_64.rpm", "kept", "e"),
+        live("packages/gone-1.0-1.x86_64.rpm", "gone", "f")));
+    when(staging.listItems(5L)).thenReturn(List.of(
+        item(upload.attributes(), staged, 1L, RepositoryFormat.YUM),
+        deletion("packages/gone-1.0-1.x86_64.rpm")));
+
+    String primary = primaryXml();
+
+    assertTrue(primary.contains("packages=\"2\""), primary);
+    assertTrue(primary.contains("<description>Demo package description</description>"), primary);
+    assertTrue(primary.contains("2".repeat(64)), primary);
+    assertTrue(!primary.contains("d".repeat(64)), primary);
+    assertTrue(primary.contains("e".repeat(64)), primary);
+    assertTrue(!primary.contains("f".repeat(64)), primary);
+  }
+
+  @Test
+  void aStagedDeletionAloneRegeneratesRepodata() throws Exception {
+    when(yumHosted.liveAssets(any())).thenReturn(List.of(
+        live("packages/gone-1.0-1.x86_64.rpm", "gone", "f")));
+    when(staging.listItems(5L)).thenReturn(List.of(deletion("packages/gone-1.0-1.x86_64.rpm")));
+
+    assertTrue(primaryXml().contains("packages=\"0\""));
+  }
+
+  @Test
+  void eachRepodataRootOnlyListsItsOwnPackages() throws Exception {
+    RepositoryRuntime nested = mock(RepositoryRuntime.class);
+    when(nested.id()).thenReturn(1L);
+    when(nested.yumRepodataDepth()).thenReturn(1);
+    when(yumHosted.liveAssets(any())).thenReturn(List.of(
+        live("el9/kept-1.0-1.x86_64.rpm", "kept", "e"),
+        live("el8/other-1.0-1.x86_64.rpm", "other", "f")));
+    Map<String, Object> attributes = Map.of(YumStagingContentAdapter.RPM_ATTRIBUTES,
+        RpmMetadata.fallback(new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate(
+            "demo", "1.0", "1", "x86_64"), Instant.EPOCH).toAttributes());
+    when(staging.listItems(5L)).thenReturn(List.of(
+        item(attributes, "el9/demo-1.0-1.x86_64.rpm", 1L, RepositoryFormat.YUM),
+        item(attributes, "el8/demo-1.0-1.x86_64.rpm", 1L, RepositoryFormat.YUM)));
+
+    String primary = primaryXml(nested, "el9/");
+
+    assertTrue(primary.contains("packages=\"2\""), primary);
+    // Locations are relative to the directory holding repodata/.
+    assertTrue(primary.contains("href=\"kept-1.0-1.x86_64.rpm\""), primary);
+    assertTrue(primary.contains("href=\"demo-1.0-1.x86_64.rpm\""), primary);
+    assertTrue(!primary.contains("other"), primary);
+  }
+
+  @Test
+  void anInterruptedOrMisplacedRpmUploadStagesNothing() {
+    for (Map.Entry<String, java.io.InputStream> upload : List.of(
+        Map.entry("../demo.rpm", (java.io.InputStream) new ByteArrayInputStream(new byte[0])),
+        Map.entry(path, brokenStream()))) {
+      assertThrows(
+          com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+          () -> adapter.stage(runtime, upload.getKey(), upload.getValue(), "application/x-rpm",
+              "alice", "127.0.0.1"));
+    }
+    org.mockito.Mockito.verifyNoInteractions(hosted);
+  }
+
+  private String primaryXml() throws Exception {
+    return primaryXml(runtime, "");
+  }
+
+  private String primaryXml(RepositoryRuntime repository, String root) throws Exception {
+    String repomd = new String(adapter.generatedMetadata(
+        repository, 5L, root + "repodata/repomd.xml", false).orElseThrow().body().readAllBytes(),
+        StandardCharsets.UTF_8);
+    java.util.regex.Matcher matcher = java.util.regex.Pattern
+        .compile("href=\"(repodata/[^\"]+primary\\.xml\\.gz)\"").matcher(repomd);
+    assertTrue(matcher.find(), repomd);
+    try (GZIPInputStream gzip = new GZIPInputStream(adapter.generatedMetadata(
+        repository, 5L, root + matcher.group(1), false).orElseThrow().body())) {
+      return new String(gzip.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  private static YumService.RpmAsset live(String path, String name, String digest) {
+    return new YumService.RpmAsset(path, RpmMetadata.fallback(
+        new com.github.klboke.kkrepo.protocol.yum.RpmCoordinate(name, "1.0", "1", "x86_64"),
+        Instant.EPOCH), digest.repeat(64), 1L, Instant.EPOCH);
+  }
+
+  private static StagingItemRecord deletion(String path) {
+    return new StagingItemRecord(
+        3L, 5L, 1L, RepositoryFormat.YUM, path, new byte[32], "DELETE", "STAGED",
+        1L, null, null, null, null, null, null, null, null, null, Map.of(),
+        Instant.EPOCH, Instant.EPOCH);
+  }
+
+  /** A blob whose object-store connection breaks while the replay finishes reading it. */
+  private static java.io.InputStream brokenStream() {
+    return new java.io.ByteArrayInputStream(new byte[] {1}) {
+      @Override
+      public void close() throws java.io.IOException {
+        throw new java.io.IOException("connection reset");
+      }
+    };
   }
 }

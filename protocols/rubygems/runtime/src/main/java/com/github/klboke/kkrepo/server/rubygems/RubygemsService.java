@@ -236,7 +236,8 @@ public class RubygemsService {
       all.removeIf(gem -> deletedPaths.contains(gemPath(gem)));
     }
     all.addAll(staged);
-    byte[] response = compactVersionsBody(byName(all)).getBytes(StandardCharsets.UTF_8);
+    // The digest of each line must match the deduplicated info document served below.
+    byte[] response = compactVersionsBody(byName(deduplicate(all))).getBytes(StandardCharsets.UTF_8);
     return bytes(response, TEXT_CONTENT_TYPE, headOnly);
   }
 

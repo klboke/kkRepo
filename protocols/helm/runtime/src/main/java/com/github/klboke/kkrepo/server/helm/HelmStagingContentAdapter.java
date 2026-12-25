@@ -145,7 +145,10 @@ final class HelmStagingContentAdapter implements StagingContentAdapter {
       // no live index yet
     }
     byte[] body = live == null
-        ? staged : HelmIndex.mergeGroupIndexes(List.of(live, staged), Instant.now());
+        ? staged
+        // The merge is first-wins: a staged replacement must supersede the live release, or the
+        // index would advertise the digest of a chart this session no longer serves.
+        : HelmIndex.mergeGroupIndexes(List.of(staged, live), Instant.now());
     String etag = sha1(body);
     if (headOnly) {
       return Optional.of(RepositoryResponse.noBody(

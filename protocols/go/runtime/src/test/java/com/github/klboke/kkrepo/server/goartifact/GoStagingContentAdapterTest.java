@@ -85,4 +85,27 @@ class GoStagingContentAdapterTest {
         1L, 1L, "application/zip", 1L, "2".repeat(64), "3".repeat(32), "1".repeat(40),
         logicalPath, null, null, Map.of(), Instant.now(), Instant.now());
   }
+
+  @Test
+  void aModuleCanAppearEntirelyThroughStaging() throws Exception {
+    when(goHosted.listVersions(any(), any())).thenThrow(
+        new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException("demo"));
+    when(staging.listItems(9L)).thenReturn(List.of(
+        item("not a module path", "ADD"), item("example.com/demo/@v/v0.1.0.zip", "ADD")));
+    assertEquals("v0.1.0", new String(adapter.generatedMetadata(
+        runtime, 9L, "example.com/demo/@v/list", false).orElseThrow().body().readAllBytes(),
+        StandardCharsets.UTF_8));
+
+    when(staging.listItems(9L)).thenReturn(List.of(
+        item("example.com/demo/@v/v0.1.0.zip", "DELETE")));
+    assertTrue(adapter.generatedMetadata(
+        runtime, 9L, "example.com/demo/@v/list", false).isEmpty());
+  }
+
+  @Test
+  void onlyWellFormedVersionListsAreGenerated() {
+    assertTrue(adapter.generatedMetadata(runtime, 9L, path, false).isEmpty());
+    assertTrue(adapter.generatedMetadata(runtime, 9L, "not a module path", false).isEmpty());
+    org.mockito.Mockito.verifyNoInteractions(staging);
+  }
 }

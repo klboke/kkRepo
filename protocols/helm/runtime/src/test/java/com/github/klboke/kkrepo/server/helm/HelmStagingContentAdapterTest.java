@@ -129,4 +129,54 @@ class HelmStagingContentAdapterTest {
         "2".repeat(64), "3".repeat(32), 1L, "application/gzip", "alice", "127.0.0.1",
         now, now, Map.of());
   }
+
+  @Test
+  void unusableChartsAreRefusedBeforeTheyReachTheBlobStore() {
+    java.io.InputStream broken = new java.io.InputStream() {
+      @Override
+      public int read() throws java.io.IOException {
+        throw new java.io.IOException("client disconnected");
+      }
+    };
+    for (Map.Entry<String, java.io.InputStream> upload : List.of(
+        Map.entry("index.yaml", (java.io.InputStream) new ByteArrayInputStream(new byte[0])),
+        Map.entry(path, broken))) {
+      org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+          () -> adapter.stage(runtime, upload.getKey(), upload.getValue(), "application/gzip",
+              "alice", "127.0.0.1"));
+    }
+    verify(hosted, never()).storeStagedBlobFile(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void promotionStreamsTheChartWhenItsMetadataOrBlobIsUnavailable() {
+    adapter.promote(runtime, item(), blob(),
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1");
+    adapter.promote(runtime, itemWithChartMetadata(), null,
+        () -> new ByteArrayInputStream(new byte[] {1}), "alice", "127.0.0.1");
+    verify(helmHosted, org.mockito.Mockito.times(2)).put(
+        eq(runtime), eq(path), any(), eq("application/gzip"), eq("alice"), eq("127.0.0.1"));
+    verify(helmHosted, never()).linkExistingChart(any(), any(), any(), any(), any(), any(), any());
+    org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+        () -> adapter.promote(runtime, item(), () -> brokenStream(), "alice", "127.0.0.1"));
+  }
+
+  @Test
+  void deletionReportsWhetherALiveChartWasRemoved() {
+    when(helmHosted.delete(runtime, path))
+        .thenReturn(RepositoryResponse.noBody(200), RepositoryResponse.noBody(404));
+    assertTrue(adapter.delete(runtime, path));
+    assertFalse(adapter.delete(runtime, path));
+    assertTrue(adapter.generatedMetadata(runtime, 1L, "index.yaml", false).isEmpty());
+  }
+
+  /** A blob whose object-store connection breaks while the replay finishes reading it. */
+  private static java.io.InputStream brokenStream() {
+    return new ByteArrayInputStream(new byte[] {1}) {
+      @Override
+      public void close() throws java.io.IOException {
+        throw new java.io.IOException("connection reset");
+      }
+    };
+  }
 }

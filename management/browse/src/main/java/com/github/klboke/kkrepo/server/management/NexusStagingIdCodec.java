@@ -46,7 +46,7 @@ public final class NexusStagingIdCodec {
       Matcher matcher = ASSET.matcher(decodeCanonical(id));
       if (!matcher.matches()) throw new IllegalArgumentException("Invalid staged asset id");
       return new DecodedAsset(positive(matcher.group(1)), positive(matcher.group(2)));
-    } catch (IllegalArgumentException error) {
+    } catch (IllegalArgumentException | ArithmeticException error) {
       throw new InvalidStagingIdException("Invalid staged asset id", error);
     }
   }
@@ -66,7 +66,7 @@ public final class NexusStagingIdCodec {
       if (!matcher.matches()) throw new IllegalArgumentException("Invalid staged component id");
       return new DecodedComponent(
           positive(matcher.group(1)), positive(matcher.group(2)), matcher.group(3));
-    } catch (IllegalArgumentException error) {
+    } catch (IllegalArgumentException | ArithmeticException error) {
       throw new InvalidStagingIdException("Invalid staged component id", error);
     }
   }

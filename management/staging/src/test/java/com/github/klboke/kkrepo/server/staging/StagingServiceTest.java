@@ -2618,6 +2618,30 @@ class StagingServiceTest {
   }
 
   @Test
+  void aPreflightThatLosesARaceDoesNotFreezeOrPublishItsReport() {
+    // First the freeze of an open session is lost, then the transition that records the report.
+    for (String state : List.of(StagingDao.SESSION_OPEN, StagingDao.SESSION_FROZEN)) {
+      for (boolean conflicting : new boolean[] {false, true}) {
+        Fixture fixture = new Fixture();
+        String sha = "a".repeat(64);
+        StagingItemRecord item = item(StagingDao.ITEM_ADD, sha, 5L, 11L);
+        fixture.session.set(session(state, 0));
+        when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+        when(fixture.staging.hasRepository(1L, 1L)).thenReturn(!conflicting);
+        when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+        when(fixture.assets.lockLiveBlobById(11L))
+            .thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+        org.mockito.Mockito.doReturn(false).when(fixture.staging).transitionSession(
+            anyLong(), anyLong(), any(), any(), any(), any(), any());
+
+        assertStatus(HttpStatus.CONFLICT,
+            () -> fixture.service.preflight(1L, ALICE, "127.0.0.1"));
+        assertEquals(state, fixture.session.get().state());
+      }
+    }
+  }
+
+  @Test
   void preflightRejectsATerminalSession() {
     Fixture fixture = new Fixture();
     fixture.session.set(session(StagingDao.SESSION_PROMOTED, 3));
@@ -3335,5 +3359,71 @@ class StagingServiceTest {
     factory.addAdvice(new TransactionInterceptor(
         transactions, new AnnotationTransactionAttributeSource()));
     return (StagingServiceImpl) factory.getProxy();
+  }
+
+  /** One concurrent change that hits the session or its targets between planning and linking. */
+  private enum ConcurrentChange {
+    SESSION_TAKEN, SESSION_CANCELLED, SESSION_DELETED, REPOSITORY_LOCK_MISSING,
+    REPOSITORY_DELETED, REPOSITORY_UNAVAILABLE, FINAL_TRANSITION_LOST
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(ConcurrentChange.class)
+  void aPromotionThatLosesARaceRollsBackAndReportsTheConflict(ConcurrentChange change) {
+    Fixture fixture = new Fixture();
+    String sha = "a".repeat(64);
+    StagingItemRecord item = item(3L, 1L, "docs/a.bin", StagingDao.ITEM_ADD, sha, 5L, 11L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, sha, 5L)));
+
+    // The change becomes visible once this request moved the session to PROMOTING.
+    java.util.concurrent.atomic.AtomicBoolean promoting =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    org.mockito.Mockito.doAnswer(call -> {
+      String next = call.getArgument(3);
+      if (next.equals(StagingDao.SESSION_PROMOTING)) {
+        if (change == ConcurrentChange.SESSION_TAKEN) return false;
+        promoting.set(true);
+        fixture.session.set(session(change == ConcurrentChange.SESSION_CANCELLED
+            ? StagingDao.SESSION_CANCELLED : StagingDao.SESSION_PROMOTING, 3));
+        return true;
+      }
+      return !(next.equals(StagingDao.SESSION_PROMOTED)
+          && change == ConcurrentChange.FINAL_TRANSITION_LOST);
+    }).when(fixture.staging).transitionSession(
+        anyLong(), anyLong(), any(), any(), any(), any(), any());
+    when(fixture.staging.lockSession(1L)).thenAnswer(call ->
+        promoting.get() && change == ConcurrentChange.SESSION_DELETED
+            ? Optional.empty() : Optional.of(fixture.session.get()));
+    if (change == ConcurrentChange.REPOSITORY_LOCK_MISSING) {
+      when(fixture.staging.lockRepositories(any())).thenReturn(List.of());
+    }
+    when(fixture.repositories.findById(1L)).thenAnswer(call ->
+        promoting.get() && change == ConcurrentChange.REPOSITORY_DELETED
+            ? Optional.empty() : Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenAnswer(call ->
+        promoting.get() && change == ConcurrentChange.REPOSITORY_UNAVAILABLE
+            ? Optional.empty() : Optional.of(fixture.runtime));
+
+    assertStatus(change == ConcurrentChange.SESSION_DELETED
+            ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    if (change != ConcurrentChange.FINAL_TRANSITION_LOST) {
+      org.mockito.Mockito.verifyNoInteractions(fixture.rawHosted);
+      verify(fixture.staging, never()).updatePromotion(
+          anyLong(), eq(StagingDao.PROMOTION_SUCCEEDED), any(), any(), any(), any());
+    }
   }
 }

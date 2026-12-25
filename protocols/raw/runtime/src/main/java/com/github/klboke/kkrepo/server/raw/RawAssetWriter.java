@@ -251,10 +251,14 @@ class RawAssetWriter {
           now,
           blobAttrs));
     }
-    if (extraBlobAttributes != null && !extraBlobAttributes.isEmpty()
-        && !blobAttrs.equals(persisted.attributes())) {
-      assetDao.updateBlobAttributes(persisted.id(), blobAttrs);
-      persisted = persisted.withAttributes(blobAttrs);
+    if (extraBlobAttributes != null && !extraBlobAttributes.isEmpty()) {
+      // The row may already back live assets: add the staged attributes without dropping theirs.
+      Map<String, Object> merged = new LinkedHashMap<>(persisted.attributes());
+      merged.putAll(blobAttrs);
+      if (!merged.equals(persisted.attributes())) {
+        assetDao.updateBlobAttributes(persisted.id(), merged);
+        persisted = persisted.withAttributes(merged);
+      }
     }
     return persisted;
   }

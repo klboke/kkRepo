@@ -74,8 +74,13 @@ final class CondaStagingContentAdapter extends PathReplayStagingAdapter {
     }
     CondaArchiveInspector.InspectedPackage inspected =
         inspector.inspect(body, path.filename(), path.subdir());
-    AssetBlobRecord blob = hosted.storeStagedBlobFile(
-        runtime, path.canonicalPath(), inspected.file(), contentType, Map.of(), actor, ip);
+    AssetBlobRecord blob;
+    try {
+      blob = hosted.storeStagedBlobFile(
+          runtime, path.canonicalPath(), inspected.file(), contentType, Map.of(), actor, ip);
+    } finally {
+      CondaArchiveInspector.delete(inspected.file());
+    }
     Map<String, Object> metadata = new LinkedHashMap<>(inspected.metadata());
     metadata.remove("base_url");
     metadata.remove("download_url");

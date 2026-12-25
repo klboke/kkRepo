@@ -3442,4 +3442,33 @@ class RepositoryServiceTest {
   private static BlobStoreRecord blobStore(long id, String name) {
     return new BlobStoreRecord(id, name, "s3", null, null, "bucket", null, Map.of());
   }
+
+  @Test
+  void aGroupWriteTargetMustBeAHostedMemberOfTheSameFormat() {
+    StubRepositoryDao repositories = new StubRepositoryDao(
+        helmRepository(61L, "helm-private", RepositoryType.HOSTED),
+        helmRepository(62L, "helm-other", RepositoryType.HOSTED),
+        helmRepository(63L, "helm-nested", RepositoryType.GROUP),
+        rHostedRepository(71L, "cran"));
+    RepositoryService service = service(repositories);
+
+    RepositoryView created = service.create(helmGroup("helm-all", " helm-private "));
+    assertEquals("helm-private", created.group().writeRepository());
+    assertNull(service.create(helmGroup("helm-read-only", " ")).group().writeRepository());
+
+    for (Map.Entry<String, String> invalid : Map.of(
+        "helm-bad", "the group itself", "missing", "not a repository",
+        "cran", "different format", "helm-nested", "must be a hosted",
+        "helm-other", "must be a group member").entrySet()) {
+      RepositoryValidationException error = assertThrows(RepositoryValidationException.class,
+          () -> service.create(helmGroup("helm-bad", invalid.getKey())));
+      assertTrue(error.getMessage().contains(invalid.getValue()), error.getMessage());
+    }
+  }
+
+  private static CreateCommand helmGroup(String name, String writeRepository) {
+    return new CreateCommand(name, "helm-group", true, "default", true,
+        null, null, null, null, null,
+        new GroupSettings(List.of("helm-private", "helm-nested"), writeRepository, null));
+  }
 }

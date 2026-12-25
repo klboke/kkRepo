@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.pub;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -77,5 +78,31 @@ class PubStagingServiceTest {
         1L, 1L, "blob-ref", new byte[32], "objects/pub", new byte[32], "1".repeat(40),
         "2".repeat(64), "3".repeat(32), 1L, "application/octet-stream", "alice",
         "127.0.0.1", now, now, Map.of());
+  }
+
+  @Test
+  void onlyACompletedUploadOfTheSameApiKeyCanBeFinalized() {
+    when(sessions.lock(1L, "session-1")).thenReturn(Optional.of(session("CREATED", null)));
+    assertThrows(PubExceptions.BadRequestException.class, () -> finalizeWith(7L));
+    when(sessions.lock(1L, "session-1")).thenReturn(
+        Optional.of(session(PubUploadSessionDao.STATUS_UPLOADED, 8L)));
+    assertThrows(PubExceptions.BadRequestException.class, () -> finalizeWith(7L));
+    assertThrows(PubExceptions.PubNotFoundException.class, () -> finalizeWith(8L),
+        "the uploaded blob was garbage collected");
+    org.mockito.Mockito.verifyNoInteractions(staging);
+    verify(sessions, org.mockito.Mockito.never()).markFinalized(anyLong(), any());
+  }
+
+  private void finalizeWith(long apiKey) {
+    service.finalizeStaged(
+        runtime, "session-1", "staging-1", "alice", apiKey, "127.0.0.1", actor, false);
+  }
+
+  private static PubUploadSessionRecord session(String status, Long apiKey) {
+    Instant now = Instant.now();
+    return new PubUploadSessionRecord(
+        1L, 1L, "session-1", "token", "alice", apiKey, status,
+        now.plusSeconds(3600), 1L, "blob-ref", "objects/pub", "md5", "sha1", "sha256",
+        "sha512", 1L, "demo", "1.0.0", Map.of(), null, null, now, now);
   }
 }

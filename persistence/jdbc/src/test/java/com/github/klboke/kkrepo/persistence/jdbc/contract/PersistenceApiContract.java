@@ -8889,6 +8889,20 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void repositoriesAreLoadedInOneBatchOrderedByName() {
+    String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
+    long second = createRepository("batch-b-" + suffix, RepositoryFormat.RAW);
+    long first = createRepository("batch-a-" + suffix, RepositoryFormat.RAW);
+
+    assertEquals(List.of(first, second), stores().repositories()
+        .findByIds(java.util.Arrays.asList(second, null, first, second, Long.MAX_VALUE)).stream()
+        .map(repository -> repository.id()).toList());
+    assertEquals(List.of(), stores().repositories().findByIds(null));
+    assertEquals(List.of(), stores().repositories()
+        .findByIds(java.util.Collections.singletonList(null)));
+  }
+
+  @Test
   void stagingSessionsItemsAndPromotionsRoundTripWithRevisionFence() {
     StagingDao dao = stores().staging();
     String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
