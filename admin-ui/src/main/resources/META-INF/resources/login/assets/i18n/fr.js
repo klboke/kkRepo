@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("fr", {
+    "Last updated": "Dernière mise à jour",
+    "Last downloaded": "Dernier téléchargement",
+    "No recorded download": "Aucun téléchargement enregistré",
+    "Use the last update when no download is recorded": "Utiliser la dernière mise à jour si aucun téléchargement n’est enregistré",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "Seules les requêtes GET autorisées et réussies sont comptabilisées. Les requêtes HEAD sont ignorées. Le nettoyage attend la fin de la période d’observation et du délai de sécurité.",
     "Release type": "Type de version",
     "All versions": "Toutes les versions",
     "Stable releases": "Versions stables",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("fr", {
     "Anonymous": "Anonyme",
     "Unauthenticated requests use this account’s repository read permissions.": "Les requêtes non authentifiées utilisent les droits de lecture de ce compte sur les dépôts.",
     "Turning off anonymous reads keeps the account settings below.": "Désactiver la lecture anonyme conserve les paramètres du compte ci-dessous.",
+    "Allowed IPs and CIDRs": "Adresses IP et réseaux CIDR autorisés",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "Cette restriction concerne uniquement le compte anonyme. Ses autorisations actuelles restent en vigueur.",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "Saisissez une adresse IPv4 ou IPv6 ou un réseau CIDR par ligne. Laissez vide pour autoriser toutes les sources.",
+    "Remove all source restrictions?": "Supprimer toutes les restrictions d’origine ?",
+    "When anonymous access is enabled, this account will be available from any IP address.": "Si l’accès anonyme est activé, ce compte sera accessible depuis n’importe quelle adresse IP.",
+    "This change applies to all repositories.": "Cette modification s’applique à tous les dépôts.",
     "Anonymous identity": "Identité anonyme",
     "Identifies anonymous requests. Permissions come from the local account.": "Identifie les requêtes anonymes. Les autorisations proviennent du compte local.",
     "Use an active local account.": "Utilisez un compte local actif.",

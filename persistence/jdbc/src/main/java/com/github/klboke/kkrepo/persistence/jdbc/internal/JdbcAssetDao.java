@@ -440,10 +440,8 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         """, this::mapAssetWithBlob, repositoryId, Math.max(0, afterAssetId), Math.max(1, maxItems));
   }
 
-  @Override
-  public List<AssetWithBlob> listUnboundAssetWithBlobPage(
-      long repositoryId, long afterAssetId, int maxItems) {
-    return jdbcTemplate.query("""
+  private String unboundAssetPage() {
+    return """
         WITH bounded AS %s (
           SELECT id
           FROM asset
@@ -453,6 +451,29 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
           ORDER BY %s, id
           LIMIT ?
         )
+        """.formatted(
+            materializedCteModifier,
+            unboundAssetRepositoryExpression,
+            unboundAssetRepositoryExpression);
+  }
+
+  @Override
+  public List<CleanupAsset> listUnboundCleanupAssets(long repositoryId, long afterAssetId, int maxItems) {
+    // Keep the asset's own nullable size intact: it is part of the deletion content token.
+    return jdbcTemplate.query(unboundAssetPage() + """
+        SELECT a.*, COALESCE(a.size, b.size, 0) AS estimated_bytes
+        FROM bounded
+        JOIN asset a ON a.id = bounded.id
+        LEFT JOIN asset_blob b ON a.size IS NULL AND b.id = a.asset_blob_id
+        ORDER BY a.id
+        """, (rs, row) -> new CleanupAsset(assetRowMapper.mapRow(rs, row), rs.getLong("estimated_bytes")),
+        repositoryId, Math.max(0, afterAssetId), Math.max(1, maxItems));
+  }
+
+  @Override
+  public List<AssetWithBlob> listUnboundAssetWithBlobPage(
+      long repositoryId, long afterAssetId, int maxItems) {
+    return jdbcTemplate.query(unboundAssetPage() + """
         SELECT a.*,
                b.id AS joined_blob_id,
                b.blob_store_id AS joined_blob_store_id,
@@ -474,10 +495,7 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
         JOIN asset a ON a.id = bounded.id
         LEFT JOIN asset_blob b ON b.id = a.asset_blob_id
         ORDER BY a.id
-        """.formatted(
-            materializedCteModifier,
-            unboundAssetRepositoryExpression,
-            unboundAssetRepositoryExpression), this::mapAssetWithBlob,
+        """, this::mapAssetWithBlob,
         repositoryId, Math.max(0, afterAssetId), Math.max(1, maxItems));
   }
 

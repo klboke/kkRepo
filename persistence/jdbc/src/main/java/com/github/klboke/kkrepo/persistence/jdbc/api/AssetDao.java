@@ -107,6 +107,19 @@ public interface AssetDao {
         .toList();
   }
 
+  /** A cleanup scan needs a size estimate, not storage keys, checksums or blob attributes. */
+  record CleanupAsset(AssetRecord asset, long estimatedBytes) {
+    public static CleanupAsset from(AssetWithBlob row) {
+      Long size = row.asset().size();
+      return new CleanupAsset(row.asset(), size != null ? size : row.blob() == null ? 0 : row.blob().size());
+    }
+  }
+
+  default List<CleanupAsset> listUnboundCleanupAssets(long repositoryId, long afterAssetId, int maxItems) {
+    return listUnboundAssetWithBlobPage(repositoryId, afterAssetId, maxItems).stream()
+        .map(CleanupAsset::from).toList();
+  }
+
   /**
    * Returns a stable keyset page of assets whose owning component has exactly the requested name,
    * compared case-sensitively.

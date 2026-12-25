@@ -44,6 +44,11 @@ function maybeKv(label, value, opts = {}) {
   return kv(label, value, opts);
 }
 
+function lastDownloadedRow(detail) {
+  if (!detail || detail.content?.generated) return "";
+  return kv("Last downloaded", detail.lastDownloadedAt ? formatInstant(detail.lastDownloadedAt) : "No recorded download");
+}
+
 function codeValue(value) {
   return value ? `<code>${escapeHtml(value)}</code>` : "-";
 }
@@ -193,6 +198,7 @@ function renderGenericAssetSummaryPanel(entry, detail, sourceRepository, uploade
         ${kv("Size", formatBytesDetail(detail?.size ?? entry.size))}
         ${kv("Content-Type", detail?.contentType || entry.contentType || "-")}
         ${kv("Last updated", formatInstant(detail?.lastUpdatedAt || entry.lastUpdatedAt))}
+        ${lastDownloadedRow(detail)}
         ${kv("SHA-1", codeValue(detail?.checksum?.sha1 || entry.sha1 || "-"), { raw: true })}
       </div>
     </section>`;
@@ -286,6 +292,7 @@ export {
   codeValue,
   detailPaneMount,
   kv,
+  lastDownloadedRow,
   maybeKv,
   parseGav,
   shortDigest,

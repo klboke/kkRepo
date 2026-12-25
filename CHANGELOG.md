@@ -4,6 +4,28 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.8.1 - 2026-12-25
+
+### Added
+
+- Limit anonymous access to up to 256 IPv4 or IPv6 addresses and CIDR ranges in **Security → Anonymous**. The list applies to repository requests, Browse, search and anonymous Docker token issuance and reuse. An empty list leaves access unchanged. Repository permissions still come from the anonymous account's roles. (#726)
+
+### Fixed
+
+- Preserve a standalone `*` distribution on APT proxy repositories. After a Nexus migration, existing proxies work in Admin, the REST API and Terraform without a database repair or a second migration. Hosted repositories and metadata rebuilds still require a named distribution. (#725)
+- Let last-download cleanup policies use the file's last update when no download was recorded. A recorded download takes precedence. Browse shows when no download was recorded, and Try Run and execution history show which date determined a match. This does not create download records. (#729)
+- Align OIDC and LDAP fields, pickers and switches with other Admin form controls. (#722)
+
+### Changed
+
+- Reduce cleanup scan work while download tracking warms up and batch checks for protected Hugging Face revisions. (#729)
+- Avoid duplicate CI test runs and reuse database containers across isolated OHPM tests. (#727)
+
+### Upgrade Notes
+
+- Back up the database before upgrading. Flyway V80 adds a nullable source list on MySQL and PostgreSQL. Upgrade every replica before relying on source restrictions. Behind a reverse proxy, check `KKREPO_TRUSTED_PROXIES` and verify which client address kkRepo sees. (#726)
+- New last-download policies enable **Use the last update when no download is recorded** by default. Existing policies keep their previous behavior unless you opt in. Changing this setting pauses the schedule. Review **Try Run** before re-enabling it. The full tracking window and safety lag still apply. (#729)
+
 ## 1.8.0 - 2026-12-24
 
 ### Security

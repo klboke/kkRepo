@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("es", {
+    "Last updated": "Última actualización",
+    "Last downloaded": "Última descarga",
+    "No recorded download": "Sin descargas registradas",
+    "Use the last update when no download is recorded": "Usar la última actualización si no hay descargas registradas",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "Solo cuentan las solicitudes GET autorizadas y correctas. Las solicitudes HEAD no cuentan. La limpieza espera a que finalicen el periodo de observación y el margen de seguridad.",
     "Release type": "Tipo de versión",
     "All versions": "Todas las versiones",
     "Stable releases": "Versiones estables",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("es", {
     "Anonymous": "Anónimo",
     "Unauthenticated requests use this account’s repository read permissions.": "Las solicitudes sin autenticar usan los permisos de lectura de repositorios de esta cuenta.",
     "Turning off anonymous reads keeps the account settings below.": "Al desactivar la lectura anónima se conserva la configuración de la cuenta.",
+    "Allowed IPs and CIDRs": "Direcciones IP y redes CIDR permitidas",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "Esta restricción solo afecta a la cuenta anónima. Se mantienen sus permisos actuales.",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "Introduce una dirección IPv4 o IPv6 o una red CIDR por línea. Deja el campo vacío para permitir cualquier origen.",
+    "Remove all source restrictions?": "¿Eliminar todas las restricciones de origen?",
+    "When anonymous access is enabled, this account will be available from any IP address.": "Si se habilita el acceso anónimo, esta cuenta estará disponible desde cualquier dirección IP.",
+    "This change applies to all repositories.": "Este cambio se aplica a todos los repositorios.",
     "Anonymous identity": "Identidad anónima",
     "Identifies anonymous requests. Permissions come from the local account.": "Identifica las solicitudes anónimas. Los permisos proceden de la cuenta local.",
     "Use an active local account.": "Usa una cuenta local activa.",

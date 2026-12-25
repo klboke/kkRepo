@@ -26,7 +26,11 @@ index。英文版见 [APT / Debian Repository Guide](../../en/repository-guides/
 | Valid Until days | 可选，范围 `0`-`3650` | 只作用于本地重签名的 Release metadata |
 | Origin / Label | 默认 `kkRepo` | 只作用于本地重签名的 Release metadata |
 
-Distribution、component 和 architecture 都按安全 path segment 校验。Hosted 上传包的 control
+从 Nexus 迁移或通过 REST 更新 APT proxy 时，Distribution 字段中的单独一个 `*` 会原样保留。
+要代理多个发行版，请关闭 **Enforce distribution**。开启后会按字面值匹配，配置为 `*` 时，
+对具体发行版的请求都会返回 404。重建元数据时请指定具体的发行版名称，例如 `bookworm`。
+
+发行版名称、component 和 architecture 都按安全 path segment 校验。Hosted 上传包的 control
 archive architecture 既不是 `all`、也不在已配置列表中时，请求会被拒绝。
 
 ## 签名密钥

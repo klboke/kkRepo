@@ -163,7 +163,7 @@ class DockerAuthServiceTest {
 
     assertThrows(DockerProtocolException.class,
         () -> service.grant(request, "registry", List.of("registry:catalog:*")));
-    verify(authentication, org.mockito.Mockito.never()).authenticateAnonymous();
+    verify(authentication, org.mockito.Mockito.never()).authenticateAnonymous(any());
     org.mockito.Mockito.verifyNoInteractions(tokenDao);
   }
 
@@ -174,7 +174,7 @@ class DockerAuthServiceTest {
     AccessDecisionService access = mock(AccessDecisionService.class);
     var subject = new AuthenticatedSubject("Local", "anonymous", "local", null,
         new PermissionSubject("Local", "anonymous", Set.of("single-repo-reader"), null));
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(subject));
     DockerAuthService service = new DockerAuthService(tokenDao, mock(DockerRegistryDao.class), authentication, access, 900);
 
     service.grant(new MockHttpServletRequest("GET", "/service/rest/v1/docker/token"),
@@ -193,20 +193,30 @@ class DockerAuthServiceTest {
         new PermissionSubject("Local", "anonymous", Set.of("single-repo-reader"), null));
     when(tokenDao.findValid(anyString(), any())).thenReturn(Optional.of(new DockerAuthTokenDao.TokenRecord(
         "hash", DockerAuthService.ANONYMOUS_SUBJECT_SOURCE, "anonymous", "local", null, null, TokenKind.USER,
-        Map.of("scopes", List.of()), Instant.now().plusSeconds(60))));
+        Map.of("scopes", List.of(Map.of("repository", "proxy", "imageName", "team/app", "actions", List.of("pull")))),
+        Instant.now().plusSeconds(60))));
     DockerAuthService service = new DockerAuthService(tokenDao, mock(DockerRegistryDao.class),
         authentication, mock(AccessDecisionService.class), 900);
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.of(subject));
-    assertEquals(Optional.of(subject), service.authenticateBearer("anonymous-token"));
+    var allowed = new MockHttpServletRequest();
+    var denied = new MockHttpServletRequest();
+    when(authentication.authenticateAnonymousFresh(allowed)).thenReturn(Optional.of(subject));
+    assertEquals(Optional.of(subject), service.authenticateBearer(allowed, "anonymous-token"));
 
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.empty());
-    assertTrue(service.authenticateBearer("anonymous-token").isEmpty());
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.of(new AuthenticatedSubject(
+    assertTrue(service.authenticateBearer(denied, "anonymous-token").isEmpty());
+    var manifest = manifestPath("sha256:" + "a".repeat(64));
+    assertEquals(subject, service.authenticateBearer(
+        allowed, "anonymous-token", 1L, "proxy", "team/app", "pull", manifest).orElseThrow().subject());
+    assertTrue(service.authenticateBearer(
+        denied, "anonymous-token", 1L, "proxy", "team/app", "pull", manifest).isEmpty());
+
+    when(authentication.authenticateAnonymousFresh(allowed)).thenReturn(Optional.empty());
+    assertTrue(service.authenticateBearer(allowed, "anonymous-token").isEmpty());
+    when(authentication.authenticateAnonymousFresh(allowed)).thenReturn(Optional.of(new AuthenticatedSubject(
         "Local", "replacement", "local", null, subject.permissionSubject())));
-    assertTrue(service.authenticateBearer("anonymous-token").isEmpty());
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.of(new AuthenticatedSubject(
+    assertTrue(service.authenticateBearer(allowed, "anonymous-token").isEmpty());
+    when(authentication.authenticateAnonymousFresh(allowed)).thenReturn(Optional.of(new AuthenticatedSubject(
         "Local", "anonymous", "other-realm", null, subject.permissionSubject())));
-    assertTrue(service.authenticateBearer("anonymous-token").isEmpty());
+    assertTrue(service.authenticateBearer(allowed, "anonymous-token").isEmpty());
     verify(authentication, org.mockito.Mockito.never()).authenticateStoredSubject(any(), any(), any(), any(), any());
   }
 
@@ -328,6 +338,7 @@ class DockerAuthServiceTest {
         .thenReturn(Optional.of(stored));
     DockerAuthService.BearerAuthentication scannerAuthentication =
         service.authenticateBearer(
+                new MockHttpServletRequest(),
                 token,
                 7L,
                 "docker-hosted",
@@ -340,6 +351,7 @@ class DockerAuthServiceTest {
         scannerAuthentication.subject().source());
     assertTrue(scannerAuthentication.internalScanner());
     assertTrue(service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -348,6 +360,7 @@ class DockerAuthServiceTest {
             manifestPath(childDigest))
         .isPresent());
     assertTrue(service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -358,6 +371,7 @@ class DockerAuthServiceTest {
     assertThrows(
         DockerProtocolException.class,
         () -> service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -367,6 +381,7 @@ class DockerAuthServiceTest {
     assertThrows(
         DockerProtocolException.class,
         () -> service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -376,6 +391,7 @@ class DockerAuthServiceTest {
     assertThrows(
         DockerProtocolException.class,
         () -> service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -385,6 +401,7 @@ class DockerAuthServiceTest {
     assertThrows(
         DockerProtocolException.class,
         () -> service.authenticateBearer(
+            new MockHttpServletRequest(),
             token,
             7L,
             "docker-hosted",
@@ -438,6 +455,7 @@ class DockerAuthServiceTest {
 
     DockerAuthService.BearerAuthentication restored =
         service.authenticateBearer(
+                new MockHttpServletRequest(),
                 "token",
                 7L,
                 "docker-hosted",
@@ -564,7 +582,7 @@ class DockerAuthServiceTest {
     when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
 
     DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
-        "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
+        new MockHttpServletRequest(), "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
 
     // The restriction stored in the bearer survives the API key: the manifest PUT still resolves
     // to session 7 instead of the live repository.
@@ -605,7 +623,7 @@ class DockerAuthServiceTest {
     when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
 
     DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
-        "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
+        new MockHttpServletRequest(), "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
 
     assertFalse(authenticationResult.subject().isStagingToken());
     assertTrue(authenticationResult.subject().hasStagingClassification());

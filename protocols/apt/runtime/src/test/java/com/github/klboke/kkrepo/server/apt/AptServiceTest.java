@@ -26,6 +26,7 @@ import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -451,6 +452,39 @@ class AptServiceTest {
     assertEquals(200, fixture.service.get(runtime, "dists/stable/Release", false).status());
 
     verify(fixture.proxyProjection).refreshForResign(runtime, settings, "stable");
+  }
+
+  @Test
+  void wildcardProxyUsesRequestedSuitesAndStillHonorsExplicitEnforcement() {
+    Fixture fixture = new Fixture();
+    RepositoryRuntime runtime = runtime(RepositoryType.PROXY, "ALLOW", 60);
+    when(fixture.repositorySettings.get(runtime)).thenReturn(new AptRepositorySettings.Settings(
+        "*", "main", List.of("amd64"), false, false, false, null, "kkRepo", "kkRepo"));
+    for (String suite : List.of("bookworm", "trixie")) {
+      String path = "dists/" + suite + "/Release";
+      when(fixture.proxy.getMetadataFromUrlUnindexed(eq(runtime), eq(path), anyString(), eq(false)))
+          .thenReturn(RepositoryResponse.noBody(200));
+      assertEquals(200, fixture.service.get(runtime, path, false).status());
+    }
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "dists/*/Release", false));
+    when(fixture.repositorySettings.get(runtime)).thenReturn(new AptRepositorySettings.Settings(
+        "*", "main", List.of("amd64"), false, true, false, null, "kkRepo", "kkRepo"));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "dists/bookworm/Release", false));
+  }
+
+  @Test
+  void rebuildRequiresAConcreteSuiteForWildcardProxies() {
+    Fixture fixture = new Fixture();
+    RepositoryRuntime runtime = runtime(RepositoryType.PROXY, "ALLOW", 60);
+    when(fixture.repositorySettings.get(runtime)).thenReturn(new AptRepositorySettings.Settings(
+        "*", "main", List.of("amd64"), false, false, true, null, "kkRepo", "kkRepo"));
+    assertThrows(RepositoryValidationException.class,
+        () -> fixture.service.rebuild(runtime, null));
+    assertThrows(RepositoryValidationException.class,
+        () -> fixture.service.rebuild(runtime, " * "));
+    verify(fixture.registry, never()).markSuiteDirty(anyLong(), anyString(), any());
   }
 
   @Test
