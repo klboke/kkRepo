@@ -341,17 +341,21 @@ class RepositoryServiceTest {
         "yum-default", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null));
     assertEquals(0, defaulted.yum().repodataDepth());
+    assertEquals("PERMISSIVE", defaulted.yum().deployPolicy());
     RepositoryView nested = service.create(new CreateCommand(
         "yum-nested", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null, null, null, null,
         new YumSettings(1)));
     assertEquals(1, nested.yum().repodataDepth());
+    RepositoryView strict = service.update("yum-nested", new UpdateCommand(
+        null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(null, "strict")));
+    assertEquals(new YumSettings(1, "STRICT"), strict.yum());
     service.update("yum-default", new UpdateCommand(
         false, null, null, new HostedSettings("ALLOW_ONCE", null, null), null, null, null, null, null));
     org.mockito.Mockito.verifyNoInteractions(queue);
     RepositoryView updated = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(2)));
-    assertEquals(2, updated.yum().repodataDepth());
+    assertEquals(new YumSettings(2, "STRICT"), updated.yum());
     RepositoryView preserved = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null));
     assertEquals(2, preserved.yum().repodataDepth());
@@ -379,7 +383,7 @@ class RepositoryServiceTest {
 
       int expectedDepth = attributes.isEmpty() ? 0 : 1;
       assertEquals(expectedDepth, service.update("yum-legacy", unchanged).yum().repodataDepth());
-      assertEquals(Map.of("repodataDepth", expectedDepth),
+      assertEquals(Map.of("repodataDepth", expectedDepth, "deployPolicy", "PERMISSIVE"),
           repositories.findByName("yum-legacy").orElseThrow().attributes().get("yum"));
       // A second service represents another replica reading the persisted initialization.
       RepositoryService sibling = service(repositories);

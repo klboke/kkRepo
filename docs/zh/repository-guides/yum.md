@@ -49,6 +49,20 @@ curl -u alice:"$KKREPO_PASSWORD" \
 
 只有 hosted 接受发布。Package path 应保持稳定，使外部脚本和仓库 metadata 指向同一 asset。
 
+## Hosted 仓库的布局策略
+
+管理台新建仓库时，**布局策略**默认选中 **Strict**，允许上传 RPM 和
+`repodata/comps.xml`、`repodata/comps.xml.gz` 等软件包组定义文件。
+其他路径会在写入前返回 HTTP 400。切换策略不会删除已有文件，也不会触发仓库元数据重建。
+
+用 `mvn deploy:deploy-file` 发布 RPM 时，请选择 **Permissive**，允许 Maven 同时上传 POM、
+`maven-metadata.xml` 及其校验文件。启用禁止重复部署（`ALLOW_ONCE`）后，Maven 仍可刷新
+元数据和校验文件，已发布的 RPM 和 POM 则不能覆盖。
+
+Hosted 仓库 API 的 `yum.deployPolicy` 支持 `STRICT` 和 `PERMISSIVE`。
+通过 API 新建仓库时省略该字段，以及升级前未保存策略的仓库，均沿用宽松行为。
+更新时省略该字段会保留当前策略。从 Nexus 迁移仓库配置时会保留源仓库明确指定的策略。
+
 ## 按发行版生成子目录元数据
 
 如果 DNF 的 baseurl 以 `/fedora-$releasever/` 结尾，请将 hosted 仓库的 **元数据目录深度

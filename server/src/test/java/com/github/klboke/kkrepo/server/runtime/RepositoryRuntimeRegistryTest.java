@@ -108,6 +108,16 @@ class RepositoryRuntimeRegistryTest {
   }
 
   @Test
+  void yumLayoutPolicyComesFromTheHostedCatalog() {
+    FakeRepositoryDao dao = new FakeRepositoryDao();
+    dao.add(new RepositoryRecord(1L, "packages", RepositoryFormat.YUM, RepositoryType.HOSTED,
+        "yum-hosted", true, 1L, null, null, null, null, "ALLOW", true,
+        Map.of("yum", Map.of("deployPolicy", "STRICT"))), List.of());
+    assertEquals("STRICT", new RepositoryRuntimeRegistry(dao, 0).resolve("packages")
+        .orElseThrow().layoutPolicy());
+  }
+
+  @Test
   void resolveTruncatesRecursiveGroupMembers() {
     FakeRepositoryDao dao = new FakeRepositoryDao();
     RepositoryRecord root = repo(1, "root", RepositoryType.GROUP);

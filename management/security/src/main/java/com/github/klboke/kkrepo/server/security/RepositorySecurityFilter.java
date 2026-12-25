@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.session.web.http.SessionRepositoryFilter;
@@ -79,6 +80,14 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private ConanBearerAuthentication conanAuth;
   private GitLfsAuthorization gitLfsAccess;
   private OhpmAuthorization ohpmAccess;
+
+  private String basicRealm = "kkrepo";
+
+  /** Clients such as sbt and Ivy select a stored credential by realm, not only by host. */
+  @Value("${kkrepo.compatibility.basic-realm:kkrepo}")
+  void setBasicRealm(String basicRealm) {
+    this.basicRealm = basicRealm;
+  }
 
   @Autowired
   void setOhpmAccess(OhpmAuthorization access) {
@@ -677,7 +686,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
           HttpHeaders.WWW_AUTHENTICATE,
           "Bearer realm=\"Conan API\", Basic realm=\"kkrepo\"");
     } else {
-      response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"kkrepo\"");
+      response.setHeader(
+          HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"" + quoteHeaderValue(basicRealm) + "\"");
     }
     if (repository.format() == RepositoryFormat.SWIFT) {
       swiftProblem(
