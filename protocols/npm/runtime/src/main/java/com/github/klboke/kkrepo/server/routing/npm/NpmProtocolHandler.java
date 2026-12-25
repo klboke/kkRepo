@@ -78,7 +78,7 @@ public final class NpmProtocolHandler implements RepositoryProtocolHandler {
       }
       case "PUT" -> put(runtime, rawPath, request);
       case "DELETE" -> delete(runtime, rawPath, request);
-      case "POST" -> post(parser.parse(rawPath), request);
+      case "POST" -> throw postRefusal(parser.parse(rawPath), request);
       default -> throw new RepositoryExceptions.MethodNotAllowed(
           context.method() + " is not supported for " + runtime.format() + " repositories");
     };
@@ -122,15 +122,15 @@ public final class NpmProtocolHandler implements RepositoryProtocolHandler {
     return http.toStreamingResponse(resp);
   }
 
-  private ResponseEntity<?> post(NpmPath path, HttpServletRequest request) {
+  private static RuntimeException postRefusal(NpmPath path, HttpServletRequest request) {
     if (path.kind() == NpmPath.Kind.ADVISORIES_BULK
         || path.kind() == NpmPath.Kind.AUDIT || path.kind() == NpmPath.Kind.AUDIT_QUICK) {
       // An empty report tells the client that every dependency was checked and is safe.
       // npm install sends these requests by default, so the refusal must not fill the log.
       request.setAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL, true);
-      throw new NpmExceptions.BadRequestException("npm audit is not supported by this repository");
+      return new NpmExceptions.BadRequestException("npm audit is not supported by this repository");
     }
-    throw new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
+    return new NpmExceptions.MethodNotAllowed("Unsupported npm POST path: " + path.rawPath());
   }
 
   private RepositoryResponse read(
