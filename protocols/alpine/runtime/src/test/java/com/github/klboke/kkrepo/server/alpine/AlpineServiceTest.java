@@ -765,7 +765,7 @@ class AlpineServiceTest {
       visitor.accept(kept);
       return null;
     }).when(registry).visitPackages(
-        eq(hosted.id()), eq("v3.20"), eq("main"), eq("x86_64"), any());
+        eq(hosted.id()), eq(NAMESPACE), eq("main"), eq("x86_64"), any());
 
     RepositoryResponse response = service.stagedIndex(
         hosted, index, List.of(staged), Set.of(live.path()), true);
