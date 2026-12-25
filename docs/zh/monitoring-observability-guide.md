@@ -355,6 +355,8 @@ KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUESTS=true
 KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUEST_EXCLUDED_STATUSES=477,488
 ```
 
+没有安全公告来源时，对 `npm audit` 请求的拒绝以 DEBUG 级别记录，因为 npm 每次安装都会发送一次此类请求。该请求仍计入仓库指标。
+
 排查建议：
 
 - 客户端拉包慢：先看 `Repository Request Latency`，再看 `Proxy Remote Latency` 和 `Blob Storage Latency`。

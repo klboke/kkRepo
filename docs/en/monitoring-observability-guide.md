@@ -361,6 +361,9 @@ KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUESTS=true
 KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUEST_EXCLUDED_STATUSES=477,488
 ```
 
+The refusal of an `npm audit` request without an advisory source is logged at DEBUG, because npm sends
+one such request for each install. The request still counts in the repository metrics.
+
 Troubleshooting suggestions:
 
 - Slow package pulls: check `Repository Request Latency`, then `Proxy Remote Latency` and `Blob Storage Latency`.
