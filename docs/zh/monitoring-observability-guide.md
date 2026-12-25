@@ -355,7 +355,10 @@ KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUESTS=true
 KKREPO_REPOSITORY_LOG_NON_SUCCESS_REQUEST_EXCLUDED_STATUSES=477,488
 ```
 
-没有安全公告来源时，对 `npm audit` 请求的拒绝以 DEBUG 级别记录，因为 npm 每次安装都会发送一次此类请求。该请求仍计入仓库指标。
+没有安全公告来源时，kkRepo 以 DEBUG 级别记录预期的 `npm audit` 拒绝响应。
+启用审计后，一次 `npm install` 或 `npm ci` 可能发出多次审计请求。例如，npm 10 在 Bulk Advisory
+接口返回 `400` 后，可能会改用 Quick Audit 接口。
+即使关闭 DEBUG 日志，`kkrepo_repository_requests_total` 仍会对每次审计请求单独计数，操作标签为 `operation="npm_audit"`。
 
 排查建议：
 

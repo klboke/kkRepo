@@ -479,6 +479,51 @@ class RepositoryRequestMetricsFilterTest {
   }
 
   @Test
+  void auditRefusalsReadLogParametersOnlyWhenDebugIsEnabled() throws Exception {
+    var registry = new SimpleMeterRegistry();
+    var filter = new RepositoryRequestMetricsFilter(new KkRepoMetrics(registry), true, "");
+    var request = new MockHttpServletRequest("POST", "/repository/npm-group/-/npm/v1/security/advisories/bulk") {
+      int parameterReads;
+
+      @Override
+      public Map<String, String[]> getParameterMap() {
+        parameterReads++;
+        return super.getParameterMap();
+      }
+    };
+    request.addParameter("token", "secret-token");
+    request.setAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+        repository("npm-group", RepositoryFormat.NPM, RepositoryType.GROUP));
+    request.setAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL, true);
+    FilterChain refuse = (req, resp) -> ((MockHttpServletResponse) resp).setStatus(400);
+
+    Logger logger = (Logger) LoggerFactory.getLogger(RepositoryRequestMetricsFilter.class);
+    Level previous = logger.getLevel();
+    var appender = attachAppender();
+    try {
+      logger.setLevel(Level.INFO);
+      filter.doFilter(request, new MockHttpServletResponse(), refuse);
+      assertEquals(0, request.parameterReads);
+      assertTrue(appender.list.isEmpty());
+
+      logger.setLevel(Level.DEBUG);
+      filter.doFilter(request, new MockHttpServletResponse(), refuse);
+    } finally {
+      logger.setLevel(previous);
+      detachAppender(appender);
+    }
+
+    assertEquals(1, request.parameterReads);
+    assertEquals(1, appender.list.size());
+    var event = appender.list.getFirst();
+    assertEquals(Level.DEBUG, event.getLevel());
+    assertTrue(event.getFormattedMessage().contains("token=[<redacted>]"));
+    assertFalse(event.getFormattedMessage().contains("secret-token"));
+    assertEquals(2.0, registry.get("kkrepo_repository_requests_total")
+        .tags("operation", "npm_audit", "status", "400").counter().count());
+  }
+
+  @Test
   void doesNotParseOrLogMultipartBodiesForNonSuccessRequests() throws Exception {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
     RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(

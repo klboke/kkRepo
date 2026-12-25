@@ -125,6 +125,9 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
     Level level = status == 400
         && request.getAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL) != null
             ? Level.DEBUG : Level.WARN;
+    if (!log.isEnabledForLevel(level)) {
+      return;
+    }
     log.atLevel(level).log(
         "Repository request completed with non-success status: status={} method={} uri={} path={} params={} "
             + "repo={} format={} type={} operation={} route={} user={} userSource={} remoteAddr={} "
