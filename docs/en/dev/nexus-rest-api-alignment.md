@@ -475,10 +475,11 @@ selectors apply to each asset. A group lists the assets of its hosted and proxy 
 order, under the name and the URL of the group. A path that two members hold is listed for each of
 them. The page size is that of `/v1/search/assets`; follow `continuationToken`.
 
-`DELETE /v1/assets/{id}` works for hosted Raw, Git LFS, Maven, npm and Yum repositories and obeys the
-write policy. An ID that no longer names the stored asset gives 404, also when the same path was
-published again. For npm the ID of a tarball deletes that version, and the last version removes the
-package. Two answers differ from Nexus: the ID of an npm packument cannot be deleted, and neither can
+`DELETE /v1/assets/{id}` works for hosted Raw, Git LFS, Maven, npm and Yum repositories. For Maven, npm
+and Yum it obeys the write policy. The ID of a deleted asset gives 404, also when the same path was
+published again. An overwrite keeps the ID, as in Nexus. For npm the ID of a tarball deletes that
+version, and the last version removes the package. For Maven the call deletes only the named file, as
+in Nexus: its checksum files have their own IDs. Two answers differ from Nexus: the ID of an npm packument cannot be deleted, and neither can
 an ID from a group listing, for which Nexus deletes the asset of the member.
 
 Two compat tests cover this area when pointed at a Nexus instance:

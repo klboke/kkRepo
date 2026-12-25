@@ -147,6 +147,9 @@ class BrowseContentDeleteControllerTest {
     // Another request with the same ID waited for the lock, and the row is gone.
     assertEquals(0, fixture.controller.deleteAsset("releases", 21L, jar.path(), "alice"));
     verify(fixture.assetDao).deleteAssetById(21L);
+    InOrder locks = inOrder(fixture.assetDao);
+    locks.verify(fixture.assetDao).prepareWrite(1L, RepositoryFormat.MAVEN2, jar.path());
+    locks.verify(fixture.assetDao).findAssetByIdForUpdate(21L);
   }
 
   @Test
