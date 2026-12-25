@@ -149,6 +149,12 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
+登录页和 Browse 页面会将当前版本与 GitHub 最新 release 比较。在无法访问互联网的网络中，可关闭对 `api.github.com` 的请求：
+
+```bash
+KKREPO_VERSION_UPDATE_ENABLED=false
+```
+
 ## 资源规格
 
 起步建议：

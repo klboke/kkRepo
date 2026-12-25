@@ -51,7 +51,7 @@ class VersionUpdateControllerTest {
   void rejectsInvalidCurrentVersionBeforeCallingGitHub() {
     VersionUpdateController controller = new VersionUpdateController(() -> {
       throw new AssertionError("GitHub should not be called");
-    });
+    }, true);
 
     ResponseStatusException exception = assertThrows(
         ResponseStatusException.class,
@@ -61,10 +61,19 @@ class VersionUpdateControllerTest {
   }
 
   @Test
+  void disabledCheckNeverCallsGitHub() {
+    var controller = new VersionUpdateController(() -> {
+      throw new AssertionError("GitHub should not be called");
+    }, false);
+
+    assertEquals("unavailable", Objects.requireNonNull(controller.check("0.8.0").getBody()).status());
+  }
+
+  @Test
   void reportsGitHubFailuresAsUnavailable() {
     VersionUpdateController controller = new VersionUpdateController(() -> {
       throw new IOException("GitHub unavailable");
-    });
+    }, true);
 
     ResponseEntity<VersionUpdateResponse> entity = controller.check("0.8.0");
     VersionUpdateResponse response = Objects.requireNonNull(entity.getBody());
@@ -93,6 +102,6 @@ class VersionUpdateControllerTest {
 
   private VersionUpdateController controller(String version, String releaseUrl) {
     return new VersionUpdateController(
-        () -> new LatestRelease(version, URI.create(releaseUrl)));
+        () -> new LatestRelease(version, URI.create(releaseUrl)), true);
   }
 }
