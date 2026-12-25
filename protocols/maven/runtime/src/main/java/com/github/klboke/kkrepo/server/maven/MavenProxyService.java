@@ -70,7 +70,7 @@ import org.springframework.stereotype.Service;
  *   <li>200 OK → stream upstream body straight to S3 via {@link MavenAssetWriter}, persist new
  *       blob + remote ETag/LM; we skip generating local checksum siblings because Maven clients
  *       request those URLs directly (and we want each cached as its own asset).</li>
- *   <li>404/410 → don't auto-block (legitimate miss); if we had cached, drop it; respond 404.</li>
+ *   <li>403/404/410 → serve cached content or return 404. A 403 does not change repository health.</li>
  *   <li>Other failures → {@link ProxyStateDao#recordFailure}; if {@code autoBlock} and we have a
  *       cached copy, serve stale; otherwise 502.</li>
  *   <li>Circuit breaker open (blocked_until &gt; now) → never call upstream; serve stale or 502.</li>
@@ -226,11 +226,12 @@ public class MavenProxyService {
     if (fresh) {
       return serveCached(cached.get(), headOnly, path);
     }
-    if (negativeCache != null
-        && negativeCache.isNotFoundCached(runtime, LiteralPercentPaths.upstreamKey(path.path()))) {
+    boolean miss = negativeCache != null
+        && negativeCache.isNotFoundCached(runtime, LiteralPercentPaths.upstreamKey(path.path()), headOnly);
+    if (miss && cached.isEmpty()) {
       throw new RepositoryExceptions.NotFoundException(path.path());
     }
-    if (proxyStateDao.isBlocked(runtime.id(), now)) {
+    if (miss || proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return serveCached(cached.get(), headOnly, path);
       throw new RepositoryExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
@@ -505,10 +506,14 @@ public class MavenProxyService {
           }
           return persistAndServe(runtime, path, result, headOnly, now);
         }
-        // 403 refuses one path, for example a package that the upstream quarantines. As in Nexus, the client
-        // gets 404 and the repository stays open for all other paths.
         if (status == 404 || status == 410 || status == 403) {
-          proxyStateDao.recordSuccess(runtime.id(), now);
+          // A delayed refusal must not clear a newer block recorded by another replica.
+          if (status != 403) {
+            proxyStateDao.recordSuccess(runtime.id(), now);
+          } else if (negativeCache != null) {
+            negativeCache.rememberRefused(runtime, LiteralPercentPaths.upstreamKey(path.path()), negativeToken,
+                headOnly, result.header("Retry-After"), clock.instant());
+          }
           if (cached.isPresent()) {
             return serveCached(cached.get(), headOnly, path);
           }

@@ -499,10 +499,45 @@ class NpmProxyRuntimeTest {
       respond(packageRoot.fetcher, new HttpRemoteFetcher.Result(403, Map.of(), InputStream.nullInputStream()));
       assertThrows(NpmExceptions.NpmNotFoundException.class,
           () -> packageRoot.service.getPackage(runtime, PACKAGE, "base", false));
-      verify(packageRoot.proxyStateDao).recordSuccess(eq(10L), any());
+      verify(packageRoot.proxyStateDao, never()).recordSuccess(eq(10L), any());
       verify(packageRoot.proxyStateDao, never()).recordFailure(anyLong(), anyLong(), any(), any());
+      verify(packageRoot.negativeCache).rememberRefused(
+          eq(runtime), eq("demo"), isNull(), eq(false), isNull(), any());
       verify(packageRoot.negativeCache, never()).rememberNotFound(any(), any(), any());
     }
+  }
+
+  @Test
+  void refusedTarballOnlyBacksOffTheTarballPath() throws Exception {
+    var runtime = runtime(1, 7L);
+    var f = fixture();
+    when(f.negativeCache.captureToken(runtime)).thenReturn("generation");
+    respond(f.fetcher, new HttpRemoteFetcher.Result(403, Map.of("Retry-After", "120"), InputStream.nullInputStream()));
+    assertThrows(NpmExceptions.NpmNotFoundException.class,
+        () -> f.service.getTarball(runtime, PACKAGE, TARBALL, false));
+    verify(f.negativeCache).rememberRefused(
+        eq(runtime), eq(TARBALL_PATH), eq("generation"), eq(false), eq("120"), any());
+    verify(f.proxyStateDao, never()).recordSuccess(anyLong(), any());
+    verify(f.proxyStateDao, never()).recordFailure(anyLong(), anyLong(), any(), any());
+  }
+
+  @Test
+  void refusalCooldownKeepsStaleContentAndReleaseAgeChecks() throws Exception {
+    var f = fixture();
+    var runtime = runtime(1, 7L);
+    var packageRoot = snapshot("demo", Instant.EPOCH, "package-root", Map.of());
+    var tarball = snapshot(TARBALL_PATH, Instant.EPOCH, "tarball", Map.of());
+    when(f.cache.find(eq(10L), eq("demo"), any())).thenReturn(Optional.of(packageRoot));
+    when(f.cache.find(eq(10L), eq(TARBALL_PATH), any())).thenReturn(Optional.of(tarball));
+    when(f.negativeCache.isNotFoundCached(any(), anyString())).thenReturn(true);
+    var local = RepositoryResponse.noBody(200);
+    when(f.hosted.getPackage(runtime, PACKAGE, "base", true, NpmPackumentVariant.FULL)).thenReturn(local);
+    when(f.hosted.getTarball(runtime, PACKAGE, TARBALL, true)).thenReturn(local);
+    assertSame(local, f.service.getPackage(runtime, PACKAGE, "base", true));
+    assertSame(local, f.service.getTarball(runtime, PACKAGE, TARBALL, true));
+    when(f.hosted.packageRoot(packageRoot)).thenReturn(Optional.of(packument("1.0.0", "2026-07-19T11:00:00Z")));
+    assertEquals(200, f.service.getPackage(runtime(1, 7L, 60), PACKAGE, "base", true).status());
+    verify(f.fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());
   }
 
   @Test
@@ -907,6 +942,16 @@ class NpmProxyRuntimeTest {
     assertThrows(NpmExceptions.BadUpstreamException.class,
         () -> ambiguous.service.getTarball(runtime, PACKAGE, TARBALL, false));
     verify(ambiguous.fetcher, never()).fetchWithBodyRetry(any(), anyString(), any());
+  }
+
+  @Test
+  void refusedSearchPreservesTheErrorWithoutChangingRepositoryHealth() throws Exception {
+    var fixture = fixture();
+    respond(fixture.fetcher, new HttpRemoteFetcher.Result(403, Map.of(), InputStream.nullInputStream()));
+    assertThrows(NpmExceptions.BadUpstreamException.class,
+        () -> fixture.service.search(runtime(60, 7L), "demo", 10));
+    verify(fixture.proxyStateDao, never()).recordSuccess(anyLong(), any());
+    verify(fixture.proxyStateDao, never()).recordFailure(anyLong(), anyLong(), any(), any());
   }
 
   @Test
