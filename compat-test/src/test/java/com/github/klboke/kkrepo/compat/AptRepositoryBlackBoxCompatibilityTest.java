@@ -154,6 +154,32 @@ class AptRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void migratedHostedWildcardRemainsVisibleWhenConfigured() throws Exception {
+    String name = System.getenv("APT_MIGRATED_WILDCARD_HOSTED_REPOSITORY");
+    assumeTrue(name != null && !name.isBlank(),
+        "Set APT_MIGRATED_WILDCARD_HOSTED_REPOSITORY to a hosted * repository migrated from Nexus");
+    Config config = configured();
+    assertHostedWildcard(config.nexusAdmin(), name);
+    if (!config.referenceOnly()) {
+      assertHostedWildcard(config.candidateAdmin(), name);
+      Exchange list = send(config.candidateAdmin().request("/internal/repositories").GET());
+      assertEquals(200, list.status(), list::text);
+      assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name));
+    }
+  }
+
+  private static void assertHostedWildcard(AdminEndpoint admin, String name) throws Exception {
+    for (String path : List.of("/service/rest/v1/repositories", "/service/rest/v1/repositorySettings")) {
+      Exchange list = send(admin.request(path).GET());
+      assertEquals(200, list.status(), path);
+      assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name), path);
+    }
+    Exchange detail = send(admin.request("/service/rest/v1/repositories/apt/hosted/" + encode(name)).GET());
+    assertEquals(200, detail.status(), detail::text);
+    assertEquals("*", JSON.readTree(detail.body()).path("apt").path("distribution").asText());
+  }
+
+  @Test
   void wildcardProxyDistributionRoundTripsThroughNexusRestWhenConfigured() throws Exception {
     Config config = configured();
     String name = "apt-wildcard-" + UUID.randomUUID().toString().substring(0, 8);

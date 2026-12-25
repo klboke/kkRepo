@@ -3,6 +3,10 @@ package com.github.klboke.kkrepo.server.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,6 +15,8 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class RepositoryRuntimeRegistryTest {
@@ -28,24 +35,93 @@ class RepositoryRuntimeRegistryTest {
     var shared = new InMemorySharedCache(mapper, 1000, null);
     var first = new RepositoryRuntimeRegistry(dao, shared, mapper, (CatalogCacheBroadcaster) null, 300);
     var second = new RepositoryRuntimeRegistry(dao, shared, mapper, (CatalogCacheBroadcaster) null, 300);
-    var settings = org.mockito.Mockito.mock(com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings.class);
+    var settings = mock(OutboundProxySettings.class);
     first.setOutboundProxySettings(settings);
     second.setOutboundProxySettings(settings);
     var record = new RepositoryRecord(42L, "system-proxy", RepositoryFormat.MAVEN2, RepositoryType.PROXY,
         "maven2-proxy", true, 1L, null, "http://packages.example.org", null, null, null, true,
         Map.of("proxy", Map.of("outboundProxyMode", "INHERIT")));
     dao.add(record, List.of());
-    var type = com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Type.HTTP;
-    var disabled = new com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig(type, "", 0, null, null,
+    var type = OutboundProxyConfig.Type.HTTP;
+    var disabled = new OutboundProxyConfig(type, "", 0, null, null,
         java.util.Set.of(), 0L);
-    var enabled = new com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig(type, "proxy.example.org", 3128,
+    var enabled = new OutboundProxyConfig(type, "proxy.example.org", 3128,
         "service", "secret", java.util.Set.of(), 1L);
-    org.mockito.Mockito.when(settings.runtimeProxy()).thenReturn(disabled);
+    when(settings.runtimeProxy()).thenReturn(disabled);
     assertEquals(disabled, first.resolve("system-proxy").orElseThrow().outboundProxy());
     assertEquals(disabled, second.resolve("system-proxy").orElseThrow().outboundProxy());
-    org.mockito.Mockito.when(settings.runtimeProxy()).thenReturn(enabled);
+    when(settings.runtimeProxy()).thenReturn(enabled);
     assertEquals(enabled, first.resolve("system-proxy").orElseThrow().outboundProxy());
     assertEquals(enabled, second.resolve("system-proxy").orElseThrow().outboundProxy());
+    assertEquals(2, dao.findByNameCalls);
+    assertTrue(shared.getString("repository-runtime", record.name()).isEmpty());
+  }
+
+  @Test
+  void nestedGroupReusesMembershipButLoadsOneCurrentProxyPerResolution() {
+    var dao = new FakeRepositoryDao();
+    var root = repo(1, "root", RepositoryType.GROUP);
+    var nested = repo(2, "nested", RepositoryType.GROUP);
+    var first = mavenProxyRepo(3, "first", Map.of("outboundProxyMode", "INHERIT"));
+    var second = mavenProxyRepo(4, "second", Map.of("outboundProxyMode", "INHERIT"));
+    var direct = mavenProxyRepo(5, "direct", Map.of("outboundProxyMode", "DIRECT"));
+    var own = mavenProxyRepo(6, "own", Map.of("outboundProxyType", "HTTP",
+        "outboundProxyHost", "own.example", "outboundProxyPort", 8080));
+    dao.add(root, List.of(first, nested));
+    dao.add(nested, List.of(direct, second, own));
+    var mapper = new ObjectMapper();
+    var shared = new InMemorySharedCache(mapper, 1000, null);
+    var broadcast = new InMemoryBroadcaster();
+    var registry = new RepositoryRuntimeRegistry(dao, shared, mapper, broadcast, 300);
+    registry.subscribeToCatalogBroadcast();
+    var settings = mock(OutboundProxySettings.class);
+    registry.setOutboundProxySettings(settings);
+    var enabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "proxy.example", 3128,
+        "user", "old", Set.of("*.internal"), 1L);
+    var rotated = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "proxy.example", 3128,
+        "user", "new", Set.of("*.other"), 2L);
+    var disabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "", 0, null, null, Set.of(), 3L);
+    when(settings.runtimeProxy()).thenReturn(enabled, rotated, disabled);
+
+    var initial = registry.resolve(root).orElseThrow();
+    assertEquals(enabled, initial.members().getFirst().outboundProxy());
+    assertEquals(enabled, initial.members().getLast().members().get(1).outboundProxy());
+    var warm = registry.resolve("root").orElseThrow();
+    assertEquals(rotated, warm.members().getFirst().outboundProxy());
+    assertEquals(rotated, warm.members().getLast().members().get(1).outboundProxy());
+    assertNull(warm.members().getLast().members().getFirst().outboundProxy());
+    assertEquals("own.example", warm.members().getLast().members().getLast().outboundProxy().host());
+    assertEquals(disabled, registry.resolveById(1).orElseThrow().members().getFirst().outboundProxy());
+    verify(settings, times(3)).runtimeProxy();
+    assertEquals(2, dao.listMembersCalls);
+    assertTrue(shared.getString("repository-runtime", root.name()).isEmpty());
+
+    dao.add(root, List.of(direct));
+    assertNull(registry.resolveFreshById(1).orElseThrow().members().getFirst().outboundProxy());
+    broadcast.publishRefresh("repository");
+    assertEquals(List.of("direct"), registry.resolve(root).orElseThrow().members().stream()
+        .map(RepositoryRuntime::name).toList());
+    verify(settings, times(3)).runtimeProxy();
+  }
+
+  @Test
+  void credentialsOnASiblingStillPreventCachingAnInheritedGroup() {
+    var dao = new FakeRepositoryDao();
+    var group = repo(1, "root", RepositoryType.GROUP);
+    var inherited = mavenProxyRepo(2, "first", Map.of("outboundProxyMode", "INHERIT"));
+    var secret = mavenProxyRepo(3, "private", Map.of("remotePassword", "test"));
+    dao.add(group, List.of(inherited, secret));
+    var mapper = new ObjectMapper();
+    var shared = new InMemorySharedCache(mapper, 1000, null);
+    var registry = new RepositoryRuntimeRegistry(dao, shared, mapper, (CatalogCacheBroadcaster) null, 300);
+    var settings = mock(OutboundProxySettings.class);
+    registry.setOutboundProxySettings(settings);
+    when(settings.runtimeProxy()).thenReturn(
+        new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "proxy.example", 3128, null, null));
+    registry.resolve("root").orElseThrow();
+    registry.resolve("root").orElseThrow();
+    assertEquals(2, dao.listMembersCalls);
+    assertTrue(shared.getString("repository-runtime", "root").isEmpty());
   }
 
   @Test
@@ -105,6 +181,16 @@ class RepositoryRuntimeRegistryTest {
       assertEquals(2, new RepositoryRuntimeRegistry(dao, 0).resolve("yum-import")
           .orElseThrow().yumRepodataDepth());
     }
+  }
+
+  @Test
+  void yumLayoutPolicyComesFromTheHostedCatalog() {
+    FakeRepositoryDao dao = new FakeRepositoryDao();
+    dao.add(new RepositoryRecord(1L, "packages", RepositoryFormat.YUM, RepositoryType.HOSTED,
+        "yum-hosted", true, 1L, null, null, null, null, "ALLOW", true,
+        Map.of("yum", Map.of("deployPolicy", "STRICT"))), List.of());
+    assertEquals("STRICT", new RepositoryRuntimeRegistry(dao, 0).resolve("packages")
+        .orElseThrow().layoutPolicy());
   }
 
   @Test
@@ -478,6 +564,7 @@ class RepositoryRuntimeRegistryTest {
     private final Map<String, RepositoryRecord> byName = new HashMap<>();
     private final Map<Long, List<RepositoryRecord>> members = new HashMap<>();
     private int findByNameCalls;
+    private int listMembersCalls;
 
     FakeRepositoryDao() {
       super(null, null);
@@ -502,6 +589,7 @@ class RepositoryRuntimeRegistryTest {
 
     @Override
     public List<RepositoryRecord> listMembers(long groupRepositoryId) {
+      listMembersCalls++;
       return members.getOrDefault(groupRepositoryId, List.of());
     }
   }

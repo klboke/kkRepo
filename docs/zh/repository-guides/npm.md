@@ -54,6 +54,10 @@ pnpm login --registry=https://nexus.example.com/repository/npm-hosted/
 
 - Hosted 发布会一起存储 package metadata、tarball、integrity 和 dist-tag。
 - Proxy 会把上游 tarball URL 重写为 kkRepo 地址，并分别缓存 metadata 与 content。
+- 上游对包元数据或 tarball 请求返回 HTTP 403 时，代理仍可返回符合发布时长策略的缓存副本。
+  没有副本时返回 404。启用负缓存后，每个副本默认等待 30 秒再重试该路径。
+  有效的 `Retry-After` 可调整等待时间，最长 30 分钟。搜索请求被上游拒绝时仍返回 502。
+  这些拒绝响应都不会改变仓库自动阻断状态。
 - Group 按成员优先级读取，并保证 metadata/tarball 从选中的同一来源解析。
 - 支持客户端所需的 npm audit 兼容入口；策略执行仍属于 kkRepo 安全扫描能力。
 

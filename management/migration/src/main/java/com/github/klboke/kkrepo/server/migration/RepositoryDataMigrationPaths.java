@@ -28,8 +28,15 @@ final class RepositoryDataMigrationPaths {
   static boolean requiresRefresh(RepositoryFormat format, String path) {
     // A packument has a stable path but changes whenever versions or dist-tags change.
     // Source blob checksums/lengths cannot identify its generated HTTP representation.
-    return format == RepositoryFormat.NPM
-        && new NpmPathParser().parse(path).kind() == NpmPath.Kind.PACKAGE_ROOT;
+    // The Maven and Yum indexes have the same property: a later run must copy them again, or the
+    // packages that it adds stay invisible to version ranges, snapshots and dnf.
+    return switch (format) {
+      case NPM -> new NpmPathParser().parse(path).kind() == NpmPath.Kind.PACKAGE_ROOT;
+      case MAVEN2 -> path.endsWith("/maven-metadata.xml");
+      case YUM -> path.endsWith("/maven-metadata.xml")
+          || path.startsWith("repodata/") || path.contains("/repodata/");
+      default -> false;
+    };
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

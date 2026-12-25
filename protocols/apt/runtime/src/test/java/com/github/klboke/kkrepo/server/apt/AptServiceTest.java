@@ -475,6 +475,26 @@ class AptServiceTest {
   }
 
   @Test
+  void migratedHostedWildcardCannotPublishPackagesOrMetadataUntilConfigured() throws Exception {
+    Fixture fixture = new Fixture();
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, "ALLOW", null);
+    when(fixture.repositorySettings.get(runtime)).thenReturn(new AptRepositorySettings.Settings(
+        "*", "main", List.of("amd64"), false, false, true, null, "kkRepo", "kkRepo"));
+    byte[] deb = archive("demo", "1.0-1", "amd64");
+    var failure = assertThrows(RepositoryExceptions.BadRequestException.class,
+        () -> fixture.service.publish(runtime, "demo.deb", new ByteArrayInputStream(deb),
+            null, null, "alice", "127.0.0.1"));
+    assertTrue(failure.getMessage().contains("distribution"));
+    assertThrows(RepositoryValidationException.class, () -> fixture.service.rebuild(runtime, null));
+    assertThrows(RepositoryValidationException.class, () -> fixture.service.rebuild(runtime, "stable"));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "dists/stable/Release", false));
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.get(runtime, "dists/*/Release", false));
+    org.mockito.Mockito.verifyNoInteractions(fixture.registry, fixture.assets, fixture.metadataBuilder);
+  }
+
+  @Test
   void rebuildRequiresAConcreteSuiteForWildcardProxies() {
     Fixture fixture = new Fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, "ALLOW", 60);
