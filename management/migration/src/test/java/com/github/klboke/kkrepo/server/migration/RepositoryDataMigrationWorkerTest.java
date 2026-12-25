@@ -18,6 +18,7 @@ import com.github.klboke.kkrepo.migration.nexus.NexusRestClient;
 import com.github.klboke.kkrepo.migration.nexus.NexusRestClient.RepositoryAssetMetadata;
 import com.github.klboke.kkrepo.migration.nexus.NexusRestClient.RepositoryAssetPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MigrationJobDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.AssetClaim;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
@@ -29,6 +30,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -183,12 +185,12 @@ class RepositoryDataMigrationWorkerTest {
       var paths = List.of(first, second, packagePath);
       var page = new RepositoryAssetPage("source", null, packagePath, true,
           paths.stream().map(path -> metadata(path, "2026-01-03T00:00:00Z")).toList(), List.of());
-      var packageHash = java.nio.ByteBuffer.wrap(
-          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(packagePath));
+      var packageHash = ByteBuffer.wrap(
+          PersistenceHashes.pathHash(packagePath));
       var existing = Map.of(packageHash, new RepositoryDataMigrationDao.TargetAssetRef(1L, 2L, 3L));
       when(fixture.migrationDao.findTargetAssetsByPathHash(eq(9L), any())).thenAnswer(invocation -> {
         List<byte[]> hashes = invocation.getArgument(1);
-        assertEquals(List.of(packageHash), hashes.stream().map(java.nio.ByteBuffer::wrap).toList());
+        assertEquals(List.of(packageHash), hashes.stream().map(ByteBuffer::wrap).toList());
         return existing;
       });
       invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
@@ -203,6 +205,58 @@ class RepositoryDataMigrationWorkerTest {
     } finally {
       fixture.worker.shutdown();
     }
+  }
+
+  @Test
+  void hostedYumChecksOnlyStoredFileDigestsInOneBatchBeforeReusingMutablePaths() {
+    String xml = "org/acme/dist/maven-metadata.xml";
+    String index = "repodata/primary.xml.gz";
+    String digest = "a".repeat(64);
+    var checksums = Map.<String, Object>of("checksum", Map.of("sha256", digest));
+    var page = new RepositoryAssetPage("source", null, index, true, List.of(
+        yumFile(xml, 12L, "xml", checksums),
+        yumFile(xml + ".md5", 32L, "md5", Map.of("checksums", Map.of("SHA-256", digest.toUpperCase()))),
+        yumFile(xml + ".sha1", 40L, "sha1", Map.of("checksum", Map.of("sha1", "b".repeat(40)))),
+        yumFile(xml + ".sha256", 64L, "sha256", Map.of("checksum", Map.of("sha256", "z".repeat(64)))),
+        yumFile(xml + ".sha512", 128L, "sha512", Map.of("checksum",
+            Map.of("sha256", digest, "sha-256", "b".repeat(64)))),
+        yumFile("repodata/missing", 10L, null, checksums),
+        yumFile("repodata/unknown-size", null, "blob", checksums),
+        yumFile("repodata/unknown-checksum", 10L, "blob", Map.of("other", Map.of("sha256", digest))),
+        yumFile(index, 500L, "index", Map.of("checksums", Map.of("sha-256", digest)))), List.of());
+    var expected = Map.of(
+        ByteBuffer.wrap(PersistenceHashes.pathHash(xml)), new RepositoryDataMigrationDao.ExpectedContent(digest, 12),
+        ByteBuffer.wrap(PersistenceHashes.pathHash(xml + ".md5")),
+        new RepositoryDataMigrationDao.ExpectedContent(digest.toUpperCase(), 32),
+        ByteBuffer.wrap(PersistenceHashes.pathHash(index)), new RepositoryDataMigrationDao.ExpectedContent(digest, 500));
+    var matches = Map.of(ByteBuffer.wrap(PersistenceHashes.pathHash(index)),
+        new RepositoryDataMigrationDao.TargetAssetRef(null, 2L, 3L));
+    for (String type : List.of("HOSTED", "PROXY")) {
+      Fixture fixture = fixture();
+      try {
+        var repo = repositoryJob(RepositoryFormat.YUM, Map.of("sourceType", type));
+        when(fixture.migrationDao.findMatchingTargetAssets(9L, expected)).thenReturn(matches);
+        invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
+            RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+        }, repo, page, null, null, false);
+        verify(fixture.migrationDao).findTargetAssetsByPathHash(9L, List.of());
+        if ("HOSTED".equals(type)) {
+          verify(fixture.migrationDao).findMatchingTargetAssets(9L, expected);
+        } else {
+          verify(fixture.migrationDao, never()).findMatchingTargetAssets(eq(9L), any());
+        }
+        verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq(index),
+            eq(true), eq(false), any(), eq("HOSTED".equals(type) ? matches : Map.of()));
+      } finally {
+        fixture.worker.shutdown();
+      }
+    }
+  }
+
+  private static RepositoryAssetMetadata yumFile(String path, Long size, String blob, Map<String, Object> attributes) {
+    return new RepositoryAssetMetadata("source", path, null, path, "yum", null, null, null, "NON_YUM",
+        "application/octet-stream", size, blob, null, null, null, null, null, null, attributes,
+        Map.of("sha256", "e".repeat(64)));
   }
 
   @Test

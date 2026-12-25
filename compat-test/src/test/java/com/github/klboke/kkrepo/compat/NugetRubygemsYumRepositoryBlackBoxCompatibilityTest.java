@@ -536,14 +536,20 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
           "sourceUsername", config.nexus.username().orElseThrow(),
           "sourcePassword", config.nexus.password().orElseThrow(),
           "repositories", List.of(repository), "checksumValidation", true));
-      // Same paths and lengths on both passes. Read every target file before the next import.
-      for (int pass = 1; pass <= 2; pass++) {
-        byte[] xml = ("<metadata><version>" + pass + "</version></metadata>").getBytes(StandardCharsets.UTF_8);
-        assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
-        for (var checksum : checksums.entrySet()) {
-          String file = path + checksum.getKey();
-          assert2xx("upload " + file, put(config.nexus.repository(repository, file),
-              checksumBytes(checksum.getValue(), xml), "text/plain"));
+      // Publish a same-length change, repeat unchanged, then repair just one stale target file.
+      for (int pass = 1; pass <= 4; pass++) {
+        byte[] xml = ("<metadata><version>" + Math.min(pass, 2) + "</version></metadata>")
+            .getBytes(StandardCharsets.UTF_8);
+        if (pass <= 2) {
+          assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
+          for (var checksum : checksums.entrySet()) {
+            String file = path + checksum.getKey();
+            assert2xx("upload " + file, put(config.nexus.repository(repository, file),
+                checksumBytes(checksum.getValue(), xml), "text/plain"));
+          }
+        } else if (pass == 4) {
+          assert2xx("replace target SHA-1", put(config.nexusPlus.repository(repository, path + ".sha1"),
+              "0".repeat(40).getBytes(StandardCharsets.US_ASCII), "text/plain"));
         }
 
         String api = "/internal/migration/nexus/repository-data";
@@ -552,7 +558,13 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         long jobId = MAPPER.readTree(started.body()).path("jobId").asLong();
         assertTrue(jobId > 0);
         String job = api + "/jobs/" + jobId;
-        awaitYumMigration(config.nexusPlus, job, false);
+        JsonNode discovery = awaitYumMigration(config.nexusPlus, job, false);
+        long pending = discovery.path("discoveredAssets").asLong() - discovery.path("migratedAssets").asLong();
+        assertEquals(switch (pass) {
+          case 3 -> 0;
+          case 4 -> 1;
+          default -> 5;
+        }, pending, "pending transfers after discovery on pass " + pass);
         assert2xx("start package transfer", send(config.nexusPlus.raw(job + "/packages/start")
             .POST(HttpRequest.BodyPublishers.noBody())));
         awaitYumMigration(config.nexusPlus, job, true);
@@ -581,7 +593,7 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         .getBytes(StandardCharsets.US_ASCII);
   }
 
-  private static void awaitYumMigration(Endpoint target, String job, boolean packages) throws Exception {
+  private static JsonNode awaitYumMigration(Endpoint target, String job, boolean packages) throws Exception {
     long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
     do {
       Exchange response = get(target.raw(job));
@@ -593,7 +605,7 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       boolean discovered = status.path("discoveredAssets").asLong() > 0
           && !state.equals("discovering") && !state.equals("pending");
       if (packages ? "finished".equals(status.path("status").asText()) : discovered) {
-        return;
+        return status;
       }
       Thread.sleep(250);
     } while (System.nanoTime() < deadline);

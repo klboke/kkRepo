@@ -69,6 +69,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.TaskStatus;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -8597,6 +8598,34 @@ public abstract class PersistenceApiContract {
       return null;
     });
     assertEquals(6, nodes.listChildPaths(repo, "common/parent").size());
+  }
+
+  @Test
+  void repositoryMigrationMatchesMutableFilesByRepositoryPathDigestAndLength() {
+    long store = stores().blobStores().insert(blobStore("mutable-store"));
+    long repo = insertRepository("mutable-target", RepositoryFormat.YUM, store);
+    long other = insertRepository("mutable-other", RepositoryFormat.YUM, store);
+    var dao = stores().repositoryDataMigrations();
+    var assets = stores().assets();
+    long blob = assets.insertBlob(blob(store, "index", "index-ref"));
+    String path = "repodata/repomd.xml";
+    var key = ByteBuffer.wrap(PersistenceHashes.pathHash(path));
+    long id = assets.insertAsset(new AssetRecord(null, repo, null, blob, RepositoryFormat.YUM,
+        path, key.array(), "repomd.xml", "METADATA", "application/xml", 42L, null, Instant.EPOCH, Map.of()));
+    String hash = "2".repeat(64);
+    var matching = new RepositoryDataMigrationDao.ExpectedContent(hash, 42);
+    var absent = ByteBuffer.wrap(PersistenceHashes.pathHash(path + ".sha256"));
+    inTransaction(() -> {
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of()).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(other, Map.of(key, matching)).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent(hash, 41))).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent("3".repeat(64), 42))).isEmpty());
+      assertEquals(Map.of(key, new RepositoryDataMigrationDao.TargetAssetRef(null, id, blob)),
+          dao.findMatchingTargetAssets(repo, Map.of(key, matching, absent, matching)));
+      return null;
+    });
   }
 
   @Test

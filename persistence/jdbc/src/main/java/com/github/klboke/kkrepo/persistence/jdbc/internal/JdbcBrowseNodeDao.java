@@ -161,9 +161,22 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         if (inserted.isPresent()) {
           parentId = inserted.getAsLong();
         } else {
-          // Another replica inserted this segment after the batch read. Reconcile the mutable
-          // linkage, then continue from the winner's generated id. A common ancestor that already
-          // has the expected state should not become a write lock shared by all sibling uploads.
+          // InnoDB grants concurrent duplicate inserts shared locks on the unique key.
+          // Even a no-op UPDATE can deadlock when every sibling tries to upgrade that lock.
+          if (guardMissingRoot && !leaf && containsAsset) {
+            var parents = jdbcTemplate.queryForList("""
+                SELECT id FROM browse_node
+                WHERE repository_id = ? AND path_hash = ? AND has_asset_subtree = true
+                  AND (parent_id IS NOT NULL OR ?)
+                FOR SHARE
+                """, Long.class, repositoryId, level.pathHash, expectedParentId == null);
+            if (!parents.isEmpty()) {
+              parentId = parents.getFirst();
+              existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true));
+              continue;
+            }
+          }
+          // A leaf or an incomplete ancestor still needs its linkage reconciled.
           jdbcTemplate.update(
               """
               UPDATE browse_node
