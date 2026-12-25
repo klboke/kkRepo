@@ -83,10 +83,11 @@ class MavenProxyServiceTest {
     RequestContextHolder.resetRequestAttributes();
   }
 
-  @Test
-  void headMissUsesRemoteHeadAndReturnsNotFound() {
+  @ParameterizedTest
+  @ValueSource(ints = {403, 404, 410})
+  void headMissUsesRemoteHeadAndReturnsNotFound(int upstreamStatus) {
     CapturingFetcher fetcher = new CapturingFetcher(new HttpRemoteFetcher.Result(
-        404, Map.of(), InputStream.nullInputStream()));
+        upstreamStatus, Map.of(), InputStream.nullInputStream()));
     RecordingProxyStateDao proxyState = new RecordingProxyStateDao();
     MavenProxyService service = service(fetcher, proxyState);
 

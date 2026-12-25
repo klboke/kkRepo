@@ -505,7 +505,9 @@ public class MavenProxyService {
           }
           return persistAndServe(runtime, path, result, headOnly, now);
         }
-        if (status == 404 || status == 410) {
+        // 403 refuses one path, for example a package that the upstream quarantines. As in Nexus, the client
+        // gets 404 and the repository stays open for all other paths.
+        if (status == 404 || status == 410 || status == 403) {
           proxyStateDao.recordSuccess(runtime.id(), now);
           if (cached.isPresent()) {
             return serveCached(cached.get(), headOnly, path);
