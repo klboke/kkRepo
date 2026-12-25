@@ -222,17 +222,8 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
         headers.put(name, Collections.list(servlet.getHeaders(name)));
       }
     }
-    Map<String, String> query = new LinkedHashMap<>();
-    if (streamBody) {
-      // Servlet parameters would read a form body into memory; only the query string is exposed.
-      queryString(servlet.getQueryString()).forEach(query::putIfAbsent);
-    } else {
-      servlet.getParameterMap().forEach((name, values) -> {
-        if (name != null && values != null && values.length > 0) {
-          query.put(name, values[0]);
-        }
-      });
-    }
+    // Servlet parameters would consume a form body and mix its fields into the query.
+    Map<String, String> query = queryString(servlet.getQueryString());
     return new RepositoryRequest(
         descriptor,
         request.repositoryName(),
@@ -259,11 +250,19 @@ public final class PluginProtocolDispatcher implements LegacyRepositoryProtocolH
         continue;
       }
       int equals = pair.indexOf('=');
-      String name = URLDecoder.decode(equals < 0 ? pair : pair.substring(0, equals), StandardCharsets.UTF_8);
-      String value = equals < 0 ? "" : URLDecoder.decode(pair.substring(equals + 1), StandardCharsets.UTF_8);
+      String name = decoded(equals < 0 ? pair : pair.substring(0, equals));
+      String value = equals < 0 ? "" : decoded(pair.substring(equals + 1));
       parameters.putIfAbsent(name, value);
     }
     return parameters;
+  }
+
+  private static String decoded(String component) {
+    try {
+      return URLDecoder.decode(component, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException malformed) {
+      throw new RepositoryExceptions.BadRequestException("Malformed query string");
+    }
   }
 
   private static byte[] body(HttpServletRequest request, HttpMethod method) throws IOException {

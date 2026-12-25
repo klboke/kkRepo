@@ -50,7 +50,7 @@ class PluginProtocolDispatcherTest {
 
     MockHttpServletRequest servlet = new MockHttpServletRequest("GET", "/repository/repo/a/b");
     servlet.addHeader("X-Test", "one");
-    servlet.addParameter("q", "value");
+    servlet.setQueryString("q=value");
     RepositoryProtocolRequest request = new RepositoryProtocolRequest(
         runtime(), "repo", "a/b", HttpMethod.GET, servlet, null, null);
 
@@ -66,6 +66,40 @@ class PluginProtocolDispatcherTest {
     assertEquals(RepositoryKind.HOSTED, handler.request.repository().type());
     assertEquals("one", handler.request.headers().get("X-Test").getFirst());
     assertEquals("value", handler.request.queryParameters().get("q"));
+  }
+
+  @Test
+  void aBufferedFormPostKeepsItsBodyAndOnlyItsUriQueryParameters() throws Exception {
+    RecordingHandler handler = new RecordingHandler();
+    PluginProtocolDispatcher dispatcher = new PluginProtocolDispatcher(List.of(handler));
+    String form = "field=body&tag=from-form";
+    MockHttpServletRequest servlet =
+        new MockHttpServletRequest("POST", "/repository/repo/api/charts");
+    servlet.setQueryString("tag=1&next=a+b");
+    servlet.setContentType("application/x-www-form-urlencoded");
+    servlet.setContent(form.getBytes(StandardCharsets.UTF_8));
+    // A servlet container merges the form fields into the request parameters.
+    servlet.addParameter("tag", "1", "from-form");
+    servlet.addParameter("next", "a b");
+    servlet.addParameter("field", "body");
+
+    dispatcher.handle(new RepositoryProtocolRequest(
+        runtime(), "repo", "api/charts", HttpMethod.POST, servlet, null, null));
+
+    assertEquals(form, handler.request.bodyText());
+    assertEquals(Map.of("tag", "1", "next", "a b"), handler.request.queryParameters());
+  }
+
+  @Test
+  void aMalformedQueryStringIsABadRequest() {
+    PluginProtocolDispatcher dispatcher =
+        new PluginProtocolDispatcher(List.of(new RecordingHandler()));
+    MockHttpServletRequest servlet = new MockHttpServletRequest("GET", "/repository/repo/a");
+    servlet.setQueryString("q=%zz");
+
+    assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.BadRequestException.class,
+        () -> dispatcher.handle(new RepositoryProtocolRequest(
+            runtime(), "repo", "a", HttpMethod.GET, servlet, null, null)));
   }
 
   @Test
