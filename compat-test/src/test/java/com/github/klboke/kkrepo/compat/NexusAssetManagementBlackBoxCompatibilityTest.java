@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.compat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -283,6 +284,13 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
         assertEquals(List.of("2.0.0"), fieldNames(json(packument.body()).path("versions")), endpoint.baseUrl());
         assertEquals(1, tarballs(endpoint, repository).size(), endpoint.baseUrl());
 
+        publishNpm(endpoint, repository, "3.0.0");
+        assertEquals(204, deleteTarball(endpoint, repository, "3.0.0"), endpoint.baseUrl());
+        Exchange remaining = send(endpoint.request("/repository/" + repository + "/demo").GET());
+        assertEquals(200, remaining.status(), endpoint.baseUrl());
+        assertEquals("2.0.0", json(remaining.body()).path("dist-tags").path("latest").asText(),
+            endpoint.baseUrl());
+
         assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
         assertEquals(404, send(endpoint.request("/repository/" + repository + "/demo").GET()).status(),
             endpoint.baseUrl());
@@ -330,8 +338,10 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
             }
             String label = endpoint.baseUrl() + " " + repository + " round " + round + " " + statuses;
             assertTrue(statuses.stream().allMatch(status -> status == 204 || status == 404), label);
-            assertTrue(statuses.contains(204), label);
-            republish(endpoint, repository, npm);
+            assertEquals(1L, statuses.stream().filter(status -> status == 204).count(), label);
+            JsonNode replacement = listAssets(endpoint, repository).stream()
+                .filter(item -> item.path("path").asText().endsWith(path)).findFirst().orElseThrow();
+            assertNotEquals(requiredText(asset, "id"), requiredText(replacement, "id"), label);
             assertEquals(404, HTTP.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode(), label);
             assertEquals(200, send(endpoint.request(contentPath(repository, path)).GET()).status(), label);
           }

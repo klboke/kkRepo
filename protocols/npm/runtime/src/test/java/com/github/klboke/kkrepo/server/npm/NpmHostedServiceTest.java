@@ -50,6 +50,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -564,6 +566,30 @@ class NpmHostedServiceTest {
     verify(fixture.writer).deleteLockedAsset(fixture.storage, second);
     verify(fixture.writer).deletePath(runtime, fixture.storage, "demo");
     verify(fixture.writer, times(1)).writePackageRoot(any(), any(), anyLong(), any(), any(), any(), any());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"2.0.0, 1.10.0", "1.9.0, 1.9.0"})
+  void deletionByIdRestoresOnlyTheRemovedLatestTagInVersionOrder(String latest, String expected) throws Exception {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime("ALLOW", 7L);
+    stubPackageRoot(fixture, """
+        {"name":"demo","versions":{
+          "1.10.0":{"version":"1.10.0","dist":{"tarball":"demo-1.10.0.tgz"}},
+          "1.9.0":{"version":"1.9.0","dist":{"tarball":"demo-1.9.0.tgz"}},
+          "2.0.0":{"version":"2.0.0","dist":{"tarball":"demo-2.0.0.tgz"}}},
+         "dist-tags":{"latest":"%s","next":"2.0.0","legacy":"1.9.0"}}
+        """.formatted(latest));
+    AssetRecord asset = tarball(51L, 10L, "demo/-/demo-2.0.0.tgz");
+    when(fixture.assetDao.findAssetByIdForUpdate(51L)).thenReturn(Optional.of(asset));
+
+    assertEquals(1, fixture.service.deleteTarballAsset(runtime, 51L, asset.path(), "alice"));
+
+    ArgumentCaptor<byte[]> json = ArgumentCaptor.forClass(byte[].class);
+    verify(fixture.writer).writePackageRoot(
+        eq(runtime), eq(fixture.storage), eq(7L), eq(PACKAGE), json.capture(), eq("alice"), eq(null));
+    Map<String, Object> stored = fixture.mapper.readValue(json.getValue(), MAP);
+    assertEquals(Map.of("latest", expected, "legacy", "1.9.0"), stored.get("dist-tags"));
   }
 
   private static String twoVersions() {

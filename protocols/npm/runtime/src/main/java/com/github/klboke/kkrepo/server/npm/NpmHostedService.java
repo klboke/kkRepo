@@ -35,6 +35,7 @@ import java.util.Optional;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+import org.apache.maven.artifact.versioning.ComparableVersion;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -397,13 +398,21 @@ public class NpmHostedService {
       }
       BlobStorage storage = blobStorageRegistry.forBlobStoreId(requireBlobStore(runtime));
       writer.deleteLockedAsset(storage, tarball);
-      if (existing.isPresent()
-          && removeVersionsForTarballs(existing.get(), List.of(path.readTarballName()))) {
-        if (NpmMetadata.versions(existing.get()).isEmpty()) {
-          writer.deletePath(runtime, storage, packageId.id());
-        } else {
-          savePackageRoot(runtime, packageId, existing.get(), actorId, null);
+      if (existing.isEmpty()) return 1;
+      Map<String, Object> root = existing.get();
+      Map<String, Object> tags = NpmMetadata.distTags(root);
+      boolean hadLatest = tags.containsKey("latest");
+      if (!removeVersionsForTarballs(root, List.of(path.readTarballName()))) return 1;
+      Map<String, Object> versions = NpmMetadata.versions(root);
+      if (versions.isEmpty()) {
+        writer.deletePath(runtime, storage, packageId.id());
+      } else {
+        // Nexus reassigns only a deleted latest tag. Keep any deliberately pinned target.
+        if (hadLatest && !tags.containsKey("latest")) {
+          versions.keySet().stream().map(ComparableVersion::new).max(ComparableVersion::compareTo)
+              .ifPresent(version -> tags.put("latest", version.toString()));
         }
+        savePackageRoot(runtime, packageId, root, actorId, null);
       }
       return 1;
     });

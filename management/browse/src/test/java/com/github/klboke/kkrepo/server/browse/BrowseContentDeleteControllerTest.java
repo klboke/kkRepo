@@ -638,8 +638,10 @@ class BrowseContentDeleteControllerTest {
     verify(fixture.assetDao).deleteAssetById(12L);
     verify(fixture.assetDao).markBlobDeletedIfUnreferenced(31L, "asset unlinked");
     verify(fixture.componentDao).deleteIfNoAssets(21L);
-    verify(fixture.metadataRebuildDao).enqueue(1L, "ga:com.acme/app");
-    verify(fixture.metadataRebuildDao).enqueue(1L, "gav:com.acme/app/1.0-SNAPSHOT");
+    InOrder locks = inOrder(fixture.metadataRebuildDao, fixture.browseNodeDao);
+    locks.verify(fixture.metadataRebuildDao).enqueue(1L, "ga:com.acme/app");
+    locks.verify(fixture.metadataRebuildDao).enqueue(1L, "gav:com.acme/app/1.0-SNAPSHOT");
+    locks.verify(fixture.browseNodeDao).deleteByAssetId(jar.id());
   }
 
   @Test

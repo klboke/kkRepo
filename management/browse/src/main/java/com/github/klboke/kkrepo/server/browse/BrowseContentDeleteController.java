@@ -729,13 +729,15 @@ public class BrowseContentDeleteController {
         && assets.stream().anyMatch(asset ->
             HelmAssetKind.INDEX.name().equalsIgnoreCase(asset.kind())
                 || "index.yaml".equals(asset.path()));
+    // The rebuild worker holds the marker while updating Browse. Take locks in the same
+    // order here. The marker and the deletion become visible together at commit.
+    enqueueMavenMetadataRebuild(target, storagePath);
     for (AssetRecord asset : assets) {
       deleteAsset(asset);
     }
     for (Long componentId : componentIds) {
       componentDao.deleteIfNoAssets(componentId);
     }
-    enqueueMavenMetadataRebuild(target, storagePath);
     enqueueRepositoryIndexRebuild(target, storagePath);
     if (target.format() == RepositoryFormat.HELM) {
       if (helmIndexDeleted) {
