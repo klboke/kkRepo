@@ -136,14 +136,16 @@ public class AptService implements PackageRepository {
     architectures.addAll(settings.architectures());
     architectures.addAll(registry.listArchitectures(runtime.id(), distribution, component));
     staged.forEach(record -> architectures.add(record.architecture()));
+    // A staged replacement supersedes the live package published under the same path.
+    java.util.Set<String> hidden = new java.util.HashSet<>();
+    if (deletedPaths != null) hidden.addAll(deletedPaths);
+    staged.forEach(record -> hidden.add(record.path()));
     Map<String, List<AptRegistryDao.PackageRecord>> byArchitecture =
         new java.util.LinkedHashMap<>();
     for (String architecture : architectures) {
       List<AptRegistryDao.PackageRecord> records = new java.util.ArrayList<>(
           registry.listPackages(runtime.id(), distribution, component, architecture));
-      if (deletedPaths != null && !deletedPaths.isEmpty()) {
-        records.removeIf(record -> deletedPaths.contains(record.path()));
-      }
+      records.removeIf(record -> hidden.contains(record.path()));
       staged.stream()
           .filter(record -> architecture.equals(record.architecture()))
           .forEach(records::add);
