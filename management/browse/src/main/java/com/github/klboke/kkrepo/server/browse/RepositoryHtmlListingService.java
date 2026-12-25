@@ -68,7 +68,8 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
   }
 
   private Optional<String> render(String repoName, String path, boolean browseMode) {
-    Optional<RepositoryRecord> opt = repositoryDao.findByName(repoName);
+    Optional<RepositoryRecord> opt = repositoryDao.findByName(repoName)
+        .or(() -> repositoryDao.findByAlias(repoName));
     if (opt.isEmpty()) {
       return Optional.empty();
     }

@@ -131,6 +131,7 @@ public class BrowseController {
       @RequestParam(value = "source", required = false) String sourceRepository,
       HttpServletRequest request) {
     RepositoryRecord repo = repositoryDao.findByName(repository)
+        .or(() -> repositoryDao.findByAlias(repository))
         .orElseThrow(() -> new RepositoryNotFoundException(repository));
     String parent = normalize(path);
     AuthenticatedSubject subject = currentOrAnonymous(request).orElseThrow(() ->
@@ -271,6 +272,7 @@ public class BrowseController {
       @RequestParam(value = "source", required = false) String source,
       HttpServletRequest request) {
     RepositoryRecord repo = repositoryDao.findByName(repository)
+        .or(() -> repositoryDao.findByAlias(repository))
         .orElseThrow(() -> new RepositoryNotFoundException(repository));
     String normalizedPath = normalize(path);
     AuthenticatedSubject subject = currentOrAnonymous(request).orElseThrow(() ->

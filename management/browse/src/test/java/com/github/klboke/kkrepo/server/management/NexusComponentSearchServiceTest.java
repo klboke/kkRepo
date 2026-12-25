@@ -403,6 +403,20 @@ class NexusComponentSearchServiceTest {
   }
 
   @Test
+  void aFormerNameSearchesTheRenamedRepository() {
+    RepositoryRecord releases = repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    repositories.add(releases);
+    long tool = componentWithAssets(releases, "com.acme", "tool", "1.0");
+    assertEquals(List.of(), service.search(criteria("former", null, null, null, null), null, request).items());
+    service.setRepositories(repositoryDao);
+    when(repositoryDao.findByAlias("former")).thenReturn(java.util.Optional.of(releases));
+    ComponentPage page = service.search(criteria("former", null, null, null, null), null, request);
+    assertEquals(List.of(tool), ids(page));
+    assertEquals("maven-releases", page.items().getFirst().repository());
+    assertEquals(List.of(), service.search(criteria("unknown", null, null, null, null), null, request).items());
+  }
+
+  @Test
   void unknownRepositoryOrFormatReturnsAnEmptyPageWithoutReadingComponents() {
     repositories.add(repository(3, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED));
 

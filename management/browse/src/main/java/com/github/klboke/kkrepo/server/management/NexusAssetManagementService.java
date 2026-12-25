@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriUtils;
@@ -96,7 +97,7 @@ public class NexusAssetManagementService {
       throw new InvalidSearchRequestException("repository is required for asset search");
     }
     authorizer.requireSearch(request);
-    RepositoryRecord repository = repositoryDao.findByName(repositoryName).orElse(null);
+    RepositoryRecord repository = findRepository(repositoryName).orElse(null);
     if (repository == null) {
       return new AssetPage(List.of(), null);
     }
@@ -218,7 +219,7 @@ public class NexusAssetManagementService {
 
   public AssetDetailView get(String encodedId, HttpServletRequest request) {
     DecodedAssetId decoded = idCodec.decodeAssetId(encodedId);
-    RepositoryRecord repository = repositoryDao.findByName(decoded.repositoryName())
+    RepositoryRecord repository = findRepository(decoded.repositoryName())
         .orElseThrow(AssetNotFoundException::new);
     authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.READ);
     AssetWithBlob stored = assetDao.findAssetWithBlobById(decoded.assetId())
@@ -232,7 +233,7 @@ public class NexusAssetManagementService {
 
   public int delete(String encodedId, HttpServletRequest request) {
     DecodedAssetId decoded = idCodec.decodeAssetId(encodedId);
-    RepositoryRecord repository = repositoryDao.findByName(decoded.repositoryName())
+    RepositoryRecord repository = findRepository(decoded.repositoryName())
         .orElseThrow(AssetNotFoundException::new);
     authorizer.checkAssetRepositoryAccess(request, repository, PermissionAction.DELETE);
     AssetRecord asset = assetDao.findAssetById(decoded.assetId())
@@ -251,6 +252,11 @@ public class NexusAssetManagementService {
         .orElseThrow(AssetNotFoundException::new);
     RepositoryResponse response = rawHostedService.deleteById(runtime, asset.id());
     return response.status();
+  }
+
+  /** Asset IDs embed the repository name, so IDs issued before a rename carry the former one. */
+  private Optional<RepositoryRecord> findRepository(String name) {
+    return repositoryDao.findByName(name).or(() -> repositoryDao.findByAlias(name));
   }
 
   private AssetSummaryView toSummary(

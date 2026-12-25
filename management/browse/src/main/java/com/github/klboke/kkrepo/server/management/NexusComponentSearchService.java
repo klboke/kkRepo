@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.KeywordCriterion;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentSearchFilter.TextCriterion;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -33,9 +34,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -61,6 +64,13 @@ public class NexusComponentSearchService {
    * index narrows (short words and stopwords on MySQL).
    */
   static final int MAX_EXAMINED_DOCUMENTS = 50_000;
+
+  private RepositoryDao repositories;
+
+  @Autowired
+  void setRepositories(RepositoryDao repositories) {
+    this.repositories = repositories;
+  }
 
   private final RepositoryCatalogCache repositoryCatalog;
   private final NexusComponentSearchBackend backend;
@@ -189,8 +199,17 @@ public class NexusComponentSearchService {
   }
 
   private boolean isGroup(String repositoryName) {
-    return repositoryCatalog.snapshot().records().stream()
-        .anyMatch(record -> repositoryName.equals(record.name()) && record.type() == RepositoryType.GROUP);
+    RepositoryRecord named = named(repositoryName, repositoryCatalog.snapshot());
+    return named != null && named.type() == RepositoryType.GROUP;
+  }
+
+  /** Scripts may still search by a former repository name. */
+  private RepositoryRecord named(String name, RepositoryCatalog catalog) {
+    return catalog.records().stream().filter(record -> name.equals(record.name())).findFirst()
+        .or(() -> repositories == null ? Optional.empty() : repositories.findByAlias(name)
+            .flatMap(renamed -> catalog.records().stream()
+                .filter(record -> renamed.id().equals(record.id())).findFirst()))
+        .orElse(null);
   }
 
   /** The authorized leaf repositories to search, or null when the criteria cannot match anything. */
@@ -281,10 +300,7 @@ public class NexusComponentSearchService {
     RepositoryCatalog catalog = repositoryCatalog.snapshot();
     List<RepositoryRecord> scope = catalog.records();
     if (criteria.repository() != null) {
-      RepositoryRecord named = catalog.records().stream()
-          .filter(record -> criteria.repository().equals(record.name()))
-          .findFirst()
-          .orElse(null);
+      RepositoryRecord named = named(criteria.repository(), catalog);
       if (named == null) {
         return List.of();
       }
