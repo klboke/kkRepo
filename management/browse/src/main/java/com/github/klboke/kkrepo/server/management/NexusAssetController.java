@@ -85,42 +85,23 @@ public class NexusAssetController {
         request);
   }
 
+  /**
+   * Lists the assets of one repository, or the staged assets when {@code stagingSession} is present.
+   * Both views share the path, so they share the mapping: a second one stops the application context.
+   */
   @GetMapping("/assets")
   public AssetPage assets(
       @RequestParam Map<String, String> parameters,
       HttpServletRequest request) {
+    String repository = parameters.get("repository");
+    String continuationToken = parameters.get("continuationToken");
     String stagingSession = parameters.get("stagingSession");
     if (stagingSession != null && !stagingSession.isBlank()) {
-      return requireStaging().searchAssets(
-          parameters.get("repository"), stagingSession,
-          parameters.get("continuationToken"), request);
+      return requireStaging().searchAssets(repository, stagingSession, continuationToken, request);
     }
-    String unsupported = parameters.keySet().stream()
-        .filter(key -> !SUPPORTED_SEARCH_PARAMETERS.contains(key))
-        .sorted()
-        .findFirst()
-        .orElse(null);
-    if (unsupported != null) {
-      throw new InvalidSearchRequestException(
-          "Unsupported asset search parameter: " + unsupported);
+    if (repository == null) {
+      throw new InvalidSearchRequestException("repository is required to list assets");
     }
-    return searchService.searchAssets(
-        new SearchCriteria(
-            parameters.get("repository"),
-            parameters.get("format"),
-            parameters.get("group"),
-            parameters.get("name"),
-            parameters.get("version"),
-            parameters.get("q")),
-        parameters.get("continuationToken"),
-        request);
-  }
-
-  @GetMapping("/assets")
-  public AssetPage list(
-      @RequestParam("repository") String repository,
-      @RequestParam(value = "continuationToken", required = false) String continuationToken,
-      HttpServletRequest request) {
     return service.list(repository, continuationToken, request);
   }
 
