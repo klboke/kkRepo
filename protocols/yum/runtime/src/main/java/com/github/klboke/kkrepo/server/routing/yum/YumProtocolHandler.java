@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.yum;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.protocol.yum.YumPaths;
 import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -44,7 +45,9 @@ public final class YumProtocolHandler implements LegacyRepositoryProtocolHandler
       case "GET", "HEAD" -> {
         boolean headOnly = HttpMethod.HEAD.equals(context.method());
         RepositoryResponse response = yum.get(runtime, path, headOnly);
-        yield headOnly ? http.toHeadResponse(response, request) : http.toStreamingResponse(response, request);
+        // dnf and yum resume an interrupted package download with a byte range.
+        yield headOnly ? http.toHeadResponse(response, request)
+            : http.toStreamingResponse(response, request, YumPaths.isRpm(path));
       }
       case "PUT" -> {
         try (InputStream body = request.getInputStream()) {

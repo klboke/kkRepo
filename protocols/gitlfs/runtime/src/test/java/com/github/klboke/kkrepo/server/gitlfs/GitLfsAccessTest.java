@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.gitlfs;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.*;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class GitLfsAccessTest {
   private final RepositoryAuthentication authentication = mock(RepositoryAuthentication.class);
@@ -44,7 +46,7 @@ class GitLfsAccessTest {
   }
   @Test void downloadBatchCanUseAnonymousButUploadCannotUseCookieOnly() throws Exception {
     when(authentication.authenticateFresh(any())).thenReturn(Optional.empty());
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.of(subject()));
+    when(authentication.authenticateAnonymousFresh(any())).thenReturn(Optional.of(subject()));
     var download = batch("download");
     assertTrue(access.authorize(download, new MockHttpServletResponse(), repository, GitLfsProtocol.BATCH_PATH));
     assertInstanceOf(GitLfsProtocol.Batch.class, download.getAttribute(GitLfsAccess.BATCH_ATTRIBUTE));
@@ -84,7 +86,7 @@ class GitLfsAccessTest {
     var response = new MockHttpServletResponse();
     assertFalse(access.authorize(request, response, repository, GitLfsProtocol.BATCH_PATH));
     assertEquals(401, response.getStatus());
-    verify(authentication, never()).authenticateAnonymousFresh();
+    verify(authentication, never()).authenticateAnonymousFresh(any());
   }
   @Test void putAuthorizesCanonicalOidWithoutReadingBinaryBody() throws Exception {
     String oid = "a".repeat(64);

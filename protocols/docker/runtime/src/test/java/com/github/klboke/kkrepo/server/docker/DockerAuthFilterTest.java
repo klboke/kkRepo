@@ -204,7 +204,7 @@ class DockerAuthFilterTest {
 
   @Test
   void baseProbeAcceptsValidBearerTokenWithoutRepositoryScope() throws Exception {
-    when(authService.authenticateBearer("base-token")).thenReturn(Optional.of(subject));
+    when(authService.authenticateBearer(any(), eq("base-token"))).thenReturn(Optional.of(subject));
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
@@ -251,7 +251,7 @@ class DockerAuthFilterTest {
         + "service=\"registry.example.com:5001\""
         + (scope.isEmpty() ? "" : ",scope=\"" + scope + "\"")
         + ",error=\"invalid_token\"", response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
-    verify(authentication, never()).authenticateAnonymous();
+    verify(authentication, never()).authenticateAnonymous(any());
   }
 
   @Test
@@ -259,7 +259,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        anyString(), anyLong(), anyString(), anyString(), anyString(), any()))
+        any(), anyString(), anyLong(), anyString(), anyString(), anyString(), any()))
         .thenThrow(new DockerProtocolException(DockerErrorCode.DENIED, "token scope does not allow pull", 403));
     when(authService.challenge(
         "http://127.0.0.1:18090/service/rest/v1/docker/token",
@@ -328,7 +328,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -365,7 +365,7 @@ class DockerAuthFilterTest {
         null,
         realmPermissions);
     when(authService.authenticateBearer(
-        eq("ordinary-token"),
+        any(), eq("ordinary-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -397,7 +397,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("scanner-token"),
+        any(), eq("scanner-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -430,7 +430,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -464,7 +464,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -493,7 +493,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -522,7 +522,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq(null),
@@ -564,13 +564,13 @@ class DockerAuthFilterTest {
       request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-live-proxy");
     }
     if (credential.equals("anonymous")) {
-      when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject));
+      when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(subject));
     } else if (credential.equals("basic")) {
       request.addHeader(HttpHeaders.AUTHORIZATION, "Basic credentials");
       when(authentication.authenticate(request)).thenReturn(Optional.of(subject));
     } else {
       request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer catalog-token");
-      when(authService.authenticateBearer(eq("catalog-token"), eq(runtime.id()),
+      when(authService.authenticateBearer(any(), eq("catalog-token"), eq(runtime.id()),
           eq("docker-live-proxy"), eq(null), eq("catalog"), any())).thenReturn(userBearer(subject));
     }
     DockerAuthFilter filter = new DockerAuthFilter(
@@ -605,7 +605,7 @@ class DockerAuthFilterTest {
 
     assertEquals(401, response.getStatus());
     assertEquals(null, chain.getRequest());
-    verify(authentication, never()).authenticateAnonymous();
+    verify(authentication, never()).authenticateAnonymous(any());
     assertUnauthorizedJson(response);
     assertEquals("catalog-challenge" + (invalidToken ? ",error=\"invalid_token\"" : ""),
         response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
@@ -615,7 +615,7 @@ class DockerAuthFilterTest {
   void catalogBearerStillRequiresCurrentReadPermission() throws Exception {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
-    when(authService.authenticateBearer(eq("catalog-token"), eq(runtime.id()), eq("docker-live-proxy"),
+    when(authService.authenticateBearer(any(), eq("catalog-token"), eq(runtime.id()), eq("docker-live-proxy"),
         eq(null), eq("catalog"), any())).thenReturn(userBearer(subject));
     when(accessDecisionService.decide(eq(permissionSubject), any())).thenReturn(AccessDecision.deny("no read"));
     when(authService.registryCatalogChallenge(anyString(), anyString())).thenReturn("catalog-challenge");

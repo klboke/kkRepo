@@ -419,7 +419,7 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.format() == RepositoryFormat.YUM && recipe.type() == RepositoryType.HOSTED) {
-      attributes.put("yum", Map.of("repodataDepth", yumDepth(command.yum(), 0)));
+      attributes.put("yum", yumAttributes(command.yum(), yumDepth(command.yum(), 0), Map.of()));
     }
 
     putConanSettings(attributes, recipe.format(), recipe.type(), command.conan());
@@ -457,7 +457,7 @@ public class RepositoryService implements RepositoryQueries {
     long id = repositoryDao.insert(toInsert);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
-        && apt != null && apt.distribution() != null && !apt.distribution().isBlank()) {
+        && apt != null && hasConcreteAptDistribution(apt.distribution())) {
       aptRegistry.ensureSuite(id, apt.distribution(), java.time.Instant.now());
     }
     ensureConfiguredAlpineNamespaces(id, alpine);
@@ -584,7 +584,7 @@ public class RepositoryService implements RepositoryQueries {
       boolean initialized = attributes.get("yum") instanceof Map<?, ?> yum
           && yum.get("repodataDepth") != null;
       rebuildYumMetadata = !initialized || depth != currentDepth;
-      attributes.put("yum", Map.of("repodataDepth", depth));
+      attributes.put("yum", yumAttributes(command.yum(), depth, existing.attributes()));
     }
 
     String versionPolicy = existing.versionPolicy();
@@ -641,7 +641,7 @@ public class RepositoryService implements RepositoryQueries {
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
       AptSettings settings = readAptAttributes(toUpdate);
-      if (settings.distribution() != null && !settings.distribution().isBlank()) {
+      if (hasConcreteAptDistribution(settings.distribution())) {
         aptRegistry.ensureSuite(existing.id(), settings.distribution(), java.time.Instant.now());
         if (existing.type() == RepositoryType.HOSTED
             || "RESIGN".equals(settings.metadataMode())) {
@@ -1456,7 +1456,8 @@ public class RepositoryService implements RepositoryQueries {
         blobStoreName, record.strictContentTypeValidation(), url,
         hosted, proxy, raw, docker, cargo, group, apt, alpine, pypi,
         record.format() == RepositoryFormat.YUM && record.type() == RepositoryType.HOSTED
-            ? new YumSettings(YumMetadataDepth.read(record.attributes())) : null,
+            ? new YumSettings(YumMetadataDepth.read(record.attributes()),
+                RepositoryAttributes.yumDeployPolicy(record.attributes())) : null,
         record.format() == RepositoryFormat.CONAN && record.type() != RepositoryType.GROUP
             ? ConanManifestPolicy.read(record.attributes()) : null,
         routingRules == null ? null : routingRules.name(record.routingRuleId()), remoteAutoBlocked);
@@ -1569,6 +1570,18 @@ public class RepositoryService implements RepositoryQueries {
     return depth;
   }
 
+  private static Map<String, Object> yumAttributes(
+      YumSettings settings, int depth, Map<String, Object> currentAttributes) {
+    try {
+      String policy = settings == null || settings.deployPolicy() == null
+          ? RepositoryAttributes.yumDeployPolicy(currentAttributes)
+          : RepositoryAttributes.normalizeYumDeployPolicy(settings.deployPolicy());
+      return Map.of("repodataDepth", depth, "deployPolicy", policy);
+    } catch (IllegalArgumentException e) {
+      throw new RepositoryValidationException(e.getMessage());
+    }
+  }
+
   private static PypiSettings normalizePypi(PypiSettings settings) {
     String configured = settings == null ? null : settings.indexPath();
     try {
@@ -1594,6 +1607,11 @@ public class RepositoryService implements RepositoryQueries {
     if (!(raw instanceof Map<?, ?> map)) return normalizePypi(null);
     Object indexPath = map.get("indexPath");
     return normalizePypi(new PypiSettings(indexPath == null ? null : indexPath.toString()));
+  }
+
+  // Nexus proxies can store "*" for multiple distributions. Only named suites have metadata.
+  private static boolean hasConcreteAptDistribution(String distribution) {
+    return distribution != null && !distribution.isBlank() && !"*".equals(distribution);
   }
 
   private static AptSettings normalizeApt(AptSettings input, RepositoryType type) {
@@ -1636,7 +1654,9 @@ public class RepositoryService implements RepositoryQueries {
       throw new RepositoryValidationException(
           "apt.distribution is required when apt.enforceDistribution is enabled");
     }
-    if (!distribution.isBlank()) requireAptSegment("distribution", distribution, 128);
+    if (type != RepositoryType.PROXY || hasConcreteAptDistribution(distribution)) {
+      requireAptSegment("distribution", distribution, 128);
+    }
     requireAptSegment("component", component, 128);
     if (hosted && flat) {
       throw new RepositoryValidationException("apt.flat is only supported for proxy repositories");

@@ -342,17 +342,21 @@ class RepositoryServiceTest {
         "yum-default", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null));
     assertEquals(0, defaulted.yum().repodataDepth());
+    assertEquals("PERMISSIVE", defaulted.yum().deployPolicy());
     RepositoryView nested = service.create(new CreateCommand(
         "yum-nested", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null, null, null, null,
         new YumSettings(1)));
     assertEquals(1, nested.yum().repodataDepth());
+    RepositoryView strict = service.update("yum-nested", new UpdateCommand(
+        null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(null, "strict")));
+    assertEquals(new YumSettings(1, "STRICT"), strict.yum());
     service.update("yum-default", new UpdateCommand(
         false, null, null, new HostedSettings("ALLOW_ONCE", null, null), null, null, null, null, null));
     org.mockito.Mockito.verifyNoInteractions(queue);
     RepositoryView updated = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(2)));
-    assertEquals(2, updated.yum().repodataDepth());
+    assertEquals(new YumSettings(2, "STRICT"), updated.yum());
     RepositoryView preserved = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null));
     assertEquals(2, preserved.yum().repodataDepth());
@@ -380,7 +384,7 @@ class RepositoryServiceTest {
 
       int expectedDepth = attributes.isEmpty() ? 0 : 1;
       assertEquals(expectedDepth, service.update("yum-legacy", unchanged).yum().repodataDepth());
-      assertEquals(Map.of("repodataDepth", expectedDepth),
+      assertEquals(Map.of("repodataDepth", expectedDepth, "deployPolicy", "PERMISSIVE"),
           repositories.findByName("yum-legacy").orElseThrow().attributes().get("yum"));
       // A second service represents another replica reading the persisted initialization.
       RepositoryService sibling = service(repositories);
@@ -802,6 +806,33 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void aptProxyWildcardSurvivesListingAndUpdatesWithoutRegisteringALiteralSuite() {
+    StubRepositoryDao repositories = new StubRepositoryDao(repository(1L));
+    AptRegistryDao registry = mock(AptRegistryDao.class);
+    RepositoryService service = service(repositories);
+    service.setAptRegistry(registry);
+    RepositoryView created = service.create(new CreateCommand(
+        "apt-proxy", "apt-proxy", true, "default", true, null,
+        new ProxySettings("https://deb.debian.org/debian/", 60, 30, true),
+        null, null, null, null,
+        new AptSettings(" * ", null, null, false, null, null, null, null, null)));
+    assertEquals("*", created.apt().distribution());
+    assertFalse(created.apt().enforceDistribution());
+
+    RepositoryService replica = service(repositories);
+    replica.setAptRegistry(registry);
+    assertEquals(2, replica.list().size());
+    assertEquals(2, replica.settings().size());
+    assertEquals(created.apt(), replica.get("apt-proxy").apt());
+    RepositoryView updated = replica.update("apt-proxy", new UpdateCommand(
+        true, null, null, null, null, null, null, null, null,
+        new AptSettings(null, null, null, null, true, "RESIGN", null, null, null)));
+    assertEquals("*", updated.apt().distribution());
+    assertTrue(updated.apt().enforceDistribution());
+    org.mockito.Mockito.verifyNoInteractions(registry);
+  }
+
+  @Test
   void aptUpdatesMergeSettingsAndMarkOnlyLocallySignedSuitesDirty() {
     StubRepositoryDao hostedRepositories = new StubRepositoryDao(
         aptRepository(60L, "apt-hosted", RepositoryType.HOSTED, "RESIGN", true));
@@ -841,6 +872,12 @@ class RepositoryServiceTest {
 
   @Test
   void aptSettingsRejectUnsafeOrIncompatibleConfigurations() {
+    assertInvalidApt(RepositoryType.HOSTED,
+        new AptSettings("*", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("book*", "main", List.of("amd64"), false, false, null, null, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("*", "*", List.of("amd64"), false, false, null, null, "o", "l"));
     assertInvalidApt(RepositoryType.HOSTED,
         new AptSettings(" ", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
     assertInvalidApt(RepositoryType.PROXY,

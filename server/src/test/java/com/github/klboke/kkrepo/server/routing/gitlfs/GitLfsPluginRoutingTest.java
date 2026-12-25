@@ -137,7 +137,7 @@ class GitLfsPluginRoutingTest {
         .thenAnswer(call -> ((HttpServletRequest) call.getArgument(0)).getHeader("Authorization") != null);
     when(authentication.authenticateFresh(any())).thenAnswer(call ->
         authenticated(((HttpServletRequest) call.getArgument(0)).getHeader("Authorization")));
-    when(authentication.authenticateAnonymousFresh()).thenReturn(Optional.empty());
+    when(authentication.authenticateAnonymousFresh(any())).thenReturn(Optional.empty());
     // alice may read and add every object; bob may only read.
     AccessDecisionService permissions = (subject, permission) ->
         "alice".equals(subject.userId())

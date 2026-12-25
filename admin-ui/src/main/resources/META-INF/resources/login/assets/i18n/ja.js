@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("ja", {
+    "Last updated": "最終更新日時",
+    "Last downloaded": "最終ダウンロード日時",
+    "No recorded download": "ダウンロード記録なし",
+    "Use the last update when no download is recorded": "ダウンロード記録がない場合は最終更新日時を使用する",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "認可されて成功した GET リクエストのみをカウントします。HEAD リクエストは対象外です。監視期間と安全のための待機時間が経過してからクリーンアップを行います。",
     "Release type": "リリース種別",
     "All versions": "すべてのバージョン",
     "Stable releases": "安定版",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("ja", {
     "Anonymous": "匿名",
     "Unauthenticated requests use this account’s repository read permissions.": "未認証のリクエストには、このアカウントのリポジトリ読み取り権限が適用されます。",
     "Turning off anonymous reads keeps the account settings below.": "匿名読み取りをオフにしても、以下のアカウント設定は保持されます。",
+    "Allowed IPs and CIDRs": "許可する IP アドレスと CIDR",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "この制限は匿名アカウントにのみ適用されます。既存の権限は引き続き有効です。",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "IPv4、IPv6 アドレスまたは CIDR を 1 行に 1 つ入力します。空欄の場合はすべての接続元を許可します。",
+    "Remove all source restrictions?": "接続元の制限をすべて解除しますか？",
+    "When anonymous access is enabled, this account will be available from any IP address.": "匿名アクセスが有効な場合、どの IP アドレスからでもこのアカウントを利用できます。",
+    "This change applies to all repositories.": "この変更はすべてのリポジトリに適用されます。",
     "Anonymous identity": "匿名アクセス用アカウント",
     "Identifies anonymous requests. Permissions come from the local account.": "匿名リクエストを識別します。アクセス権限はローカルアカウントから取得します。",
     "Use an active local account.": "有効なローカルアカウントを使用してください。",

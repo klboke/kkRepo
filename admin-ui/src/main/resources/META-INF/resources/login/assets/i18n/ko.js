@@ -1,6 +1,11 @@
 // kkRepo UI dictionary: English source text -> translation. Machine translated, review welcome.
 // Templates use {1}, {2}… for captured values; see PATTERNS in ../ui-i18n.js.
 window.kkrepoI18n?.registerDictionary("ko", {
+    "Last updated": "마지막 업데이트",
+    "Last downloaded": "마지막 다운로드",
+    "No recorded download": "다운로드 기록 없음",
+    "Use the last update when no download is recorded": "다운로드 기록이 없으면 마지막 업데이트 시간 사용",
+    "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.": "승인된 GET 요청 중 성공한 요청만 집계합니다. HEAD 요청은 집계하지 않습니다. 전체 관찰 기간과 안전 대기 시간이 지난 후에 정리합니다.",
     "Release type": "릴리스 유형",
     "All versions": "모든 버전",
     "Stable releases": "안정 버전",
@@ -597,6 +602,12 @@ window.kkrepoI18n?.registerDictionary("ko", {
     "Anonymous": "익명",
     "Unauthenticated requests use this account’s repository read permissions.": "인증되지 않은 요청에는 이 계정의 저장소 읽기 권한이 적용됩니다.",
     "Turning off anonymous reads keeps the account settings below.": "익명 읽기를 꺼도 아래의 계정 설정은 유지됩니다.",
+    "Allowed IPs and CIDRs": "허용된 IP 주소 및 CIDR",
+    "This restriction applies only to the anonymous account. Its existing permissions still apply.": "이 제한은 익명 계정에만 적용됩니다. 기존 권한은 그대로 유지됩니다.",
+    "Enter one IPv4 or IPv6 address or CIDR per line. Leave blank to allow all sources.": "한 줄에 IPv4 또는 IPv6 주소나 CIDR을 하나씩 입력하세요. 비워 두면 모든 출발지를 허용합니다.",
+    "Remove all source restrictions?": "모든 출발지 제한을 해제하시겠습니까?",
+    "When anonymous access is enabled, this account will be available from any IP address.": "익명 액세스를 활성화하면 모든 IP 주소에서 이 계정을 사용할 수 있습니다.",
+    "This change applies to all repositories.": "이 변경 사항은 모든 저장소에 적용됩니다.",
     "Anonymous identity": "익명 사용자 계정",
     "Identifies anonymous requests. Permissions come from the local account.": "익명 요청을 식별합니다. 권한은 로컬 계정에서 가져옵니다.",
     "Use an active local account.": "활성 로컬 계정을 사용하세요.",

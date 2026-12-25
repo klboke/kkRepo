@@ -338,6 +338,29 @@ class CleanupRunServiceTest {
   }
 
   @Test
+  void anExecuteBlockedByTrackingCompletesWithoutAdvancingItsCursor() {
+    var policy = policy(RepositoryFormat.NPM, 100);
+    var run = run(100, policy, "EXECUTE", "RUNNING", 100);
+    var claim = claim(200, 100, 2, RepositoryFormat.NPM);
+    var start = cursor(200, 2, "saved");
+    when(cleanupDao.findRun(100)).thenReturn(Optional.of(run));
+    when(repositoryDao.findById(2)).thenReturn(Optional.of(repository(2, "npm", RepositoryFormat.NPM)));
+    when(cleanupDao.heartbeatRunRepository(eq(200L), eq("lease"), eq(9L), any(), eq(now))).thenReturn(true);
+    when(cleanupDao.acquireRunRepositoryScanCursor(200, "lease", 9, "COMPONENT", now)).thenReturn(start);
+    when(scanner.scan(any(), eq(policy.criteria()), eq(100), eq(now), eq(start)))
+        .thenReturn(new ScanResult(0, false, null, List.of(), "USAGE_TRACKING_WARMING_UP", start, start, null));
+    when(cleanupDao.completeClaimedRunRepository(
+        200, "lease", 9, "SUCCEEDED", 0, 0, 0, 0, 0, false, "USAGE_TRACKING_WARMING_UP", now))
+        .thenReturn(true);
+
+    service.process(claim);
+
+    verify(cleanupDao).completeClaimedRunRepository(
+        200, "lease", 9, "SUCCEEDED", 0, 0, 0, 0, 0, false, "USAGE_TRACKING_WARMING_UP", now);
+    org.mockito.Mockito.verifyNoInteractions(execution);
+  }
+
+  @Test
   void claimedNpmExecuteDelegatesEachFamilyToTheTransactionalBatchGate() {
     CleanupPolicy policy = policy(RepositoryFormat.NPM, 100);
     CleanupRun run = run(100, policy, "EXECUTE", "RUNNING", 100);
