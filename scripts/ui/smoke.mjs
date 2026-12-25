@@ -437,6 +437,30 @@ async function verifyControlIcons(page) {
   assert.deepEqual(missingCreateIcons, [], "Create actions have a plus icon");
 }
 
+async function verifyYumLayoutPolicy(page) {
+  const chooseRecipe = async (recipe) => {
+    await page.locator("#repository-recipe-trigger").click();
+    await page.locator(`#repository-recipe-options [data-recipe="${recipe}"]`).click();
+  };
+  const policy = page.locator("#repository-yum-deploy-policy");
+  const picker = page.locator("#repository-yum-deploy-policy-trigger");
+  await page.locator("#create-repository-button").click();
+  await chooseRecipe("yum-hosted");
+  await expect(policy).toHaveValue("STRICT");
+  await picker.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(policy).toHaveValue("PERMISSIVE");
+  await chooseRecipe("maven2-hosted");
+  await expect(picker).toBeHidden();
+  await expect(policy).toBeDisabled();
+  await expect(page.locator("#repository-layout-policy")).toHaveValue("STRICT");
+  await chooseRecipe("yum-hosted");
+  await expect(policy).toHaveValue("PERMISSIVE");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#create-repository-button")).toBeFocused();
+}
+
 async function login(page, user, secret, target) {
   const options = page.waitForResponse(r => r.url().endsWith("/internal/security/login/options"));
   await page.goto(origin + "/browse/?login=1&returnTo=" + encodeURIComponent(target) + "#browse/welcome");
@@ -588,6 +612,7 @@ try {
   await expect(page.locator("#repository-recipe-trigger")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#create-repository-button")).toBeFocused();
+  await verifyYumLayoutPolicy(page);
   await edit.click();
   const age = page.locator("#repository-content-max-age");
   await expect(age).toHaveValue("60");

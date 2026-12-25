@@ -112,6 +112,18 @@ class MavenPathParserTest {
   }
 
   @Test
+  void onlyXmlAndOneChecksumSuffixNameMetadataForGeneration() {
+    String name = "org/acme/demo/maven-metadata.xml";
+    assertTrue(parser.isDirectRepositoryMetadata(parser.parsePath(name)));
+    for (HashType type : HashType.values()) {
+      assertTrue(parser.isDirectRepositoryMetadata(parser.parsePath(name + "." + type.ext())));
+      assertFalse(parser.isDirectRepositoryMetadata(parser.parsePath(name + ".sha1." + type.ext())));
+    }
+    assertFalse(parser.isDirectRepositoryMetadata(parser.parsePath(name + ".asc")));
+    assertFalse(parser.isDirectRepositoryMetadata(parser.parsePath("org/acme/demo/file.jar.sha1")));
+  }
+
+  @Test
   void index() {
     MavenPath props = parser.parsePath(INDEX_PROPERTY_FILE_PATH);
     assertTrue(parser.isRepositoryIndex(props));

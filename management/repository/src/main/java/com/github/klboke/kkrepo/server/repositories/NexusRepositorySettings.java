@@ -128,7 +128,9 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
           "enforceDistribution", view.apt().enforceDistribution()));
     }
     if (view.pypi() != null) row.put("pypi", Map.of("suffix", view.pypi().indexPath(), "removeQuarantinedVersions", false));
-    if (view.yum() != null) row.put("yum", Map.of("repodataDepth", view.yum().repodataDepth(), "deployPolicy", "STRICT"));
+    if (view.yum() != null) {
+      row.put("yum", Map.of("repodataDepth", view.yum().repodataDepth(), "deployPolicy", view.yum().deployPolicy()));
+    }
     if (view.format() == RepositoryFormat.NPM && view.proxy() != null) {
       row.put("npm", Map.of("removeQuarantinedVersions", false));
     }

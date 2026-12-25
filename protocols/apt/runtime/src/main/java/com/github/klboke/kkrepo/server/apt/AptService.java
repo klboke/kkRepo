@@ -432,6 +432,10 @@ public class AptService implements PackageRepository {
     AptRepositorySettings.Settings settings = repositorySettings.get(runtime);
     String suite = distribution == null || distribution.isBlank()
         ? settings.distribution() : distribution.trim();
+    if (runtime.isHosted() && !AptPathParser.isSafeName(settings.distribution())) {
+      throw new RepositoryValidationException(
+          "Configure a named distribution on the hosted repository before rebuilding APT metadata");
+    }
     if (!AptPathParser.isSafeName(suite)) {
       throw new RepositoryValidationException(
           "Specify a distribution name such as bookworm to rebuild APT metadata");
@@ -469,6 +473,9 @@ public class AptService implements PackageRepository {
     if (path.kind() == AptPath.Kind.PACKAGE) {
       return assets.serve(runtime, path.normalized(), headOnly)
           .withHeader("Cache-Control", "public, max-age=31536000, immutable");
+    }
+    if (!AptPathParser.isSafeName(settings.distribution())) {
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
     }
     enforceDistribution(settings, path);
     String distribution = path.distribution() == null ? settings.distribution() : path.distribution();
@@ -714,6 +721,10 @@ public class AptService implements PackageRepository {
   }
 
   private static String chooseConfigured(String field, String requested, String configured) {
+    if (!AptPathParser.isSafeName(configured)) {
+      throw new RepositoryExceptions.BadRequestException(
+          "Configure a valid APT " + field + " on the hosted repository before publishing packages");
+    }
     if (requested == null || requested.isBlank()) return configured;
     String value = requested.trim();
     if (!value.equals(configured)) {

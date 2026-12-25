@@ -130,7 +130,7 @@ Generator limits, so a `no` is not over-read:
 | routing-rules | 5 | 5 | present |
 | components | 4 | 1 | `POST /v1/components` only |
 | email | 4 | 0 | not implemented |
-| assets | 3 | 2 | get/delete; the collection route is absent |
+| assets | 3 | 2 | get/delete; the collection route was added after the baseline, see [Components and assets](#components-and-assets) |
 | http | 3 | 0 | not implemented |
 | lifecycle | 3 | 0 | not implemented |
 | status | 3 | 0 | #455 adds all three |
@@ -469,6 +469,18 @@ At the baseline assets are 2/3 (`GET /v1/assets/{id}` and `DELETE /v1/assets/{id
 6/7. The only route still missing after #455 is `DELETE /v1/components/{id}`; adding it requires
 defining per-format deletion semantics (asset cascade vs explicit protection), reusing the existing
 blob-reference and cleanup-policy guards.
+
+`GET /v1/assets?repository=` needs `browse` on the repository, not the search permission, and content
+selectors apply to each asset. A group lists the assets of its hosted and proxy members in member
+order, under the name and the URL of the group. A path that two members hold is listed for each of
+them. The page size is that of `/v1/search/assets`; follow `continuationToken`.
+
+`DELETE /v1/assets/{id}` works for hosted Raw, Git LFS, Maven, npm and Yum repositories, unless the
+write policy is `DENY`. The ID of a deleted asset gives 404, also when the same path was
+published again. An overwrite keeps the ID, as in Nexus. For npm the ID of a tarball deletes that
+version, and the last version removes the package. For Maven the call deletes only the named file, as
+in Nexus: its checksum files have their own IDs. Two answers differ from Nexus: the ID of an npm packument cannot be deleted, and neither can
+an ID from a group listing, for which Nexus deletes the asset of the member.
 
 Two compat tests cover this area when pointed at a Nexus instance:
 

@@ -238,6 +238,22 @@ public class BrowseContentDeleteController {
     return true;
   }
 
+  /**
+   * Deletes exactly this asset. The row is locked first, so of 2 requests with the same ID only one
+   * deletes, and the other one gives 0.
+   */
+  public int deleteAsset(String repository, long assetId, String path, String actorId) {
+    RepositoryRecord target = repositoryByName(repository);
+    return transactionRetry.executeIfNoTransaction("asset-delete-by-id", () -> {
+      // Uploads lock the snapshot family before the asset. Use the same order.
+      assetDao.prepareWrite(target.id(), target.format(), path);
+      return assetDao.findAssetByIdForUpdate(assetId)
+          .filter(row -> row.repositoryId() == target.id() && row.path().equals(path))
+          .map(row -> deleteForCleanup(repository, "ASSET", assetId, path, actorId))
+          .orElse(0);
+    });
+  }
+
   @Transactional
   public int deleteForCleanup(
       String repository,
@@ -713,13 +729,15 @@ public class BrowseContentDeleteController {
         && assets.stream().anyMatch(asset ->
             HelmAssetKind.INDEX.name().equalsIgnoreCase(asset.kind())
                 || "index.yaml".equals(asset.path()));
+    // The rebuild worker holds the marker while updating Browse. Take locks in the same
+    // order here. The marker and the deletion become visible together at commit.
+    enqueueMavenMetadataRebuild(target, storagePath);
     for (AssetRecord asset : assets) {
       deleteAsset(asset);
     }
     for (Long componentId : componentIds) {
       componentDao.deleteIfNoAssets(componentId);
     }
-    enqueueMavenMetadataRebuild(target, storagePath);
     enqueueRepositoryIndexRebuild(target, storagePath);
     if (target.format() == RepositoryFormat.HELM) {
       if (helmIndexDeleted) {

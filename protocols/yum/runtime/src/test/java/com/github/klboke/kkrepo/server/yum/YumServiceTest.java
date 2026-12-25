@@ -136,7 +136,7 @@ class YumServiceTest {
     RawHostedService hosted = mock(RawHostedService.class);
     RecordingIndexRebuildDao indexRebuildDao = new RecordingIndexRebuildDao();
     YumService service = new YumService(hosted, null, null, null, null, indexRebuildDao);
-    RepositoryRuntime runtime = hosted(1L);
+    RepositoryRuntime runtime = hosted(1L, 0, "STRICT");
     String path = "Packages/renamed-9.9-1.noarch.rpm";
     when(hosted.putWithComponent(eq(runtime), eq(path), any(InputStream.class),
         eq("application/x-rpm"), eq("tester"), eq("127.0.0.1"), any())).thenAnswer(call -> {
@@ -534,9 +534,38 @@ class YumServiceTest {
     assertTrue(queue.enqueues.isEmpty());
   }
 
+  @Test
+  void strictLayoutRejectsUnrelatedUploadsBeforeStagingAndPermitsComps() throws Exception {
+    RawHostedService store = mock(RawHostedService.class);
+    RecordingIndexRebuildDao queue = new RecordingIndexRebuildDao();
+    YumService service = new YumService(store, null, null, null, null, queue);
+    RepositoryRuntime strict = hosted(3, 0, "STRICT");
+    for (String path : List.of("test.pom", "org/demo/maven-metadata.xml", "maven-metadata.xml.sha1",
+        "comps.xml", "repo/comps.xml", "repodata/notcomps.xml", "README.txt", "rpm", "foo.rpm.sha1")) {
+      assertThrows(RepositoryExceptions.LayoutPolicyViolation.class,
+          () -> service.put(strict, path, InputStream.nullInputStream(), null, "user", null), path);
+    }
+    verifyNoInteractions(store);
+    assertTrue(queue.enqueues.isEmpty());
+    for (String path : List.of("repodata/comps.xml", "distro/repodata/comps.xml.gz")) {
+      when(store.put(eq(strict), eq(path), any(), any(), eq("user"), eq(null)))
+          .thenReturn(RepositoryResponse.created());
+      assertEquals(200, service.put(strict, path, InputStream.nullInputStream(), null, "user", null).status());
+    }
+    RepositoryRuntime permissive = hosted(4, 0, "PERMISSIVE");
+    String path = "com/acme/demo/maven-metadata.xml";
+    when(store.put(eq(permissive), eq(path), any(), any(), eq("user"), eq(null)))
+        .thenReturn(RepositoryResponse.created());
+    assertEquals(200, service.put(permissive, path, InputStream.nullInputStream(), null, "user", null).status());
+  }
+
   private static RepositoryRuntime hosted(long id, int depth) {
+    return hosted(id, depth, null);
+  }
+
+  private static RepositoryRuntime hosted(long id, int depth, String policy) {
     return new RepositoryRuntime(id, "yum-" + id, RepositoryFormat.YUM, RepositoryType.HOSTED,
-        "yum-hosted", true, 1L, "ALLOW", null, null, true, null, 1440, 1440, true,
+        "yum-hosted", true, 1L, "ALLOW", null, policy, true, null, 1440, 1440, true,
         null, null, null, null, null, null, null, null, List.of(), null, null,
         java.util.Set.of(), null, depth);
   }

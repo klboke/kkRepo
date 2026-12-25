@@ -29,6 +29,7 @@ public class OssClientFactory {
 
   private final OutboundTlsTrust tlsTrust;
   private final ClientCache<OSSClient> clients;
+  private final OssRoleCredentials roles;
 
   public OssClientFactory() {
     this(OutboundTlsTrust.defaults());
@@ -36,13 +37,15 @@ public class OssClientFactory {
 
   @Autowired
   public OssClientFactory(OutboundTlsTrust tlsTrust) {
-    this(tlsTrust, null, S3ClientFactory.CLOSE_GRACE);
+    this(tlsTrust, null, S3ClientFactory.CLOSE_GRACE, new OssRoleCredentials());
   }
 
   /** Test seam: a custom client builder and close grace (zero closes unleased clients synchronously). */
   OssClientFactory(
-      OutboundTlsTrust tlsTrust, Function<S3BlobStoreConfig, OSSClient> clientBuilder, Duration closeGrace) {
+      OutboundTlsTrust tlsTrust, Function<S3BlobStoreConfig, OSSClient> clientBuilder,
+      Duration closeGrace, OssRoleCredentials roles) {
     this.tlsTrust = tlsTrust;
+    this.roles = roles;
     this.clients = new ClientCache<>(
         "oss-clients", "OSS", log,
         clientBuilder == null ? this::build : clientBuilder,
@@ -71,13 +74,16 @@ public class OssClientFactory {
   @PreDestroy
   void shutdown() {
     clients.shutdown();
+    roles.close();
   }
 
   private OSSClient build(S3BlobStoreConfig config) {
     return OSSClient.newBuilder()
         .region(config.region())
         .endpoint(config.endpoint())
-        .credentialsProvider(new StaticCredentialsProvider(config.accessKey(), config.secretKey()))
+        .credentialsProvider(config.credentialSource().isOssRole()
+            ? roles.provider(config.credentialSource())
+            : new StaticCredentialsProvider(config.accessKey(), config.secretKey()))
         .usePathStyle(config.pathStyleAccess())
         .retryMaxAttempts(3)
         .httpClient(buildHttpClient(config, tlsTrust))

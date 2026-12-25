@@ -59,6 +59,11 @@ paths, but they must upload the POM, artifact, and required checksums consistent
 - Hosted writes validate the Maven path and update release or snapshot metadata transactionally.
 - Proxy repositories cache artifacts, metadata, checksums, validators, and negative lookups from
   the configured upstream.
+- If an upstream refuses an artifact request with HTTP 403, the proxy can still serve a cached
+  copy. A cache miss returns 404 without changing the repository's automatic block state.
+  With negative caching enabled, each replica waits 30 seconds before retrying that path.
+  A valid `Retry-After` overrides this delay for up to 30 minutes. A refused HEAD does not
+  prevent a subsequent GET. Minimum release age checks still apply.
 - Group repositories are read-only and resolve members in order. Put private hosted members before
   public proxies when internal coordinates must win.
 - Browse and Search expose coordinates and assets without making generated metadata the source of

@@ -228,6 +228,8 @@ async function loadBlobStores(options = {}) {
 function blobStoreFormPayload() {
   const engine = document.getElementById("blobstore-engine").value;
   if (engine === "azure") return azureBlobStoreFormPayload();
+  const credentialSource = blobStoreCredentialSource();
+  const sendKeys = engine !== "file" && credentialSource === "static";
   return {
     name: document.getElementById("blobstore-name").value.trim(),
     type: engine === "file" ? "file" : "s3",
@@ -237,9 +239,9 @@ function blobStoreFormPayload() {
     bucket: document.getElementById("blobstore-bucket").value.trim(),
     prefix: document.getElementById("blobstore-prefix").value.trim(),
     path: document.getElementById("blobstore-path").value.trim(),
-    credentialSource: blobStoreCredentialSource(),
-    accessKey: blobStoreCredentialSource() === "default" ? "" : document.getElementById("blobstore-access-key").value.trim(),
-    secretKey: blobStoreCredentialSource() === "default" ? "" : document.getElementById("blobstore-secret-key").value,
+    credentialSource,
+    accessKey: sendKeys ? document.getElementById("blobstore-access-key").value.trim() : "",
+    secretKey: sendKeys ? document.getElementById("blobstore-secret-key").value : "",
     pathStyleAccess: document.getElementById("blobstore-path-style").checked
   };
 }
@@ -287,8 +289,11 @@ function azureTokenFileVisible(credentialType) {
 }
 
 function blobStoreCredentialSource() {
-  return document.getElementById("blobstore-engine").value === "aws-s3"
-    ? document.getElementById("blobstore-credential-source").value : "static";
+  const engine = document.getElementById("blobstore-engine").value;
+  const source = document.getElementById("blobstore-credential-source").value;
+  if (engine === "aws-s3" && source === "default") return source;
+  if (engine === "oss-native" && (source === "ecs-ram-role" || source === "oidc-role-arn")) return source;
+  return "static";
 }
 
 function activeBlobStoreRequiredFields() {
@@ -298,7 +303,7 @@ function activeBlobStoreRequiredFields() {
   return (fileMode ? blobStoreFileRequiredFields : blobStoreS3RequiredFields)
     .filter((field) => !(
       (field.id === "blobstore-access-key" || field.id === "blobstore-secret-key")
-      && (blobStoreCredentialSource() === "default"
+      && (blobStoreCredentialSource() !== "static"
         || (blobStoreFormMode === "edit" && document.getElementById(field.id).dataset.configured === "true"))
     ));
 }
@@ -413,9 +418,12 @@ function refreshBlobStoreEngineControls() {
   const fileMode = engine === "file";
   const azureMode = engine === "azure";
   const source = document.getElementById("blobstore-credential-source");
-  source.disabled = engine !== "aws-s3";
-  if (engine === "oss-native") source.value = "static";
-  const defaultCredentials = blobStoreCredentialSource() === "default";
+  source.disabled = fileMode || azureMode;
+  document.querySelectorAll("#blobstore-credential-source option[data-engine]").forEach((option) => {
+    option.hidden = option.dataset.engine !== engine;
+  });
+  if (!source.disabled) source.value = blobStoreCredentialSource();
+  const hideKeys = fileMode || azureMode || source.value !== "static";
   const credentialType = blobStoreAzureCredentialType();
   const pathStyle = document.getElementById("blobstore-path-style");
   const pathInput = document.getElementById("blobstore-path");
@@ -450,15 +458,15 @@ function refreshBlobStoreEngineControls() {
   ["blobstore-endpoint", "blobstore-bucket", "blobstore-prefix"].forEach((id) => {
     document.getElementById(id).disabled = fileMode;
   });
-  ["blobstore-region", "blobstore-access-key", "blobstore-secret-key", "blobstore-path-style"].forEach((id) => {
+  ["blobstore-region", "blobstore-path-style"].forEach((id) => {
     document.getElementById(id).disabled = fileMode || azureMode;
   });
   document.querySelectorAll(".static-credentials").forEach((element) => {
-    element.hidden = fileMode || azureMode || defaultCredentials;
+    element.hidden = hideKeys;
   });
   ["blobstore-access-key", "blobstore-secret-key"].forEach((id) => {
     const input = document.getElementById(id);
-    input.disabled = fileMode || azureMode || defaultCredentials;
+    input.disabled = hideKeys;
     input.classList.remove("is-invalid");
     input.setAttribute("aria-invalid", "false");
   });

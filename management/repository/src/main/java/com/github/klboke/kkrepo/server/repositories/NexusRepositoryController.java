@@ -114,7 +114,7 @@ public class NexusRepositoryController {
     var input = NexusRepositoryRequest.parse(recipe, null, body, format.equals("oci"));
     require(request, recipe.format(), input.command().name(), "add");
     if (input.policies() != null && !input.policies().isEmpty()) requirePolicyAdmin(request, input);
-    repositories.create(input.command(), input.options(), input.policies());
+    repositories.createFromNexus(input);
     return ResponseEntity.status(HttpStatus.CREATED).build();
   }
 

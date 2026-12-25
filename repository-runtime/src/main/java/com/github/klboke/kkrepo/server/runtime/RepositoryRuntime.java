@@ -680,12 +680,16 @@ public record RepositoryRuntime(
 
   /** Copy only the ordered member tree for a request-scoped routing decision. */
   public RepositoryRuntime withMembers(List<RepositoryRuntime> replacement) {
+    return withRouting(replacement, outboundProxy);
+  }
+
+  RepositoryRuntime withRouting(List<RepositoryRuntime> replacement, OutboundProxyConfig proxy) {
     return new RepositoryRuntime(
         id, name, format, type, recipeName, online, blobStoreId, writePolicy, versionPolicy,
         layoutPolicy, strictContentTypeValidation, proxyRemoteUrl, contentMaxAgeMinutes,
         metadataMaxAgeMinutes, autoBlock, proxyRemoteUsername, proxyRemotePassword,
         proxyRemoteBearerToken, rawContentDisposition, dockerConnectorEnabled, dockerConnectorPort,
-        dockerConnectorPublicUrl, cargoRequireAuthentication, replacement, outboundProxy,
+        dockerConnectorPublicUrl, cargoRequireAuthentication, replacement, proxy,
         minimumReleaseAgeMinutes, allowedRedirectHosts, ntlmCredentials, yumRepodataDepth,
         conanManifestMaxEntries, conanManifestMaxBytes, streamingEnabled, dockerWritableMember, negativeCacheMinutes, proxyTimeoutSeconds);
   }

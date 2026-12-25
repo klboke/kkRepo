@@ -26,6 +26,11 @@ index。英文版见 [APT / Debian Repository Guide](../../en/repository-guides/
 | Valid Until days | 可选，范围 `0`-`3650` | 只作用于本地重签名的 Release metadata |
 | Origin / Label | 默认 `kkRepo` | 只作用于本地重签名的 Release metadata |
 
+Nexus 的 APT hosted 仓库可以将 Distribution 配置为 `*`。迁移后，管理界面和 REST API
+会保留原值。已迁移的仓库升级后即可查看，无需修改数据库或重新迁移。导入或上传软件包、
+重建元数据前，请先将 Distribution 改为实际发行版名称，例如 `bookworm`。kkRepo 不会
+生成名为 `*` 的发行版索引。新建 hosted 仓库仍需使用具体的发行版名称。
+
 从 Nexus 迁移或通过 REST 更新 APT proxy 时，Distribution 字段中的单独一个 `*` 会原样保留。
 要代理多个发行版，请关闭 **Enforce distribution**。开启后会按字面值匹配，配置为 `*` 时，
 对具体发行版的请求都会返回 404。重建元数据时请指定具体的发行版名称，例如 `bookworm`。

@@ -978,6 +978,12 @@
     "FAILURE": "FAILURE",
     "File": "文件",
     "AWS S3 SDK": "AWS S3 SDK",
+    "Credentials": "凭据",
+    "Default AWS credentials": "AWS 默认凭据",
+    "Static access key / secret key": "静态访问密钥对",
+    "ECS RAM role": "ECS 实例 RAM 角色",
+    "OIDC role ARN (RRSA)": "OIDC 角色 ARN（RRSA）",
+    "Default AWS credentials can use EC2, EKS Pod Identity or IRSA. OSS roles use ECS or ACK RRSA. These options clear saved keys.": "AWS 默认凭据可使用 EC2 实例角色、EKS Pod Identity 或 IRSA。OSS 角色使用 ECS 实例身份或 ACK RRSA。选择这些方式会清除已保存的密钥。",
     "OSS Native SDK": "OSS Native SDK",
     // Templates of the dynamic patterns below ({1}, {2}… are captured groups).
     "Token lifetime: {1}s. Timestamp tolerance: {2}s.": "令牌有效期：{1} 秒。时间戳容差：{2} 秒。",

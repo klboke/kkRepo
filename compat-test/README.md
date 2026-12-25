@@ -635,6 +635,20 @@ mvn -pl compat-test -am \
 Override the RPM fixture with `COMPAT_YUM_FIXTURE_URL` or `-Dcompat.yum.fixtureUrl=...` when the
 default EPEL fixture is unavailable.
 
+To check repeat Yum imports, use disposable endpoints with admin credentials, a `default`
+blob store, and scripting enabled on the Nexus reference. Set `YUM_MIGRATION_SOURCE_URL`
+if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The test creates
+temporary permissive Yum repositories on a reference that exports blob sizes and SHA-256.
+It imports two same-length versions of `maven-metadata.xml`, repeats the unchanged import,
+then replaces one target checksum. It expects 5, 5, 0 and 1 pending transfers respectively
+and verifies all four downloaded checksums against the XML after each import.
+
+```bash
+COMPAT_WRITE_ENABLED=true COMPAT_EXTENDED_SETUP_ENABLED=true COMPAT_YUM_MIGRATION_ENABLED=true \
+mvn -pl compat-test -am -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#repeatedYumMigrationRefreshesMavenMetadataChecksums test
+```
+
 ## Hosted Write Compatibility
 
 For release and snapshot deploy/delete behavior, run against the fixed Docker Nexus reference.

@@ -6,8 +6,12 @@ import java.lang.reflect.Proxy;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 
 /** Query-boundary guards complement the real two-database directory deletion smoke tests. */
@@ -25,6 +29,30 @@ class JdbcDirectorySelectionTest {
     assertFalse(jdbc.sql.contains("LIKE"));
     assertEquals("literal%_/child", selected.getFirst().path());
     assertNull(selected.getFirst().assetId(), "directory-only rows must not turn into asset zero");
+  }
+
+  @Test void disappearingInsertWinnerRequiresRetryInsteadOfAnOrphanedChild() {
+    var jdbc = new JdbcTemplate() {
+      @Override public void query(String sql, RowCallbackHandler callback, Object... args) {
+        // Neither segment existed when we read the path.
+      }
+
+      @Override @SuppressWarnings("unchecked")
+      public <T> T execute(ConnectionCallback<T> insert) {
+        return (T) OptionalLong.empty(); // Another writer inserted the directory first.
+      }
+
+      @Override public int update(String sql, Object... args) {
+        return 0;
+      }
+
+      @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+        assertTrue(sql.endsWith("FOR SHARE"));
+        return List.of(); // The winner was pruned before the locking read.
+      }
+    };
+    var nodes = new JdbcBrowseNodeDao(jdbc, false);
+    assertThrows(CannotAcquireLockException.class, () -> nodes.upsertPathAncestors(7, "dir/child", 42L, null));
   }
 
   @Test void componentCompletenessUsesAnExistenceProbeAndSupportsAnEmptySelection() {

@@ -50,6 +50,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -508,6 +510,106 @@ class NpmHostedServiceTest {
     Map<String, Object> stored = fixture.mapper.readValue(json.getValue(), MAP);
     assertTrue(map(stored.get("versions")).isEmpty());
     assertTrue(map(stored.get("dist-tags")).isEmpty());
+  }
+
+  @Test
+  void deletionByIdKeepsAVersionThatWasPublishedAgainAtTheSamePath() {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime("ALLOW", 7L);
+    stubPackageRoot(fixture, twoVersions());
+    String path = "demo/-/demo-1.0.0.tgz";
+    // The old row 50 is gone. The same path now has the row 51.
+    when(fixture.assetDao.findAssetByIdForUpdate(50L)).thenReturn(Optional.empty());
+    when(fixture.assetDao.findAssetByIdForUpdate(51L)).thenReturn(Optional.of(tarball(51L, 10L, path)));
+
+    assertEquals(0, fixture.service.deleteTarballAsset(runtime, 50L, path, "alice"));
+
+    verify(fixture.writer, never()).deleteLockedAsset(any(), any());
+    verify(fixture.writer, never()).deletePath(any(), any(), any());
+    verify(fixture.writer, never()).writePackageRoot(any(), any(), anyLong(), any(), any(), any(), any());
+    var order = org.mockito.Mockito.inOrder(fixture.assetDao);
+    order.verify(fixture.assetDao).findAssetByIdForUpdate(1L);
+    order.verify(fixture.assetDao).findAssetByIdForUpdate(50L);
+
+    when(fixture.assetDao.findAssetByIdForUpdate(52L)).thenReturn(Optional.of(tarball(52L, 11L, path)));
+    when(fixture.assetDao.findAssetByIdForUpdate(53L))
+        .thenReturn(Optional.of(tarball(53L, 10L, "demo/-/demo-2.0.0.tgz")));
+    assertEquals(0, fixture.service.deleteTarballAsset(runtime, 52L, path, "alice"));
+    assertEquals(0, fixture.service.deleteTarballAsset(runtime, 53L, path, "alice"));
+    assertThrows(IllegalArgumentException.class,
+        () -> fixture.service.deleteTarballAsset(runtime, 51L, "demo", "alice"));
+  }
+
+  @Test
+  void deletionByIdRemovesTheVersionAndThenTheEmptyPackage() throws Exception {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime("ALLOW", 7L);
+    stubPackageRoot(fixture, twoVersions());
+    AssetRecord first = tarball(50L, 10L, "demo/-/demo-1.0.0.tgz");
+    AssetRecord second = tarball(51L, 10L, "demo/-/demo-2.0.0.tgz");
+    when(fixture.assetDao.findAssetByIdForUpdate(50L)).thenReturn(Optional.of(first));
+    when(fixture.assetDao.findAssetByIdForUpdate(51L)).thenReturn(Optional.of(second));
+
+    assertEquals(1, fixture.service.deleteTarballAsset(runtime, 50L, first.path(), "alice"));
+
+    ArgumentCaptor<byte[]> json = ArgumentCaptor.forClass(byte[].class);
+    verify(fixture.writer).deleteLockedAsset(fixture.storage, first);
+    verify(fixture.writer).writePackageRoot(
+        eq(runtime), eq(fixture.storage), eq(7L), eq(PACKAGE), json.capture(), eq("alice"), eq(null));
+    assertEquals(java.util.Set.of("2.0.0"),
+        map(fixture.mapper.readValue(json.getValue(), MAP).get("versions")).keySet());
+    verify(fixture.writer, never()).deletePath(any(), any(), any());
+
+    stubPackageRoot(fixture, new String(json.getValue(), StandardCharsets.UTF_8));
+    assertEquals(1, fixture.service.deleteTarballAsset(runtime, 51L, second.path(), "alice"));
+
+    verify(fixture.writer).deleteLockedAsset(fixture.storage, second);
+    verify(fixture.writer).deletePath(runtime, fixture.storage, "demo");
+    verify(fixture.writer, times(1)).writePackageRoot(any(), any(), anyLong(), any(), any(), any(), any());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"2.0.0, 1.10.0", "1.9.0, 1.9.0", "3.0.0-rc.1, 3.0.0-rc.1", ","})
+  void deletionByIdRestoresOnlyTheRemovedLatestTagInVersionOrder(String latest, String expected) throws Exception {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime("ALLOW", 7L);
+    var tags = new java.util.LinkedHashMap<>(Map.of("next", "2.0.0", "legacy", "1.9.0"));
+    if (latest != null) tags.put("latest", latest);
+    stubPackageRoot(fixture, """
+        {"name":"demo","versions":{
+          "1.10.0":{"version":"1.10.0","dist":{"tarball":"demo-1.10.0.tgz"}},
+          "1.10.0-zzz":{"version":"1.10.0-zzz","dist":{"tarball":"demo-1.10.0-zzz.tgz"}},
+          "3.0.0-rc.1":{"version":"3.0.0-rc.1","dist":{"tarball":"demo-3.0.0-rc.1.tgz"}},
+          "1.9.0":{"version":"1.9.0","dist":{"tarball":"demo-1.9.0.tgz"}},
+          "2.0.0":{"version":"2.0.0","dist":{"tarball":"demo-2.0.0.tgz"}}},
+         "dist-tags":%s}
+        """.formatted(fixture.mapper.writeValueAsString(tags)));
+    AssetRecord asset = tarball(51L, 10L, "demo/-/demo-2.0.0.tgz");
+    when(fixture.assetDao.findAssetByIdForUpdate(51L)).thenReturn(Optional.of(asset));
+
+    assertEquals(1, fixture.service.deleteTarballAsset(runtime, 51L, asset.path(), "alice"));
+
+    ArgumentCaptor<byte[]> json = ArgumentCaptor.forClass(byte[].class);
+    verify(fixture.writer).writePackageRoot(
+        eq(runtime), eq(fixture.storage), eq(7L), eq(PACKAGE), json.capture(), eq("alice"), eq(null));
+    Map<String, Object> stored = fixture.mapper.readValue(json.getValue(), MAP);
+    assertEquals(expected == null ? Map.of("legacy", "1.9.0") : Map.of("latest", expected, "legacy", "1.9.0"),
+        stored.get("dist-tags"));
+  }
+
+  private static String twoVersions() {
+    return """
+        {"name":"demo","_rev":"2-existing","versions":{
+          "1.0.0":{"name":"demo","version":"1.0.0","dist":{"tarball":"demo-1.0.0.tgz"}},
+          "2.0.0":{"name":"demo","version":"2.0.0","dist":{"tarball":"demo-2.0.0.tgz"}}},
+         "dist-tags":{"latest":"2.0.0"}}
+        """;
+  }
+
+  private static AssetRecord tarball(long id, long repositoryId, String path) {
+    return new AssetRecord(id, repositoryId, 2L, 4L, RepositoryFormat.NPM, path, null,
+        path.substring(path.lastIndexOf('/') + 1), "tarball", "application/octet-stream", 1L,
+        null, Instant.EPOCH, Map.of());
   }
 
   @Test

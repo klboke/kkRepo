@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.compat;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -462,6 +464,197 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         head(config.nexus.repository(repository, path)), head(config.nexusPlus.repository(repository, path)));
     assertBodyMatches("repeated Yum RPM", get(config.nexus.repository(repository, path)),
         get(config.nexusPlus.repository(repository, path)), expected);
+  }
+
+  @Test
+  void yumHostedRpmRangesMatchNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum range checks");
+    byte[] rpm = download(config.yumFixtureUrl());
+    int start = rpm.length - 32;
+    byte[] tail = Arrays.copyOfRange(rpm, start, rpm.length);
+    String repository = "yum-range-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"STRICT"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      assert2xx(endpoint.name() + " create Yum repository",
+          post(endpoint.raw(collection), settings, "application/json"));
+      try {
+        for (String file : List.of("standard-1-1.noarch.rpm", "upper-1-1.noarch.RPM",
+            "source-1-1.src.srpm", "delta-1-1.noarch.drpm")) {
+          String path = "Packages/" + file;
+          String label = endpoint.name() + " " + path;
+          assertEquals(200, put(endpoint.repository(repository, path), rpm, "application/x-rpm").status(), label);
+          try {
+            Exchange range = get(endpoint.repository(repository, path).header("Range", "bytes=" + start + "-"));
+            assertEquals(206, range.status(), label);
+            assertEquals("bytes " + start + "-" + (rpm.length - 1) + "/" + rpm.length,
+                range.contentRange().orElseThrow(), label);
+            assertEquals(Integer.toString(tail.length), range.contentLength().orElseThrow(), label);
+            assertArrayEquals(tail, range.body(), label);
+          } finally {
+            send(endpoint.repository(repository, path).DELETE());
+          }
+        }
+      } finally {
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  @Test
+  void repeatedYumMigrationRefreshesMavenMetadataChecksums() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.writeEnabled() && config.setupEnabled() && Boolean.parseBoolean(
+        setting("compat.yum.migration.enabled", "COMPAT_YUM_MIGRATION_ENABLED").orElse("false")),
+        "Enable Yum migration checks with a script-enabled Nexus reference");
+    assumeLiveEndpoints(config);
+    String repository = "yum-migration-" + Long.toUnsignedString(System.nanoTime());
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+         "yum":{"repodataDepth":0,"deployPolicy":"PERMISSIVE"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    String path = "org/acme/dist/maven-metadata.xml";
+    Map<String, String> checksums = Map.of(
+        ".md5", "MD5", ".sha1", "SHA-1", ".sha256", "SHA-256", ".sha512", "SHA-512");
+    List<Endpoint> created = new ArrayList<>();
+    try {
+      for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+        assert2xx("create " + endpoint.name(), post(endpoint.raw(collection), settings, "application/json"));
+        created.add(endpoint);
+      }
+      byte[] request = MAPPER.writeValueAsBytes(Map.of(
+          "sourceBaseUrl", setting("compat.yum.migration.sourceUrl", "YUM_MIGRATION_SOURCE_URL")
+              .orElse(config.nexus.baseUrl().orElseThrow()),
+          "sourceUsername", config.nexus.username().orElseThrow(),
+          "sourcePassword", config.nexus.password().orElseThrow(),
+          "repositories", List.of(repository), "checksumValidation", true));
+      // Publish a same-length change, repeat unchanged, then repair just one stale target file.
+      for (int pass = 1; pass <= 4; pass++) {
+        byte[] xml = ("<metadata><version>" + Math.min(pass, 2) + "</version></metadata>")
+            .getBytes(StandardCharsets.UTF_8);
+        if (pass <= 2) {
+          assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
+          for (var checksum : checksums.entrySet()) {
+            String file = path + checksum.getKey();
+            assert2xx("upload " + file, put(config.nexus.repository(repository, file),
+                checksumBytes(checksum.getValue(), xml), "text/plain"));
+          }
+        } else if (pass == 4) {
+          assert2xx("replace target SHA-1", put(config.nexusPlus.repository(repository, path + ".sha1"),
+              "0".repeat(40).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+        }
+
+        String api = "/internal/migration/nexus/repository-data";
+        Exchange started = post(config.nexusPlus.raw(api + "/start"), request, "application/json");
+        assert2xx("start migration", started);
+        long jobId = MAPPER.readTree(started.body()).path("jobId").asLong();
+        assertTrue(jobId > 0);
+        String job = api + "/jobs/" + jobId;
+        JsonNode discovery = awaitYumMigration(config.nexusPlus, job, false);
+        long pending = discovery.path("discoveredAssets").asLong() - discovery.path("migratedAssets").asLong();
+        assertEquals(switch (pass) {
+          case 3 -> 0;
+          case 4 -> 1;
+          default -> 5;
+        }, pending, "pending transfers after discovery on pass " + pass);
+        assert2xx("start package transfer", send(config.nexusPlus.raw(job + "/packages/start")
+            .POST(HttpRequest.BodyPublishers.noBody())));
+        awaitYumMigration(config.nexusPlus, job, true);
+
+        Exchange migrated = get(config.nexusPlus.repository(repository, path));
+        assertBodyMatches("XML pass " + pass, get(config.nexus.repository(repository, path)), migrated, xml);
+        assertAll("checksums for pass " + pass, checksums.entrySet().stream().map(checksum -> () -> {
+          String file = path + checksum.getKey();
+          assertBodyMatches(file, get(config.nexus.repository(repository, file)),
+              get(config.nexusPlus.repository(repository, file)), checksumBytes(checksum.getValue(), migrated.body()));
+        }));
+      }
+    } finally {
+      for (Endpoint endpoint : created) {
+        for (String suffix : checksums.keySet()) {
+          send(endpoint.repository(repository, path + suffix).DELETE());
+        }
+        send(endpoint.repository(repository, path).DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  private static byte[] checksumBytes(String algorithm, byte[] xml) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance(algorithm).digest(xml))
+        .getBytes(StandardCharsets.US_ASCII);
+  }
+
+  private static JsonNode awaitYumMigration(Endpoint target, String job, boolean packages) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+    do {
+      Exchange response = get(target.raw(job));
+      assert2xx("migration status", response);
+      JsonNode status = MAPPER.readTree(response.body());
+      assertEquals(0, status.path("failedAssets").asLong(), "asset migration failed");
+      String state = status.path("repositoryJobs").path(0).path("status").asText();
+      assertFalse(state.equals("failed"), "metadata migration failed");
+      boolean discovered = status.path("discoveredAssets").asLong() > 0
+          && !state.equals("discovering") && !state.equals("pending");
+      if (packages ? "finished".equals(status.path("status").asText()) : discovered) {
+        return status;
+      }
+      Thread.sleep(250);
+    } while (System.nanoTime() < deadline);
+    throw new AssertionError("Timed out waiting for Yum migration " + job);
+  }
+
+  @Test
+  void yumHostedDeployPolicyMatchesNexusWhenWriteEnabled() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeLiveEndpoints(config);
+    assumeTrue(config.writeEnabled() && config.setupEnabled(), "Enable writes and setup for Yum policy checks");
+    String repository = "yum-policy-" + System.currentTimeMillis();
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    String resource = collection + "/" + repository;
+    String path = "org/acme/demo/maven-metadata.xml";
+    byte[] first = "<metadata/>".getBytes(StandardCharsets.UTF_8);
+    byte[] second = "<metadata><version>2</version></metadata>".getBytes(StandardCharsets.UTF_8);
+    String template = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW_ONCE"},
+         "yum":{"repodataDepth":0,"deployPolicy":"%s"}}
+        """;
+    for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+      try {
+        for (String policy : List.of("STRICT", "PERMISSIVE")) {
+          boolean strict = "STRICT".equals(policy);
+          HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString(template.formatted(repository, policy));
+          HttpRequest.Builder request = endpoint.raw(strict ? collection : resource)
+              .header("Content-Type", "application/json");
+          assert2xx(endpoint.name() + " " + policy, send(strict ? request.POST(body) : request.PUT(body)));
+          Exchange settings = get(endpoint.raw(resource));
+          assertEquals(200, settings.status());
+          assertEquals(policy, MAPPER.readTree(settings.body()).path("yum").path("deployPolicy").asText());
+          assertEquals(strict ? 400 : 200, put(endpoint.repository(repository, path), first,
+              "application/xml").status(), endpoint.name() + " " + policy);
+          if (strict) {
+            assertEquals(404, get(endpoint.repository(repository, path)).status());
+            assertEquals(200, put(endpoint.repository(repository, "repodata/comps.xml"),
+                "<comps/>".getBytes(StandardCharsets.UTF_8), "application/xml").status());
+          }
+        }
+        assertEquals(200, put(endpoint.repository(repository, path), second, "application/xml").status());
+        assertArrayEquals(second, get(endpoint.repository(repository, path)).body());
+      } finally {
+        send(endpoint.repository(repository, path).DELETE());
+        send(endpoint.repository(repository, "repodata/comps.xml").DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
   }
 
   @Test
@@ -1080,7 +1273,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         response.statusCode(),
         response.body(),
         response.headers().firstValue("content-type"),
-        response.headers().firstValue("content-length"));
+        response.headers().firstValue("content-length"),
+        response.headers().firstValue("content-range"));
   }
 
   private static void assertSameStatus(String label, Exchange reference, Exchange candidate) {
@@ -1517,7 +1711,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       int status,
       byte[] body,
       Optional<String> contentType,
-      Optional<String> contentLength) {
+      Optional<String> contentLength,
+      Optional<String> contentRange) {
     String bodyText() {
       return new String(body, StandardCharsets.UTF_8);
     }

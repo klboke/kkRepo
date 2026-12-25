@@ -40,6 +40,13 @@ public final class MavenPathParser {
     return path.main().fileName().equals(METADATA_FILENAME);
   }
 
+  /** Only the XML and its direct checksums may be generated from repository metadata. */
+  public boolean isDirectRepositoryMetadata(MavenPath path) {
+    String file = path.fileName();
+    return METADATA_FILENAME.equals(file) || (path.isHash() && file.startsWith(METADATA_FILENAME + ".")
+        && METADATA_FILENAME.equals(path.subordinateOf().fileName()));
+  }
+
   public boolean isRepositoryIndex(MavenPath path) {
     return path.path().equals(INDEX_MAIN_CHUNK_FILE_PATH)
         || path.path().equals(INDEX_PROPERTY_FILE_PATH);

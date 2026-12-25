@@ -23,6 +23,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class RawHostedService {
+  private static final String MAVEN_METADATA = "maven-metadata.xml";
+
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final RawAssetWriter writer;
@@ -425,10 +427,26 @@ public class RawHostedService {
     if (policy == WritePolicy.DENY) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy DENY forbids writing " + path);
     }
-    if (policy == WritePolicy.ALLOW_ONCE && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
+    if (policy == WritePolicy.ALLOW_ONCE && !isMavenMetadataInYum(runtime, path)
+        && assetDao.findAssetByPath(runtime.id(), path).isPresent()) {
       throw new RepositoryExceptions.WritePolicyDenied("Write policy ALLOW_ONCE forbids overwriting " + path);
     }
     return policy;
+  }
+
+  /**
+   * {@code mvn deploy} into a Yum repository rewrites {@code maven-metadata.xml} on every release.
+   * It is an index, not a package, so ALLOW_ONCE must not freeze it. Maven repositories have the
+   * same exception.
+   */
+  private static boolean isMavenMetadataInYum(RepositoryRuntime runtime, String path) {
+    if (runtime.format() != RepositoryFormat.YUM) return false;
+    int name = path.lastIndexOf('/') + 1;
+    if (!path.startsWith(MAVEN_METADATA, name)) return false;
+    return switch (path.substring(name + MAVEN_METADATA.length())) {
+      case "", ".md5", ".sha1", ".sha256", ".sha512" -> true;
+      default -> false;
+    };
   }
 
   private void ensureHosted(RepositoryRuntime runtime) {

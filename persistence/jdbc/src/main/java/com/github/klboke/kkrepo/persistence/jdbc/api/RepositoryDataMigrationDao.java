@@ -48,6 +48,10 @@ public interface RepositoryDataMigrationDao {
       long targetRepositoryId,
       Collection<byte[]> pathHashes);
 
+  /** Checks current path bindings in one batch and holds matching rows through page commit. */
+  Map<ByteBuffer, TargetAssetRef> findMatchingTargetAssets(
+      long targetRepositoryId, Map<ByteBuffer, ExpectedContent> expected);
+
   void upsertDiscoveredAssets(
       long repositoryJobId,
       List<RepositoryDataMigrationAssetRecord> assets,
@@ -116,6 +120,8 @@ public interface RepositoryDataMigrationDao {
   void setPackageMigrationEnabled(long migrationJobId, boolean enabled);
 
   List<MigrationJobRecord> listRepositoryDataJobs(int limit);
+
+  record ExpectedContent(String sha256, long size) {}
 
   record TargetAssetRef(
       Long componentId,

@@ -246,6 +246,34 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
     return refs;
   }
 
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<ByteBuffer, TargetAssetRef> findMatchingTargetAssets(
+      long targetRepositoryId, Map<ByteBuffer, ExpectedContent> expected) {
+    if (expected.isEmpty()) return Map.of();
+    List<Object> args = new ArrayList<>(expected.size() + 1);
+    args.add(targetRepositoryId);
+    expected.keySet().forEach(hash -> args.add(hash.array()));
+    Map<ByteBuffer, TargetAssetRef> matches = new LinkedHashMap<>();
+    jdbcTemplate.query("""
+        SELECT a.id, a.component_id, a.asset_blob_id, a.path_hash, b.sha256, b.size
+        FROM asset a
+        JOIN asset_blob b ON b.id = a.asset_blob_id AND b.size = a.size
+        JOIN repository r ON r.id = a.repository_id AND r.blob_store_id = b.blob_store_id
+        WHERE a.repository_id = ? AND a.path_hash IN (%s)
+          AND b.deleted_at IS NULL AND b.delete_claimed_at IS NULL
+        FOR SHARE OF a, b
+        """.formatted(parameters(expected.size())), rs -> {
+      ByteBuffer path = ByteBuffer.wrap(rs.getBytes("path_hash"));
+      ExpectedContent source = expected.get(path);
+      if (source.size() == rs.getLong("size") && source.sha256().equalsIgnoreCase(rs.getString("sha256"))) {
+        matches.put(path, new TargetAssetRef(nullableLong(rs, "component_id"), rs.getLong("id"),
+            rs.getLong("asset_blob_id")));
+      }
+    }, args.toArray());
+    return matches;
+  }
+
   public void upsertDiscoveredAssets(
       long repositoryJobId,
       List<RepositoryDataMigrationAssetRecord> assets,

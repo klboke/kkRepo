@@ -214,6 +214,10 @@ public class NpmProxyService {
           proxyStateDao.recordSuccess(runtime.id(), now);
           return mapper.readValue(UpstreamBodyReadException.readAllBytes(result.body()), MAP_TYPE);
         }
+        // A denied search query says nothing about package downloads. Keep the existing client error.
+        if (status == 403) {
+          throw new NpmExceptions.BadUpstreamException("Upstream search returned 403");
+        }
         handleFailure(runtime, Optional.empty(), "Upstream search returned " + status, now);
         return Map.of("objects", List.of(), "total", 0, "time", "0ms");
       });
@@ -250,10 +254,11 @@ public class NpmProxyService {
         && isFresh(runtime, cached.get(), runtime.metadataMaxAgeMinutesOrDefault(), now, NexusCacheType.METADATA)) {
       return hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant);
     }
-    if (negativeCache.isNotFoundCached(runtime, path)) {
+    boolean miss = negativeCache.isNotFoundCached(runtime, path);
+    if (miss && cached.isEmpty()) {
       throw new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found");
     }
-    if (proxyStateDao.isBlocked(runtime.id(), now)) {
+    if (miss || proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant);
       throw new NpmExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
@@ -308,11 +313,12 @@ public class NpmProxyService {
         && isFresh(runtime, cached.get(), runtime.contentMaxAgeMinutesOrDefault(), now, NexusCacheType.CONTENT)) {
       return hosted.getTarball(runtime, packageId, tarballName, headOnly);
     }
-    if (negativeCache.isNotFoundCached(runtime, path)) {
+    boolean miss = negativeCache.isNotFoundCached(runtime, path);
+    if (miss && cached.isEmpty()) {
       throw new NpmExceptions.NpmNotFoundException(
           "Tarball '" + tarballName + "' in package '" + packageId.id() + "' not found");
     }
-    if (proxyStateDao.isBlocked(runtime.id(), now)) {
+    if (miss || proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) return hosted.getTarball(runtime, packageId, tarballName, headOnly);
       throw new NpmExceptions.BadUpstreamException("Upstream temporarily blocked: " + runtime.proxyRemoteUrl());
     }
@@ -344,10 +350,11 @@ public class NpmProxyService {
       }
     }
 
-    if (negativeCache.isNotFoundCached(runtime, path)) {
+    boolean miss = negativeCache.isNotFoundCached(runtime, path);
+    if (miss && cached.isEmpty()) {
       throw new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found");
     }
-    if (proxyStateDao.isBlocked(runtime.id(), now)) {
+    if (miss || proxyStateDao.isBlocked(runtime.id(), now)) {
       if (cached.isPresent()) {
         return cachedPolicy == null
             ? cachedPolicy(cached.get(), minimumAge, cachedEvaluationTime)
@@ -415,15 +422,11 @@ public class NpmProxyService {
               stored.lastModified(),
               now, true);
         }
-        if (status == 404 || status == 410) {
-          proxyStateDao.recordSuccess(runtime.id(), now);
+        if (pathMiss(runtime, packageId.id(), result, negativeToken, cached.isPresent(), now)) {
           if (cached.isPresent()) {
             return alreadyLoadedPolicy == null
                 ? cachedPolicy(cached.get(), minimumAge, priorEvaluationTime)
                 : alreadyLoadedPolicy;
-          }
-          if (status == 404) {
-            negativeCache.rememberNotFound(runtime, packageId.id(), negativeToken);
           }
           throw new NpmExceptions.NpmNotFoundException(
               "Package '" + packageId.id() + "' not found");
@@ -813,12 +816,10 @@ public class NpmProxyService {
           CachedPackage stored = persistPackage(runtime, packageId, result, now);
           return new PackageFetch(packageResponse(packageId, repositoryBaseUrl, stored, headOnly, variant), true);
         }
-        if (status == 404 || status == 410) {
-          proxyStateDao.recordSuccess(runtime.id(), now);
+        if (pathMiss(runtime, packageId.id(), result, negativeToken, cached.isPresent(), now)) {
           if (cached.isPresent()) {
             return new PackageFetch(hosted.getPackage(runtime, packageId, repositoryBaseUrl, headOnly, variant), false);
           }
-          if (status == 404) negativeCache.rememberNotFound(runtime, packageId.id(), negativeToken);
           throw new NpmExceptions.NpmNotFoundException("Package '" + packageId.id() + "' not found");
         }
         handleFailure(runtime, cached, "Upstream returned " + status, now);
@@ -988,13 +989,9 @@ public class NpmProxyService {
           return tarballResponseFromStored(
               persistTarball(runtime, packageId, tarballName, result, sourceHash, !headOnly, now), headOnly);
         }
-        if (status == 404 || status == 410) {
-          proxyStateDao.recordSuccess(runtime.id(), now);
+        if (pathMiss(runtime, packageId.tarballPath(tarballName), result, negativeToken, cached.isPresent(), now)) {
           if (cached.isPresent()) {
             return null;
-          }
-          if (status == 404) {
-            negativeCache.rememberNotFound(runtime, packageId.tarballPath(tarballName), negativeToken);
           }
           throw new NpmExceptions.NpmNotFoundException(
               "Tarball '" + tarballName + "' in package '" + packageId.id() + "' not found");
@@ -1034,6 +1031,24 @@ public class NpmProxyService {
     updateCacheInfo(runtime, stored.asset(), NexusCacheType.CONTENT, now);
     proxyStateDao.recordSuccess(runtime.id(), now);
     return stored;
+  }
+
+  private boolean pathMiss(RepositoryRuntime runtime, String path, HttpRemoteFetcher.Result result,
+      String token, boolean cached, Instant now) {
+    int status = result.status();
+    if (status == 403) {
+      // All npm upstream fetches use GET, even when the client only wants headers.
+      negativeCache.rememberRefused(runtime, path, token, false, result.header("Retry-After"), clock.instant());
+      return true;
+    }
+    if (status != 404 && status != 410) {
+      return false;
+    }
+    proxyStateDao.recordSuccess(runtime.id(), now);
+    if (status == 404 && !cached) {
+      negativeCache.rememberNotFound(runtime, path, token);
+    }
+    return true;
   }
 
   private void handleFailure(RepositoryRuntime runtime, Optional<CachedAssetMetadata> cached, String error, Instant now) {

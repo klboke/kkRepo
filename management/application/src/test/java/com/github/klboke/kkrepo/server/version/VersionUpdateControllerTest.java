@@ -30,6 +30,7 @@ class VersionUpdateControllerTest {
     assertEquals("0.10.0", response.latestVersion());
     assertTrue(response.updateAvailable());
     assertEquals(releaseUrl, response.releaseUrl());
+    assertNull(response.enabled());
     assertEquals("no-store", entity.getHeaders().getCacheControl());
   }
 
@@ -51,7 +52,7 @@ class VersionUpdateControllerTest {
   void rejectsInvalidCurrentVersionBeforeCallingGitHub() {
     VersionUpdateController controller = new VersionUpdateController(() -> {
       throw new AssertionError("GitHub should not be called");
-    });
+    }, true);
 
     ResponseStatusException exception = assertThrows(
         ResponseStatusException.class,
@@ -61,10 +62,27 @@ class VersionUpdateControllerTest {
   }
 
   @Test
+  void disabledCheckNeverCallsGitHub() {
+    var controller = new VersionUpdateController(() -> {
+      throw new AssertionError("GitHub should not be called");
+    }, false);
+
+    ResponseEntity<VersionUpdateResponse> entity = controller.check("0.8.0");
+    VersionUpdateResponse response = Objects.requireNonNull(entity.getBody());
+
+    assertEquals(HttpStatus.OK, entity.getStatusCode());
+    assertEquals("unavailable", response.status());
+    assertEquals(Boolean.FALSE, response.enabled());
+    assertEquals("no-store", entity.getHeaders().getCacheControl());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(
+        ResponseStatusException.class, () -> controller.check("invalid")).getStatusCode());
+  }
+
+  @Test
   void reportsGitHubFailuresAsUnavailable() {
     VersionUpdateController controller = new VersionUpdateController(() -> {
       throw new IOException("GitHub unavailable");
-    });
+    }, true);
 
     ResponseEntity<VersionUpdateResponse> entity = controller.check("0.8.0");
     VersionUpdateResponse response = Objects.requireNonNull(entity.getBody());
@@ -75,6 +93,7 @@ class VersionUpdateControllerTest {
     assertNull(response.latestVersion());
     assertNull(response.updateAvailable());
     assertNull(response.releaseUrl());
+    assertNull(response.enabled());
     assertEquals("no-store", entity.getHeaders().getCacheControl());
   }
 
@@ -89,10 +108,11 @@ class VersionUpdateControllerTest {
 
     assertEquals(HttpStatus.OK, entity.getStatusCode());
     assertEquals("unavailable", response.status());
+    assertNull(response.enabled());
   }
 
   private VersionUpdateController controller(String version, String releaseUrl) {
     return new VersionUpdateController(
-        () -> new LatestRelease(version, URI.create(releaseUrl)));
+        () -> new LatestRelease(version, URI.create(releaseUrl)), true);
   }
 }

@@ -59,7 +59,10 @@ class NexusAssetControllerTest {
         new NexusAssetController(service, mock(NexusComponentSearchService.class));
     MockHttpServletRequest request = new MockHttpServletRequest();
     when(service.delete("asset-id", request)).thenReturn(HttpStatus.NO_CONTENT.value());
+    AssetPage page = new AssetPage(List.of(), null);
+    when(service.list("raw-hosted", "next", request)).thenReturn(page);
 
+    assertSame(page, controller.list("raw-hosted", "next", request));
     assertNull(controller.get("asset-id", request));
     assertEquals(HttpStatus.NO_CONTENT, controller.delete("asset-id", request).getStatusCode());
     verify(service).get("asset-id", request);
