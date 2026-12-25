@@ -18,7 +18,8 @@ public class RepositoryOutboundBlock {
   public void check(String repository) throws Blocked {
     if (repository == null) return;
     // A cached group member or a long-running background task can carry an old runtime.
-    boolean blocked = repositories.findByName(repository)
+    // It can also carry the name the repository had before a rename.
+    boolean blocked = repositories.findByName(repository).or(() -> repositories.findByAlias(repository))
         .map(record -> record.type() == RepositoryType.PROXY
             && record.attributes() != null && record.attributes().get("proxy") instanceof Map<?, ?> proxy
             && Boolean.TRUE.equals(proxy.get("blockOutboundConnections")))

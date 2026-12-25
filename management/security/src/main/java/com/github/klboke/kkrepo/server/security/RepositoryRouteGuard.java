@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -39,9 +40,9 @@ class RepositoryRouteGuard implements WebMvcConfigurer {
       Object record = request.getAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE);
       Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
       if (record instanceof RepositoryRecord repository && variables instanceof Map<?, ?> pathVariables
-          && repository.name().equals(pathVariables.get(variable))) {
+          && RepositoryPublicName.of(request, repository.name()).equals(pathVariables.get(variable))) {
         // Protocols interpret the remaining asset path themselves. Only bind the routing segments.
-        String root = request.getContextPath() + prefix + "/" + repository.name();
+        String root = request.getContextPath() + prefix + "/" + RepositoryPublicName.of(request, repository.name());
         String uri = request.getRequestURI();
         if (uri.equals(root) || uri.startsWith(root + "/")) {
           return true;

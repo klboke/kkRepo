@@ -59,7 +59,7 @@ public class UploadLimitsFilter extends OncePerRequestFilter {
     int slash = remaining.indexOf('/');
     String repositoryName = slash < 0 ? remaining : remaining.substring(0, slash);
     return !repositoryName.isBlank()
-        && repositories.findByName(repositoryName)
+        && repositories.findByName(repositoryName).or(() -> repositories.findByAlias(repositoryName))
             .filter(repository -> repository.format() == RepositoryFormat.SWIFT)
             .isPresent();
   }

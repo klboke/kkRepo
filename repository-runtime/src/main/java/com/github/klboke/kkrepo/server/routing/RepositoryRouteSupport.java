@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -365,7 +366,8 @@ public final class RepositoryRouteSupport {
   }
 
   public String repositoryBaseUrl(HttpServletRequest request, String name) {
-    return serverBaseUrl(request) + request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
+    return serverBaseUrl(request) + request.getContextPath() + RepositoryUrlPrefix.path(request)
+        + RepositoryPublicName.of(request, name);
   }
 
   private String serverBaseUrl(HttpServletRequest request) {

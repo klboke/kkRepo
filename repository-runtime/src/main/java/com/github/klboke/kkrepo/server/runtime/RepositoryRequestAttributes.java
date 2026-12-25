@@ -6,6 +6,9 @@ public final class RepositoryRequestAttributes {
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.ENTRY_REPOSITORY_ID";
   public static final String REPOSITORY_RECORD =
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.REPOSITORY_RECORD";
+  /** Former repository name used by this request. Absent when the request used the current name. */
+  public static final String REPOSITORY_ALIAS =
+      "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.REPOSITORY_ALIAS";
   public static final String OPERATION_DETAILS =
       "com.github.klboke.kkrepo.server.security.ManagementAuditFilter.OPERATION_DETAILS";
   public static final String NORMALIZED_REPOSITORY_PATH =

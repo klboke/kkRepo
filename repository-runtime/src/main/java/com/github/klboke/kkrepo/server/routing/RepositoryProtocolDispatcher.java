@@ -6,6 +6,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -112,7 +113,7 @@ public class RepositoryProtocolDispatcher {
   private RepositoryRuntime resolveRuntime(String name, HttpServletRequest request) {
     Object record = request.getAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD);
     if (record instanceof RepositoryRecord repository) {
-      if (!name.equals(repository.name())) {
+      if (!name.equals(RepositoryPublicName.of(request, repository.name()))) {
         throw new RepositoryExceptions.NotFoundException("Repository not found: " + name);
       }
       return runtimes.resolve(repository)

@@ -79,6 +79,8 @@ public class RepositoryRuntimeRegistry {
   private final LocalCache<String, Optional<RepositoryRuntime>> localRuntimes;
   private final LocalCache<String, Optional<RepositoryRecord>> localRecordsByName;
   private final LocalCache<Long, RepositoryRecord> localRecordsById;
+  /** Former name to repository ID. Only the ID is cached, so an alias never carries stale settings. */
+  private final LocalCache<String, Optional<Long>> localAliases;
   private final AtomicBoolean subscribed = new AtomicBoolean();
   private final AtomicLong configurationVersion = new AtomicLong();
 
@@ -120,6 +122,11 @@ public class RepositoryRuntimeRegistry {
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
+    this.localAliases = LocalCacheFactory.standard()
+        .<String, Optional<Long>>builder("repository-aliases")
+        .expireAfterWrite(localTtl)
+        .maximumSize(100_000)
+        .build();
   }
 
   public RepositoryRuntimeRegistry(RepositoryDao repositoryDao, long ttlSeconds) {
@@ -144,10 +151,40 @@ public class RepositoryRuntimeRegistry {
         .expireAfterWrite(localTtl)
         .maximumSize(100_000)
         .build();
+    this.localAliases = LocalCacheFactory.standard()
+        .<String, Optional<Long>>builder("repository-aliases")
+        .expireAfterWrite(localTtl)
+        .maximumSize(100_000)
+        .build();
   }
 
+  /**
+   * Resolve a current name, then a former one. The runtime always carries the current name, which
+   * is the only name used for authorization.
+   */
   public Optional<RepositoryRuntime> resolve(String name) {
-    return project(resolveUnfiltered(name));
+    Optional<RepositoryRuntime> direct = resolveUnfiltered(name);
+    if (direct.isEmpty() || !direct.get().name().equals(name)) {
+      Optional<RepositoryRuntime> renamed = aliasTarget(name).flatMap(this::resolveById);
+      if (renamed.isPresent()) return renamed;
+    }
+    return project(direct);
+  }
+
+  /** Whether {@code name} reaches this repository as a former name. */
+  public boolean isAlias(String name, RepositoryRecord repository) {
+    return !repository.name().equals(name)
+        && aliasTarget(name).filter(id -> id.equals(repository.id())).isPresent();
+  }
+
+  private Optional<Long> aliasTarget(String name) {
+    if (!ttl.isZero()) {
+      Optional<Long> cached = localAliases.getIfPresent(name);
+      if (cached != null) return cached;
+    }
+    Optional<Long> target = repositoryDao.findByAlias(name).map(RepositoryRecord::id);
+    if (!ttl.isZero()) localAliases.put(name, target);
+    return target;
   }
 
   private Optional<RepositoryRuntime> resolveUnfiltered(String name) {
@@ -213,8 +250,15 @@ public class RepositoryRuntimeRegistry {
     return project(Optional.of(runtime));
   }
 
-  /** Name-keyed record lookup used by request filters before protocol dispatch. */
+  /** Lookup by current or former name, used by request filters before protocol dispatch. */
   public Optional<RepositoryRecord> findRecordByName(String name) {
+    Optional<RepositoryRecord> direct = findRecordByCurrentName(name);
+    if (direct.isPresent() && direct.get().name().equals(name)) return direct;
+    Optional<RepositoryRecord> renamed = aliasTarget(name).flatMap(this::findRecordById);
+    return renamed.isPresent() ? renamed : direct;
+  }
+
+  private Optional<RepositoryRecord> findRecordByCurrentName(String name) {
     if (!ttl.isZero()) {
       Optional<RepositoryRecord> cached = localRecordsByName.getIfPresent(name);
       if (cached != null) return cached;
@@ -273,6 +317,7 @@ public class RepositoryRuntimeRegistry {
   public void invalidate(String name) {
     configurationVersion.incrementAndGet();
     if (name != null) {
+      localAliases.invalidate(name);
       localRuntimes.invalidate(name);
       Optional<RepositoryRecord> cached = localRecordsByName.getIfPresent(name);
       localRecordsByName.invalidate(name);
@@ -293,6 +338,7 @@ public class RepositoryRuntimeRegistry {
     localRuntimes.invalidateAll();
     localRecordsByName.invalidateAll();
     localRecordsById.invalidateAll();
+    localAliases.invalidateAll();
     if (cache != null) cache.evictByPrefix(CACHE_NAMESPACE, "");
   }
 

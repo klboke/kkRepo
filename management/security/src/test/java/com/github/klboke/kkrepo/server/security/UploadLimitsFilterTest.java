@@ -38,10 +38,12 @@ class UploadLimitsFilterTest {
     verify(chain, never()).doFilter(request, response);
   }
 
-  @Test
-  void oversizedSwiftUploadUsesProblemDetailsWithoutReadingBody() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void oversizedSwiftUploadUsesProblemDetailsWithoutReadingBody(boolean formerName) throws Exception {
     RepositoryDao repositories = mock(RepositoryDao.class);
-    when(repositories.findByName("swift-hosted")).thenReturn(Optional.of(new RepositoryRecord(
+    when(formerName ? repositories.findByAlias("swift-hosted")
+        : repositories.findByName("swift-hosted")).thenReturn(Optional.of(new RepositoryRecord(
         1L, "swift-hosted", RepositoryFormat.SWIFT, RepositoryType.HOSTED, "swift-hosted",
         true, 1L, null, null, null, null, "ALLOW_ONCE", true, Map.of())));
     UploadLimitsFilter filter = new UploadLimitsFilter(

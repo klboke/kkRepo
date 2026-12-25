@@ -69,6 +69,21 @@ class RepositoryRouteGuardTest {
   }
 
   @Test
+  void aFormerNameIsAcceptedOnlyForTheRepositoryItWasResolvedTo() throws Exception {
+    when(checked.name()).thenReturn("renamed");
+    for (String path : new String[]{ROOT + "/metadata", BROWSE}) {
+      mvc.perform(get(path).contextPath(CONTEXT)
+          .requestAttr(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, checked)
+          .requestAttr(com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.REPOSITORY_ALIAS, "example"))
+          .andExpect(status().isOk());
+      mvc.perform(get(path).contextPath(CONTEXT)
+          .requestAttr(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, checked)
+          .requestAttr(com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.REPOSITORY_ALIAS, "other"))
+          .andExpect(status().isNotFound());
+    }
+  }
+
+  @Test
   void checksRoutingSegmentsAndLeavesProtocolPathsAndOtherRoutesAlone() throws Exception {
     mvc.perform(get(URI.create(CONTEXT + "/packages/internal/%65xample/index")).contextPath(CONTEXT)
         .requestAttr(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE, checked))

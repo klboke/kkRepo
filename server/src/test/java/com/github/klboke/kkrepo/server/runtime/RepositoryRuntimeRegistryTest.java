@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -400,6 +401,46 @@ class RepositoryRuntimeRegistryTest {
     assertEquals(2, dao.findByNameCalls);
   }
 
+  @Test
+  void formerNamesResolveToTheCurrentRepositoryAndAreFlushedByTheBroadcast() {
+    for (int ttl : new int[] {0, 300}) {
+      FakeRepositoryDao dao = new FakeRepositoryDao();
+      dao.add(repo(1, "old", RepositoryType.HOSTED), List.of());
+      InMemoryBroadcaster broadcaster = new InMemoryBroadcaster();
+      ObjectMapper mapper = new ObjectMapper()
+          .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+      RepositoryRuntimeRegistry replica = new RepositoryRuntimeRegistry(
+          dao, new InMemorySharedCache(mapper, 1000, null), mapper, broadcaster, ttl);
+      replica.subscribeToCatalogBroadcast();
+      assertEquals("old", replica.resolve("old").orElseThrow().name());
+      assertTrue(replica.resolve("new").isEmpty()); // Negative entry for the future name.
+      assertTrue(replica.findRecordByName("new").isEmpty());
+
+      // Another replica commits the rename, then broadcasts.
+      dao.byName.remove("old");
+      RepositoryRecord renamed = repo(1, "new", RepositoryType.HOSTED);
+      dao.add(renamed, List.of());
+      dao.aliases.put("old", 1L);
+      broadcaster.publishRefresh("repository");
+
+      for (String name : List.of("old", "new", "old")) {
+        assertEquals("new", replica.resolve(name).orElseThrow().name());
+        assertEquals("new", replica.findRecordByName(name).orElseThrow().name());
+      }
+      assertTrue(replica.isAlias("old", renamed));
+      assertFalse(replica.isAlias("new", renamed));
+      assertFalse(replica.isAlias("unknown", renamed));
+      assertFalse(replica.isAlias("old", repo(2, "other", RepositoryType.HOSTED)));
+
+      // The exact name always wins over an alias.
+      dao.add(repo(2, "old", RepositoryType.HOSTED), List.of());
+      dao.aliases.clear();
+      broadcaster.publishRefresh("repository");
+      assertEquals(2L, replica.resolve("old").orElseThrow().id());
+      assertEquals(2L, replica.findRecordByName("old").orElseThrow().id());
+    }
+  }
+
   private static RepositoryRecord mavenProxyRepo(long id, String name, Map<String, Object> proxy) {
     return new RepositoryRecord(
         id,
@@ -477,6 +518,7 @@ class RepositoryRuntimeRegistryTest {
     private final Map<Long, RepositoryRecord> byId = new HashMap<>();
     private final Map<String, RepositoryRecord> byName = new HashMap<>();
     private final Map<Long, List<RepositoryRecord>> members = new HashMap<>();
+    private final Map<String, Long> aliases = new HashMap<>();
     private int findByNameCalls;
 
     FakeRepositoryDao() {
@@ -498,6 +540,11 @@ class RepositoryRuntimeRegistryTest {
     public Optional<RepositoryRecord> findByName(String name) {
       findByNameCalls++;
       return Optional.ofNullable(byName.get(name));
+    }
+
+    @Override
+    public Optional<RepositoryRecord> findByAlias(String alias) {
+      return Optional.ofNullable(aliases.get(alias)).map(byId::get);
     }
 
     @Override

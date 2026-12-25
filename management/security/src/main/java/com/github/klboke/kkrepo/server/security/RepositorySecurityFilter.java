@@ -156,6 +156,10 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     }
     request.setAttribute(REPOSITORY_RECORD_ATTRIBUTE, repository.get());
     request.setAttribute(ENTRY_REPOSITORY_ID_ATTRIBUTE, repository.get().id());
+    if (repositoryRegistry.isAlias(target.repository(), repository.get())) {
+      // Only routing and generated links use the former name. Every decision below reads the record.
+      request.setAttribute(RepositoryRequestAttributes.REPOSITORY_ALIAS, target.repository());
+    }
     try {
       String canonicalPath = canonicalRepositoryPath(repository.get().format(), target.path());
       if (canonicalPath != null) {
