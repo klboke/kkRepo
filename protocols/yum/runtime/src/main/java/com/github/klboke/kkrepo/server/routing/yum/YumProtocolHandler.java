@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.yum;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.protocol.yum.YumPaths;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -46,7 +47,7 @@ public final class YumProtocolHandler implements RepositoryProtocolHandler {
         RepositoryResponse response = yum.get(runtime, path, headOnly);
         // dnf and yum resume an interrupted package download with a byte range.
         yield headOnly ? http.toHeadResponse(response, request)
-            : http.toStreamingResponse(response, request, path.endsWith(".rpm"));
+            : http.toStreamingResponse(response, request, YumPaths.isRpm(path));
       }
       case "PUT" -> {
         try (InputStream body = request.getInputStream()) {
