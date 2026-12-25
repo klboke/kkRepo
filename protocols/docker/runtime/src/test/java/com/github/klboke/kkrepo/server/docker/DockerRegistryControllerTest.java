@@ -1062,4 +1062,47 @@ class DockerRegistryControllerTest {
         connectorPublicUrl,
         List.of());
   }
+
+  @Test
+  void aStagedBlobUploadIsRetainedByTheSession() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    var digest = com.github.klboke.kkrepo.protocol.docker.DockerDigest.sha256(new byte[] {1});
+    when(hosted.completeUpload(any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(new DockerUploadService.CompleteResult(digest, 1, 42L));
+    var request = new MockHttpServletRequest(
+        "PUT", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setContent(new byte[] {1});
+    bindTarget(request, runtime);
+
+    DockerRegistryController withoutStaging = controller(runtime, hosted);
+    assertEquals(503, assertThrows(DockerProtocolException.class, () ->
+        withoutStaging.put(request, digest.value(), null, null, null)).status());
+    verifyNoInteractions(hosted);
+
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    assertEquals(HttpStatus.CREATED,
+        controller.put(request, digest.value(), null, null, null).getStatusCode());
+    // Without this reference the garbage collector could drop a layer before the promotion.
+    verify(staging).stageDockerBlob(
+        eq(runtime), eq("7"), eq(digest.value()), eq(42L), any(), any());
+  }
+
+  @Test
+  void aStagedManifestDeleteNeedsStagingSupport() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    var request = new MockHttpServletRequest(
+        "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
+
+    // Falling through would delete the live manifest instead of the staged one.
+    assertEquals(503, assertThrows(DockerProtocolException.class,
+        () -> controller(runtime, hosted).delete(request)).status());
+    verifyNoInteractions(hosted);
+  }
 }

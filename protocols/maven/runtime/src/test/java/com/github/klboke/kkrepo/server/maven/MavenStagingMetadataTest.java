@@ -57,4 +57,32 @@ class MavenStagingMetadataTest {
     assertTrue(adapter.generatedMetadata(
         runtime, 7L, "com/acme/demo/1.0-SNAPSHOT/maven-metadata.xml", false).isEmpty());
   }
+
+  @Test
+  void theReleaseIsTheNewestNonSnapshotAndForeignItemsAreIgnored() throws Exception {
+    when(staging.listItems(7L)).thenReturn(List.of(
+        staged(2L, "ADD", "9.0"), staged(1L, "DELETE", "8.0"),
+        staged(1L, "ADD", "2.0-SNAPSHOT"), staged(1L, "ADD", "1.10"), staged(1L, "ADD", "1.9")));
+
+    String xml = new String(adapter.generatedMetadata(
+        runtime, 7L, "com/acme/demo/maven-metadata.xml", false).orElseThrow()
+        .body().readAllBytes(), StandardCharsets.UTF_8);
+
+    assertTrue(xml.contains("<latest>2.0-SNAPSHOT</latest>"), xml);
+    assertTrue(xml.contains("<release>1.10</release>"), xml);
+    assertTrue(!xml.contains("9.0") && !xml.contains("8.0"), xml);
+    RepositoryResponse head = adapter.generatedMetadata(
+        runtime, 7L, "com/acme/demo/maven-metadata.xml", true).orElseThrow();
+    assertTrue(!head.hasBody() && head.contentLength() == xml.length());
+    assertTrue(adapter.generatedMetadata(
+        runtime, 7L, "com/acme/demo/1.9/demo-1.9.jar", false).isEmpty());
+  }
+
+  private static StagingItemRecord staged(long repositoryId, String action, String version) {
+    return new StagingItemRecord(
+        2L, 7L, repositoryId, RepositoryFormat.MAVEN2, "com/acme/demo/demo.jar", new byte[32],
+        action, "STAGED", 1L, 1L, "application/java-archive", 1L, "2".repeat(64), "3".repeat(32),
+        "1".repeat(40), null, null, null, Map.of("mavenGroupId", "com.acme",
+            "mavenArtifactId", "demo", "mavenVersion", version), Instant.now(), Instant.now());
+  }
 }

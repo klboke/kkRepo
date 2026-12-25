@@ -72,4 +72,59 @@ class NexusAssetControllerTest {
     assertEquals(HttpStatus.METHOD_NOT_ALLOWED,
         controller.unsupportedDelete(null).getStatusCode());
   }
+
+  @Test
+  void aStagingSessionSelectsTheStagedViewOnEveryEndpoint() {
+    NexusAssetManagementService live = mock(NexusAssetManagementService.class);
+    NexusComponentSearchService search = mock(NexusComponentSearchService.class);
+    NexusStagingManagementService staging = mock(NexusStagingManagementService.class);
+    NexusAssetController controller = new NexusAssetController(live, search, staging);
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    Map<String, String> staged = Map.of("repository", "raw-hosted", "stagingSession", "s1");
+    AssetPage page = new AssetPage(List.of(), null);
+    when(staging.searchAssets("raw-hosted", "s1", null, request)).thenReturn(page);
+    when(staging.isStagingId("staged-id")).thenReturn(true);
+    when(staging.deleteAsset("staged-id", request)).thenReturn(1, 0);
+
+    assertSame(page, controller.search(staged, request));
+    assertSame(page, controller.assets(staged, request));
+    controller.components(staged, request);
+    controller.get("staged-id", request);
+    controller.component("staged-id", request);
+    assertEquals(HttpStatus.NO_CONTENT, controller.delete("staged-id", request).getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.delete("staged-id", request).getStatusCode());
+
+    verify(staging).components("raw-hosted", "s1", request);
+    verify(staging).getAsset("staged-id", request);
+    verify(staging).getComponent("staged-id", request);
+    verifyNoInteractions(live, search);
+    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY,
+        controller.invalidStagingId(new RuntimeException()).getStatusCode());
+  }
+
+  @Test
+  void liveRequestsNeverReachTheStagedView() {
+    NexusAssetManagementService live = mock(NexusAssetManagementService.class);
+    NexusComponentSearchService search = mock(NexusComponentSearchService.class);
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    for (NexusStagingManagementService staging : new NexusStagingManagementService[] {
+        null, mock(NexusStagingManagementService.class)}) {
+      NexusAssetController controller = new NexusAssetController(live, search, staging);
+      controller.assets(Map.of("repository", "raw-hosted", "stagingSession", " "), request);
+      controller.components(Map.of("repository", "raw-hosted"), request);
+      controller.component("live-id", request);
+      assertThrows(InvalidSearchRequestException.class,
+          () -> controller.assets(Map.of("sort", "name"), request));
+    }
+    var twice = org.mockito.Mockito.times(2);
+    verify(search, twice).searchAssets(
+        new SearchCriteria("raw-hosted", null, null, null, null, null), null, request);
+    verify(live, twice).components("raw-hosted", null, request);
+    verify(live, twice).getComponent("live-id", request);
+
+    NexusAssetController withoutStaging = new NexusAssetController(live, search);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> withoutStaging.components(Map.of("stagingSession", "s1"), request)).getStatusCode());
+  }
 }

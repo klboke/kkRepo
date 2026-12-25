@@ -2181,4 +2181,30 @@ class SecurityAuthenticationServiceTest {
       return matches.size();
     }
   }
+
+  @Test
+  void derivedCredentialsInheritTheStagingSessionOfTheirApiKey() {
+    FakeSecurityDao dao = stagingTokenDao();
+    dao.apiKey(apiKey(10L, "GenericToken", "GenericToken.secret"));
+    dao.apiKey(apiKey(11L, "StagingToken", "StagingToken.other", "staging:session:none"));
+    SecurityAuthenticationService service = service(dao);
+
+    assertEquals(Optional.empty(), service.stagingSessionOf(null));
+    assertEquals(Optional.of("7"), service.stagingSessionOf(classified(9L, true, "7")));
+    // A staging credential without a usable session must not become an unrestricted one.
+    assertEquals(Optional.of(StagingCredentialService.INVALID_SESSION),
+        service.stagingSessionOf(classified(9L, true, " ")));
+    assertEquals(Optional.empty(), service.stagingSessionOf(classified(9L, false, null)));
+    // Subjects cached before the classification existed are resolved from the shared row.
+    assertEquals(Optional.of("7"), service.stagingSessionOf(classified(9L, null, null)));
+    assertEquals(Optional.empty(), service.stagingSessionOf(classified(10L, null, null)));
+    assertEquals(Optional.of(StagingCredentialService.INVALID_SESSION),
+        service.stagingSessionOf(classified(11L, null, null)));
+  }
+
+  private static AuthenticatedSubject classified(long keyId, Boolean staging, String session) {
+    return new AuthenticatedSubject("Local", "alice", "api-key", keyId,
+        new com.github.klboke.kkrepo.auth.PermissionSubject("Local", "alice", Set.of(), null),
+        staging, session, null);
+  }
 }

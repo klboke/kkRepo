@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.staging.StagingBlobSource;
 import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Part;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -138,9 +139,29 @@ final class NugetStagingContentAdapter implements StagingContentAdapter {
       HttpServletRequest request,
       String actor,
       String ip) {
+    String contentType = request.getContentType();
+    if (contentType != null
+        && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("multipart/")) {
+      return Optional.of(stagePart(runtime, requestedPath, request, actor, ip));
+    }
     try (InputStream body = request.getInputStream()) {
       return Optional.of(stage(
           runtime, requestedPath, body, request.getContentType(), actor, ip));
+    } catch (IOException error) {
+      throw new UncheckedIOException(error);
+    }
+  }
+
+  private StagedUpload stagePart(
+      RepositoryRuntime runtime,
+      String requestedPath,
+      HttpServletRequest request,
+      String actor,
+      String ip) {
+    try {
+      Part part = NugetMultipartUpload.packagePart(request);
+      return stage(
+          runtime, requestedPath, part.getInputStream(), part.getContentType(), actor, ip);
     } catch (IOException error) {
       throw new UncheckedIOException(error);
     }

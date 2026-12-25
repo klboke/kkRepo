@@ -532,4 +532,35 @@ class NexusAssetManagementServiceTest {
         repository.recipeName(), true, repository.blobStoreId(), "ALLOW", null, null,
         true, null, 60, 60, true, "ATTACHMENT", List.of());
   }
+
+  @Test
+  void aComponentIsReadableOnlyWithItsRepositoryAndVisibleAssets() {
+    RepositoryRecord repository = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
+    AssetWithBlob stored = stored(12L, repository, 92L, "tool/tool.zip");
+    ComponentRecord component = mock(ComponentRecord.class);
+    when(component.id()).thenReturn(33L);
+    when(component.name()).thenReturn("tool");
+    when(component.repositoryId()).thenReturn(repository.id());
+    when(repositoryDao.findByName(repository.name())).thenReturn(Optional.of(repository));
+    when(componentDao.findById(33L)).thenReturn(Optional.of(component));
+    when(assetDao.listAssetsByComponent(33L)).thenReturn(List.of(stored.asset()));
+    String id = new NexusComponentIdCodec().encode(repository.name(), 33L);
+
+    var view = service.getComponent(id, request);
+    assertEquals(id, view.id());
+    assertEquals("tool/tool.zip", view.assets().getFirst().path());
+    verify(authorizer).requireRepositoryAction(request, repository, null, PermissionAction.READ);
+
+    // Nothing is disclosed when the caller may not browse any asset of the component.
+    when(authorizer.repositoryActionAllowed(
+        eq(request), any(RepositoryRecord.class), anyString(), eq(PermissionAction.BROWSE)))
+        .thenReturn(false);
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(id, request));
+
+    when(component.repositoryId()).thenReturn(repository.id() + 1);
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(id, request));
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent("forged", request));
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(
+        new NexusComponentIdCodec().encode("unknown", 33L), request));
+  }
 }

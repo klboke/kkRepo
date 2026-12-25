@@ -177,11 +177,11 @@ final class TerraformStagingContentAdapter extends PathReplayStagingAdapter {
           Map<String, Object> descriptor = descriptor(item);
           if (descriptor != null
               && path.version().equals(descriptor.get("version"))
-              && path.os() != null && path.os().equals(descriptor.get("os"))) {
+              && path.os() != null && path.os().equals(descriptor.get("os"))
+              && path.arch() != null && path.arch().equals(descriptor.get("arch"))) {
+            // Another architecture is not a substitute: the live platforms are looked up instead.
             match = descriptor;
-            if (path.arch() == null || path.arch().equals(descriptor.get("arch"))) {
-              break;
-            }
+            break;
           }
         }
         if (match == null) {
@@ -223,8 +223,12 @@ final class TerraformStagingContentAdapter extends PathReplayStagingAdapter {
       StagingBlobSource source,
       String actor,
       String ip) {
+    Map<String, Object> descriptor = descriptor(item);
+    // The protocols came in a request header that only the staged descriptor still carries.
+    String protocols = descriptor == null || descriptor.get("protocols") == null
+        ? null : String.valueOf(descriptor.get("protocols"));
     return replay(source, body -> terraformHosted.put(
-        runtime, parser.parse(item.logicalPath()), body, item.contentType(), null, null,
+        runtime, parser.parse(item.logicalPath()), body, item.contentType(), null, protocols,
         actor, ip));
   }
 

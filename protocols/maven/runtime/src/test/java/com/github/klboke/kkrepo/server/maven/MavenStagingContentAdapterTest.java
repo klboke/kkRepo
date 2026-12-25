@@ -75,4 +75,24 @@ class MavenStagingContentAdapterTest {
         "2".repeat(64), "3".repeat(32), 1L, "application/java-archive", "alice",
         "127.0.0.1", now, now, Map.of());
   }
+
+  @Test
+  void deletionAndUnreadableBlobsReportTheirOutcome() {
+    when(mavenHosted.delete(any(), any()))
+        .thenReturn(RepositoryResponse.noBody(204), RepositoryResponse.noBody(404));
+    assertTrue(adapter.delete(runtime, path));
+    assertTrue(!adapter.delete(runtime, path));
+    org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+        () -> adapter.promote(runtime, item(), () -> brokenStream(), "alice", "127.0.0.1"));
+  }
+
+  /** A blob whose object-store connection breaks while the replay finishes reading it. */
+  private static java.io.InputStream brokenStream() {
+    return new java.io.ByteArrayInputStream(new byte[] {1}) {
+      @Override
+      public void close() throws java.io.IOException {
+        throw new java.io.IOException("connection reset");
+      }
+    };
+  }
 }

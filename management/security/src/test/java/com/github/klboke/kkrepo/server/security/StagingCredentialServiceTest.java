@@ -270,4 +270,78 @@ class StagingCredentialServiceTest {
         7L, "release-1", "OPEN", 1, "LOCAL", "alice", Instant.EPOCH, Instant.EPOCH,
         null, null, Instant.now().plusSeconds(3600), null, Map.of());
   }
+
+  @Test
+  void onlyAConcreteUserGetsACredentialAndAnUnboundedSessionNeverExpiresIt() {
+    for (PermissionSubject anonymous : new PermissionSubject[] {
+        null, new PermissionSubject(null, "alice", java.util.Set.of(), null),
+        new PermissionSubject("LOCAL", null, java.util.Set.of(), null)}) {
+      assertEquals(401, org.junit.jupiter.api.Assertions.assertThrows(
+          org.springframework.web.server.ResponseStatusException.class,
+          () -> service.issue(session(), anonymous)).getStatusCode().value());
+    }
+    when(security.createApiKeyForOwnerUncached(any(), any(), any()))
+        .thenReturn(new CreatedApiKeyView(apiKeyView(), "StagingToken.raw"));
+    PermissionSubject alice = new PermissionSubject("LOCAL", "alice", java.util.Set.of(), null);
+    // Instant.MAX does not fit a LocalDateTime column.
+    for (Instant expiry : new Instant[] {null, Instant.MAX}) {
+      service.issue(session(expiry, null), alice);
+    }
+    var commands = org.mockito.ArgumentCaptor.forClass(
+        com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyCommand.class);
+    verify(security, org.mockito.Mockito.times(2))
+        .createApiKeyForOwnerUncached(any(), any(), commands.capture());
+    commands.getAllValues().forEach(command -> assertEquals(null, command.expiresAt()));
+  }
+
+  @Test
+  void revocationIgnoresUnusableIdsAndAConcurrentRevocation() {
+    for (Object id : new Object[] {"9", 0, -1}) {
+      service.revoke(session(Instant.now(), Map.of("stagingTokenId", id)));
+    }
+    service.revoke(session(Instant.now(), null));
+    verify(securityDao, never()).findApiKey(anyLong());
+
+    when(securityDao.findApiKey(9L)).thenReturn(Optional.of(apiKey()));
+    org.mockito.Mockito.doThrow(new IllegalStateException("already deleted"))
+        .when(security).deleteApiKey(9L);
+    service.revoke(session(Instant.now(), Map.of("stagingTokenId", 9)));
+    verify(security).deleteApiKey(9L);
+  }
+
+  @Test
+  void anIssuedTokenIsRecordedNextToTheExistingAttributes() {
+    var issued = new StagingCredentialService.IssuedCredential("raw", 9L);
+    Map<String, Object> attributes =
+        service.withToken(session(null, Map.of("release", "r1")), issued);
+    assertEquals("r1", attributes.get("release"));
+    assertEquals(9L, attributes.get("stagingTokenId"));
+    assertTrue(!attributes.containsValue("raw"), "the secret must never be stored");
+    assertEquals(9L, service.withToken(session(null, null), issued).get("stagingTokenId"));
+  }
+
+  @Test
+  void malformedScopesNeverSelectASession() {
+    assertEquals(Optional.of(7L), StagingScopes.sessionId(apiKey()));
+    assertEquals(Optional.empty(), StagingScopes.sessionId(null));
+    assertEquals(Optional.empty(), StagingScopes.sessionId(scoped(null)));
+    assertEquals(Optional.empty(), StagingScopes.sessionId(scoped(Map.of("values", "7"))));
+    for (String scope : List.of("staging:session:x", "staging:session:0", "staging:name:7")) {
+      assertEquals(Optional.empty(), StagingScopes.sessionId(scoped(Map.of(
+          "values", java.util.Arrays.asList(null, scope)))), scope);
+    }
+  }
+
+  private static ApiKeyRecord scoped(Map<String, Object> scopes) {
+    return new ApiKeyRecord(
+        9L, StagingCredentialService.DOMAIN, "LOCAL", "alice", "staging", "ACTIVE",
+        "hash", "StagingToke", scopes, "encrypted",
+        LocalDateTime.now(), LocalDateTime.now(), null, null);
+  }
+
+  private static StagingSessionRecord session(Instant expiresAt, Map<String, Object> attributes) {
+    return new StagingSessionRecord(
+        7L, "release-1", "OPEN", 1, "LOCAL", "alice", Instant.EPOCH, Instant.EPOCH,
+        null, null, expiresAt, null, attributes);
+  }
 }

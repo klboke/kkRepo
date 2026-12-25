@@ -316,4 +316,22 @@ class CargoStagingContentAdapterTest {
         "1".repeat(40), null, null, null, Map.of("cargoPublishPath", "api/v1/crates/new"),
         Instant.now(), Instant.now());
   }
+
+  @Test
+  void theSparseIndexReadsLiveEntriesFromTheirComponents() throws Exception {
+    var components = mock(com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao.class);
+    when(components.listByName(1L, "my_crate")).thenReturn(List.of(
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord(
+            1L, 1L, RepositoryFormat.CARGO, null, "my-crate", "1.0.0", "crate", new byte[32],
+            Map.of("indexEntry", indexEntry("1.0.0")), Instant.EPOCH)));
+    CargoStagingContentAdapter real = new CargoStagingContentAdapter(hosted,
+        new CargoHostedService(null, components, null, null, null, null, new ObjectMapper()),
+        new ObjectMapper(), staging);
+    when(staging.listItems(7L)).thenReturn(List.of());
+
+    // Cargo treats dashes and underscores as the same crate.
+    String body = new String(real.generatedMetadata(runtime, 7L, "my/_c/my_crate", false)
+        .orElseThrow().body().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(body.contains("\"vers\":\"1.0.0\""), body);
+  }
 }
