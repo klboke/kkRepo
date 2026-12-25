@@ -278,7 +278,8 @@ class MavenRepositoryBlackBoxCompatibilityTest {
     }
   }
 
-  private static final Map<String, String> CHECKSUMS = Map.of("sha1", "SHA-1", "md5", "MD5");
+  private static final Map<String, String> CHECKSUMS = Map.of(
+      "md5", "MD5", "sha1", "SHA-1", "sha256", "SHA-256", "sha512", "SHA-512");
 
   private static void assertGroupChecksums(
       String label, Endpoint group, String path, String... versions) throws Exception {

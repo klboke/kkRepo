@@ -229,7 +229,9 @@ public class MavenGroupService {
     return blobResponse(merged.blob(), merged.contentType(), merged.lastModified(), headOnly, path);
   }
 
-  private record MergedMetadata(AssetBlobRecord blob, String contentType, Instant lastModified) {
+  /** {@code written} has the digests of a document that this request wrote, else it is null. */
+  private record MergedMetadata(AssetBlobRecord blob, String contentType, Instant lastModified,
+      MavenAssetWriter.Digests written) {
   }
 
   /** Selects the current merged document, after the freshness, routing and read-policy checks. */
@@ -254,7 +256,7 @@ public class MavenGroupService {
       AssetBlobRecord blob = snapshot.toBlobRecord();
       if (blob == null) throw new RepositoryExceptions.NotFoundException(path.path());
       checkReadPolicy(snapshot.assetId(), blob, snapshot.repositoryId());
-      return new MergedMetadata(blob, snapshot.contentType(), snapshot.lastUpdatedAt());
+      return new MergedMetadata(blob, snapshot.contentType(), snapshot.lastUpdatedAt(), null);
     }
     List<byte[]> members = collectMemberMetadata(group, path, dispatched);
     if (members.isEmpty()) {
@@ -273,7 +275,8 @@ public class MavenGroupService {
         group, storage, blobStoreId, path, merged, MavenContentType.XML, "group", group.name());
     AssetRecord asset = stored.asset();
     checkReadPolicy(asset.id(), stored.blob(), asset.repositoryId());
-    return new MergedMetadata(stored.blob(), asset.contentType(), asset.lastUpdatedAt());
+    return new MergedMetadata(
+        stored.blob(), asset.contentType(), asset.lastUpdatedAt(), stored.digests());
   }
 
   private void checkReadPolicy(long assetId, AssetBlobRecord blob, long repositoryId) {
@@ -290,7 +293,7 @@ public class MavenGroupService {
       RepositoryRuntime group, MavenPath path, boolean headOnly, DispatchedRepositories dispatched) {
     MavenPath metadata = path.subordinateOf();
     MergedMetadata merged = mergedMetadata(group, metadata, dispatched);
-    String checksum = storedDigest(merged.blob(), path.hashType());
+    String checksum = knownDigest(merged, path.hashType());
     if (checksum == null) {
       checksum = computeDigest(merged.blob(), path.hashType(), metadata);
     }
@@ -299,7 +302,17 @@ public class MavenGroupService {
         HexFormat.of().formatHex(messageDigest(HashType.SHA1).digest(body)), merged.lastModified(), headOnly);
   }
 
-  private static String storedDigest(AssetBlobRecord blob, HashType type) {
+  private static String knownDigest(MergedMetadata merged, HashType type) {
+    AssetBlobRecord blob = merged.blob();
+    MavenAssetWriter.Digests written = merged.written();
+    if (written != null) {
+      return switch (type) {
+        case MD5 -> written.md5();
+        case SHA1 -> written.sha1();
+        case SHA256 -> written.sha256();
+        case SHA512 -> written.sha512();
+      };
+    }
     String digest = switch (type) {
       case MD5 -> blob.md5();
       case SHA1 -> blob.sha1();

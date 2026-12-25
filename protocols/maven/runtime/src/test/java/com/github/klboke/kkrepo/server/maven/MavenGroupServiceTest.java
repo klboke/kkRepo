@@ -324,6 +324,10 @@ class MavenGroupServiceTest {
   @Test
   void metadataChecksumIsComputedWhenAnOldRowHasNoDigest() throws Exception {
     MergedMetadataFixture fixture = new MergedMetadataFixture(false);
+    // The writer returns the digests also when it reuses an old row, so the write needs no read.
+    fixture.service.get(group(), fixture.metadata.hash(HashType.SHA512), false);
+    verify(fixture.storage, never()).get(any());
+    fixture.cached();
 
     for (var type : HashType.values()) {
       var response = fixture.service.get(group(), fixture.metadata.hash(type), false);
@@ -377,7 +381,9 @@ class MavenGroupServiceTest {
           .thenAnswer(call -> {
             written.set(call.getArgument(4));
             return new MavenAssetWriter.Stored(
-                row().toAssetRecord(), row().toBlobRecord(), null, true, null);
+                row().toAssetRecord(), row().toBlobRecord(), new MavenAssetWriter.Digests(
+                    expected(HashType.MD5), expected(HashType.SHA1), expected(HashType.SHA256),
+                    expected(HashType.SHA512), written.get().length), true, null);
           });
       when(storage.get(any())).thenAnswer(call -> Optional.of(new ByteArrayInputStream(written.get())));
       var registry = mock(BlobStorageRegistry.class);
