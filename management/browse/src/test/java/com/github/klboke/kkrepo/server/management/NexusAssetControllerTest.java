@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
@@ -62,7 +66,8 @@ class NexusAssetControllerTest {
     AssetPage page = new AssetPage(List.of(), null);
     when(service.list("raw-hosted", "next", request)).thenReturn(page);
 
-    assertSame(page, controller.list("raw-hosted", "next", request));
+    assertSame(page, controller.assets(
+        Map.of("repository", "raw-hosted", "continuationToken", "next"), request));
     assertNull(controller.get("asset-id", request));
     assertEquals(HttpStatus.NO_CONTENT, controller.delete("asset-id", request).getStatusCode());
     verify(service).get("asset-id", request);
@@ -106,6 +111,24 @@ class NexusAssetControllerTest {
   }
 
   @Test
+  void everyRouteIsMappedOnceAndAssetListingAnswersOverHttp() throws Exception {
+    NexusAssetManagementService live = mock(NexusAssetManagementService.class);
+    NexusStagingManagementService staging = mock(NexusStagingManagementService.class);
+    // Building the dispatcher registers the mappings, as the application context does at startup.
+    var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+        new NexusAssetController(live, mock(NexusComponentSearchService.class), staging)).build();
+    var status = org.springframework.test.web.servlet.result.MockMvcResultMatchers.status();
+
+    mvc.perform(get("/service/rest/v1/assets?repository=raw-hosted")).andExpect(status.isOk());
+    mvc.perform(get("/service/rest/v1/assets?repository=raw-hosted&stagingSession=s1"))
+        .andExpect(status.isOk());
+    mvc.perform(get("/service/rest/v1/assets")).andExpect(status.isBadRequest());
+
+    verify(live).list(eq("raw-hosted"), isNull(), any());
+    verify(staging).searchAssets(eq("raw-hosted"), eq("s1"), isNull(), any());
+  }
+
+  @Test
   void liveRequestsNeverReachTheStagedView() {
     NexusAssetManagementService live = mock(NexusAssetManagementService.class);
     NexusComponentSearchService search = mock(NexusComponentSearchService.class);
@@ -117,11 +140,11 @@ class NexusAssetControllerTest {
       controller.components(Map.of("repository", "raw-hosted"), request);
       controller.component("live-id", request);
       assertThrows(InvalidSearchRequestException.class,
-          () -> controller.assets(Map.of("sort", "name"), request));
+          () -> controller.assets(Map.of(), request));
     }
     var twice = org.mockito.Mockito.times(2);
-    verify(search, twice).searchAssets(
-        new SearchCriteria("raw-hosted", null, null, null, null, null), null, request);
+    verify(live, twice).list("raw-hosted", null, request);
+    verifyNoInteractions(search);
     verify(live, twice).components("raw-hosted", null, request);
     verify(live, twice).getComponent("live-id", request);
 
