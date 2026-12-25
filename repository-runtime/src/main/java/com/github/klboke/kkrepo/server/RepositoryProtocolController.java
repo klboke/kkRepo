@@ -50,7 +50,7 @@ public class RepositoryProtocolController {
   public ResponseEntity<?> put(
       @PathVariable("name") String name,
       HttpServletRequest request) throws IOException, ServletException {
-    return protocols.dispatch(name, request, HttpMethod.PUT, null);
+    return StreamedResponseEntity.adapt(protocols.dispatch(name, request, HttpMethod.PUT, null));
   }
 
   ResponseEntity<?> put(
@@ -63,14 +63,14 @@ public class RepositoryProtocolController {
   public ResponseEntity<?> delete(
       @PathVariable("name") String name,
       HttpServletRequest request) throws IOException, ServletException {
-    return protocols.dispatch(name, request, HttpMethod.DELETE, null);
+    return StreamedResponseEntity.adapt(protocols.dispatch(name, request, HttpMethod.DELETE, null));
   }
 
   @PostMapping("/**")
   public ResponseEntity<?> post(
       @PathVariable("name") String name, HttpServletRequest request) {
     try {
-      return protocols.dispatch(name, request, HttpMethod.POST, null);
+      return StreamedResponseEntity.adapt(protocols.dispatch(name, request, HttpMethod.POST, null));
     } catch (IOException | ServletException error) {
       throw new IllegalStateException("Repository POST handler failed", error);
     }
@@ -81,7 +81,7 @@ public class RepositoryProtocolController {
       @PathVariable("name") String name,
       @RequestPart("chart") MultipartFile chart,
       HttpServletRequest request) throws IOException, ServletException {
-    return protocols.dispatch(name, request, HttpMethod.POST, chart);
+    return StreamedResponseEntity.adapt(protocols.dispatch(name, request, HttpMethod.POST, chart));
   }
 
   @SuppressWarnings("unchecked")
