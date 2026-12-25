@@ -256,6 +256,55 @@ class DockerAuthServiceTest {
   }
 
   @Test
+  void formerRepositoryNamesInScopesAreReadAsTheCurrentName() {
+    DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
+    AccessDecisionService access = mock(AccessDecisionService.class);
+    var registry = mock(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class);
+    var renamed = mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord.class);
+    when(renamed.name()).thenReturn("new");
+    when(registry.findRecordByName("old")).thenReturn(Optional.of(renamed));
+    when(registry.findRecordByName("other")).thenReturn(Optional.empty());
+    var subject = new AuthenticatedSubject("Local", "anonymous", "local", null,
+        new PermissionSubject("Local", "anonymous", Set.of("reader"), null));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(subject));
+    when(authentication.authenticateAnonymousFresh(any())).thenReturn(Optional.of(subject));
+    when(access.decide(any(), any())).thenReturn(AccessDecision.allow());
+    var service = new DockerAuthService(tokenDao, mock(DockerRegistryDao.class), authentication, access, 900);
+    service.setRepositories(registry);
+
+    service.grant(new MockHttpServletRequest("GET", "/service/rest/v1/docker/token"), "registry",
+        List.of("repository:old/app:pull"));
+    // The permission is evaluated on the current name, and the token stores it.
+    var permission = ArgumentCaptor.forClass(RepositoryPermission.class);
+    verify(access).decide(any(), permission.capture());
+    assertEquals("new", permission.getValue().repository());
+    verify(tokenDao).insert(any(), any(), any(), any(), any(), any(), any(),
+        eq(List.of(Map.of("repository", "new", "imageName", "app", "actions", List.of("pull")))), any());
+
+    var manifest = manifestPath("sha256:" + "a".repeat(64));
+    for (String scoped : List.of("old", "new", "other")) {
+      when(tokenDao.findValid(anyString(), any())).thenReturn(Optional.of(new DockerAuthTokenDao.TokenRecord(
+          "hash", DockerAuthService.ANONYMOUS_SUBJECT_SOURCE, "anonymous", "local", null, null, TokenKind.USER,
+          Map.of("scopes", List.of("ignored",
+              Map.of("repository", scoped, "imageName", "app", "actions", List.of("pull")))),
+          Instant.now().plusSeconds(60))));
+      if (scoped.equals("other")) {
+        assertThrows(DockerProtocolException.class, () -> service.authenticateBearer(
+            new MockHttpServletRequest(), "token", 1L, "new", "app", "pull", manifest));
+      } else {
+        assertTrue(service.authenticateBearer(
+            new MockHttpServletRequest(), "token", 1L, "new", "app", "pull", manifest).isPresent(), scoped);
+      }
+    }
+    when(tokenDao.findValid(anyString(), any())).thenReturn(Optional.of(new DockerAuthTokenDao.TokenRecord(
+        "hash", DockerAuthService.ANONYMOUS_SUBJECT_SOURCE, "anonymous", "local", null, null, TokenKind.USER,
+        Map.of(), Instant.now().plusSeconds(60))));
+    assertThrows(DockerProtocolException.class, () -> service.authenticateBearer(
+        new MockHttpServletRequest(), "token", 1L, "new", "app", "pull", manifest));
+  }
+
+  @Test
   void scannerTokenIsShortLivedAndRestrictedToOneExactImage() {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
     DockerRegistryDao docker = mock(DockerRegistryDao.class);

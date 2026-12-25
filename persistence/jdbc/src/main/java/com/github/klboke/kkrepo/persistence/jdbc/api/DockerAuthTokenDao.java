@@ -52,6 +52,10 @@ public interface DockerAuthTokenDao {
       TokenKind tokenKind,
       Map<String, Object> scopes,
       Instant expiresAt) {
+    public TokenRecord withScopes(Map<String, Object> replacement) {
+      return new TokenRecord(tokenHash, subjectSource, subjectUserId, subjectRealmId, subjectApiKeyId,
+          subjectApiKeyGeneration, tokenKind, replacement, expiresAt);
+    }
   }
 
   enum TokenKind {

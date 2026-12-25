@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerR
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerTokenResource;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.TokenKind;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestReferenceRecord;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
@@ -17,6 +18,7 @@ import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.security.scan.ScannerContract;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ApiKeyRotatedEvent;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.RepositorySessionAuthentication;
@@ -37,6 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -76,6 +79,34 @@ public class DockerAuthService {
     this.tokenTtlSeconds = Math.max(60, tokenTtlSeconds);
   }
 
+  private RepositoryRuntimeRegistry repositories;
+
+  @Autowired
+  void setRepositories(RepositoryRuntimeRegistry repositories) {
+    this.repositories = repositories;
+  }
+
+  /** Scopes sent by a client, or stored before a rename, may use a former repository name. */
+  private String currentName(String repository) {
+    if (repositories == null || repository.isBlank()) return repository;
+    return repositories.findRecordByName(repository).map(RepositoryRecord::name).orElse(repository);
+  }
+
+  private DockerAuthTokenDao.TokenRecord withCurrentNames(DockerAuthTokenDao.TokenRecord row) {
+    if (!(row.scopes().get("scopes") instanceof List<?> scopes)) return row;
+    List<Object> current = new ArrayList<>(scopes.size());
+    for (Object item : scopes) {
+      if (item instanceof Map<?, ?> scope && scope.get("repository") != null) {
+        Map<Object, Object> renamed = new LinkedHashMap<>(scope);
+        renamed.put("repository", currentName(scope.get("repository").toString()));
+        current.add(renamed);
+      } else {
+        current.add(item);
+      }
+    }
+    return row.withScopes(Map.of("scopes", current));
+  }
+
   @Transactional
   public TokenView grant(HttpServletRequest request, String service, List<String> scopes) {
     Optional<AuthenticatedSubject> authenticated = authenticationService.authenticate(request);
@@ -83,7 +114,9 @@ public class DockerAuthService {
             ? Optional.empty() : authenticationService.authenticateAnonymous(request))
         .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.UNAUTHORIZED, "authentication required"));
     List<Scope> granted = new ArrayList<>();
-    for (Scope scope : parseScopes(scopes, connectorRepositoryOrNull(request))) {
+    for (Scope requested : parseScopes(scopes, connectorRepositoryOrNull(request))) {
+      Scope scope = new Scope(
+          currentName(requested.repository()), requested.imageName(), requested.actions());
       if (scope.repository().isEmpty() && scope.actions().equals(List.of("catalog"))) {
         // registry:catalog:* names no kkRepo repository. It is a protocol scope, not a
         // repository-wide permission grant: DockerAuthFilter checks current READ rights on
@@ -197,7 +230,7 @@ public class DockerAuthService {
     if (record.isEmpty()) {
       return Optional.empty();
     }
-    DockerAuthTokenDao.TokenRecord row = record.get();
+    DockerAuthTokenDao.TokenRecord row = withCurrentNames(record.get());
     if (!scopeAllows(row.scopes(), repository, imageName, action)) {
       throw new DockerProtocolException(DockerErrorCode.DENIED, "token scope does not allow " + action, 403);
     }

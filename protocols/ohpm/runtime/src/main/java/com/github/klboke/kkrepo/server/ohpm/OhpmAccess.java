@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmException;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPath;
 import com.github.klboke.kkrepo.protocol.ohpm.OhpmPathParser;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.OhpmAuthentication;
@@ -57,10 +58,11 @@ public class OhpmAccess implements OhpmAuthorization {
       if (path.kind() == OhpmPath.Kind.LOGIN && (login == null || !login.enabled())) {
         throw new OhpmException(404, "OHPM Login is disabled");
       }
-      repository = repositories.findById(repository.id())
+      RepositoryRecord current = repositories.findById(repository.id())
           .filter(value -> value.format() == RepositoryFormat.OHPM)
           .orElseThrow(() -> new OhpmException(404, "Repository does not exist"));
-      request.setAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD, repository);
+      RepositoryPublicName.refresh(request, repository, current);
+      repository = current;
       if (!repository.online()) throw new OhpmException(503, "Repository is offline");
       if (path.kind() == OhpmPath.Kind.LOGIN) {
         if (repository.type() != com.github.klboke.kkrepo.core.RepositoryType.HOSTED) {

@@ -88,7 +88,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
               request,
               token,
               runtime.id(),
-              target.repository(),
+              runtime.name(),
               target.path().imageName(),
               action,
               target.path()));
@@ -118,7 +118,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     if (!scannerToken && permission != null && !accessDecisionService.decide(
         subject.get().permissionSubject(),
         new RepositoryPermission(
-            target.repository(), RepositoryFormat.DOCKER, target.path().imageName(), permission)).allowed()) {
+            runtime.name(), RepositoryFormat.DOCKER, target.path().imageName(), permission)).allowed()) {
       unauthorized(response, challenge(request, target, action));
       return;
     }

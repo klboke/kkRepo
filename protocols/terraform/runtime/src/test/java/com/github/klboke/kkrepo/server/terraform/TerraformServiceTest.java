@@ -1061,6 +1061,25 @@ class TerraformServiceTest {
     assertTrue(binding.getValue().bindingKey().startsWith("asset:sha256:"));
     assertEquals(77, binding.getValue().bindingKey().length());
 
+    // Through a former name, the link differs but the stored binding key does not.
+    var viaAlias = new org.springframework.mock.web.MockHttpServletRequest();
+    var entry = org.mockito.Mockito.mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord.class);
+    when(entry.name()).thenReturn(group.name());
+    viaAlias.setAttribute(com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.REPOSITORY_RECORD, entry);
+    viaAlias.setAttribute(com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.REPOSITORY_ALIAS, "former");
+    org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+        new org.springframework.web.context.request.ServletRequestAttributes(viaAlias));
+    try {
+      service.get(group, paths.parse("v1/modules/acme/network/aws/1.0.0/download"),
+          "https://repo.example/repository/former", false);
+    } finally {
+      org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+    ArgumentCaptor<TerraformRegistryDao.SourceBinding> aliased =
+        ArgumentCaptor.forClass(TerraformRegistryDao.SourceBinding.class);
+    verify(registry, org.mockito.Mockito.times(2)).upsertSourceBinding(aliased.capture());
+    assertEquals(binding.getValue().bindingKey(), aliased.getValue().bindingKey());
+
     when(registry.findSourceBinding(group.id(), binding.getValue().bindingKey())).thenReturn(Optional.of(
         new TerraformRegistryDao.SourceBinding(
             group.id(), binding.getValue().bindingKey(), first.id(), 0,

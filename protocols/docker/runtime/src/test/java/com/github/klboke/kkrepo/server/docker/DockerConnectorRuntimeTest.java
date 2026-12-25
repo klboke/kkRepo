@@ -96,6 +96,23 @@ class DockerConnectorRuntimeTest {
   }
 
   @Test
+  void aRenameKeepsTheListenerAndRoutesToTheNewName() throws Exception {
+    int port = port();
+    var fixture = fixture(Map.of("connectorPort", port));
+    try (fixture; var client = trustedClient()) {
+      assertEquals("http:registry", get(client, "http", port));
+      var before = java.util.Arrays.stream(fixture.server.getTomcat().getService().findConnectors()).toList();
+      var current = repository(Map.of("connectorPort", port));
+      var renamed = new com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.DockerConnectorRepository(
+          current.id(), "renamed", current.type(), current.settings());
+      fixture.records.set(List.of(renamed));
+      fixture.runtime.reconcile();
+      assertEquals("http:renamed", get(client, "http", port));
+      assertEquals(before, java.util.Arrays.stream(fixture.server.getTomcat().getService().findConnectors()).toList());
+    }
+  }
+
+  @Test
   void missingIdentityFailsClosedAndOtherListenersStillStart() throws Exception {
     int http = port(), https = port();
     var fixture = fixture(Map.of("connectorPort", http, "httpsConnectorPort", https, "tlsBundle", "missing"));

@@ -10,7 +10,11 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 
-/** The registry route shared by authorization and dispatch. */
+/**
+ * The registry route shared by authorization and dispatch. {@code repository} is the name used by
+ * the client, possibly a former one: it only builds challenges and links. Permissions and token
+ * scopes use the current name of {@code runtime}.
+ */
 record DockerTarget(String repository, DockerPath path, boolean connectorRoute, RepositoryRuntime runtime) {
   private static final String AUTHORIZED_TARGET = DockerTarget.class.getName() + ".authorized";
   private static final DockerPathParser PARSER = new DockerPathParser();

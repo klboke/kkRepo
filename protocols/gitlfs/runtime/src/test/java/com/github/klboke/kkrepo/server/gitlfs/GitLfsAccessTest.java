@@ -34,6 +34,17 @@ class GitLfsAccessTest {
     assertFalse(access.authorize(batch("download"), response, repository, GitLfsProtocol.BATCH_PATH));
     assertEquals(404, response.getStatus());
   }
+  @Test void renameAfterRoutingAuthorizesTheCurrentNameAndKeepsTheUrlName() throws Exception {
+    var renamed = new RepositoryRecord(1L, "renamed", RepositoryFormat.GITLFS,
+        RepositoryType.HOSTED, "gitlfs-hosted", true, 1L, null, null, null, null, "ALLOW", false, Map.of());
+    when(repositories.findById(1L)).thenReturn(Optional.of(renamed));
+    when(authentication.authenticateAnonymousFresh(any())).thenReturn(Optional.of(subject()));
+    var request = batch("download");
+    assertTrue(access.authorize(request, new MockHttpServletResponse(), repository, GitLfsProtocol.BATCH_PATH));
+    assertSame(renamed, request.getAttribute(
+        com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.REPOSITORY_RECORD));
+    assertEquals("lfs", com.github.klboke.kkrepo.server.runtime.RepositoryPublicName.of(request, "renamed"));
+  }
   static AuthenticatedSubject subject() {
     return new AuthenticatedSubject("default", "alice", "default", 7L,
         new PermissionSubject("default", "alice", Set.of(), "7"));

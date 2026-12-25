@@ -188,7 +188,7 @@ public class DockerConnectorRuntime implements ApplicationListener<ApplicationRe
   }
 
   private static ConnectorSpec spec(DockerConnectorManager.ConnectorStatus status) {
-    return new ConnectorSpec(status.repositoryId(), status.repositoryName(), status.scheme(), status.tlsBundle());
+    return new ConnectorSpec(status.repositoryId(), status.scheme(), status.tlsBundle());
   }
 
   private static DockerConnectorManager.ConnectorStatus withRuntime(
@@ -198,6 +198,7 @@ public class DockerConnectorRuntime implements ApplicationListener<ApplicationRe
         status.scheme(), bundle, fingerprint);
   }
 
-  private record ConnectorSpec(Long repositoryId, String repository, String scheme, String bundle) { }
+  /** Identifies the repository by ID so that a rename keeps the listener and its connections open. */
+  private record ConnectorSpec(Long repositoryId, String scheme, String bundle) { }
   private record RunningConnector(ConnectorSpec spec, Connector connector, String bundle, String fingerprint) { }
 }

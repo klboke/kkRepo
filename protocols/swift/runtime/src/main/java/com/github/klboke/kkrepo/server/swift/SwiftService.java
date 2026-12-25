@@ -28,6 +28,7 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftRequestTarget;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.protocol.swift.SwiftVersions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -449,7 +450,7 @@ public class SwiftService {
             ip,
             lease);
         String base = repositoryBaseUrl == null || repositoryBaseUrl.isBlank()
-            ? RepositoryUrlPrefix.currentPath() + runtime.name() + "/"
+            ? RepositoryUrlPrefix.currentPath() + RepositoryPublicName.current(runtime.name()) + "/"
             : repositoryBaseUrl;
         String location = releaseUrl(base, release);
         return json(

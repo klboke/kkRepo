@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsException;
 import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.GitLfsAuthorization;
@@ -82,9 +83,10 @@ public class GitLfsAccess implements GitLfsAuthorization {
       if (subject.isEmpty()) throw new GitLfsException(401, "Authentication required");
       request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
       // The catalog is a local hot cache. Actions must observe current repository state on any pod.
-      repository = repositories.findById(repository.id())
+      RepositoryRecord current = repositories.findById(repository.id())
           .orElseThrow(() -> new GitLfsException(404, "Repository does not exist"));
-      request.setAttribute(RepositoryRequestAttributes.REPOSITORY_RECORD, repository);
+      RepositoryPublicName.refresh(request, repository, current);
+      repository = current;
       if (!repository.online()) throw new GitLfsException(503, "Repository is offline");
       if (!batchRoute && !path.startsWith("info/lfs/locks")) {
         String oid = GitLfsProtocol.objectOid(path);

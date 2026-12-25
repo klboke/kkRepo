@@ -480,7 +480,8 @@ public class DockerRegistryController {
       if (slash > 0) {
         String candidateRepository = from.substring(0, slash);
         var resolved = candidateRepository.equals(targetRuntime.name())
-            ? java.util.Optional.of(targetRuntime) : registry.resolve(candidateRepository);
+            ? java.util.Optional.of(targetRuntime) : registry.resolve(candidateRepository)
+                .map(found -> found.id() == targetRuntime.id() ? targetRuntime : found);
         if (resolved.isPresent() && resolved.get().format() == RepositoryFormat.DOCKER) {
           sourceRuntime = resolved.get();
           sourceImage = from.substring(slash + 1);

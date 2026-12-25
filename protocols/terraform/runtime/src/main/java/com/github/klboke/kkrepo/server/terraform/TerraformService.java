@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformVersions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryPublicName;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -1223,7 +1224,8 @@ public class TerraformService {
 
   private static String repositoryPath(String url, String repository) {
     if (url == null) return null;
-    String marker = RepositoryUrlPrefix.currentPath() + repository + "/";
+    // The rendered URL carries the name used by the client, which can be a former one.
+    String marker = RepositoryUrlPrefix.currentPath() + RepositoryPublicName.current(repository) + "/";
     int index = url.indexOf(marker);
     return index < 0 ? null : url.substring(index + marker.length());
   }
