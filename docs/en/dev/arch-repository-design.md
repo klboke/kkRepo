@@ -39,7 +39,7 @@ repository root. There is no per-package path hierarchy on the wire.
 - `ArchPathParser` — one-segment, strict parser for database/files/signature/package names;
 - `ArchPackageFilename` — right-to-left identity parsing so package names may contain hyphens;
 - `ArchDesc` — deterministic `%FIELD%` renderer/parser;
-- `ArchVersions` — approximate pacman epoch/pkgver/pkgrel ordering for cleanup and diagnostics.
+- `ArchVersions` — pacman `vercmp` epoch/pkgver/pkgrel ordering for cleanup and group merges.
 
 Package identity is `(pkgname, pkgver-pkgrel, arch)`. The component version key is
 `<pkgver-pkgrel>@<arch>` to keep architecture variants distinct in the generic component table;

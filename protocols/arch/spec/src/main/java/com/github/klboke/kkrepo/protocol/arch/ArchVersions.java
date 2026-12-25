@@ -2,17 +2,17 @@ package com.github.klboke.kkrepo.protocol.arch;
 
 import java.math.BigInteger;
 import java.util.Comparator;
-import java.util.Locale;
 
 /**
- * Approximate pacman {@code vercmp} ordering for cleanup and latest-package selection.
+ * pacman {@code vercmp} ordering for cleanup and latest-package selection.
  *
- * <p>This intentionally follows the documented epoch/pkgver/pkgrel model rather than comparing
- * whole filename strings, including pacman's rule that a trailing alphabetic suffix (e.g. the
- * {@code rc} of {@code 1.0rc}) marks a pre-release that ranks behind the final release.
- * Remaining full {@code vercmp} corner cases (suffix weighting like {@code beta} vs {@code rc})
- * are documented as a limitation; repository database generation never reorders versions, so clients
- * always see the exact package set uploaded by maintainers.
+ * <p>Follows the epoch/pkgver/pkgrel model and the segment rules documented in {@code vercmp(8)}:
+ * {@code 1.0a < 1.0rc < 1.0 < 1.0.a < 1.0.1}. Two differences keep this a total order, which
+ * sorting needs: a missing {@code pkgrel} ranks as {@code 0} instead of matching any release, and
+ * separators are compared before the end of a version is considered.
+ *
+ * <p>Cleanup passes component versions, which carry a trailing {@code @<architecture>}. The suffix
+ * is compared with the {@code pkgrel}, so it only separates otherwise equal versions.
  */
 public final class ArchVersions {
   public static final Comparator<String> COMPARATOR = ArchVersions::compare;
@@ -27,10 +27,9 @@ public final class ArchVersions {
     String[] a = splitVersion(left);
     String[] b = splitVersion(right);
     int epoch = new BigInteger(a[0]).compareTo(new BigInteger(b[0]));
-    if (epoch != 0) return Integer.signum(epoch);
+    if (epoch != 0) return epoch;
     int version = compareSegments(a[1], b[1]);
-    if (version != 0) return version;
-    return new BigInteger(a[2]).compareTo(new BigInteger(b[2]));
+    return version != 0 ? version : compareSegments(a[2], b[2]);
   }
 
   private static String[] splitVersion(String value) {
@@ -44,66 +43,64 @@ public final class ArchVersions {
     String rel = "0";
     int dash = normalized.lastIndexOf('-');
     if (dash > 0) {
-      String candidate = normalized.substring(dash + 1);
-      if (candidate.chars().allMatch(Character::isDigit)) {
-        rel = candidate;
-        normalized = normalized.substring(0, dash);
-      }
+      rel = normalized.substring(dash + 1);
+      normalized = normalized.substring(0, dash);
     }
     return new String[] {epoch, normalized, rel};
   }
 
   private static String digits(String value) {
-    StringBuilder digits = new StringBuilder();
-    for (int i = 0; i < value.length() && Character.isDigit(value.charAt(i)); i++) {
-      digits.append(value.charAt(i));
-    }
-    return digits.isEmpty() ? "0" : digits.toString();
+    String digits = value.substring(0, runEnd(value, 0, true));
+    return digits.isEmpty() ? "0" : digits;
   }
 
   private static int compareSegments(String left, String right) {
-    String[] a = tokenize(left);
-    String[] b = tokenize(right);
-    int length = Math.max(a.length, b.length);
-    for (int i = 0; i < length; i++) {
-      if (i >= a.length) {
-        // pacman vercmp: once one version's segments are exhausted, an alphabetic continuation in
-        // the other version marks a pre-release (e.g. 1.0rc vs 1.0), so that other version is the
-        // OLDER one and the exhausted version ranks ahead. A numeric continuation (1.0.1 vs 1.0)
-        // still makes the longer version newer.
-        return isAlphabetic(b[i]) ? 1 : -1;
+    int i = 0;
+    int j = 0;
+    while (i < left.length() || j < right.length()) {
+      int leftStart = segmentStart(left, i);
+      int rightStart = segmentStart(right, j);
+      // 1.0.a is newer than 1.0a: more separators win before the segments are compared.
+      int separators = Integer.compare(leftStart - i, rightStart - j);
+      if (separators != 0) return separators;
+      if (leftStart == left.length() || rightStart == right.length()) {
+        // An alphabetic continuation marks a pre-release, any other one a newer version.
+        if (rightStart < right.length()) return isDigit(right.charAt(rightStart)) ? -1 : 1;
+        if (leftStart < left.length()) return isDigit(left.charAt(leftStart)) ? 1 : -1;
+        return 0;
       }
-      if (i >= b.length) {
-        return isAlphabetic(a[i]) ? -1 : 1;
-      }
-      int compare = compareToken(a[i], b[i]);
-      if (compare != 0) return compare;
+      boolean numeric = isDigit(left.charAt(leftStart));
+      if (numeric != isDigit(right.charAt(rightStart))) return numeric ? 1 : -1;
+      i = runEnd(left, leftStart, numeric);
+      j = runEnd(right, rightStart, numeric);
+      String a = left.substring(leftStart, i);
+      String b = right.substring(rightStart, j);
+      int segment = numeric
+          ? new BigInteger(a).compareTo(new BigInteger(b)) : Integer.signum(a.compareTo(b));
+      if (segment != 0) return segment;
     }
     return 0;
   }
 
-  private static boolean isAlphabetic(String token) {
-    return token != null && !token.isEmpty() && token.chars().allMatch(Character::isLetter);
+  private static int segmentStart(String value, int from) {
+    int index = from;
+    while (index < value.length()
+        && !isDigit(value.charAt(index)) && !isAlphabetic(value.charAt(index))) index++;
+    return index;
   }
 
-  private static String[] tokenize(String value) {
-    return value.toLowerCase(Locale.ROOT).split("(?<=\\d)(?=\\D)|(?<=\\D)(?=\\d)|[._+-]");
+  private static int runEnd(String value, int from, boolean numeric) {
+    int index = from;
+    while (index < value.length()
+        && (numeric ? isDigit(value.charAt(index)) : isAlphabetic(value.charAt(index)))) index++;
+    return index;
   }
 
-  private static int compareToken(String left, String right) {
-    if (left.isEmpty() && right.isEmpty()) return 0;
-    if (left.isEmpty()) return -1;
-    if (right.isEmpty()) return 1;
-    boolean leftNumeric = left.chars().allMatch(Character::isDigit);
-    boolean rightNumeric = right.chars().allMatch(Character::isDigit);
-    if (leftNumeric && rightNumeric) {
-      return Integer.signum(new BigInteger(left).compareTo(new BigInteger(right)));
-    }
-    if (leftNumeric != rightNumeric) {
-      return leftNumeric ? 1 : -1;
-    }
-    int alpha = Integer.signum(left.compareTo(right));
-    if (alpha != 0) return alpha;
-    return 0;
+  private static boolean isDigit(char value) {
+    return value >= '0' && value <= '9';
+  }
+
+  private static boolean isAlphabetic(char value) {
+    return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z';
   }
 }
