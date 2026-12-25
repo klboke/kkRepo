@@ -54,6 +54,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -542,6 +544,35 @@ class SecurityAuthenticationServiceTest {
     assertEquals("alice", authenticated.get().userId());
     assertEquals("api-key", authenticated.get().realmId());
     assertTrue(authenticated.get().permissionSubject().groupIds().contains("nuget-publisher"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"winget-secret", "Bearer winget-secret", "bearer  winget-secret "})
+  void authenticatesTheWingetClientHeader(String header) {
+    FakeSecurityDao dao = new FakeSecurityDao();
+    dao.user(user(1L, "Local", "alice", NEXUS_SHIRO1_ADMIN123));
+    dao.roles(1L, "winget-reader");
+    dao.apiKey(new ApiKeyRecord(10L, "GenericToken", "Local", "alice", "WinGet token", "ACTIVE",
+        SecurityHashing.sha256("winget-secret"), "GenericToken.", Map.of("values", List.of()),
+        "{}", null, null, null, null));
+    SecurityAuthenticationService service = service(dao);
+
+    Optional<AuthenticatedSubject> authenticated =
+        service.authenticate(request(Map.of("Windows-Package-Manager", header)));
+
+    assertEquals("alice", authenticated.orElseThrow().userId());
+    assertEquals("api-key", authenticated.get().realmId());
+  }
+
+  @Test
+  void aRejectedWingetHeaderIsStillAnExplicitCredential() {
+    SecurityAuthenticationService service = service(new FakeSecurityDao());
+    HttpServletRequest wrong = request(Map.of("Windows-Package-Manager", "Bearer unknown"));
+
+    assertTrue(service.authenticate(wrong).isEmpty());
+    // Otherwise the filter would silently downgrade the request to anonymous access.
+    assertTrue(service.hasPresentedCredentials(wrong));
+    assertFalse(service.hasPresentedCredentials(request(Map.of("Windows-Package-Manager", " "))));
   }
 
   @Test
