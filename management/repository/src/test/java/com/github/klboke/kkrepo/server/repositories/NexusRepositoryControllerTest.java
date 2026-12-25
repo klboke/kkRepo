@@ -93,6 +93,26 @@ class NexusRepositoryControllerTest {
   }
 
   @Test
+  void yumSettingsRoundTripAndPartialUpdatesPreserveTheOtherField() {
+    var body = config("packages");
+    body.put("yum", Map.of("repodataDepth", 2, "deployPolicy", "STRICT"));
+    controller.create("yum", "hosted", body, request);
+    assertEquals(body.get("yum"), controller.getSettings("yum", "hosted", "packages", request).get("yum"));
+    body.put("yum", Map.of("deployPolicy", "permissive"));
+    controller.update("yum", "hosted", "packages", body, request);
+    assertEquals(Map.of("repodataDepth", 2, "deployPolicy", "PERMISSIVE"),
+        controller.getSettings("yum", "hosted", "packages", request).get("yum"));
+    for (String invalid : java.util.List.of("invalid", "")) {
+      body.put("yum", Map.of("deployPolicy", invalid));
+      assertThrows(com.github.klboke.kkrepo.server.runtime.RepositoryValidationException.class,
+          () -> controller.update("yum", "hosted", "packages", body, request));
+    }
+    body.put("yum", Map.of("deployPolicy", true));
+    assertThrows(ResponseStatusException.class,
+        () -> controller.update("yum", "hosted", "packages", body, request));
+  }
+
+  @Test
   void hostedProxyGroupReadUpdateAndDeletion() {
     var maven = config("releases");
     maven.put("maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT"));
