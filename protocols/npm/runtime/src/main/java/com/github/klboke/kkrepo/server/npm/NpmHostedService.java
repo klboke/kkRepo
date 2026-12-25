@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.protocol.npm.NpmMetadata;
 import com.github.klboke.kkrepo.protocol.npm.NpmPackageId;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
+import com.github.klboke.kkrepo.protocol.npm.NpmVersions;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
@@ -35,7 +36,6 @@ import java.util.Optional;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
-import org.apache.maven.artifact.versioning.ComparableVersion;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -409,8 +409,7 @@ public class NpmHostedService {
       } else {
         // Nexus reassigns only a deleted latest tag. Keep any deliberately pinned target.
         if (hadLatest && !tags.containsKey("latest")) {
-          versions.keySet().stream().map(ComparableVersion::new).max(ComparableVersion::compareTo)
-              .ifPresent(version -> tags.put("latest", version.toString()));
+          NpmVersions.latestAfterDeletion(versions.keySet()).ifPresent(version -> tags.put("latest", version));
         }
         savePackageRoot(runtime, packageId, root, actorId, null);
       }

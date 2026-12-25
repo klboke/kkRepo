@@ -569,17 +569,21 @@ class NpmHostedServiceTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"2.0.0, 1.10.0", "1.9.0, 1.9.0"})
+  @CsvSource({"2.0.0, 1.10.0", "1.9.0, 1.9.0", "3.0.0-rc.1, 3.0.0-rc.1", ","})
   void deletionByIdRestoresOnlyTheRemovedLatestTagInVersionOrder(String latest, String expected) throws Exception {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime("ALLOW", 7L);
+    var tags = new java.util.LinkedHashMap<>(Map.of("next", "2.0.0", "legacy", "1.9.0"));
+    if (latest != null) tags.put("latest", latest);
     stubPackageRoot(fixture, """
         {"name":"demo","versions":{
           "1.10.0":{"version":"1.10.0","dist":{"tarball":"demo-1.10.0.tgz"}},
+          "1.10.0-zzz":{"version":"1.10.0-zzz","dist":{"tarball":"demo-1.10.0-zzz.tgz"}},
+          "3.0.0-rc.1":{"version":"3.0.0-rc.1","dist":{"tarball":"demo-3.0.0-rc.1.tgz"}},
           "1.9.0":{"version":"1.9.0","dist":{"tarball":"demo-1.9.0.tgz"}},
           "2.0.0":{"version":"2.0.0","dist":{"tarball":"demo-2.0.0.tgz"}}},
-         "dist-tags":{"latest":"%s","next":"2.0.0","legacy":"1.9.0"}}
-        """.formatted(latest));
+         "dist-tags":%s}
+        """.formatted(fixture.mapper.writeValueAsString(tags)));
     AssetRecord asset = tarball(51L, 10L, "demo/-/demo-2.0.0.tgz");
     when(fixture.assetDao.findAssetByIdForUpdate(51L)).thenReturn(Optional.of(asset));
 
@@ -589,7 +593,8 @@ class NpmHostedServiceTest {
     verify(fixture.writer).writePackageRoot(
         eq(runtime), eq(fixture.storage), eq(7L), eq(PACKAGE), json.capture(), eq("alice"), eq(null));
     Map<String, Object> stored = fixture.mapper.readValue(json.getValue(), MAP);
-    assertEquals(Map.of("latest", expected, "legacy", "1.9.0"), stored.get("dist-tags"));
+    assertEquals(expected == null ? Map.of("legacy", "1.9.0") : Map.of("latest", expected, "legacy", "1.9.0"),
+        stored.get("dist-tags"));
   }
 
   private static String twoVersions() {

@@ -270,10 +270,7 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     String repository = "asset-npm-" + System.nanoTime();
     for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint())) {
       try {
-        createRepository(endpoint, "npm/hosted", """
-            {"name":"%s","online":true,
-             "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"}}
-            """.formatted(repository));
+        createNpmRepository(endpoint, repository);
         for (String version : List.of("1.0.0", "2.0.0")) {
           publishNpm(endpoint, repository, version);
         }
@@ -286,10 +283,7 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
 
         publishNpm(endpoint, repository, "3.0.0");
         assertEquals(204, deleteTarball(endpoint, repository, "3.0.0"), endpoint.baseUrl());
-        Exchange remaining = send(endpoint.request("/repository/" + repository + "/demo").GET());
-        assertEquals(200, remaining.status(), endpoint.baseUrl());
-        assertEquals("2.0.0", json(remaining.body()).path("dist-tags").path("latest").asText(),
-            endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "2.0.0");
 
         assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
         assertEquals(404, send(endpoint.request("/repository/" + repository + "/demo").GET()).status(),
@@ -299,6 +293,53 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
         deleteRepositories(endpoint, List.of(repository));
       }
     }
+  }
+
+  @Test
+  void npmAssetDeletionRestoresLatestFromStableVersionsFirstWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run npm latest compatibility");
+    Endpoint reference = Endpoint.referenceEndpoint();
+    int minor = nexusMinorVersion(reference);
+    String repository = "asset-npm-latest-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(reference, Endpoint.candidateEndpoint())) {
+      // Older references such as 3.75.1 can select a prerelease over an available release.
+      if (endpoint.reference() && minor < 92) continue;
+      try {
+        createNpmRepository(endpoint, repository);
+        for (String version : List.of("1.0.0", "1.0.0-zzz", "2.0.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+        assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "1.0.0");
+
+        for (String version : List.of("3.0.0-beta.11", "3.0.0-beta.2", "2.1.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+        assertEquals(204, deleteTarball(endpoint, repository, "2.1.0"), endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "1.0.0");
+
+        // Nexus 3.92 and 3.94 leave latest unset here. Follow 3.97 for prerelease-only packages.
+        if (!endpoint.reference() || minor >= 97) {
+          assertEquals(204, deleteTarball(endpoint, repository, "1.0.0"), endpoint.baseUrl());
+          assertNpmLatest(endpoint, repository, "3.0.0-beta.11");
+        }
+      } finally {
+        deleteRepositories(endpoint, List.of(repository));
+      }
+    }
+  }
+
+  private static void createNpmRepository(Endpoint endpoint, String repository) throws Exception {
+    createRepository(endpoint, "npm/hosted", """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"}}
+        """.formatted(repository));
+  }
+
+  private static void assertNpmLatest(Endpoint endpoint, String repository, String expected) throws Exception {
+    Exchange result = send(endpoint.request("/repository/" + repository + "/demo").GET());
+    assertEquals(200, result.status(), endpoint.baseUrl());
+    assertEquals(expected, json(result.body()).path("dist-tags").path("latest").asText(), endpoint.baseUrl());
   }
 
   /** An old ID gives 404 and keeps the content that was published again at the same path. */
@@ -540,12 +581,16 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
   }
 
   private static boolean elasticsearchNexus(Endpoint endpoint) throws Exception {
+    return nexusMinorVersion(endpoint) <= 70;
+  }
+
+  private static int nexusMinorVersion(Endpoint endpoint) throws Exception {
     String server = HTTP.send(endpoint.request("/service/rest/v1/status").GET().build(),
             HttpResponse.BodyHandlers.discarding())
         .headers().firstValue("Server").orElse("");
     Matcher version = Pattern.compile("Nexus/3\\.(\\d+)\\.").matcher(server);
     assertTrue(version.find(), "reference must report its Nexus version: " + server);
-    return Integer.parseInt(version.group(1)) <= 70;
+    return Integer.parseInt(version.group(1));
   }
 
   /** Polls because Nexus indexes components after the upload returns. */
