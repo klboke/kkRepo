@@ -18,8 +18,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.ServiceLoader;
 import java.util.stream.Stream;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.Manifest;
 
 /**
  * Discovers built-in plugins on the host classpath and loads signed plugin JARs from a directory.
@@ -133,6 +135,7 @@ public final class PluginLoader {
 
     for (Path jar : jars) {
       verifier.verify(jar);
+      rejectManifestClassPath(jar);
       PluginDescriptor descriptor = readDescriptor(jar);
       PluginClassLoader classLoader = new PluginClassLoader(
           jar, KkRepoPlugin.class.getClassLoader());
@@ -168,6 +171,24 @@ public final class PluginLoader {
     if (!PluginApiVersion.CURRENT.equals(descriptor.apiVersion())) {
       throw new PluginException("Plugin " + descriptor.id() + " requires API "
           + descriptor.apiVersion() + ", runtime provides " + PluginApiVersion.CURRENT);
+    }
+  }
+
+  /**
+   * {@link PluginClassLoader} is a {@link java.net.URLClassLoader}: a manifest {@code Class-Path}
+   * would extend its search to files the signature check never saw. v1 loads the verified JAR only.
+   */
+  private static void rejectManifestClassPath(Path jar) throws PluginException {
+    try (JarFile jarFile = new JarFile(jar.toFile())) {
+      Manifest manifest = jarFile.getManifest();
+      String classPath = manifest == null
+          ? null : manifest.getMainAttributes().getValue(Attributes.Name.CLASS_PATH);
+      if (classPath != null && !classPath.isBlank()) {
+        throw new PluginException("Plugin JAR declares a manifest Class-Path, but only the signed JAR "
+            + "itself may be loaded: " + jar);
+      }
+    } catch (IOException invalid) {
+      throw new PluginException("Unable to read the manifest of " + jar, invalid);
     }
   }
 

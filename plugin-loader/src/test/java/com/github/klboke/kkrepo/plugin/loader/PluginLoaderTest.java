@@ -110,6 +110,31 @@ class PluginLoaderTest {
   }
 
   @Test
+  void rejectsSignedPluginJarsDeclaringAManifestClassPath(@TempDir Path temp) throws Exception {
+    Fixture fixture = fixture(temp);
+    // The signature of the entry JAR is valid; it cannot vouch for the dependency it names.
+    createJar(fixture.plugins().resolve("class-path.jar"), true, fixture.keystore(),
+        pluginEntries(TestSignedPlugin.class, descriptor("1.0")),
+        Map.of(Attributes.Name.CLASS_PATH, "lib/dependency.jar"));
+
+    PluginException error = assertThrows(PluginException.class, loader(fixture)::load);
+
+    assertTrue(error.getMessage().contains("manifest Class-Path"), error.getMessage());
+  }
+
+  @Test
+  void acceptsSignedPluginJarsWithABlankManifestClassPath(@TempDir Path temp) throws Exception {
+    Fixture fixture = fixture(temp);
+    createJar(fixture.plugins().resolve("blank-class-path.jar"), true, fixture.keystore(),
+        pluginEntries(TestSignedPlugin.class, descriptor("1.0")),
+        Map.of(Attributes.Name.CLASS_PATH, " "));
+
+    try (LoadedPlugins loaded = loader(fixture).load()) {
+      assertEquals(1, loaded.plugins().size());
+    }
+  }
+
+  @Test
   void rejectsIncompatibleApiVersion(@TempDir Path temp) throws Exception {
     Fixture fixture = fixture(temp);
     Path jar = fixture.plugins().resolve("future-api.jar");
@@ -347,8 +372,15 @@ class PluginLoaderTest {
 
   private static void createJar(
       Path jar, boolean signed, Path keystore, Map<String, byte[]> entries) throws Exception {
+    createJar(jar, signed, keystore, entries, Map.of());
+  }
+
+  private static void createJar(
+      Path jar, boolean signed, Path keystore, Map<String, byte[]> entries,
+      Map<Attributes.Name, String> mainAttributes) throws Exception {
     Manifest manifest = new Manifest();
     manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+    mainAttributes.forEach(manifest.getMainAttributes()::put);
     try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
       for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
         add(output, entry.getKey(), entry.getValue());
