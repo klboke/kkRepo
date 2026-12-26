@@ -106,14 +106,14 @@ public class RepositoryProtocolDispatcher {
       runtime = routingPolicy.prepareForDispatch(runtime, path, request);
     }
     for (RepositoryDispatchInterceptor interceptor : interceptors) {
+      runtime = interceptor.prepareRuntime(runtime, method, path, request);
+    }
+    for (RepositoryDispatchInterceptor interceptor : interceptors) {
       java.util.Optional<ResponseEntity<?>> handled =
           interceptor.intercept(runtime, method, path, request);
       if (handled.isPresent()) {
         return handled.get();
       }
-    }
-    for (RepositoryDispatchInterceptor interceptor : interceptors) {
-      runtime = interceptor.prepareRuntime(runtime, method, path, request);
     }
     RouteKey key = new RouteKey(runtime.format(), runtime.type(), method);
     for (RegisteredRoute candidate : routes.getOrDefault(key, List.of())) {

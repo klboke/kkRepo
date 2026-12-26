@@ -74,6 +74,9 @@ public class StagingHttpSupport {
       String sessionKey,
       String path,
       HttpServletRequest request) {
+    if (runtime.isGroup()) {
+      return stagedGroupRead(runtime, sessionKey, path, request);
+    }
     boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
     Optional<RepositoryResponse> staged = staging.getStagedContent(
         runtime, sessionKey, path, headOnly, subject(request),
@@ -84,6 +87,48 @@ public class StagingHttpSupport {
     return Optional.of(headOnly
         ? headResponse(staged.get(), request)
         : streamingResponse(staged.get(), request));
+  }
+
+  /**
+   * Reads through a group under a staging session. Effective members are the live members plus
+   * the session's staged membership changes; each member's staged item takes precedence over its
+   * live content (a staged deletion hides that member instead of falling back). When no member
+   * serves the path and membership was staged, the group answers 404 so a removed member cannot
+   * leak.
+   */
+  private Optional<ResponseEntity<?>> stagedGroupRead(
+      RepositoryRuntime group,
+      String sessionKey,
+      String path,
+      HttpServletRequest request) {
+    boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
+    StagingService.StagedGroup view = staging.stagedGroup(group, sessionKey, subject(request));
+    boolean stagedDeletion = false;
+    for (RepositoryRuntime member : view.members()) {
+      Optional<RepositoryResponse> staged = staging.getStagedContentForGroupMember(
+          member, sessionKey, path, headOnly, subject(request),
+          repositoryBaseUrl(member, request));
+      if (staged.isPresent()) {
+        if (staged.get().status() == 404) {
+          // A staged deletion removes this member's view of the path; keep looking so a later
+          // member can still serve its own content, but remember not to fall back to live.
+          stagedDeletion = true;
+          continue;
+        }
+        return Optional.of(headOnly
+            ? headResponse(staged.get(), request)
+            : streamingResponse(staged.get(), request));
+      }
+      Optional<RepositoryResponse> live = staging.liveGroupMemberRead(member, path, headOnly);
+      if (live.isPresent()) {
+        return Optional.of(headOnly
+            ? headResponse(live.get(), request)
+            : streamingResponse(live.get(), request));
+      }
+    }
+    return view.membershipStaged() || stagedDeletion
+        ? Optional.of(ResponseEntity.status(HttpStatus.NOT_FOUND).build())
+        : Optional.empty();
   }
 
   private ResponseEntity<?> stagedWrite(

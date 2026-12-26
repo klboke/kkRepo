@@ -212,6 +212,32 @@ class StagingHttpSupportTest {
     assertTrue(base.getValue().contains(":8080"));
   }
 
+  @Test
+  void stagedGroupReadsServeTheStagedMemberAndHideRemovedMembers() throws Exception {
+    RepositoryRuntime group = mock(RepositoryRuntime.class);
+    RepositoryRuntime hosted = mock(RepositoryRuntime.class);
+    when(group.isGroup()).thenReturn(true);
+    when(staging.stagedGroup(group, "7", ALICE)).thenReturn(
+        new StagingService.StagedGroup(List.of(hosted), false));
+    when(staging.getStagedContentForGroupMember(
+        eq(hosted), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.ok(
+            new ByteArrayInputStream(new byte[] {1}), 1, "text/plain", "etag", Instant.EPOCH)));
+    when(staging.liveGroupMemberRead(hosted, "docs/a.bin", false))
+        .thenReturn(Optional.empty());
+
+    var response = support.dispatch(group, "docs/a.bin", request("GET")).orElseThrow();
+
+    assertEquals(200, response.getStatusCode().value());
+    verify(staging, org.mockito.Mockito.never())
+        .getStagedContent(eq(group), any(), any(), anyBoolean(), any(), any());
+
+    when(staging.stagedGroup(group, "7", ALICE)).thenReturn(
+        new StagingService.StagedGroup(List.of(), true));
+    var removedOnly = support.dispatch(group, "docs/b.bin", request("GET")).orElseThrow();
+    assertEquals(404, removedOnly.getStatusCode().value());
+  }
+
   private static MockHttpServletRequest request(String method) {
     MockHttpServletRequest request =
         new MockHttpServletRequest(method, "/repository/raw/docs/a.bin");

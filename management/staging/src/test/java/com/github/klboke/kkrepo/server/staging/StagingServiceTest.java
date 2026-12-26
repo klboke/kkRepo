@@ -1633,6 +1633,38 @@ class StagingServiceTest {
   }
 
   @Test
+  void stagedGroupAppliesStagedMembershipChangesInOrder() {
+    Fixture fixture = new Fixture();
+    RepositoryRuntime group = mock(RepositoryRuntime.class);
+    when(group.id()).thenReturn(9L);
+    when(group.isGroup()).thenReturn(true);
+    when(group.format()).thenReturn(RepositoryFormat.RAW);
+    RepositoryRecord memberA = repository(1L, "raw-a");
+    RepositoryRecord memberB = repository(2L, "raw-b");
+    RepositoryRecord memberC = repository(3L, "raw-c");
+    Instant now = Instant.now();
+    StagingSessionRecord open = session(StagingDao.SESSION_OPEN, 0);
+    StagingGroupChangeRecord removeA = new StagingGroupChangeRecord(
+        5L, 1L, 9L, 1L, StagingDao.GROUP_REMOVE, null, StagingDao.GROUP_STAGED, now, now);
+    StagingGroupChangeRecord addC = new StagingGroupChangeRecord(
+        6L, 1L, 9L, 3L, StagingDao.GROUP_ADD, 1, StagingDao.GROUP_STAGED, now, now);
+    RepositoryRuntime runtimeB = mock(RepositoryRuntime.class);
+    RepositoryRuntime runtimeC = mock(RepositoryRuntime.class);
+    when(fixture.staging.findSessionByName("release")).thenReturn(Optional.of(open));
+    when(fixture.staging.hasRepository(1L, 9L)).thenReturn(true);
+    when(fixture.repositories.listMembers(9L)).thenReturn(List.of(memberA, memberB));
+    when(fixture.repositories.findById(3L)).thenReturn(Optional.of(memberC));
+    when(fixture.staging.listGroupChanges(1L)).thenReturn(List.of(addC, removeA));
+    when(fixture.runtimes.resolve(memberB)).thenReturn(Optional.of(runtimeB));
+    when(fixture.runtimes.resolve(memberC)).thenReturn(Optional.of(runtimeC));
+
+    StagingService.StagedGroup view = fixture.service.stagedGroup(group, "release", ALICE);
+
+    assertTrue(view.membershipStaged());
+    assertEquals(List.of(runtimeB, runtimeC), view.members());
+  }
+
+  @Test
   void promotionAppliesAStagedGroupAddAndReportsIt() {
     Fixture fixture = new Fixture();
     fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
@@ -1690,6 +1722,8 @@ class StagingServiceTest {
 
     assertEquals(List.of("unchanged", "remove"),
         report.items().stream().map(row -> row.get("result")).toList());
+    // A removal records the member's original position for the compensation session.
+    assertEquals(0, report.items().get(1).get("priorPosition"));
     // The redundant ADD is not written back; the REMOVE empties the group.
     verify(fixture.repositoryService).replaceMembers("raw-group", List.of());
     verify(fixture.staging).updateGroupChangeStatus(5L, StagingDao.GROUP_PROMOTED);

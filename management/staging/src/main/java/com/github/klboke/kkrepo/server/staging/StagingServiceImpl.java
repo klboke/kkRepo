@@ -649,13 +649,17 @@ public class StagingServiceImpl implements StagingService {
     String action = stringValue(row.get("action"));
     String inverse = action.equals(StagingDao.GROUP_ADD)
         ? StagingDao.GROUP_REMOVE : StagingDao.GROUP_ADD;
+    Integer position = null;
+    if (inverse.equals(StagingDao.GROUP_ADD) && row.get("priorPosition") instanceof Number number) {
+      position = number.intValue();
+    }
     staging.upsertGroupChange(new StagingGroupChangeRecord(
         null,
         newSessionId,
         longValue(row.get("groupRepositoryId"), -1L),
         longValue(row.get("memberRepositoryId"), -1L),
         inverse,
-        null,
+        position,
         StagingDao.GROUP_STAGED,
         Instant.now(),
         Instant.now()));
@@ -1124,12 +1128,23 @@ public class StagingServiceImpl implements StagingService {
         .sorted(Comparator.comparingLong(StagingGroupChangeRecord::groupRepositoryId)
             .thenComparingLong(StagingGroupChangeRecord::memberRepositoryId))
         .toList()) {
+      List<RepositoryRecord> priorMembers = repositories.listMembers(change.groupRepositoryId());
+      int priorPosition = -1;
+      for (int index = 0; index < priorMembers.size(); index++) {
+        if (priorMembers.get(index).id() == change.memberRepositoryId()) {
+          priorPosition = index;
+          break;
+        }
+      }
       String result = applyGroupChange(change, actor);
       Map<String, Object> row = new LinkedHashMap<>();
       row.put("groupRepositoryId", change.groupRepositoryId());
       row.put("memberRepositoryId", change.memberRepositoryId());
       row.put("action", change.action());
       row.put("result", result);
+      if (change.action().equals(StagingDao.GROUP_REMOVE) && priorPosition >= 0) {
+        row.put("priorPosition", priorPosition);
+      }
       results.add(row);
     }
     Instant finishedAt = Instant.now();
@@ -1407,6 +1422,85 @@ public class StagingServiceImpl implements StagingService {
         ? null
         : assets.findBlobById(item.assetBlobId()).orElse(null);
     return Optional.of(new StagedContent(item, blob));
+  }
+
+  /**
+   * Effective ordered members of a group under a staging session: live members plus the session's
+   * staged membership changes. Staged removals take the member out; staged additions insert at
+   * their recorded position (or append).
+   */
+  @Override
+  @Transactional(readOnly = true)
+  public StagedGroup stagedGroup(
+      RepositoryRuntime group, String sessionKey, PermissionSubject actor) {
+    if (group == null || !group.isGroup()) {
+      return new StagedGroup(List.of(), false);
+    }
+    StagingSessionRecord session = findSessionByKey(sessionKey, false);
+    requireSessionReadable(session, group, actor);
+    List<RepositoryRecord> effective = new ArrayList<>(repositories.listMembers(group.id()));
+    List<StagingGroupChangeRecord> changes = staging.listGroupChanges(session.id()).stream()
+        .filter(change -> change.groupRepositoryId() == group.id())
+        .sorted(Comparator.comparingLong(StagingGroupChangeRecord::memberRepositoryId))
+        .toList();
+    for (StagingGroupChangeRecord change : changes) {
+      if (change.action().equals(StagingDao.GROUP_REMOVE)) {
+        effective.removeIf(member -> member.id() == change.memberRepositoryId());
+      } else if (change.action().equals(StagingDao.GROUP_ADD)
+          && effective.stream().noneMatch(member -> member.id() == change.memberRepositoryId())) {
+        RepositoryRecord member = repositories.findById(change.memberRepositoryId()).orElse(null);
+        if (member != null) {
+          int position = change.position() == null
+              ? effective.size()
+              : Math.max(0, Math.min(change.position(), effective.size()));
+          effective.add(position, member);
+        }
+      }
+    }
+    List<RepositoryRuntime> members = new ArrayList<>();
+    for (RepositoryRecord member : effective) {
+      runtimes.resolve(member).ifPresent(members::add);
+    }
+    return new StagedGroup(List.copyOf(members), !changes.isEmpty());
+  }
+
+  /**
+   * Staged content of one group member under a session. A member the session does not include
+   * simply has no staged view; it falls back to live content. Other checks stay identical to
+   * {@link #getStagedContent}.
+   */
+  public Optional<RepositoryResponse> getStagedContentForGroupMember(
+      RepositoryRuntime runtime,
+      String sessionKey,
+      String rawPath,
+      boolean headOnly,
+      PermissionSubject actor,
+      String repositoryBaseUrl) {
+    StagingSessionRecord session = findSessionByKey(sessionKey, false);
+    requireOwnerOrAdmin(session, actor);
+    requireNotExpired(session);
+    if (!ACTIVE_FOR_READ.contains(session.state())) {
+      throw new RepositoryExceptions.NotFoundException("Staging session is not readable");
+    }
+    if (!staging.hasRepository(session.id(), runtime.id())) {
+      return Optional.empty();
+    }
+    return getStagedContent(runtime, sessionKey, rawPath, headOnly, actor, repositoryBaseUrl);
+  }
+
+  @Override
+  public Optional<RepositoryResponse> liveGroupMemberRead(
+      RepositoryRuntime member, String rawPath, boolean headOnly) {
+    if (member == null || !member.isHosted() || member.format() != RepositoryFormat.RAW) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(rawHosted.get(member, rawPath, headOnly));
+    } catch (RepositoryExceptions.NotFoundException
+        | RepositoryExceptions.BadUpstreamException
+        | RepositoryExceptions.MethodNotAllowed error) {
+      return Optional.empty();
+    }
   }
 
   /** Reads a small staged payload, used by protocol boundaries that need raw bytes. */

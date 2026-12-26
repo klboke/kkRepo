@@ -6,6 +6,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingGroupChangeRec
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingPromotionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -38,6 +39,21 @@ public interface StagingService {
 
   Optional<StagedContent> findStagedContent(
       RepositoryRuntime runtime, String sessionKey, String rawPath, PermissionSubject actor);
+
+  /**
+   * Effective ordered members of a group under a staging session: live members plus the session's
+   * staged membership changes. {@code membershipStaged} is true when at least one staged change
+   * touches this group.
+   */
+  StagedGroup stagedGroup(RepositoryRuntime group, String sessionKey, PermissionSubject actor);
+
+  /** Reads live content from a hosted raw group member, for staged group reads. */
+  Optional<RepositoryResponse> liveGroupMemberRead(
+      RepositoryRuntime member, String rawPath, boolean headOnly);
+
+  /** Effective members of one group in a staging session. */
+  record StagedGroup(List<RepositoryRuntime> members, boolean membershipStaged) {
+  }
 
   byte[] readStagedBody(AssetBlobRecord blob);
 

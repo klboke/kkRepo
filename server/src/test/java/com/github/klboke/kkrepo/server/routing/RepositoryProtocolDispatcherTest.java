@@ -395,6 +395,49 @@ class RepositoryProtocolDispatcherTest {
         0));
   }
 
+  @Test
+  void preparesTheRuntimeBeforeInterceptorsCanHandleAStagedWrite() throws Exception {
+    RepositoryRuntime group = runtime(RepositoryFormat.RAW, RepositoryType.GROUP);
+    RepositoryRuntime hosted = runtime(RepositoryFormat.RAW, RepositoryType.HOSTED);
+    RecordingHandler handler = handler(
+        RepositoryProtocolRoute.anyPath(
+            RepositoryFormat.RAW, RepositoryType.HOSTED, HttpMethod.PUT, 0),
+        ResponseEntity.status(201).build());
+    var dispatcher = dispatcher(group, handler);
+    var calls = new ArrayList<String>();
+    com.github.klboke.kkrepo.server.runtime.RepositoryDispatchInterceptor writeTarget =
+        new com.github.klboke.kkrepo.server.runtime.RepositoryDispatchInterceptor() {
+          @Override
+          public RepositoryRuntime prepareRuntime(
+              RepositoryRuntime runtime,
+              HttpMethod method,
+              String path,
+              jakarta.servlet.http.HttpServletRequest request) {
+            calls.add("prepare");
+            return hosted;
+          }
+        };
+    com.github.klboke.kkrepo.server.runtime.RepositoryDispatchInterceptor staging =
+        new com.github.klboke.kkrepo.server.runtime.RepositoryDispatchInterceptor() {
+          @Override
+          public Optional<ResponseEntity<?>> intercept(
+              RepositoryRuntime runtime,
+              HttpMethod method,
+              String path,
+              jakarta.servlet.http.HttpServletRequest request) {
+            calls.add("intercept:" + runtime.type());
+            return Optional.empty();
+          }
+        };
+    dispatcher.setInterceptors(List.of(staging, writeTarget));
+
+    dispatcher.dispatch(
+        "repo", request("PUT", "/repository/repo/a.txt"), HttpMethod.PUT, (String) null, null);
+
+    assertEquals(List.of("prepare", "intercept:HOSTED"), calls);
+    assertSame(hosted, handler.lastRequest.runtime());
+  }
+
   private static RepositoryProtocolDispatcher dispatcher(
       RepositoryRuntime runtime, RepositoryProtocolHandler... handlers) {
     RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);

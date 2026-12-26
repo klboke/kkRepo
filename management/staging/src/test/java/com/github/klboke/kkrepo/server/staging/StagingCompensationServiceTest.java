@@ -96,6 +96,39 @@ class StagingCompensationServiceTest {
     assertEquals(5L, captor.getValue().expectedSize());
   }
 
+  @Test
+  void compensationOfAGroupRemovalReusesTheRecordedPosition() {
+    Instant now = Instant.now();
+    StagingSessionRecord original = new StagingSessionRecord(
+        1L, "release", StagingDao.SESSION_PROMOTED, 4, "Local", "alice", now, now,
+        now, now, now.plus(1, ChronoUnit.DAYS), 5L, Map.of());
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_SUCCEEDED, null, "a".repeat(64),
+        Map.of("items", List.of(Map.of(
+            "groupRepositoryId", 10L,
+            "memberRepositoryId", 11L,
+            "action", "REMOVE",
+            "result", "removed",
+            "priorPosition", 0))),
+        now, now, now);
+    when(staging.findSessionById(1L)).thenReturn(Optional.of(original));
+    when(staging.findPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(staging.insertSession(any())).thenReturn(2L);
+    when(staging.findSessionById(2L)).thenReturn(Optional.of(new StagingSessionRecord(
+        2L, "release-compensate", StagingDao.SESSION_OPEN, 0, "Local", "alice", now,
+        now, null, null, now.plus(7, ChronoUnit.DAYS), null, Map.of())));
+    when(staging.listRepositories(anyLong())).thenReturn(List.of());
+
+    service.compensate(1L, actor, "127.0.0.1");
+
+    ArgumentCaptor<com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingGroupChangeRecord>
+        captor = ArgumentCaptor.forClass(
+            com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingGroupChangeRecord.class);
+    verify(staging).upsertGroupChange(captor.capture());
+    assertEquals(StagingDao.GROUP_ADD, captor.getValue().action());
+    assertEquals(0, captor.getValue().position());
+  }
+
   private static PlatformTransactionManager transactionManager() {
     return new PlatformTransactionManager() {
       @Override
