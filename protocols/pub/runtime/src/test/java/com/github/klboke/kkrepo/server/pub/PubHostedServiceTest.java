@@ -3,11 +3,14 @@ package com.github.klboke.kkrepo.server.pub;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,11 +20,15 @@ import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
+import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -32,7 +39,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 
 class PubHostedServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -111,6 +120,41 @@ class PubHostedServiceTest {
     assertThrows(PubExceptions.BadRequestException.class,
         () -> PubHostedService.validateFieldToken(session, Map.of("token", "wrong")));
     PubHostedService.validateFieldToken(session, Map.of("token", "field-token"));
+  }
+
+  @Test
+  void failedFinalizeKeepsTheStagedArchiveForRetryAfterAStoreChange() {
+    RepositoryRuntime runtime = runtime(2L);
+    PubUploadSessionRecord session = uploadedSession(1L);
+    PubUploadSessionDao sessions = mock(PubUploadSessionDao.class);
+    BlobStorageRegistry stores = mock(BlobStorageRegistry.class);
+    BlobStorage source = mock(BlobStorage.class);
+    AssetDao assets = mock(AssetDao.class);
+    ComponentDao components = mock(ComponentDao.class);
+    PubAssetWriter writer = new PubAssetWriter(
+        assets, components, mock(BrowseNodeDao.class), mock(AssetMetadataCache.class), null);
+    PubHostedService service = new PubHostedService(
+        assets, components, sessions, stores, writer, null, null, MAPPER);
+    when(sessions.lock(runtime.id(), session.sessionId())).thenReturn(Optional.of(session));
+    when(stores.forBlobStoreId(1L)).thenReturn(source);
+    when(assets.insertBlobOrFindExisting(any(AssetBlobRecord.class)))
+        .thenThrow(new CannotAcquireLockException("lock wait timeout"))
+        .thenAnswer(call -> call.getArgument(0, AssetBlobRecord.class).withId(10L));
+    when(components.insert(any())).thenReturn(20L);
+    when(assets.tryInsertAsset(any())).thenReturn(OptionalLong.of(30L));
+
+    assertThrows(CannotAcquireLockException.class, () ->
+        service.finalizeUpload(runtime, session.sessionId(), "alice", 42L, "dart-pub", false));
+    verify(sessions, never()).markFinalized(anyLong(), any());
+    verify(source, never()).delete(any());
+    verify(assets, never()).hasLiveBlobForObjectKeyHash(anyLong(), any());
+
+    RepositoryResponse retry = service.finalizeUpload(
+        runtime, session.sessionId(), "alice", 42L, "dart-pub", false);
+    assertEquals(200, retry.status());
+    verify(assets, times(2)).insertBlobOrFindExisting(argThat(blob ->
+        blob.blobStoreId() == 1L && session.objectKey().equals(blob.objectKey())));
+    verify(sessions).markFinalized(eq(session.id()), any());
   }
 
   @Test
