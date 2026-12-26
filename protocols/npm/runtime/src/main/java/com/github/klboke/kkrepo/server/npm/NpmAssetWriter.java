@@ -236,6 +236,11 @@ public class NpmAssetWriter {
     return 1;
   }
 
+  /** Deletes a row that the caller has locked, without a second lookup by path. */
+  void deleteLockedAsset(BlobStorage storage, AssetRecord asset) {
+    deleteOne(storage, asset);
+  }
+
   @Transactional
   public int deletePackage(RepositoryRuntime runtime, BlobStorage storage, NpmPackageId packageId) {
     int deleted = 0;

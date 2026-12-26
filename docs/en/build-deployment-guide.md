@@ -59,6 +59,8 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+To disable GitHub version checks on MySQL or PostgreSQL, run `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` on first setup. Quickstart saves the setting in `.env` and defaults to `true`. For an existing installation, edit `.env` and rerun Quickstart with an image that supports the setting. A shell override applies only to that run.
+
 By default, it starts:
 
 - The JVM runtime from `ghcr.io/klboke/kkrepo:1.8.1`
@@ -388,7 +390,7 @@ WantedBy=multi-user.target
 
 For internal CA certificates on HTTPS S3/MinIO or upstream repositories, see [Custom CA certificates](outbound-tls.md). Set `KKREPO_TLS_CA_CERTIFICATES` to a PEM bundle in either JVM or Native deployments.
 
-For EC2 instance profiles, EKS Pod Identity, and IRSA without static access keys, see [S3 credentials and IAM roles](s3-credentials.md). The guide includes IAM permissions, trust policies, ServiceAccount configuration, and switching existing blob stores to the default AWS credentials chain.
+For keyless storage, see [S3 and OSS credentials](s3-credentials.md). The guide covers EC2 instance profiles, EKS Pod Identity, IRSA, Alibaba Cloud ECS RAM roles and ACK RRSA.
 
 ## Azure Blob Storage
 

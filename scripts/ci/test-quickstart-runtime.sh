@@ -56,10 +56,28 @@ run_quickstart() {
     bash "$ROOT/scripts/quickstart.sh" >"$TMP_ROOT/$name.out" 2>&1
 }
 
+# Render the files written by Quickstart with real Compose, without starting containers.
+check_version_update() (
+  cd "$TMP_ROOT/$1"
+  docker compose -f docker-compose.quickstart*.yml config --format json |
+    python3 -c 'import json, sys
+value = json.load(sys.stdin)["services"]["kkrepo"]["environment"]["KKREPO_VERSION_UPDATE_ENABLED"]
+assert value == sys.argv[1], (value, sys.argv[1])' "$2"
+)
+
+unset KKREPO_VERSION_UPDATE_ENABLED
 run_quickstart default-jvm
 grep -qx 'KKREPO_RUNTIME=jvm' "$TMP_ROOT/default-jvm/.env"
 grep -qx 'KKREPO_IMAGE_TAG=1.8.1' "$TMP_ROOT/default-jvm/.env"
+grep -qx 'KKREPO_VERSION_UPDATE_ENABLED=true' "$TMP_ROOT/default-jvm/.env"
 grep -qx 'jvm|1.8.1' "$TMP_ROOT/default-jvm.log"
+
+for database in mysql postgresql; do
+  run_quickstart "$database" KKREPO_DATABASE_TYPE="$database" KKREPO_VERSION_UPDATE_ENABLED=false
+  run_quickstart "$database"
+  check_version_update "$database" false
+  KKREPO_VERSION_UPDATE_ENABLED=true check_version_update "$database" true
+done
 
 run_quickstart native KKREPO_RUNTIME=native
 grep -qx 'KKREPO_RUNTIME=native' "$TMP_ROOT/native/.env"
@@ -74,6 +92,7 @@ KKREPO_IMAGE_TAG=0.8.0
 EOF
 run_quickstart existing-jvm KKREPO_RUNTIME=native
 grep -qx 'native|1.8.1-native' "$TMP_ROOT/existing-jvm.log"
+check_version_update existing-jvm true
 
 run_quickstart custom-native \
   KKREPO_RUNTIME=native \

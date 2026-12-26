@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -477,6 +478,80 @@ class RepositoryRequestMetricsFilterTest {
     assertTrue(message.contains("userSource=default"));
     assertTrue(message.contains("userAgent=maven-test"));
     assertFalse(message.contains("secret-token"));
+  }
+
+  @Test
+  void expectedRefusalsKeepTheirMetricButDoNotWarn() throws Exception {
+    for (int status : new int[] {400, 500}) {
+      SimpleMeterRegistry registry = new SimpleMeterRegistry();
+      RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(
+          new KkRepoMetrics(registry), true, "");
+      MockHttpServletRequest request = new MockHttpServletRequest(
+          "POST", "/repository/npm-group/-/npm/v1/security/advisories/bulk");
+      FilterChain chain = (req, resp) -> {
+        req.setAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+            repository("npm-group", RepositoryFormat.NPM, RepositoryType.GROUP));
+        req.setAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL, true);
+        ((MockHttpServletResponse) resp).setStatus(status);
+      };
+
+      ListAppender<ILoggingEvent> appender = attachAppender();
+      try {
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+      } finally {
+        detachAppender(appender);
+      }
+
+      assertEquals(status == 400 ? 0 : 1,
+          appender.list.stream().filter(event -> event.getLevel() == Level.WARN).count());
+      assertNotNull(registry.find("kkrepo_repository_requests_total")
+          .tags("type", "group", "status", Integer.toString(status)).counter());
+    }
+  }
+
+  @Test
+  void auditRefusalsReadLogParametersOnlyWhenDebugIsEnabled() throws Exception {
+    var registry = new SimpleMeterRegistry();
+    var filter = new RepositoryRequestMetricsFilter(new KkRepoMetrics(registry), true, "");
+    var request = new MockHttpServletRequest("POST", "/repository/npm-group/-/npm/v1/security/advisories/bulk") {
+      int parameterReads;
+
+      @Override
+      public Map<String, String[]> getParameterMap() {
+        parameterReads++;
+        return super.getParameterMap();
+      }
+    };
+    request.addParameter("token", "secret-token");
+    request.setAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+        repository("npm-group", RepositoryFormat.NPM, RepositoryType.GROUP));
+    request.setAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL, true);
+    FilterChain refuse = (req, resp) -> ((MockHttpServletResponse) resp).setStatus(400);
+
+    Logger logger = (Logger) LoggerFactory.getLogger(RepositoryRequestMetricsFilter.class);
+    Level previous = logger.getLevel();
+    var appender = attachAppender();
+    try {
+      logger.setLevel(Level.INFO);
+      filter.doFilter(request, new MockHttpServletResponse(), refuse);
+      assertEquals(0, request.parameterReads);
+      assertTrue(appender.list.isEmpty());
+
+      logger.setLevel(Level.DEBUG);
+      filter.doFilter(request, new MockHttpServletResponse(), refuse);
+    } finally {
+      logger.setLevel(previous);
+      detachAppender(appender);
+    }
+
+    assertEquals(1, request.parameterReads);
+    assertEquals(1, appender.list.size());
+    var event = appender.list.getFirst();
+    assertEquals(Level.DEBUG, event.getLevel());
+    assertTrue(event.getFormattedMessage().contains("token=[<redacted>]"));
+    assertFalse(event.getFormattedMessage().contains("secret-token"));
+    assertEquals(2.0, registry.get("kkrepo_repository_requests_total")
+        .tags("operation", "npm_audit", "status", "400").counter().count());
   }
 
   @Test

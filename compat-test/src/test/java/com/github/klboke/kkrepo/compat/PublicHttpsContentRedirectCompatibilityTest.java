@@ -99,7 +99,9 @@ class PublicHttpsContentRedirectCompatibilityTest {
         "online", true, "blobStoreName", "default", "proxy", Map.of("remoteUrl", upstream,
         "autoBlock", false, "allowedRedirectHosts", List.of("*"), "streamingEnabled", true)));
     if (format.equals("docker")) candidate.put("docker", Map.of("connectorEnabled", false));
-    admin(candidate() + "/internal/repositories", false, candidate);
+    byte[] created = admin(candidate() + "/internal/repositories", false, candidate);
+    assertEquals("DIRECT", JSON.readTree(created).at("/proxy/outboundProxyMode").asText(),
+        "Standalone * requires direct transport even when a system proxy is enabled");
     var nexus = new LinkedHashMap<String, Object>(Map.of("name", name, "online", true,
         "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", false),
         "proxy", Map.of("remoteUrl", nexusUpstream, "contentMaxAge", 1440, "metadataMaxAge", 1440),
@@ -113,11 +115,12 @@ class PublicHttpsContentRedirectCompatibilityTest {
     return new Repositories(name, name);
   }
 
-  private static void admin(String url, boolean reference, Map<String, Object> body) throws Exception {
+  private static byte[] admin(String url, boolean reference, Map<String, Object> body) throws Exception {
     var response = HTTP.send(request(url, reference).header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build(), HttpResponse.BodyHandlers.ofByteArray());
     assertTrue(response.statusCode() >= 200 && response.statusCode() < 300,
         "Create disposable repository failed with HTTP " + response.statusCode());
+    return response.body();
   }
 
   private static byte[] get(String url, boolean reference, String accept) throws Exception {

@@ -66,6 +66,14 @@ public class NexusAssetController {
         request);
   }
 
+  @GetMapping("/assets")
+  public AssetPage list(
+      @RequestParam("repository") String repository,
+      @RequestParam(value = "continuationToken", required = false) String continuationToken,
+      HttpServletRequest request) {
+    return service.list(repository, continuationToken, request);
+  }
+
   @GetMapping("/assets/{id}")
   public AssetDetailView get(@PathVariable("id") String id, HttpServletRequest request) {
     return service.get(id, request);

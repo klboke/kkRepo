@@ -24,6 +24,8 @@ import com.github.klboke.kkrepo.storage.file.admin.FileBlobStoreAdmin.FileBlobSt
 import com.github.klboke.kkrepo.storage.file.admin.FileBlobStoreAdmin.FileProbeResult;
 import com.github.klboke.kkrepo.storage.s3.Engine;
 import com.github.klboke.kkrepo.storage.s3.S3BlobStoreConfig;
+import com.github.klboke.kkrepo.storage.s3.S3BlobStoreProvider;
+import com.github.klboke.kkrepo.storage.s3.S3CredentialSource;
 import com.github.klboke.kkrepo.storage.s3.admin.S3BlobStoreAdmin;
 import com.github.klboke.kkrepo.storage.s3.admin.S3BucketSummary;
 import com.github.klboke.kkrepo.storage.s3.admin.S3ProbeResult;
@@ -317,7 +319,7 @@ public class BlobStoresController {
   }
 
   private BlobStoreRecord toCreateRecord(String name, BlobStoreRequest request) {
-    if (isFileRequest(request, null)) {
+    if (isFileRequest(request)) {
       return new BlobStoreRecord(
           null,
           name,
@@ -328,7 +330,7 @@ public class BlobStoresController {
           "",
           fileAttributes(required(request.path(), "path")));
     }
-    if (isAzureRequest(request, null)) {
+    if (isAzureRequest(request)) {
       return new BlobStoreRecord(
           null,
           name,
@@ -340,7 +342,7 @@ public class BlobStoresController {
           azureAttributes(request, null, nodeDefaultAzureCredentialType()));
     }
     String engine = normalizeS3Engine(valueOrDefault(request.engine(), s3Properties.getEngine()));
-    String source = credentialSource(request.credentialSource(), engine);
+    S3CredentialSource source = credentialSource(request, null);
     return new BlobStoreRecord(
         null,
         name,
@@ -350,7 +352,7 @@ public class BlobStoresController {
         required(request.bucket(), "bucket"),
         valueOrDefault(request.prefix(), ""),
         s3Attributes(
-            engine,
+            engine, source,
             createCredential(request.accessKey(), "accessKey", source),
             createCredential(request.secretKey(), "secretKey", source),
             request.pathStyleAccess() == null ? s3Properties.isPathStyleAccess() : request.pathStyleAccess(),
@@ -366,11 +368,12 @@ public class BlobStoresController {
   }
 
   private BlobStoreRecord toUpdateRecord(BlobStoreRecord existing, BlobStoreRequest request) {
-    if (isFileRequest(request, existing)) {
-      return new BlobStoreRecord(
-          existing.id(),
-          existing.name(),
-          FileBlobStoreConfig.TYPE,
+    // Changing the client for the same store id would reinterpret existing blob references,
+    // including soft-deleted blobs that are still waiting for GC.
+    String engine = storedEngine(existing);
+    requireSameBackend(request, engine);
+    if (FileBlobStoreConfig.ENGINE.equals(engine)) {
+      return existing.withSettings(
           null,
           null,
           null,
@@ -379,11 +382,8 @@ public class BlobStoresController {
               request.path(),
               stringAttr(existing.attributes(), FileBlobStoreConfig.ATTR_PATH, ""))));
     }
-    if (isAzureRequest(request, existing)) {
-      return new BlobStoreRecord(
-          existing.id(),
-          existing.name(),
-          BlobStoreTypes.AZURE,
+    if (BlobStoreTypes.AZURE.equals(engine)) {
+      return existing.withSettings(
           // Omitted keeps the stored value; an explicit blank clears it so the endpoint is derived
           // again and the prefix is removed.
           request.endpoint() == null ? existing.endpoint() : valueOrDefault(request.endpoint(), null),
@@ -394,19 +394,14 @@ public class BlobStoresController {
               : request.prefix().trim(),
           azureAttributes(request, existing, nodeDefaultAzureCredentialType()));
     }
-    String engine = normalizeS3Engine(valueOrDefault(
-        request.engine(), stringAttr(existing.attributes(), "engine", s3Properties.getEngine())));
-    String source = credentialSource(request.credentialSource(), engine);
-    return new BlobStoreRecord(
-        existing.id(),
-        existing.name(),
-        "s3",
+    S3CredentialSource source = credentialSource(request, existing);
+    return existing.withSettings(
         required(request.endpoint(), "endpoint"),
         valueOrDefault(request.region(), s3Properties.getRegion()),
         required(request.bucket(), "bucket"),
         valueOrDefault(request.prefix(), ""),
         s3Attributes(
-            engine,
+            engine, source,
             updateCredential(request.accessKey(), "accessKey", source, existing, s3Properties.getAccessKey()),
             updateCredential(request.secretKey(), "secretKey", source, existing, s3Properties.getSecretKey()),
             request.pathStyleAccess() == null
@@ -494,25 +489,7 @@ public class BlobStoresController {
   }
 
   private S3BlobStoreConfig toS3Config(BlobStoreRecord record) {
-    return new S3BlobStoreConfig(
-        record.id() == null ? 0 : record.id(),
-        record.name(),
-        stringAttr(record.attributes(), "engine", s3Properties.getEngine()),
-        valueOrDefault(record.endpoint(), s3Properties.getEndpoint()),
-        valueOrDefault(record.region(), s3Properties.getRegion()),
-        valueOrDefault(record.bucket(), s3Properties.getBucket()),
-        valueOrDefault(record.prefix(), ""),
-        S3BlobStoreConfig.credentialAttribute(record.attributes(), "accessKey", s3Properties.getAccessKey()),
-        S3BlobStoreConfig.credentialAttribute(record.attributes(), "secretKey", s3Properties.getSecretKey()),
-        boolAttr(record.attributes(), "pathStyleAccess", s3Properties.isPathStyleAccess()),
-        intAttr(record.attributes(), "maxConnections", s3Properties.getMaxConnections()),
-        intAttr(record.attributes(), "connectionTimeoutMs", s3Properties.getConnectionTimeoutMs()),
-        intAttr(record.attributes(), "socketTimeoutMs", s3Properties.getSocketTimeoutMs()),
-        intAttr(record.attributes(), "connectionAcquisitionTimeoutMs", s3Properties.getConnectionAcquisitionTimeoutMs()),
-        boolAttr(record.attributes(), "tcpKeepAlive", s3Properties.isTcpKeepAlive()),
-        longAttr(record.attributes(), "multipartThresholdBytes", s3Properties.getMultipartThresholdBytes()),
-        longAttr(record.attributes(), "multipartPartSizeBytes", s3Properties.getMultipartPartSizeBytes()),
-        intAttr(record.attributes(), "multipartConcurrency", s3Properties.getMultipartConcurrency()));
+    return S3BlobStoreProvider.configFor(toDescriptor(record), s3Properties);
   }
 
   private FileBlobStoreConfig toFileConfig(BlobStoreRecord record) {
@@ -528,6 +505,7 @@ public class BlobStoresController {
 
   private static Map<String, Object> s3Attributes(
       String engine,
+      S3CredentialSource source,
       String accessKey,
       String secretKey,
       boolean pathStyleAccess,
@@ -535,12 +513,13 @@ public class BlobStoresController {
       long multipartPartSizeBytes,
       int multipartConcurrency) {
     try {
-      S3BlobStoreConfig.validateCredentials(engine, accessKey, secretKey);
+      source = S3CredentialSource.resolve(engine, source, accessKey, secretKey);
     } catch (IllegalArgumentException e) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
     }
     Map<String, Object> attributes = new LinkedHashMap<>();
     attributes.put("engine", normalizeS3Engine(engine));
+    if (source.isOssRole()) attributes.put("credentialSource", source.id());
     attributes.put("accessKey", accessKey);
     attributes.put("secretKey", secretKey);
     attributes.put("pathStyleAccess", pathStyleAccess);
@@ -550,30 +529,33 @@ public class BlobStoresController {
     return attributes;
   }
 
-  private static String credentialSource(String value, String engine) {
-    String source = normalize(value);
-    if (!source.isEmpty() && !source.equals("static") && !source.equals("default")) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "credentialSource must be static or default");
+  private static S3CredentialSource credentialSource(BlobStoreRequest request, BlobStoreRecord existing) {
+    String source = request.credentialSource();
+    if (existing != null && (source == null || source.isBlank())) {
+      // A settings-only PUT must preserve the selected OSS role, even with blank key inputs.
+      source = stringAttr(existing.attributes(), "credentialSource", "");
     }
-    if (source.equals("default") && Engine.fromValue(engine) == Engine.OSS_NATIVE) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "oss-native requires static credentials");
+    try {
+      return S3CredentialSource.parse(source);
+    } catch (IllegalArgumentException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
     }
-    return source;
   }
 
-  private static String createCredential(String value, String field, String source) {
-    if (source.equals("default")) return "";
-    return source.equals("static") ? required(value, field) : valueOrDefault(value, "");
+  private static String createCredential(String value, String field, S3CredentialSource source) {
+    if (source == S3CredentialSource.DEFAULT) return "";
+    return source == S3CredentialSource.STATIC ? required(value, field) : valueOrDefault(value, "");
   }
 
   private static String updateCredential(
-      String value, String field, String source, BlobStoreRecord existing, String fallback) {
-    if (source.equals("default")) return "";
-    // Preserve the existing edit contract: blank input keeps the saved secret. An explicit
-    // credentialSource=default clears both attributes, including any legacy global fallback.
+      String value, String field, S3CredentialSource source, BlobStoreRecord existing, String fallback) {
+    // An explicit role or AWS default clears both keys, including any legacy global fallback.
+    if (source != null && source != S3CredentialSource.STATIC) {
+      return createCredential(value, field, source);
+    }
     String resolved = valueOrDefault(value,
         S3BlobStoreConfig.credentialAttribute(existing.attributes(), field, fallback));
-    return source.equals("static") ? required(resolved, field) : resolved;
+    return source == S3CredentialSource.STATIC ? required(resolved, field) : resolved;
   }
 
   private static Map<String, Object> fileAttributes(String path) {
@@ -637,16 +619,12 @@ public class BlobStoresController {
       BlobStoreSummary summary,
       boolean configured,
       String source) {
-    boolean fileStore = isFileStore(record);
-    boolean azureStore = !fileStore && isAzureStore(record);
+    String engine = storedEngine(record);
+    boolean fileStore = FileBlobStoreConfig.ENGINE.equals(engine);
+    boolean azureStore = BlobStoreTypes.AZURE.equals(engine);
     AzureBlobStoreConfig azureConfig = azureStore ? toAzureConfig(record) : null;
     // S3-only settings stay absent for other backends instead of reporting misleading defaults.
     boolean s3Store = !fileStore && !azureStore;
-    String engine = fileStore
-        ? FileBlobStoreConfig.ENGINE
-        : azureStore
-            ? BlobStoreTypes.AZURE
-            : normalizeS3Engine(stringAttr(record.attributes(), "engine", s3Properties.getEngine()));
     boolean accessConfigured = s3Store && !S3BlobStoreConfig.credentialAttribute(
         record.attributes(), "accessKey", s3Properties.getAccessKey()).isBlank();
     boolean secretConfigured = s3Store && !S3BlobStoreConfig.credentialAttribute(
@@ -680,7 +658,8 @@ public class BlobStoresController {
             ? ""
             : azureStore
                 ? azureConfig.credentialType().id()
-                : (accessConfigured || secretConfigured ? "static" : "default"),
+                : stringAttr(record.attributes(), "credentialSource",
+                    accessConfigured || secretConfigured ? "static" : "default"),
         azureConfig == null ? "" : azureConfig.accountName(),
         azureConfig == null ? "" : azureConfig.clientId(),
         azureConfig == null ? "" : azureConfig.tenantId(),
@@ -745,29 +724,43 @@ public class BlobStoresController {
         toSummary(result.summary()));
   }
 
-  private static boolean isFileRequest(BlobStoreRequest request, BlobStoreRecord existing) {
-    if (FileBlobStoreConfig.TYPE.equals(normalize(request.type()))
-        || FileBlobStoreConfig.ENGINE.equals(normalize(request.engine()))) {
-      return true;
+  private String storedEngine(BlobStoreRecord record) {
+    if (isFileStore(record)) return FileBlobStoreConfig.ENGINE;
+    if (isAzureStore(record)) return BlobStoreTypes.AZURE;
+    return normalizeS3Engine(stringAttr(record.attributes(), "engine", s3Properties.getEngine()));
+  }
+
+  private static void requireSameBackend(BlobStoreRequest request, String engine) {
+    String type = switch (engine) {
+      case BlobStoreTypes.FILE, BlobStoreTypes.AZURE -> engine;
+      default -> BlobStoreTypes.S3;
+    };
+    String requestedType = normalizeBackend(request.type());
+    String requestedEngine = Engine.parse(request.engine()).map(Engine::id)
+        .orElseGet(() -> normalizeBackend(request.engine()));
+    if ((!requestedType.isEmpty() && !type.equals(requestedType))
+        || (!requestedEngine.isEmpty() && !engine.equals(requestedEngine))) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Blob store type and engine cannot be changed after creation. Create a new blob store instead.");
     }
-    if (request.type() == null && request.engine() == null && existing != null) {
-      return isFileStore(existing);
-    }
-    return false;
+  }
+
+  private static String normalizeBackend(String value) {
+    String normalized = normalize(value);
+    return isAzureKeyword(normalized) ? BlobStoreTypes.AZURE : normalized;
+  }
+
+  private static boolean isFileRequest(BlobStoreRequest request) {
+    return FileBlobStoreConfig.TYPE.equals(normalize(request.type()))
+        || FileBlobStoreConfig.ENGINE.equals(normalize(request.engine()));
   }
 
   private boolean isAzureStore(BlobStoreRecord record) {
     return azureBlobStoreProvider != null && azureBlobStoreProvider.supports(toDescriptor(record));
   }
 
-  private boolean isAzureRequest(BlobStoreRequest request, BlobStoreRecord existing) {
-    if (isAzureKeyword(normalize(request.type())) || isAzureKeyword(normalize(request.engine()))) {
-      return true;
-    }
-    if (request.type() == null && request.engine() == null && existing != null) {
-      return isAzureStore(existing);
-    }
-    return false;
+  private static boolean isAzureRequest(BlobStoreRequest request) {
+    return isAzureKeyword(normalize(request.type())) || isAzureKeyword(normalize(request.engine()));
   }
 
   private static boolean isAzureKeyword(String value) {
