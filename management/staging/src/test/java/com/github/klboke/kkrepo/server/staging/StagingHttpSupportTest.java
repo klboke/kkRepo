@@ -238,6 +238,51 @@ class StagingHttpSupportTest {
     assertEquals(404, removedOnly.getStatusCode().value());
   }
 
+  @Test
+  void stagedGroupReadsHideStagedDeletesAndFallBackToLiveRawMembers() throws Exception {
+    RepositoryRuntime group = mock(RepositoryRuntime.class);
+    RepositoryRuntime first = mock(RepositoryRuntime.class);
+    RepositoryRuntime second = mock(RepositoryRuntime.class);
+    when(group.isGroup()).thenReturn(true);
+    when(staging.stagedGroup(group, "7", ALICE))
+        .thenReturn(new StagingService.StagedGroup(List.of(first, second), false));
+    when(staging.getStagedContentForGroupMember(
+        eq(first), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(404)));
+    when(staging.getStagedContentForGroupMember(
+        eq(second), eq("7"), eq("docs/a.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.empty());
+    when(staging.liveGroupMemberRead(second, "docs/a.bin", false))
+        .thenReturn(Optional.of(RepositoryResponse.ok(
+            new ByteArrayInputStream(new byte[] {1}), 1, "text/plain", "etag", Instant.EPOCH)));
+
+    var response = support.dispatch(group, "docs/a.bin", request("GET")).orElseThrow();
+    assertEquals(200, response.getStatusCode().value());
+
+    when(staging.getStagedContentForGroupMember(
+        eq(first), eq("7"), eq("docs/a.bin"), eq(true), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(
+            200, 1, "text/plain", "etag", Instant.EPOCH)));
+    var head = support.dispatch(group, "docs/a.bin", request("HEAD")).orElseThrow();
+    assertEquals(200, head.getStatusCode().value());
+
+    when(staging.getStagedContentForGroupMember(
+        eq(first), eq("7"), eq("docs/gone.bin"), eq(false), eq(ALICE), any()))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(404)));
+    var onlyDeleted = support.dispatch(group, "docs/gone.bin", request("GET")).orElseThrow();
+    assertEquals(404, onlyDeleted.getStatusCode().value());
+
+    when(staging.liveGroupMemberRead(first, "docs/live.bin", true))
+        .thenReturn(Optional.of(RepositoryResponse.noBody(
+            200, 1, "text/plain", "etag", Instant.EPOCH)));
+    var liveHead = support.dispatch(group, "docs/live.bin", request("HEAD")).orElseThrow();
+    assertEquals(200, liveHead.getStatusCode().value());
+
+    when(staging.stagedGroup(group, "7", ALICE)).thenReturn(
+        new StagingService.StagedGroup(List.of(), false));
+    assertTrue(support.dispatch(group, "docs/none.bin", request("GET")).isEmpty());
+  }
+
   private static MockHttpServletRequest request(String method) {
     MockHttpServletRequest request =
         new MockHttpServletRequest(method, "/repository/raw/docs/a.bin");

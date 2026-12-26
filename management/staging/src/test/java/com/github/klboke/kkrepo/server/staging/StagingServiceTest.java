@@ -1665,6 +1665,74 @@ class StagingServiceTest {
   }
 
   @Test
+  void stagedGroupReturnsNoMembersForNonGroupRuntime() {
+    Fixture fixture = new Fixture();
+    StagingService.StagedGroup view = fixture.service.stagedGroup(fixture.runtime, "1", ALICE);
+    assertTrue(view.members().isEmpty());
+    assertFalse(view.membershipStaged());
+  }
+
+  @Test
+  void stagedGroupMemberViewSkipsMembersOutsideTheSessionAndServesIncludedOnes() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.findSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_OPEN, 0)));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(false);
+    assertTrue(fixture.service.getStagedContentForGroupMember(
+        fixture.runtime, "release", "docs/a.bin", false, ALICE, "http://x").isEmpty());
+
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.runtime.rawContentDispositionOrDefault()).thenReturn("attachment");
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/a.bin")))
+        .thenReturn(Optional.of(itemWithBlob(5L, "docs/a.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findBlobById(11L))
+        .thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+    Optional<RepositoryResponse> served = fixture.service.getStagedContentForGroupMember(
+        fixture.runtime, "release", "docs/a.bin", false, ALICE, "http://x");
+    assertTrue(served.isPresent());
+    assertEquals(200, served.get().status());
+
+    when(fixture.staging.findSessionByName("release"))
+        .thenReturn(Optional.of(session(StagingDao.SESSION_FAILED, 0)));
+    assertThrows(
+        com.github.klboke.kkrepo.server.runtime.RepositoryExceptions.NotFoundException.class,
+        () -> fixture.service.getStagedContentForGroupMember(
+            fixture.runtime, "release", "docs/a.bin", false, ALICE, "http://x"));
+  }
+
+  @Test
+  void liveGroupMemberReadServesHostedRawContentAndSkipsOtherMembers() {
+    Fixture fixture = new Fixture();
+    when(fixture.rawHosted.get(fixture.runtime, "docs/a.bin", false))
+        .thenReturn(RepositoryResponse.ok(
+            new java.io.ByteArrayInputStream(new byte[] {1}), 1, "text/plain", "etag",
+            Instant.EPOCH));
+    Optional<RepositoryResponse> live =
+        fixture.service.liveGroupMemberRead(fixture.runtime, "docs/a.bin", false);
+    assertTrue(live.isPresent());
+    assertEquals(200, live.get().status());
+
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.MAVEN2);
+    assertTrue(fixture.service.liveGroupMemberRead(
+        fixture.runtime, "docs/a.bin", false).isEmpty());
+
+    when(fixture.runtime.format()).thenReturn(RepositoryFormat.RAW);
+    when(fixture.rawHosted.get(fixture.runtime, "docs/a.bin", false))
+        .thenThrow(new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions
+            .NotFoundException("gone"))
+        .thenThrow(new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions
+            .BadUpstreamException("down"))
+        .thenThrow(new com.github.klboke.kkrepo.server.runtime.RepositoryExceptions
+            .MethodNotAllowed("no"));
+    assertTrue(fixture.service.liveGroupMemberRead(
+        fixture.runtime, "docs/a.bin", false).isEmpty());
+    assertTrue(fixture.service.liveGroupMemberRead(
+        fixture.runtime, "docs/a.bin", false).isEmpty());
+    assertTrue(fixture.service.liveGroupMemberRead(
+        fixture.runtime, "docs/a.bin", false).isEmpty());
+  }
+
+  @Test
   void promotionAppliesAStagedGroupAddAndReportsIt() {
     Fixture fixture = new Fixture();
     fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
