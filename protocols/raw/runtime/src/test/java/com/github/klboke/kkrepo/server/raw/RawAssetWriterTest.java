@@ -37,15 +37,19 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -295,6 +299,51 @@ class RawAssetWriterTest {
     assertEquals(Map.of("dockerDigest", "sha256:shared", "remoteEtag", "etag",
         "sha512", stored.digests().sha512()), stored.blob().attributes());
     verify(fixture.assetDao).updateBlobAttributes(2L, stored.blob().attributes());
+  }
+
+  private static Stream<Arguments> keepAttributeCases() {
+    return Stream.of(
+        Arguments.of(Map.of(), Map.of(), false),
+        Arguments.of(Map.of(), Map.of("remoteEtag", "etag-1"), true),
+        Arguments.of(Map.of("expectedSize", 4), Map.of("expectedSize", 4L), false),
+        Arguments.of(Map.of("expectedSize", 4L), Map.of("expectedSize", 4), false),
+        Arguments.of(Map.of("expectedSize", 3), Map.of("expectedSize", 4L), true),
+        Arguments.of(Map.of("expectedSize", 4), Map.of("expectedSize", 4_294_967_300L), true),
+        Arguments.of(Map.of("expectedSize", "4"), Map.of("expectedSize", 4L), true),
+        Arguments.of(Map.of("expectedSize", 4.5), Map.of("expectedSize", 4L), true),
+        Arguments.of(Map.of("expectedSize", 4, "requestedRef", "main"),
+            Map.of("expectedSize", 4L, "requestedRef", "release"), true));
+  }
+
+  @ParameterizedTest
+  @MethodSource("keepAttributeCases")
+  void keepOnlyWritesAndEvictsChangedAttributes(
+      Map<String, Object> persisted, Map<String, Object> incoming, boolean changed) {
+    byte[] body = "body".getBytes(StandardCharsets.UTF_8);
+    var priorAttributes = new LinkedHashMap<>(persisted);
+    priorAttributes.put("path", PATH);
+    AssetRecord prior = new AssetRecord(
+        11L, 1L, 22L, 5L, RepositoryFormat.RAW, PATH, new byte[32], "package.har",
+        "RAW", "text/plain", (long) body.length, null, Instant.EPOCH, priorAttributes);
+    Fixture fixture = fixture();
+    stubUploadedBlob(fixture);
+    when(fixture.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.of(prior));
+    when(fixture.assetDao.findBlobById(5L)).thenReturn(Optional.of(blob(5L, "existing")));
+
+    fixture.writer.writeVerifiedWithComponentAtBrowsePathIfAbsent(
+        runtime(), fixture.storage, 1L, PATH, new ByteArrayInputStream(body),
+        "text/plain", Map.of(), incoming, "alice", "127.0.0.1",
+        persistedComponent(22L), PATH, (long) body.length, null, null).discardBody();
+
+    if (changed) {
+      var expected = new LinkedHashMap<>(incoming);
+      expected.put("path", PATH);
+      verify(fixture.assetDao).updateAssetAttributes(11L, expected);
+      verify(fixture.cache).evictAfterCommit(1L, PATH);
+    } else {
+      verify(fixture.assetDao, never()).updateAssetAttributes(anyLong(), any());
+      verify(fixture.cache, never()).evictAfterCommit(anyLong(), anyString());
+    }
   }
 
   @Test

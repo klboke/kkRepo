@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,6 +20,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.BlobStoreDeletionService;
 import com.github.klboke.kkrepo.server.support.dao.BlobStoreDaoAdapter;
+import com.github.klboke.kkrepo.storage.azure.AzureBlobStoreProvider;
+import com.github.klboke.kkrepo.storage.azure.config.AzureStorageProperties;
 import com.github.klboke.kkrepo.storage.file.FileBlobStorageFactory;
 import com.github.klboke.kkrepo.storage.file.FileBlobStoreProvider;
 import com.github.klboke.kkrepo.storage.file.FileBlobStoreConfig;
@@ -59,6 +62,32 @@ import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 class BlobStorageRegistryTest {
+  @Test
+  void comparesResolvedEnginesWithoutOpeningClientsOrComparingCredentials() {
+    var defaults = new S3StorageProperties();
+    defaults.setEngine("oss-native");
+    var registry = new BlobStorageRegistry(null, List.of(
+        new S3BlobStoreProvider(null, defaults), new FileBlobStoreProvider(null),
+        new AzureBlobStoreProvider(null, new AzureStorageProperties())), false, null, null);
+    var oss = backend("s3", Map.of("engine", "oss-native"));
+    var aws = backend("s3", Map.of("engine", "aws-s3"));
+    var file = backend("file", Map.of("engine", "file"));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "oss")), oss));
+    assertTrue(registry.sameBackend(backend("s3", Map.of()), oss));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "aws")), aws));
+    assertTrue(registry.sameBackend(backend("file", Map.of()), file));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "file")), file));
+    assertTrue(registry.sameBackend(backend("azure-blob", Map.of("credentialType", "managed-identity")),
+        backend("azure", Map.of("engine", "azure", "credentialType", "default"))));
+    assertFalse(registry.sameBackend(file, oss));
+    assertFalse(registry.sameBackend(aws, oss));
+    assertFalse(registry.sameBackend(backend("s3", Map.of()), aws));
+  }
+
+  private static BlobStoreRecord backend(String type, Map<String, Object> attributes) {
+    return new BlobStoreRecord(null, "store", type, null, null, null, "", attributes);
+  }
+
   @Test
   void uncachedRefreshPreservesWrapperCreatedAfterItsDatabaseSnapshot() throws Exception {
     BlobStoreDao dao = mock(BlobStoreDao.class);
