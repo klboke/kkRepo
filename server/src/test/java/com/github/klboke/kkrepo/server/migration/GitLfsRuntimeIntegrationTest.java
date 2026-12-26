@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;

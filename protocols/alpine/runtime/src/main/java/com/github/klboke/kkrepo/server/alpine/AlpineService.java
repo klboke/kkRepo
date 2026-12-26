@@ -323,6 +323,42 @@ public class AlpineService implements PackageRepository {
     return List.copyOf(counts);
   }
 
+  /** Serves a signed APKINDEX from live packages plus staged publications and deletions. */
+  RepositoryResponse stagedIndex(
+      RepositoryRuntime runtime,
+      AlpinePath path,
+      List<AlpineRegistryDao.PackageRecord> staged,
+      java.util.Set<String> deletedPaths,
+      boolean headOnly) {
+    requireAlpine(runtime);
+    String namespace = path.namespace();
+    if (namespace == null) {
+      throw new RepositoryExceptions.NotFoundException(path.normalized());
+    }
+    String[] parts = namespace.split("/", -1);
+    AlpineRepositorySettings.Settings settings = repositorySettings.get(runtime);
+    AlpineSigningService.SigningMaterial key = signing.active(runtime);
+    Instant createdAt = Instant.now();
+    java.util.Set<String> hidden = new java.util.HashSet<>();
+    if (deletedPaths != null) hidden.addAll(deletedPaths);
+    staged.forEach(row -> hidden.add(row.path()));
+    byte[] bytes = indexBuilder.render(settings, key, createdAt, visitor -> {
+      // Published rows are keyed by the full {branch}/{channel}/{arch} namespace.
+      registry.visitPackages(runtime.id(), namespace, parts[1], parts[2], row -> {
+        if (!hidden.contains(row.path())) {
+          visitor.accept(row);
+        }
+      });
+      staged.forEach(visitor);
+    });
+    String etag = '"' + sha256(bytes) + '"';
+    if (headOnly) {
+      return RepositoryResponse.noBody(200, bytes.length, AlpineMediaTypes.APK_INDEX, etag, null);
+    }
+    return RepositoryResponse.ok(
+        new ByteArrayInputStream(bytes), bytes.length, AlpineMediaTypes.APK_INDEX, etag, null);
+  }
+
   public RepositoryResponse publicKey(RepositoryRuntime runtime, boolean headOnly) {
     requireAlpine(runtime);
     AlpineSigningService.SigningMaterial key = signing.active(runtime);

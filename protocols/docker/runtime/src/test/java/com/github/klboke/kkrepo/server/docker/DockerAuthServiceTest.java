@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingSessionLookup;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -503,6 +505,128 @@ class DockerAuthServiceTest {
         10L,
         Map.of(),
         Map.of());
+  }
+
+  @Test
+  void grantFreezesTheStagingSessionInTheBearer() {
+    DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
+    AccessDecisionService access = mock(AccessDecisionService.class);
+    PermissionSubject permissions =
+        new PermissionSubject("Local", "alice", Set.of("docker-edit"), null);
+    AuthenticatedSubject staging = new AuthenticatedSubject(
+        "Local", "alice", "local", 9L, permissions, Boolean.TRUE, "7", null);
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
+    when(authentication.authenticate(request)).thenReturn(Optional.of(staging));
+    when(stagingLookup.stagingSessionOf(staging)).thenReturn(Optional.of("7"));
+    when(access.decide(eq(permissions), any(RepositoryPermission.class)))
+        .thenReturn(AccessDecision.allow());
+    DockerAuthService service = new DockerAuthService(
+        tokenDao, mock(DockerRegistryDao.class), authentication, access, 900);
+    service.setStagingSessionLookup(stagingLookup);
+
+    service.grant(request, "127.0.0.1:18090",
+        List.of("repository:docker-hosted/team/app:pull,push"));
+
+    verify(tokenDao).insert(
+        any(),
+        eq("Local"),
+        eq("alice"),
+        eq("local"),
+        eq(9L),
+        eq((String) null),
+        eq(TokenKind.USER),
+        any(),
+        eq("7"),
+        any(Instant.class));
+  }
+
+  @Test
+  void aBearerRestrictedToAStagingSessionNeverBecomesLiveAfterTheKeyIsGone() {
+    DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
+    DockerAuthService service = new DockerAuthService(
+        tokenDao, mock(DockerRegistryDao.class), authentication,
+        mock(AccessDecisionService.class), 900);
+    service.setStagingSessionLookup(stagingLookup);
+    PermissionSubject permissions = new PermissionSubject("Local", "alice", Set.of("push"), null);
+    // The API key row was deleted by cancel/rotation on another replica: the restored subject no
+    // longer knows its credential class.
+    AuthenticatedSubject restored = new AuthenticatedSubject(
+        "Local", "alice", "local", 9L, permissions);
+    DockerAuthTokenDao.TokenRecord stored = new DockerAuthTokenDao.TokenRecord(
+        "a".repeat(64),
+        "Local",
+        "alice",
+        "local",
+        9L,
+        null,
+        TokenKind.USER,
+        Map.of("scopes", List.of(Map.of(
+            "repository", "docker-hosted",
+            "imageName", "team/app",
+            "actions", List.of("push")))),
+        Instant.now().plusSeconds(600),
+        "7");
+    when(tokenDao.findValid(any(String.class), any(Instant.class)))
+        .thenReturn(Optional.of(stored));
+    when(authentication.authenticateStoredSubject("Local", "alice", "local", 9L, null))
+        .thenReturn(Optional.of(restored));
+    when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
+
+    DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
+        new MockHttpServletRequest(), "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
+
+    // The restriction stored in the bearer survives the API key: the manifest PUT still resolves
+    // to session 7 instead of the live repository.
+    assertTrue(authenticationResult.subject().isStagingToken());
+    assertEquals("7", authenticationResult.subject().stagingSession());
+  }
+
+  @Test
+  void aBearerWithoutAStagingRestrictionStaysAnOrdinaryCredential() {
+    DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
+    RepositorySessionAuthentication authentication =
+        mock(RepositorySessionAuthentication.class);
+    com.github.klboke.kkrepo.staging.StagingSessionLookup stagingLookup =
+        mock(com.github.klboke.kkrepo.staging.StagingSessionLookup.class);
+    DockerAuthService service = new DockerAuthService(
+        tokenDao, mock(DockerRegistryDao.class), authentication,
+        mock(AccessDecisionService.class), 900);
+    service.setStagingSessionLookup(stagingLookup);
+    AuthenticatedSubject restored = new AuthenticatedSubject(
+        "Local", "alice", "local", 9L,
+        new PermissionSubject("Local", "alice", Set.of("push"), null));
+    DockerAuthTokenDao.TokenRecord stored = new DockerAuthTokenDao.TokenRecord(
+        "b".repeat(64),
+        "Local",
+        "alice",
+        "local",
+        9L,
+        TokenKind.USER,
+        Map.of("scopes", List.of(Map.of(
+            "repository", "docker-hosted",
+            "imageName", "team/app",
+            "actions", List.of("push")))),
+        Instant.now().plusSeconds(600));
+    when(tokenDao.findValid(any(String.class), any(Instant.class)))
+        .thenReturn(Optional.of(stored));
+    when(authentication.authenticateStoredSubject("Local", "alice", "local", 9L, null))
+        .thenReturn(Optional.of(restored));
+    when(stagingLookup.stagingSessionOf(restored)).thenReturn(Optional.empty());
+
+    DockerAuthService.BearerAuthentication authenticationResult = service.authenticateBearer(
+        new MockHttpServletRequest(), "token", 5L, "docker-hosted", "team/app", "push", null).orElseThrow();
+
+    assertFalse(authenticationResult.subject().isStagingToken());
+    assertTrue(authenticationResult.subject().hasStagingClassification());
   }
 
   private static DockerPath manifestPath(String digest) {

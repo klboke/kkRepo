@@ -79,6 +79,7 @@
     <module>management/repository</module>
     <module>management/migration</module>
     <module>management/browse</module>
+    <module>management/staging</module>
     <module>management/cleanup</module>
     <module>management/security-scan</module>
     <module>management/component-upload</module>
@@ -535,6 +536,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-browse-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-staging-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

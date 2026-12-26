@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchInterceptor;
 import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
@@ -33,10 +34,16 @@ public class RepositoryProtocolDispatcher {
           .thenComparing(route -> route.handler().getClass().getName());
 
   private RepositoryDispatchPolicy routingPolicy;
+  private java.util.List<RepositoryDispatchInterceptor> interceptors = java.util.List.of();
 
   @org.springframework.beans.factory.annotation.Autowired
   void setRoutingPolicy(RepositoryDispatchPolicy policy) {
     this.routingPolicy = policy;
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setInterceptors(java.util.List<RepositoryDispatchInterceptor> interceptors) {
+    this.interceptors = interceptors == null ? java.util.List.of() : interceptors;
   }
 
   private final RepositoryRuntimeRegistry runtimes;
@@ -97,6 +104,16 @@ public class RepositoryProtocolDispatcher {
     String path = routePath(repositoryName, request);
     if (routingPolicy != null) {
       runtime = routingPolicy.prepareForDispatch(runtime, path, request);
+    }
+    for (RepositoryDispatchInterceptor interceptor : interceptors) {
+      runtime = interceptor.prepareRuntime(runtime, method, path, request);
+    }
+    for (RepositoryDispatchInterceptor interceptor : interceptors) {
+      java.util.Optional<ResponseEntity<?>> handled =
+          interceptor.intercept(runtime, method, path, request);
+      if (handled.isPresent()) {
+        return handled.get();
+      }
     }
     RouteKey key = new RouteKey(runtime.format(), runtime.type(), method);
     for (RegisteredRoute candidate : routes.getOrDefault(key, List.of())) {

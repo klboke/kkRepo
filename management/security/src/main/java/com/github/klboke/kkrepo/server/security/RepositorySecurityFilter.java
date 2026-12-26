@@ -69,6 +69,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static final ComposerPathParser COMPOSER_PATH_PARSER = new ComposerPathParser();
   private static final TerraformPathParser TERRAFORM_PATH_PARSER = new TerraformPathParser();
   private final SecurityAuthenticationService authenticationService;
+  private com.github.klboke.kkrepo.server.security.StagingCredentialService stagingCredentials;
+  private com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget;
   private final AccessDecisionService accessDecisionService;
   private final RepositoryRuntimeRegistry repositoryRegistry;
   private final AssetDao assetDao;
@@ -132,6 +134,18 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     this(authenticationService, accessDecisionService,
         new RepositoryRuntimeRegistry(repositoryDao, 0), assetDao, terraformRegistryDao,
         forwardedHeaderPolicy, legacyUi);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setGroupWriteTargetService(
+      com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver groupWriteTarget) {
+    this.groupWriteTarget = groupWriteTarget;
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setStagingCredentialService(
+      com.github.klboke.kkrepo.server.security.StagingCredentialService stagingCredentials) {
+    this.stagingCredentials = stagingCredentials;
   }
 
   @Override
@@ -272,6 +286,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       }
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, authenticated.get());
+    if (stagingCredentials != null) {
+      stagingCredentials.bind(request, authenticated.get());
+    }
 
     if (target.componentUploadRoute()
         && ComponentUploadAccess.authorizesEachDestination(repository.get().format())) {
@@ -281,7 +298,13 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       return;
     }
 
-    AccessDecision decision = decide(authenticated.get(), repository.get(), target);
+    RepositoryRecord permissionRepository = repository.get();
+    if (groupWriteTarget != null && isWriteMethod(request.getMethod())
+        && permissionRepository.type() == RepositoryType.GROUP) {
+      permissionRepository = groupWriteTarget.writeTargetRecord(permissionRepository)
+          .orElse(permissionRepository);
+    }
+    AccessDecision decision = decide(authenticated.get(), permissionRepository, target);
     if (!decision.allowed()) {
       if (authenticatedAnonymously) {
         challenge(request, response, repository.get(), target);
@@ -313,6 +336,11 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       }
     }
     filterChain.doFilter(request, response);
+  }
+
+  private static boolean isWriteMethod(String method) {
+    return "PUT".equalsIgnoreCase(method) || "POST".equalsIgnoreCase(method)
+        || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
   }
 
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {

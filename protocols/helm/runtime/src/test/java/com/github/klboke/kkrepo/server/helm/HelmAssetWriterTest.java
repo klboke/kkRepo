@@ -14,6 +14,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.protocol.helm.HelmChartMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -281,5 +282,37 @@ class HelmAssetWriterTest {
       HelmGroupIndexCache groupIndexCache,
       BlobStorage storage,
       HelmAssetWriter writer) {
+  }
+
+  @Test
+  void promotionLinksTheStagedChartUnderItsComponentWithoutTouchingStorage() {
+    Fixture fixture = fixture();
+    stubNewAsset(fixture, "demo-1.2.3.tgz");
+    HelmChartMetadata metadata = new HelmChartMetadata(
+        "v2", "demo", "1.2.3", "Demo", null, null, List.of(), List.of(), Map.of());
+
+    HelmAssetWriter.Stored stored = fixture.writer.linkExistingBlob(
+        runtime(), 7L, "demo-1.2.3.tgz", stagedBlob(5L, 7L), metadata, "application/gzip",
+        "alice", "127.0.0.1");
+
+    assertTrue(stored.created());
+    assertEquals("demo", stored.asset().attributes().get("name"));
+    assertEquals("b".repeat(64), stored.digests().sha256());
+    verify(fixture.storage, never()).putFile(anyString(), anyString(), any(), anyString());
+    verify(fixture.browseNodeDao).upsertPathAncestors(10L, "demo-1.2.3.tgz", 11L, 3L);
+    verify(fixture.groupIndexCache).invalidateMemberContentAfterCommit(10L);
+
+    for (AssetBlobRecord foreign : new AssetBlobRecord[] {
+        null, stagedBlob(null, 7L), stagedBlob(5L, 8L)}) {
+      assertThrows(IllegalArgumentException.class, () -> fixture.writer.linkExistingBlob(
+          runtime(), 7L, "demo-1.2.3.tgz", foreign, metadata, "application/gzip", "alice", null));
+    }
+  }
+
+  private static AssetBlobRecord stagedBlob(Long id, long blobStoreId) {
+    return new AssetBlobRecord(
+        id, blobStoreId, "blob://bucket/staged", null, "staged", null, "a".repeat(40),
+        "b".repeat(64), "c".repeat(32), 12L, "application/gzip", "alice", null,
+        Instant.EPOCH, Instant.EPOCH, Map.of("sha512", "d".repeat(128)));
   }
 }

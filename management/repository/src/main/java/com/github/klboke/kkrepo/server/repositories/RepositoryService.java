@@ -28,6 +28,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
@@ -36,10 +37,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.docker.DockerConnectorRuntime;
 import com.github.klboke.kkrepo.server.docker.DockerMigrationMetadataCleanup;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
@@ -257,6 +261,19 @@ public class RepositoryService implements RepositoryQueries {
     this.cleanupPolicies = cleanupPolicies;
   }
 
+  private StagingDao stagingDao;
+  private BlobReferenceDao blobReferenceDao;
+
+  @Autowired(required = false)
+  void setStagingDao(StagingDao stagingDao) {
+    this.stagingDao = stagingDao;
+  }
+
+  @Autowired(required = false)
+  void setBlobReferenceDao(BlobReferenceDao blobReferenceDao) {
+    this.blobReferenceDao = blobReferenceDao;
+  }
+
   public RepositoryService(
       RepositoryDao repositoryDao,
       BlobStoreDao blobStoreDao,
@@ -452,7 +469,10 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
-      case GROUP -> attributes.putIfAbsent("group", Map.of());
+      case GROUP -> {
+        validateGroupWriteTarget(name, recipe.format(), command.group());
+        attributes.put("group", groupAttributes(command.group(), attributes.get("group")));
+      }
     }
 
     RepositoryRecord toInsert = new RepositoryRecord(
@@ -672,7 +692,14 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
-      List<Long> memberIds = resolveMemberIds(name, recipe.format(), command.group());
+      GroupSettings mergedGroup = new GroupSettings(
+          command.group().memberNames(),
+          command.group().writeRepository() == null
+              ? readGroupWriteRepository(existing) : command.group().writeRepository(),
+          command.group().writableMember());
+      List<Long> memberIds = resolveMemberIds(name, recipe.format(), mergedGroup);
+      validateGroupWriteTarget(name, recipe.format(), mergedGroup);
+      attributes.put("group", groupAttributes(mergedGroup, attributes.get("group")));
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -755,6 +782,7 @@ public class RepositoryService implements RepositoryQueries {
           "Repository '" + name + "' is a member of group(s): "
               + groups.stream().map(RepositoryRecord::name).toList());
     }
+    coordinateWithStagingSessions(existing, name);
     if (cleanupPolicies != null && cleanupPolicies.hasRepositoryReferences(existing.id())) {
       throw new RepositoryValidationException(
           "Repository '" + name + "' is referenced by a cleanup policy or active cleanup run. "
@@ -809,6 +837,50 @@ public class RepositoryService implements RepositoryQueries {
     syncDockerConnectorsAfterCommit(existing.format());
   }
 
+  /**
+   * Coordinates repository deletion with the staging sessions that reference it.
+   *
+   * <p>Both schemas cascade repository deletion into the staging membership and item tables, so a
+   * silent cascade would shrink an active release (or even change what a frozen manifest still
+   * publishes) and strand {@code blob_reference} rows without their item owners. Deletion is
+   * therefore rejected while any active session depends on the repository. Terminal sessions no
+   * longer publish, so their remaining ownership rows for this repository are released before the
+   * cascade removes the item rows.
+   */
+  private void coordinateWithStagingSessions(RepositoryRecord existing, String name) {
+    if (stagingDao == null) {
+      return;
+    }
+    List<StagingSessionRecord> sessions = stagingDao.listSessionsByRepository(existing.id());
+    if (sessions.isEmpty()) {
+      return;
+    }
+    List<String> active = sessions.stream()
+        .filter(session -> Set.of(
+            StagingDao.SESSION_OPEN,
+            StagingDao.SESSION_FROZEN,
+            StagingDao.SESSION_PREFLIGHTED,
+            StagingDao.SESSION_PROMOTING)
+            .contains(session.state()))
+        .map(session -> session.name() + " (" + session.state() + ")")
+        .toList();
+    if (!active.isEmpty()) {
+      throw new RepositoryValidationException(
+          "Repository '" + name + "' is part of active staging session(s): " + active
+              + ". Cancel or complete the session before deleting the repository.");
+    }
+    if (blobReferenceDao == null) {
+      return;
+    }
+    for (StagingSessionRecord session : sessions) {
+      for (StagingItemRecord item : stagingDao.listItems(session.id())) {
+        if (item.repositoryId() == existing.id() && item.id() != null) {
+          blobReferenceDao.releaseOwner(StagingDao.ITEM_BLOB_OWNER_TYPE, item.id());
+        }
+      }
+    }
+  }
+
   @Transactional
   public RepositoryView replaceMembers(String name, List<String> memberNames) {
     RepositoryRecord existing = repositoryDao.lockByName(name)
@@ -816,8 +888,10 @@ public class RepositoryService implements RepositoryQueries {
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(
-        memberNames, RepositoryAttributes.dockerWritableMember(existing.attributes())));
+    GroupSettings settings = new GroupSettings(memberNames, readGroupWriteRepository(existing),
+        RepositoryAttributes.dockerWritableMember(existing.attributes()));
+    validateGroupWriteTarget(name, existing.format(), settings);
+    List<Long> memberIds = resolveMemberIds(name, existing.format(), settings);
     repositoryDao.replaceMembers(existing.id(), memberIds);
     invalidateNpmGroupAfterCommit(existing.format(), existing.id());
     invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -1453,7 +1527,9 @@ public class RepositoryService implements RepositoryQueries {
       case HOSTED -> hosted = new HostedSettings(
           record.writePolicy(), record.versionPolicy(), record.layoutPolicy());
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
-      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames,
+      case GROUP -> group = new GroupSettings(
+          groupMemberNames == null ? List.of() : groupMemberNames,
+          readGroupWriteRepository(record),
           RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
@@ -1992,6 +2068,54 @@ public class RepositoryService implements RepositoryQueries {
           "raw.contentDisposition must be one of " + RAW_CONTENT_DISPOSITIONS);
     }
     return normalized;
+  }
+
+  private static Map<String, Object> groupAttributes(GroupSettings group, Object dockerGroup) {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    if (dockerGroup instanceof Map<?, ?> docker && !docker.isEmpty()) {
+      for (Map.Entry<?, ?> entry : docker.entrySet()) {
+        attributes.put(String.valueOf(entry.getKey()), entry.getValue());
+      }
+    }
+    if (group != null && group.writeRepository() != null
+        && !group.writeRepository().isBlank()) {
+      attributes.put("writeRepository", group.writeRepository().trim());
+    }
+    return Map.copyOf(attributes);
+  }
+
+  private static String readGroupWriteRepository(RepositoryRecord record) {
+    if (record.attributes() == null) return null;
+    Object raw = record.attributes().get("group");
+    if (!(raw instanceof Map<?, ?> group)) return null;
+    Object value = group.get("writeRepository");
+    return value == null || value.toString().isBlank() ? null : value.toString().trim();
+  }
+
+  private void validateGroupWriteTarget(
+      String groupName, RepositoryFormat format, GroupSettings group) {
+    String target = group == null ? null : group.writeRepository();
+    if (target == null || target.isBlank()) return;
+    final String writeTarget = target.trim();
+    if (writeTarget.equals(groupName)) {
+      throw new RepositoryValidationException("Group write target cannot be the group itself: " + groupName);
+    }
+    RepositoryRecord repository = repositoryDao.findByName(writeTarget)
+        .orElseThrow(() -> new RepositoryValidationException(
+            "Group write target is not a repository: " + writeTarget));
+    if (repository.format() != format) {
+      throw new RepositoryValidationException(
+          "Group write target has a different format: " + writeTarget);
+    }
+    if (repository.type() != RepositoryType.HOSTED) {
+      throw new RepositoryValidationException(
+          "Group write target must be a hosted repository: " + writeTarget);
+    }
+    if (group.memberNames() == null || group.memberNames().stream()
+        .noneMatch(name -> writeTarget.equals(name))) {
+      throw new RepositoryValidationException(
+          "Group write target must be a group member: " + writeTarget);
+    }
   }
 
   private static void applyGroupSettings(

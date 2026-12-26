@@ -2038,4 +2038,19 @@ class SwiftServiceTest {
       SwiftComponentService components,
       SecurityAuditDao audit,
       AccessDecisionService accessDecisions) {}
+
+  @Test
+  void theStagedReleaseListAddsStagedVersionsToTheReadyOnes() throws Exception {
+    Fixture fixture = fixture();
+    when(fixture.registry.listReleases(1L, "acme", "demo")).thenReturn(List.of(
+        release(1L, "1.0.0", SwiftRegistryDao.RELEASE_READY)));
+
+    RepositoryResponse response = fixture.service.stagedReleaseList(fixture.runtime, "Acme", "Demo",
+        "https://repo.example/repository/swift", List.of("2.0.0"), false);
+    String body = new String(response.body().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(body.contains("1.0.0") && body.contains("2.0.0"), body);
+    assertEquals("1", response.headers().get("Content-Version"));
+    assertThrows(SwiftExceptions.NotFound.class, () -> fixture.service.stagedReleaseList(
+        fixture.runtime, "Acme", "Unknown", "https://repo.example", List.of(), false));
+  }
 }
