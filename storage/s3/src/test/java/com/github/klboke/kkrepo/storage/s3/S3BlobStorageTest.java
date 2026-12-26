@@ -119,33 +119,41 @@ class S3BlobStorageTest {
     verify(client, never()).createMultipartUpload(any(CreateMultipartUploadRequest.class));
 
     // Abandoned single-PUT cleanup must delete directly even when ListMultipartUploads returns 403.
-    clearInvocations(client);
+    S3Client singlePutCleanupClient = mock(S3Client.class);
+    S3BlobStorage singlePutCleanupStorage = new S3BlobStorage(singlePutCleanupClient, config(1));
     org.mockito.Mockito.doThrow(S3Exception.builder().statusCode(403).build())
-        .when(client).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
-    storage.discardVerifiedUpload(target, null);
-    verify(client, never()).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
-    verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+        .when(singlePutCleanupClient)
+        .listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    singlePutCleanupStorage.discardVerifiedUpload(target, null);
+    verify(singlePutCleanupClient, never())
+        .listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    verify(singlePutCleanupClient, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
     var directDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
-    verify(client).deleteObject(directDeleted.capture());
+    verify(singlePutCleanupClient).deleteObject(directDeleted.capture());
     assertEquals(target.objectKey(), directDeleted.getValue().key());
+    singlePutCleanupStorage.close();
 
     // Legacy small attempts without the single-PUT suffix still require multipart-upload recovery.
-    clearInvocations(client);
+    S3Client legacyClient = mock(S3Client.class);
+    S3BlobStorage legacyStorage = new S3BlobStorage(legacyClient, config(1));
     var legacyTarget = new BlobReference(target.bucket(),
         BlobObjectKeys.immutableObjectKey("prefix", "lfs", sha), sha, bytes.length);
-    when(client.listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class)))
-        .thenReturn(software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse.builder().uploads(
+    org.mockito.Mockito.doReturn(software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse.builder().uploads(
             software.amazon.awssdk.services.s3.model.MultipartUpload.builder()
-                .key(legacyTarget.objectKey()).uploadId("legacy-handle").build()).build());
-    storage.discardVerifiedUpload(legacyTarget, null);
-    verify(client).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+                .key(legacyTarget.objectKey()).uploadId("legacy-handle").build()).build())
+        .when(legacyClient)
+        .listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    legacyStorage.discardVerifiedUpload(legacyTarget, null);
+    verify(legacyClient)
+        .listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
     var legacyAborted = ArgumentCaptor.forClass(AbortMultipartUploadRequest.class);
-    verify(client).abortMultipartUpload(legacyAborted.capture());
+    verify(legacyClient).abortMultipartUpload(legacyAborted.capture());
     assertEquals("legacy-handle", legacyAborted.getValue().uploadId());
     assertEquals(legacyTarget.objectKey(), legacyAborted.getValue().key());
     var legacyDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
-    verify(client).deleteObject(legacyDeleted.capture());
+    verify(legacyClient).deleteObject(legacyDeleted.capture());
     assertEquals(legacyTarget.objectKey(), legacyDeleted.getValue().key());
+    legacyStorage.close();
 
     clearInvocations(client);
     byte[] oversized = new byte[bytes.length + 1];

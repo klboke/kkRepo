@@ -107,20 +107,25 @@ class OssNativeBlobStorageTest {
     verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
 
     // Abandoned single-PUT cleanup must delete directly even when ListMultipartUploads returns 403.
-    clearInvocations(client);
+    OSSClient singlePutCleanupClient = mock(OSSClient.class);
+    OssNativeBlobStorage singlePutCleanupStorage = new OssNativeBlobStorage(singlePutCleanupClient, config(1));
     var forbidden = mock(ServiceException.class);
     when(forbidden.statusCode()).thenReturn(403);
     org.mockito.Mockito.doThrow(forbidden)
-        .when(client).listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
-    storage.discardVerifiedUpload(target, null);
-    verify(client, never()).listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
-    verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+        .when(singlePutCleanupClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    singlePutCleanupStorage.discardVerifiedUpload(target, null);
+    verify(singlePutCleanupClient, never())
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    verify(singlePutCleanupClient, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
     var directDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
-    verify(client).deleteObject(directDeleted.capture());
+    verify(singlePutCleanupClient).deleteObject(directDeleted.capture());
     assertEquals(target.objectKey(), directDeleted.getValue().key());
+    singlePutCleanupStorage.close();
 
     // Legacy small attempts without the single-PUT suffix still require multipart-upload recovery.
-    clearInvocations(client);
+    OSSClient legacyClient = mock(OSSClient.class);
+    OssNativeBlobStorage legacyStorage = new OssNativeBlobStorage(legacyClient, config(1));
     var legacyTarget = new BlobReference(target.bucket(),
         BlobObjectKeys.immutableObjectKey("prefix", "lfs", sha), sha, bytes.length);
     var legacyResult = mock(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsResult.class);
@@ -128,17 +133,20 @@ class OssNativeBlobStorageTest {
     when(legacyUpload.key()).thenReturn(legacyTarget.objectKey());
     when(legacyUpload.uploadId()).thenReturn("legacy-handle");
     when(legacyResult.uploads()).thenReturn(List.of(legacyUpload));
-    when(client.listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class)))
-        .thenReturn(legacyResult);
-    storage.discardVerifiedUpload(legacyTarget, null);
-    verify(client).listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    org.mockito.Mockito.doReturn(legacyResult)
+        .when(legacyClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    legacyStorage.discardVerifiedUpload(legacyTarget, null);
+    verify(legacyClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
     var legacyAborted = ArgumentCaptor.forClass(AbortMultipartUploadRequest.class);
-    verify(client).abortMultipartUpload(legacyAborted.capture());
+    verify(legacyClient).abortMultipartUpload(legacyAborted.capture());
     assertEquals("legacy-handle", legacyAborted.getValue().uploadId());
     assertEquals(legacyTarget.objectKey(), legacyAborted.getValue().key());
     var legacyDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
-    verify(client).deleteObject(legacyDeleted.capture());
+    verify(legacyClient).deleteObject(legacyDeleted.capture());
     assertEquals(legacyTarget.objectKey(), legacyDeleted.getValue().key());
+    legacyStorage.close();
 
     clearInvocations(client);
     byte[] oversized = new byte[bytes.length + 1];
