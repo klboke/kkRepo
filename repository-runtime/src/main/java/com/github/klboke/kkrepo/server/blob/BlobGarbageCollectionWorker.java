@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 class BlobGarbageCollectionWorker {
   private static final Logger log = LoggerFactory.getLogger(BlobGarbageCollectionWorker.class);
+  private static final int MAX_STORE_CHANGE_RETRIES = 3;
 
   private final AssetDao assetDao;
   private final BlobReferenceDao blobReferences;
@@ -126,30 +127,77 @@ class BlobGarbageCollectionWorker {
   private void collectOne(AssetBlobRecord blob) {
     Timer.Sample itemSample = metrics.startTimer();
     try {
-      long[] deletedBytes = {0};
-      transactionTemplate.executeWithoutResult(status -> {
-        assetDao.lockDeletedBlobById(blob.id()).ifPresent(locked -> {
+      long resolvedStoreId = blob.blobStoreId();
+      BlobStorage storage = blobStorageRegistry.forBlobStoreId(resolvedStoreId);
+      long deletedBytes;
+      for (int attempt = 0; ; attempt++) {
+        long expectedStoreId = resolvedStoreId;
+        BlobStorage resolvedStorage = storage;
+        boolean finalAttempt = attempt >= MAX_STORE_CHANGE_RETRIES;
+        CollectAttempt result = transactionTemplate.execute(status -> {
+          var lockedOpt = assetDao.lockDeletedBlobById(blob.id());
+          if (lockedOpt.isEmpty()) {
+            return CollectAttempt.done(0);
+          }
+          AssetBlobRecord locked = lockedOpt.get();
           // BlobReferenceDao.retain takes this same row lock. Recheck ownership only after
           // acquiring it so a scan result cannot publish a reference behind physical deletion.
           if (blobReferences.isReferenced(locked.id())) {
             assetDao.releaseBlobGcClaim(locked.id());
-            return;
+            return CollectAttempt.done(0);
           }
           if (!assetDao.hasLiveBlobForObjectKeyHash(locked.blobStoreId(), locked.objectKeyHash())) {
-            BlobStorage storage = blobStorageRegistry.forBlobStoreId(locked.blobStoreId());
-            storage.delete(BlobReferenceCodec.reference(
+            if (locked.blobStoreId() != expectedStoreId) {
+              if (finalAttempt) {
+                assetDao.releaseBlobGcClaim(locked.id());
+                return CollectAttempt.defer();
+              }
+              // Resolve the new store outside the transaction so JDBC connections and row locks
+              // are never held while waiting on BlobStorageRegistry.refreshLock.
+              return CollectAttempt.retryStore(locked.blobStoreId());
+            }
+            resolvedStorage.delete(BlobReferenceCodec.reference(
                 locked.blobRef(), locked.objectKey(), locked.sha256(), locked.size()));
-            deletedBytes[0] = Math.max(0, locked.size());
+            assetDao.hardDeleteBlobByIdIfDeleted(locked.id());
+            return CollectAttempt.done(Math.max(0, locked.size()));
           }
           assetDao.hardDeleteBlobByIdIfDeleted(locked.id());
+          return CollectAttempt.done(0);
         });
-      });
-      metrics.incrementBlobGcDeletedBytes(deletedBytes[0]);
+        if (result.storeChanged()) {
+          resolvedStoreId = result.nextStoreId();
+          storage = blobStorageRegistry.forBlobStoreId(resolvedStoreId);
+          continue;
+        }
+        if (result.deferred()) {
+          log.warn("blob GC deferred for blobId={} objectKey={} after {} store-change retries",
+              blob.id(), blob.objectKey(), MAX_STORE_CHANGE_RETRIES);
+          metrics.recordWorkerItem("blob_gc", "deleted_blob", "deferred", itemSample);
+          return;
+        }
+        deletedBytes = result.deletedBytes();
+        break;
+      }
+      metrics.incrementBlobGcDeletedBytes(deletedBytes);
       metrics.recordWorkerItem("blob_gc", "deleted_blob", "success", itemSample);
     } catch (RuntimeException e) {
       metrics.recordWorkerItem("blob_gc", "deleted_blob", "error", itemSample);
       log.warn("blob GC failed for blobId={} objectKey={}", blob.id(), blob.objectKey(), e);
       transactionTemplate.executeWithoutResult(status -> assetDao.releaseBlobGcClaim(blob.id()));
+    }
+  }
+
+  private record CollectAttempt(boolean storeChanged, boolean deferred, long nextStoreId, long deletedBytes) {
+    static CollectAttempt done(long deletedBytes) {
+      return new CollectAttempt(false, false, 0, deletedBytes);
+    }
+
+    static CollectAttempt retryStore(long nextStoreId) {
+      return new CollectAttempt(true, false, nextStoreId, 0);
+    }
+
+    static CollectAttempt defer() {
+      return new CollectAttempt(false, true, 0, 0);
     }
   }
 
