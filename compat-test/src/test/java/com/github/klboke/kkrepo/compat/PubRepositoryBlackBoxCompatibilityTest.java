@@ -123,6 +123,13 @@ class PubRepositoryBlackBoxCompatibilityTest {
     Map<String, Object> success = stringObjectMap(json(finalize).get("success"));
     assertEquals("Successfully uploaded package.", success.get("message"));
 
+    Exchange retry = send(candidate.absoluteRequest(upload.header("location"))
+        .header("Accept", PUB_CONTENT_TYPE)
+        .GET());
+    assertEquals(200, retry.status(), "kkrepo publish finalize retry status");
+    assertPubJson("kkrepo publish finalize retry", retry);
+    assertEquals(success, json(retry).get("success"));
+
     Exchange metadata = send(candidate.request("api/packages/" + packageName)
         .header("Accept", PUB_CONTENT_TYPE)
         .GET());
@@ -131,6 +138,9 @@ class PubRepositoryBlackBoxCompatibilityTest {
     Map<String, Object> publishedVersion = version(metadata, version);
     assertEquals(packageName, json(metadata).get("name"));
     assertEquals(sha256(archive), publishedVersion.get("archive_sha256"));
+    Exchange download = send(candidate.absoluteRequest(publishedVersion.get("archive_url")).GET());
+    assertEquals(200, download.status(), "kkrepo archive status after finalize retry");
+    assertArrayEquals(archive, download.body(), "kkrepo archive after finalize retry");
   }
 
   @Test
