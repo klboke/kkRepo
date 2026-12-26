@@ -527,6 +527,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
         && path != null && path.startsWith("api/models/") && path.contains("/paths-info/")) {
       return List.of(PermissionAction.READ);
     }
+    if (format == RepositoryFormat.WINGET && isWingetSearchRoute(method, path)) {
+      return List.of(PermissionAction.READ);
+    }
     if (format == RepositoryFormat.SWIFT && "POST".equalsIgnoreCase(method)
         && "login".equals(path)) {
       return List.of(PermissionAction.READ);
@@ -541,6 +544,12 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       case "DELETE" -> List.of(PermissionAction.DELETE);
       default -> List.of(PermissionAction.ADMIN);
     };
+  }
+
+  /** WinGet searches are read operations although the protocol sends them as POST. */
+  private static boolean isWingetSearchRoute(String method, String path) {
+    return "POST".equalsIgnoreCase(method) && path != null
+        && path.matches("(?:api/)?manifestSearch/*");
   }
 
   private static boolean isCargoPublishRoute(String method, String path) {

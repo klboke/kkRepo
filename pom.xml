@@ -41,6 +41,8 @@
     <module>protocols/nuget/spec</module>
     <module>protocols/rubygems/spec</module>
     <module>protocols/yum/spec</module>
+    <module>protocols/winget/spec</module>
+    <module>protocols/winget/runtime</module>
     <module>migration-nexus</module>
     <module>security-scan</module>
     <module>scanner-adapter</module>
@@ -315,6 +317,16 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-gitlfs</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-winget</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-winget-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

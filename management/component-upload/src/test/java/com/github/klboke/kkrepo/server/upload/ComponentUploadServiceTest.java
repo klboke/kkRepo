@@ -164,6 +164,16 @@ class ComponentUploadServiceTest {
   }
 
   @Test
+  void wingetManifestsAreOnlyPublishedThroughTheRestSourceApi() {
+    RepositoryRuntime runtime = runtime("winget-hosted", RepositoryFormat.WINGET);
+    ComponentUploadService service = service(runtime, mock(CargoHostedService.class), mock(PubHostedService.class));
+    assertThrows(UploadValidationException.class, () -> service.definition("winget"));
+    var rejected = assertThrows(UploadValidationException.class, () -> service.upload(runtime.name(),
+        Map.of(), files("winget.asset", "manifest.json"), PUBLISHER, "127.0.0.1"));
+    assertTrue(rejected.getMessage().contains("/api/packageManifests"), rejected.getMessage());
+  }
+
+  @Test
   void alpineDefinitionAndDelegationPreserveRepositoryNamespace() throws Exception {
     AlpineService alpine = mock(AlpineService.class);
     ComponentUploadService service = service(alpine);

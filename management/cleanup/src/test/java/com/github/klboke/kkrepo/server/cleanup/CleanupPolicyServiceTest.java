@@ -225,7 +225,7 @@ class CleanupPolicyServiceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = RepositoryFormat.class, mode = EnumSource.Mode.EXCLUDE, names = {"GITLFS", "OHPM"})
+  @EnumSource(value = RepositoryFormat.class, mode = EnumSource.Mode.EXCLUDE, names = {"GITLFS", "OHPM", "WINGET"})
   void newDownloadRulesDefaultToTheFallbackForEverySupportedFormat(RepositoryFormat format) {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);
