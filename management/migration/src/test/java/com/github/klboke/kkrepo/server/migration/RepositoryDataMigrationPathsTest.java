@@ -30,6 +30,37 @@ class RepositoryDataMigrationPathsTest {
   }
 
   @Test
+  void laterRunsCopyIndexesAgainButNotPackages() {
+    for (String path : new String[] {"com/acme/app/maven-metadata.xml", "com/acme/app/1-SNAPSHOT/maven-metadata.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, path));
+    }
+    for (String path : new String[] {"repodata/repomd.xml", "el9/repodata/repomd.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, path));
+    }
+    assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad/-/left-pad-1.0.0.tgz"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0.jar"));
+    assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, "el9/app-1.0-1.noarch.rpm"));
+  }
+
+  @Test
+  void yumRefreshesMetadataAndItsDirectChecksumFiles() {
+    for (String xml : new String[] {"maven-metadata.xml", "org/acme/dist/maven-metadata.xml"}) {
+      assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, xml));
+      for (String suffix : new String[] {".md5", ".sha1", ".sha256", ".sha512", ".SHA256"}) {
+        String checksum = xml + suffix;
+        assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(RepositoryFormat.YUM, checksum));
+        assertTrue(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, checksum));
+        assertFalse(RepositoryDataMigrationPaths.shouldDiscoverAsset(RepositoryFormat.MAVEN2, checksum));
+      }
+    }
+    for (String other : new String[] {"pkg.rpm.sha1", "org/other-maven-metadata.xml.sha1",
+        "org/maven-metadata.xml.asc", "org/maven-metadata.xml.sha1.md5", "org/maven-metadata.xml/child"}) {
+      assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, other), other);
+    }
+  }
+
+  @Test
   void dockerDiscoveryOnlyKeepsMigratableManifestAndBlobAssets() {
     assertTrue(RepositoryDataMigrationPaths.shouldDiscoverAsset(
         RepositoryFormat.DOCKER, "v2/team/app/manifests/latest"));
