@@ -45,6 +45,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import org.bouncycastle.bcpg.ArmoredOutputStream;
 import org.bouncycastle.openpgp.PGPSecretKey;
@@ -62,6 +63,7 @@ public class NexusApiMigrationService {
 
   private final ObjectMapper objectMapper;
   private final BlobStoreDao blobStoreDao;
+  private final BiPredicate<BlobStoreRecord, BlobStoreRecord> sameBackend;
   private final RepositoryDao repositoryDao;
   private final SecurityDao securityDao;
   private final MigrationJobDao migrationJobDao;
@@ -119,6 +121,16 @@ public class NexusApiMigrationService {
       ObjectMapper objectMapper, BlobStoreDao blobStoreDao, RepositoryDao repositoryDao,
       SecurityDao securityDao, MigrationJobDao migrationJobDao, NexusSecurityMigrationWriter securityWriter,
       TerraformRegistryDao terraformRegistry, PlatformTransactionManager transactionManager, RoutingRuleDao ruleDao) {
+    this(objectMapper, blobStoreDao, repositoryDao, securityDao, migrationJobDao, securityWriter,
+        terraformRegistry, transactionManager, ruleDao, BlobStoreRecord::hasSameBackend);
+  }
+
+  public NexusApiMigrationService(
+      ObjectMapper objectMapper, BlobStoreDao blobStoreDao, RepositoryDao repositoryDao,
+      SecurityDao securityDao, MigrationJobDao migrationJobDao, NexusSecurityMigrationWriter securityWriter,
+      TerraformRegistryDao terraformRegistry, PlatformTransactionManager transactionManager, RoutingRuleDao ruleDao,
+      BiPredicate<BlobStoreRecord, BlobStoreRecord> sameBackend) {
+    this.sameBackend = sameBackend;
     this.routingRules = new NexusRoutingRuleMigration(ruleDao, repositoryDao);
     this.objectMapper = objectMapper;
     this.blobStoreDao = blobStoreDao;
@@ -146,7 +158,8 @@ public class NexusApiMigrationService {
   }
 
   NexusMigrationResult migrate(NexusInventory inventory, NexusMigrationRequest request) {
-    NexusMigrationPreflight preflight = preflight(inventory, request.targetBlobStore(), request.sourceNexusVersion());
+    var targets = prepareBlobStores(inventory, request.targetBlobStore());
+    NexusMigrationPreflight preflight = describeMigration(inventory, request.sourceNexusVersion(), targets);
     NexusMigrationPlan plan = preflight.migrationPlan();
     long jobId = inJobTransaction(() -> migrationJobDao.create(
         defaultString(preflight.sourceProfile().nexusVersion(),
@@ -162,7 +175,7 @@ public class NexusApiMigrationService {
             "sourceAdapter", plan.adapter())));
     try {
       return inMigrationTransaction(() -> {
-        ConfigMigrationCounts configCounts = migrateConfig(inventory, request);
+        ConfigMigrationCounts configCounts = migrateConfig(inventory, request.dryRun(), targets);
         NexusSecurityMigrationResult apiSecurity = migrateSecurity(inventory.securityExport(), request.dryRun());
         List<String> passwordResetRequired = passwordResetRequiredUsers(inventory.securityExport());
         NexusMigrationValidation validation =
@@ -227,6 +240,11 @@ public class NexusApiMigrationService {
       NexusInventory inventory,
       NexusMigrationTargetBlobStore targetBlobStore,
       String requestedVersion) {
+    return describeMigration(inventory, requestedVersion, prepareBlobStores(inventory, targetBlobStore));
+  }
+
+  private NexusMigrationPreflight describeMigration(
+      NexusInventory inventory, String requestedVersion, List<PreparedBlobStore> targets) {
     NexusSourceProfile sourceProfile = NexusSourceProfile.fromInventory(inventory, requestedVersion);
     NexusMigrationPlan migrationPlan = withRepositoryManualActions(
         new MigrationPlanBuilder().build(sourceProfile, new MigrationScope(List.of(), true, false)),
@@ -334,7 +352,7 @@ public class NexusApiMigrationService {
         inventory.repositories().size(),
         supported,
         unsupported.size(),
-        blobStorePlans(inventory, targetBlobStore),
+        targets.stream().map(PreparedBlobStore::plan).toList(),
         repositoriesToMigrate,
         unsupported,
         groupRepositories,
@@ -347,37 +365,38 @@ public class NexusApiMigrationService {
         migrationPlan, routingPlan);
   }
 
-  private List<BlobStoreMigrationPlan> blobStorePlans(
-      NexusInventory inventory,
-      NexusMigrationTargetBlobStore targetBlobStore) {
-    NexusMigrationTargetBlobStore template = targetBlobStore == null
-        ? NexusMigrationTargetBlobStore.defaultS3()
-        : targetBlobStore;
-    if (inventory.blobStores().isEmpty()) {
-      return List.of(new BlobStoreMigrationPlan(
-          template.name(),
-          "implicit",
-          template.name(),
-          defaultString(template.type(), "s3"),
-          template.endpoint(),
-          template.region(),
-          template.bucket(),
-          defaultString(template.prefix(), "")));
+  // Only the public plan is returned to the client. The prepared row also contains credentials.
+  private record PreparedBlobStore(String sourceName, String sourceType, BlobStoreRecord target) {
+    BlobStoreMigrationPlan plan() {
+      return new BlobStoreMigrationPlan(sourceName, sourceType, target.name(), target.type(),
+          target.endpoint(), target.region(), target.bucket(), target.prefix());
     }
-    return inventory.blobStores().stream()
-        .map(source -> {
-          String sourceName = defaultString(string(source.get("name")), template.name());
-          return new BlobStoreMigrationPlan(
-              sourceName,
-              defaultString(firstString(source, "type", "blobStoreType"), "unknown"),
-              sourceName,
-              defaultString(template.type(), "s3"),
-              template.endpoint(),
-              template.region(),
-              template.bucket(),
-              prefixFor(template.prefix(), sourceName, template.name()));
-        })
-        .toList();
+  }
+
+  private List<PreparedBlobStore> prepareBlobStores(
+      NexusInventory inventory, NexusMigrationTargetBlobStore targetBlobStore) {
+    var template = targetBlobStore == null ? NexusMigrationTargetBlobStore.defaultS3() : targetBlobStore;
+    boolean implicit = inventory.blobStores().isEmpty();
+    List<Map<String, Object>> sources = implicit ? List.of(Map.of()) : inventory.blobStores();
+    List<PreparedBlobStore> stores = new ArrayList<>();
+    for (var source : sources) {
+      String name = defaultString(string(source.get("name")), template.name());
+      String type = implicit ? "implicit" : defaultString(firstString(source, "type", "blobStoreType"), "unknown");
+      var proposed = blobStoreRecord(name, source, template);
+      var existing = blobStoreDao.findByName(name).orElse(null);
+      if (existing != null) {
+        // Compare kkRepo targets, never the source Nexus backend. Keep the literal selectors
+        // for the conditional SQL update, even when the template uses another spelling.
+        if (!sameBackend.test(existing, proposed)) {
+          throw new IllegalArgumentException("Existing target blob store '" + existing.name()
+              + "' uses a different type or engine. Migration cannot change its backend.");
+        }
+        proposed = existing.withSettings(proposed.endpoint(), proposed.region(), proposed.bucket(),
+            proposed.prefix(), proposed.attributes());
+      }
+      stores.add(new PreparedBlobStore(name, type, proposed));
+    }
+    return stores;
   }
 
   private NexusSecurityPreflight securityPreflight(NexusSecurityExport export) {
@@ -459,16 +478,24 @@ public class NexusApiMigrationService {
   }
 
   ConfigMigrationCounts migrateConfig(NexusInventory inventory, NexusMigrationRequest request) {
+    return migrateConfig(inventory, request.dryRun(), prepareBlobStores(inventory, request.targetBlobStore()));
+  }
+
+  private ConfigMigrationCounts migrateConfig(
+      NexusInventory inventory, boolean dryRun, List<PreparedBlobStore> targets) {
     NexusRoutingRuleMigration.Plan routingPlan = routingPlan(inventory);
     routingPlan.requireValid();
     ConfigMigrationCounts counts = configCountsOnly(inventory);
-    if (request.dryRun()) {
+    if (dryRun) {
       return counts;
     }
     Map<String, Long> ruleIds = routingRules.apply(routingPlan);
     Map<String, String> assignments = new LinkedHashMap<>();
     routingPlan.bindings().forEach(binding -> assignments.put(binding.repository(), binding.rule()));
-    Map<String, BlobStoreRecord> targetBlobStores = migrateBlobStores(inventory, request.targetBlobStore());
+    Map<String, BlobStoreRecord> targetBlobStores = new LinkedHashMap<>();
+    for (var store : targets) {
+      targetBlobStores.put(store.sourceName(), blobStoreDao.upsertByName(store.target()));
+    }
     Map<String, RepositoryRecord> migrated = new LinkedHashMap<>();
     List<RepositoryDocument> supported = inventory.repositories().stream()
         .filter(NexusApiMigrationService::migratableRepository)
@@ -536,25 +563,6 @@ public class NexusApiMigrationService {
     return new ConfigMigrationCounts(
         inventory.blobStores().size(), supported, unsupported, proxy, group,
         inventory.routingRules().size(), routingPlan(inventory).bindings().size());
-  }
-
-  private Map<String, BlobStoreRecord> migrateBlobStores(
-      NexusInventory inventory,
-      NexusMigrationTargetBlobStore targetBlobStore) {
-    NexusMigrationTargetBlobStore template = targetBlobStore == null
-        ? NexusMigrationTargetBlobStore.defaultS3()
-        : targetBlobStore;
-    Map<String, BlobStoreRecord> stores = new LinkedHashMap<>();
-    for (Map<String, Object> source : inventory.blobStores()) {
-      String sourceName = defaultString(string(source.get("name")), template.name());
-      BlobStoreRecord stored = blobStoreDao.upsertByName(blobStoreRecord(sourceName, source, template));
-      stores.put(sourceName, stored);
-    }
-    if (stores.isEmpty()) {
-      BlobStoreRecord stored = blobStoreDao.upsertByName(blobStoreRecord(template.name(), Map.of(), template));
-      stores.put(template.name(), stored);
-    }
-    return stores;
   }
 
   private BlobStoreRecord blobStoreRecord(

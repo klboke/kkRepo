@@ -49,8 +49,8 @@ public class S3BlobStoreProvider implements BlobStoreProvider {
   }
 
   @Override
-  public String engine(BlobStoreDescriptor descriptor) {
-    return configFor(descriptor).engine();
+  public String backendEngine(BlobStoreDescriptor descriptor) {
+    return Engine.fromValue(descriptor.stringAttr("engine", fallback.getEngine())).id();
   }
 
   @Override

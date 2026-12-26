@@ -738,8 +738,9 @@ class RawAssetWriter {
     if (existing.isPresent() && onConflict != OnConflict.REPLACE) {
       onConflict.check(path);
       AssetRecord prior = existing.orElseThrow();
-      if (!assetAttrs.equals(prior.attributes())) {
+      if (!sameAssetAttributes(assetAttrs, prior.attributes())) {
         assetDao.updateAssetAttributes(prior.id(), assetAttrs);
+        assetMetadataCache.evictAfterCommit(runtime.id(), path);
         prior = new AssetRecord(
             prior.id(), prior.repositoryId(), prior.componentId(), prior.assetBlobId(),
             prior.format(), prior.path(), prior.pathHash(), prior.name(), prior.kind(),
@@ -858,6 +859,21 @@ class RawAssetWriter {
     }
     assetMetadataCache.evictAfterCommit(runtime.id(), path);
     return new Stored(persistedAsset, persistedBlob, digests, created, responseFile);
+  }
+
+  private static boolean sameAssetAttributes(
+      Map<String, Object> incoming, Map<String, Object> persisted) {
+    if (persisted == null || incoming.size() != persisted.size()) return false;
+    for (var entry : incoming.entrySet()) {
+      Object value = entry.getValue();
+      Object stored = persisted.get(entry.getKey());
+      if (value.equals(stored)) continue;
+      // JSON can round-trip a small Long (e.g. expectedSize) as an Integer.
+      if (value instanceof Long l && stored instanceof Integer i && l.longValue() == i.longValue()) continue;
+      if (value instanceof Integer i && stored instanceof Long l && i.longValue() == l.longValue()) continue;
+      return false;
+    }
+    return true;
   }
 
   private Stored existingAsset(

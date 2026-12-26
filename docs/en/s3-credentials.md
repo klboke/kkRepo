@@ -57,7 +57,7 @@ Empty credentials are stored as empty strings in the database and are not replac
 
 ## S3 permissions
 
-Create a role with permissions for the existing bucket, replacing `my-artifact-bucket` below. The console health check uses `ListBucket`; upload, download, deletion, and failed multipart-upload cleanup use the object permissions.
+Create a role with permissions for the existing bucket, replacing `my-artifact-bucket` below. The console health check uses `ListBucket`; multipart-upload crash recovery uses `ListBucketMultipartUploads`; upload, download, deletion, and failed multipart-upload cleanup use the object permissions.
 
 ```json
 {
@@ -65,7 +65,7 @@ Create a role with permissions for the existing bucket, replacing `my-artifact-b
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": "s3:ListBucket",
+      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
       "Resource": "arn:aws:s3:::my-artifact-bucket"
     },
     {
