@@ -180,7 +180,8 @@ class ApiKeyRotationAcrossReplicasTest {
           call.getArgument(4), call.getArgument(5), TokenKind.USER,
           Map.of("scopes", call.getArgument(7)), call.getArgument(8)));
       return null;
-    }).when(tokens).insert(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }).when(tokens).insert(any(), any(), any(), any(), any(), any(), any(TokenKind.class), any(),
+        any(Instant.class));
     when(tokens.findValid(anyString(), any()))
         .thenAnswer(call -> Optional.ofNullable(dockerRows.get(call.<String>getArgument(0))));
     when(tokens.deleteByApiKeyId(anyLong())).thenAnswer(call -> {

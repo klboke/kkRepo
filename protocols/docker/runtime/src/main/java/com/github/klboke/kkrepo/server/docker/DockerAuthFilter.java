@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
@@ -35,6 +37,13 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private final RepositorySessionAuthentication authenticationService;
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
+  private com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setStagingCredentialService(
+      com.github.klboke.kkrepo.staging.StagingCredentialBinding stagingCredentials) {
+    this.stagingCredentials = stagingCredentials;
+  }
 
   public DockerAuthFilter(
       RepositoryRuntimeRegistry registry,
@@ -124,6 +133,11 @@ public class DockerAuthFilter extends OncePerRequestFilter {
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());
     target.bind(request);
+    if (stagingCredentials != null) {
+      // Docker clients cannot send X-KkRepo-Staging, so a staging token must bind its session on
+      // every step of the push flow (upload start, blob upload, manifest PUT).
+      stagingCredentials.bind(request, subject.get());
+    }
     if (scannerToken) {
       request.setAttribute(RepositoryRequestAttributes.INTERNAL_SCANNER_REQUEST, true);
     }
@@ -166,6 +180,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   private static void unauthorized(HttpServletResponse response, String challenge) throws IOException {
     response.setHeader(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION);
     response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
+    // Filter failures do not reach DockerErrorAdvice. Avoid container HTML error dispatches.
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     response.setContentType("application/json");
     response.getWriter().write(

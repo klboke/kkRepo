@@ -11,11 +11,11 @@
 
 kkRepo 是一个由社区驱动的开源、自托管制品仓库，旨在解决 Sonatype Nexus 社区版的各类限制与痛点，为社区提供开放、可靠且可持续演进的制品管理方案。
 
-你可以用它发布私有包、缓存上游依赖，也可以把已有的 Sonatype Nexus Repository 仓库迁入 kkRepo。支持 Maven、npm、Docker/OCI 等 24 种格式。
+你可以用它发布私有包、缓存上游依赖，也可以把已有的 Sonatype Nexus Repository 仓库迁入 kkRepo。支持 Maven、npm、Docker/OCI 等 25 种格式。
 
 [为什么开发 kkRepo](docs/zh/why-kkrepo.md) · [快速开始](#快速开始) · [支持的仓库](#支持的仓库) · [核心特性](#核心特性) · [从 Nexus 迁移](#从-sonatype-nexus-repository-迁移) · [生产部署](docs/zh/build-deployment-guide.md)
 
-![kkRepo 欢迎页展示 24 种制品格式及各自支持的仓库类型](docs/img/browse-welcome.png)
+![kkRepo 欢迎页展示支持的制品格式及各自支持的仓库类型](docs/img/browse-welcome.png)
 
 ## 快速开始
 
@@ -77,6 +77,7 @@ curl --fail --user admin "$url"
 | [NuGet](docs/zh/repository-guides/nuget.md) | ✓ | ✓ | ✓ | ✓ |
 | [RubyGems](docs/zh/repository-guides/rubygems.md) | ✓ | ✓ | ✓ | ✓ |
 | [Yum](docs/zh/repository-guides/yum.md) | ✓ | ✓ | ✓ | ✓ |
+| [Open VSX](docs/zh/repository-guides/openvsx.md) | ✓ | ✓ | ✓ | ✗ |
 | [Git LFS](docs/zh/repository-guides/git-lfs.md) | ✓ | ✗ | ✗ | ✓ |
 | [Raw](docs/zh/repository-guides/raw.md) | ✓ | ✓ | ✓ | ✓ |
 

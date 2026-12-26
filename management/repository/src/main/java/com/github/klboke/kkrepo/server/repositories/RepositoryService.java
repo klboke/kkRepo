@@ -452,7 +452,10 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
-      case GROUP -> attributes.putIfAbsent("group", Map.of());
+      case GROUP -> {
+        validateGroupWriteTarget(name, recipe.format(), command.group());
+        attributes.put("group", groupAttributes(command.group(), attributes.get("group")));
+      }
     }
 
     RepositoryRecord toInsert = new RepositoryRecord(
@@ -672,7 +675,14 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
-      List<Long> memberIds = resolveMemberIds(name, recipe.format(), command.group());
+      GroupSettings mergedGroup = new GroupSettings(
+          command.group().memberNames(),
+          command.group().writeRepository() == null
+              ? readGroupWriteRepository(existing) : command.group().writeRepository(),
+          command.group().writableMember());
+      List<Long> memberIds = resolveMemberIds(name, recipe.format(), mergedGroup);
+      validateGroupWriteTarget(name, recipe.format(), mergedGroup);
+      attributes.put("group", groupAttributes(mergedGroup, attributes.get("group")));
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -816,8 +826,10 @@ public class RepositoryService implements RepositoryQueries {
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(
-        memberNames, RepositoryAttributes.dockerWritableMember(existing.attributes())));
+    GroupSettings settings = new GroupSettings(memberNames, readGroupWriteRepository(existing),
+        RepositoryAttributes.dockerWritableMember(existing.attributes()));
+    validateGroupWriteTarget(name, existing.format(), settings);
+    List<Long> memberIds = resolveMemberIds(name, existing.format(), settings);
     repositoryDao.replaceMembers(existing.id(), memberIds);
     invalidateNpmGroupAfterCommit(existing.format(), existing.id());
     invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -1453,7 +1465,9 @@ public class RepositoryService implements RepositoryQueries {
       case HOSTED -> hosted = new HostedSettings(
           record.writePolicy(), record.versionPolicy(), record.layoutPolicy());
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
-      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames,
+      case GROUP -> group = new GroupSettings(
+          groupMemberNames == null ? List.of() : groupMemberNames,
+          readGroupWriteRepository(record),
           RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
@@ -1994,6 +2008,57 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
+  private static Map<String, Object> groupAttributes(GroupSettings group, Object dockerGroup) {
+    Map<String, Object> attributes = new LinkedHashMap<>();
+    if (dockerGroup instanceof Map<?, ?> docker && !docker.isEmpty()) {
+      for (Map.Entry<?, ?> entry : docker.entrySet()) {
+        attributes.put(String.valueOf(entry.getKey()), entry.getValue());
+      }
+    }
+    if (group != null && group.writeRepository() != null
+        && !group.writeRepository().isBlank()) {
+      attributes.put("writeRepository", group.writeRepository().trim());
+    }
+    if (group != null && group.writableMember() != null) {
+      attributes.put("writableMember", group.writableMember());
+    }
+    return Map.copyOf(attributes);
+  }
+
+  private static String readGroupWriteRepository(RepositoryRecord record) {
+    if (record.attributes() == null) return null;
+    Object raw = record.attributes().get("group");
+    if (!(raw instanceof Map<?, ?> group)) return null;
+    Object value = group.get("writeRepository");
+    return value == null || value.toString().isBlank() ? null : value.toString().trim();
+  }
+
+  private void validateGroupWriteTarget(
+      String groupName, RepositoryFormat format, GroupSettings group) {
+    String target = group == null ? null : group.writeRepository();
+    if (target == null || target.isBlank()) return;
+    final String writeTarget = target.trim();
+    if (writeTarget.equals(groupName)) {
+      throw new RepositoryValidationException("Group write target cannot be the group itself: " + groupName);
+    }
+    RepositoryRecord repository = repositoryDao.findByName(writeTarget)
+        .orElseThrow(() -> new RepositoryValidationException(
+            "Group write target is not a repository: " + writeTarget));
+    if (repository.format() != format) {
+      throw new RepositoryValidationException(
+          "Group write target has a different format: " + writeTarget);
+    }
+    if (repository.type() != RepositoryType.HOSTED) {
+      throw new RepositoryValidationException(
+          "Group write target must be a hosted repository: " + writeTarget);
+    }
+    if (group.memberNames() == null || group.memberNames().stream()
+        .noneMatch(name -> writeTarget.equals(name))) {
+      throw new RepositoryValidationException(
+          "Group write target must be a group member: " + writeTarget);
+    }
+  }
+
   private static void applyGroupSettings(
       RepositoryRecipe recipe, GroupSettings group, Map<String, Object> attributes) {
     if (group == null) return;
@@ -2089,6 +2154,7 @@ public class RepositoryService implements RepositoryQueries {
     return format == RepositoryFormat.PUB || format == RepositoryFormat.COMPOSER
         || format == RepositoryFormat.HELM
         || format == RepositoryFormat.TERRAFORM || format == RepositoryFormat.SWIFT
-        || format == RepositoryFormat.ANSIBLEGALAXY || format == RepositoryFormat.CONDA;
+        || format == RepositoryFormat.ANSIBLEGALAXY || format == RepositoryFormat.CONDA
+        || format == RepositoryFormat.OPENVSX;
   }
 }

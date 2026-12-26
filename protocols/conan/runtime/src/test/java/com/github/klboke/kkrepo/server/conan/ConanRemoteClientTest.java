@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.conan;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;

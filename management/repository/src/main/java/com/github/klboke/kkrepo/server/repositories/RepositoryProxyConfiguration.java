@@ -120,6 +120,7 @@ final class RepositoryProxyConfiguration {
       case SWIFT -> "https://github.com/";
       case ANSIBLEGALAXY -> "https://galaxy.ansible.com/";
       case CONAN -> "https://center2.conan.io/";
+      case OPENVSX -> "https://open-vsx.org/";
       default -> null;
     };
   }

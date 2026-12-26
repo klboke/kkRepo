@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.ohpm;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.cache.SharedCache;
