@@ -51,6 +51,9 @@ public interface StagingDao {
   String GROUP_PROMOTED = "PROMOTED";
   String GROUP_FAILED = "FAILED";
 
+  /** Owner type under which staging items hold blob_reference ownership. */
+  String ITEM_BLOB_OWNER_TYPE = "staging_item";
+
   long insertSession(StagingSessionRecord record);
 
   Optional<StagingSessionRecord> findSessionById(long id);
@@ -90,6 +93,12 @@ public interface StagingDao {
   boolean hasRepository(long sessionId, long repositoryId);
 
   List<StagingRepositoryRecord> listRepositories(long sessionId);
+
+  /**
+   * Sessions that include the repository as a member, any state. Repository deletion coordinates
+   * with this: active sessions reject the deletion, terminal ones release blob ownership first.
+   */
+  List<StagingSessionRecord> listSessionsByRepository(long repositoryId);
 
   /**
    * Loads the repository memberships of several sessions in one query. Listing sessions must use

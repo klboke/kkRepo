@@ -265,6 +265,17 @@ public class JdbcStagingDao implements StagingDao {
   }
 
   @Override
+  public List<StagingSessionRecord> listSessionsByRepository(long repositoryId) {
+    return jdbcTemplate.query("""
+        SELECT s.*
+        FROM staging_session s
+        JOIN staging_session_repository m ON m.session_id = s.id
+        WHERE m.repository_id = ?
+        ORDER BY s.id
+        """, sessionMapper, repositoryId);
+  }
+
+  @Override
   public List<StagingRepositoryRecord> listRepositories(long sessionId) {
     return jdbcTemplate.query("""
         SELECT session_id, repository_id, format, created_at

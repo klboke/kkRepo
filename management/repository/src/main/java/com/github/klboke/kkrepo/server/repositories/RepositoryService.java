@@ -28,6 +28,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
@@ -36,10 +37,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.docker.DockerConnectorRuntime;
 import com.github.klboke.kkrepo.server.docker.DockerMigrationMetadataCleanup;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
@@ -255,6 +259,19 @@ public class RepositoryService implements RepositoryQueries {
   @Autowired(required = false)
   void setCleanupPolicyDao(CleanupPolicyDao cleanupPolicies) {
     this.cleanupPolicies = cleanupPolicies;
+  }
+
+  private StagingDao stagingDao;
+  private BlobReferenceDao blobReferenceDao;
+
+  @Autowired(required = false)
+  void setStagingDao(StagingDao stagingDao) {
+    this.stagingDao = stagingDao;
+  }
+
+  @Autowired(required = false)
+  void setBlobReferenceDao(BlobReferenceDao blobReferenceDao) {
+    this.blobReferenceDao = blobReferenceDao;
   }
 
   public RepositoryService(
@@ -765,6 +782,7 @@ public class RepositoryService implements RepositoryQueries {
           "Repository '" + name + "' is a member of group(s): "
               + groups.stream().map(RepositoryRecord::name).toList());
     }
+    coordinateWithStagingSessions(existing, name);
     if (cleanupPolicies != null && cleanupPolicies.hasRepositoryReferences(existing.id())) {
       throw new RepositoryValidationException(
           "Repository '" + name + "' is referenced by a cleanup policy or active cleanup run. "
@@ -817,6 +835,50 @@ public class RepositoryService implements RepositoryQueries {
     invalidateAuthorizationCacheAfterCommit();
     refreshRepositoryCatalogAfterCommit();
     syncDockerConnectorsAfterCommit(existing.format());
+  }
+
+  /**
+   * Coordinates repository deletion with the staging sessions that reference it.
+   *
+   * <p>Both schemas cascade repository deletion into the staging membership and item tables, so a
+   * silent cascade would shrink an active release (or even change what a frozen manifest still
+   * publishes) and strand {@code blob_reference} rows without their item owners. Deletion is
+   * therefore rejected while any active session depends on the repository. Terminal sessions no
+   * longer publish, so their remaining ownership rows for this repository are released before the
+   * cascade removes the item rows.
+   */
+  private void coordinateWithStagingSessions(RepositoryRecord existing, String name) {
+    if (stagingDao == null) {
+      return;
+    }
+    List<StagingSessionRecord> sessions = stagingDao.listSessionsByRepository(existing.id());
+    if (sessions.isEmpty()) {
+      return;
+    }
+    List<String> active = sessions.stream()
+        .filter(session -> Set.of(
+            StagingDao.SESSION_OPEN,
+            StagingDao.SESSION_FROZEN,
+            StagingDao.SESSION_PREFLIGHTED,
+            StagingDao.SESSION_PROMOTING)
+            .contains(session.state()))
+        .map(session -> session.name() + " (" + session.state() + ")")
+        .toList();
+    if (!active.isEmpty()) {
+      throw new RepositoryValidationException(
+          "Repository '" + name + "' is part of active staging session(s): " + active
+              + ". Cancel or complete the session before deleting the repository.");
+    }
+    if (blobReferenceDao == null) {
+      return;
+    }
+    for (StagingSessionRecord session : sessions) {
+      for (StagingItemRecord item : stagingDao.listItems(session.id())) {
+        if (item.repositoryId() == existing.id() && item.id() != null) {
+          blobReferenceDao.releaseOwner(StagingDao.ITEM_BLOB_OWNER_TYPE, item.id());
+        }
+      }
+    }
   }
 
   @Transactional

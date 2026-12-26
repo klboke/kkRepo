@@ -28,6 +28,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands;
@@ -40,6 +42,8 @@ import java.time.Instant;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.helm.HelmGroupIndexCache;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -75,6 +79,73 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 class RepositoryServiceTest {
+  @Test
+  void deletingARepositoryReferencedByAnActiveStagingSessionIsRejected() {
+    var repositories = new StubRepositoryDao(repository(1L));
+    RepositoryService service = service(repositories);
+    StagingDao staging = mock(StagingDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    service.setStagingDao(staging);
+    service.setBlobReferenceDao(blobReferences);
+    // A closed (FROZEN) release still depends on the repository: deleting it would silently
+    // shrink the frozen manifest and cascade the item rows away.
+    StagingSessionRecord frozen = new StagingSessionRecord(
+        1L, "release", StagingDao.SESSION_FROZEN, 0, "LOCAL", "alice",
+        Instant.EPOCH, Instant.EPOCH, null, null, Instant.now().plusSeconds(3600), null, Map.of());
+    when(staging.listSessionsByRepository(10L)).thenReturn(List.of(frozen));
+
+    assertThrows(RepositoryValidationException.class, () -> service.delete("maven-releases"));
+    verify(blobReferences, never()).releaseOwner(any(), anyLong());
+    assertEquals(10L, repositories.findById(10L).orElseThrow().id());
+  }
+
+  @Test
+  void deletingARepositoryReleasesBlobOwnershipOfTerminalStagingItems() {
+    var repositories = new StubRepositoryDao(repository(1L));
+    RepositoryService service = service(repositories);
+    StagingDao staging = mock(StagingDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    service.setStagingDao(staging);
+    service.setBlobReferenceDao(blobReferences);
+    StagingSessionRecord failed = new StagingSessionRecord(
+        1L, "failed-release", StagingDao.SESSION_FAILED, 3, "LOCAL", "alice",
+        Instant.EPOCH, Instant.EPOCH, null, null, Instant.now().plusSeconds(3600), null, Map.of());
+    when(staging.listSessionsByRepository(10L)).thenReturn(List.of(failed));
+    // One item of this repository and one of another repository in the same terminal session.
+    StagingItemRecord own = stagingItem(5L, 10L, "docs/a.txt");
+    StagingItemRecord other = stagingItem(6L, 11L, "docs/b.txt");
+    when(staging.listItems(1L)).thenReturn(List.of(own, other));
+
+    service.delete("maven-releases");
+
+    verify(blobReferences).releaseOwner(StagingDao.ITEM_BLOB_OWNER_TYPE, 5L);
+    verify(blobReferences, never()).releaseOwner(StagingDao.ITEM_BLOB_OWNER_TYPE, 6L);
+    assertTrue(repositories.findById(10L).isEmpty());
+  }
+
+  @Test
+  void deletingARepositoryWithoutStagingMembershipsStillWorks() {
+    var repositories = new StubRepositoryDao(repository(1L));
+    RepositoryService service = service(repositories);
+    StagingDao staging = mock(StagingDao.class);
+    service.setStagingDao(staging);
+    when(staging.listSessionsByRepository(10L)).thenReturn(List.of());
+
+    service.delete("maven-releases");
+
+    assertTrue(repositories.findById(10L).isEmpty());
+    verify(staging, never()).listItems(org.mockito.ArgumentMatchers.anyLong());
+  }
+
+  private static StagingItemRecord stagingItem(long id, long repositoryId, String path) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, repositoryId, com.github.klboke.kkrepo.core.RepositoryFormat.RAW,
+        path, com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
+        StagingDao.ITEM_ADD, StagingDao.ITEM_STAGED, 1L, 20L, "text/plain", 3L,
+        "a".repeat(64), null, null, path, null, null, Map.of(), now, now);
+  }
+
   @Test
   void streamingSettingDefaultsOffAndSurvivesUpdatesAndReplicaReload() throws Exception {
     var repositories = new StubRepositoryDao(repository(1L));
