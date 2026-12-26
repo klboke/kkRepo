@@ -16,7 +16,7 @@ function form() {
   const context = {
     document: { getElementById: element, querySelectorAll: () => [] },
     updateRequiredMarker() {}, setFieldRequired: (input, required) => { input.required = required; },
-    showToast() {}, openFormModal() {}, isFileBlobStore: store => store.engine === 'file',
+    showToast() {}, openFormModal() {}, closeFormModal() {}, isFileBlobStore: store => store.engine === 'file',
     isAzureBlobStore: store => (store.engine || '').startsWith('azure'),
     lowerOrEmpty: value => (value || '').toLowerCase(),
   };
@@ -35,13 +35,31 @@ function form() {
       "setSecretFieldMode", "setAccessFieldMode", "blobStoreFormModeControls",
       "bindBlobStoreFormModeControls", "refreshBlobStoreEngineControls",
       "refreshBlobStoreEndpointDefault", "setBlobStoreFieldLabel", "showCreateBlobStoreForm",
-      "showEditBlobStoreForm", "blobStoreInitialFocusField", "normalizeBlobStoreEngine",
+      "showEditBlobStoreForm", "hideBlobStoreForm", "blobStoreInitialFocusField", "normalizeBlobStoreEngine",
     ), context);
   context.showCreateBlobStoreForm();
   element('blobstore-name').value = 'test';
   element('blobstore-bucket').value = 'bucket';
   return { context, element, run: script => vm.runInContext(script, context) };
 }
+
+test('engine selection is available only when creating a blob store', () => {
+  const { context, element, run } = form();
+  const picker = element('blobstore-engine');
+  assert.equal(picker.disabled, false);
+  for (const engine of ['file', 'azure', 'aws-s3', 'oss-native']) {
+    run(`blobStores = [{ id: 1, name: 'empty', engine: '${engine}' }]`);
+    context.showEditBlobStoreForm(1);
+    context.refreshBlobStoreEngineControls();
+    assert.equal(picker.disabled, true);
+    assert.equal(context.blobStoreFormPayload().engine, engine);
+    context.hideBlobStoreForm();
+    assert.equal(picker.disabled, false);
+    context.showCreateBlobStoreForm();
+    assert.equal(picker.disabled, false);
+    assert.equal(picker.value, 'aws-s3');
+  }
+});
 
 test('AWS default credentials allow blank keys and discard hidden stale inputs from payload', () => {
   const { context, element } = form();
@@ -93,17 +111,47 @@ test('switching an existing default store to static requires new keys', () => {
   assert.equal(context.validateBlobStoreForm(), false);
 });
 
-test('OSS Native forces static keys while file storage does not require S3 credentials', () => {
+test('OSS Native starts with static keys and file storage does not require credentials', () => {
   const { context, element } = form();
   element('blobstore-engine').value = 'oss-native';
   context.refreshBlobStoreEngineControls();
-  assert.equal(element('blobstore-credential-source').disabled, true);
+  assert.equal(element('blobstore-credential-source').disabled, false);
   assert.equal(context.blobStoreFormPayload().credentialSource, 'static');
   assert.equal(context.validateBlobStoreForm(), false);
   element('blobstore-engine').value = 'file';
   context.refreshBlobStoreEngineControls();
   assert.equal(context.validateBlobStoreForm(), true);
   assert.equal(element('blobstore-secret-key').required, false);
+});
+
+test('OSS role edits preserve the mode and never send hidden static keys', () => {
+  for (const role of ['ecs-ram-role', 'oidc-role-arn']) {
+    const { context, element, run } = form();
+    run(`blobStores = [{ id: 2, name: 'oss', engine: 'oss-native', endpoint: 'https://oss-cn-hangzhou.aliyuncs.com',
+      region: 'cn-hangzhou', bucket: 'bucket', credentialSource: '${role}' }];`);
+    context.showEditBlobStoreForm(2);
+    assert.equal(context.validateBlobStoreForm(), true);
+    assert.equal(element('blobstore-access-key').required, false);
+    assert.equal(element('blobstore-secret-key').disabled, true);
+    element('blobstore-access-key').value = 'hidden';
+    element('blobstore-secret-key').value = 'hidden';
+    const payload = context.blobStoreFormPayload();
+    assert.equal(payload.credentialSource, role);
+    assert.equal(payload.accessKey, '');
+    assert.equal(payload.secretKey, '');
+    element('blobstore-engine').value = 'file';
+    context.refreshBlobStoreEngineControls();
+    assert.equal(element('blobstore-credential-source').disabled, true);
+    assert.equal(context.blobStoreFormPayload().accessKey, '');
+    assert.equal(context.blobStoreFormPayload().secretKey, '');
+    element('blobstore-engine').value = 'oss-native';
+    context.refreshBlobStoreEngineControls();
+    assert.equal(context.blobStoreFormPayload().credentialSource, role);
+    element('blobstore-engine').value = 'aws-s3';
+    context.refreshBlobStoreEngineControls();
+    assert.equal(element('blobstore-credential-source').value, 'static');
+    assert.equal(element('blobstore-access-key').required, true);
+  }
 });
 
 test('Escape dismisses credential help before closing the form and preserves unsaved values', () => {

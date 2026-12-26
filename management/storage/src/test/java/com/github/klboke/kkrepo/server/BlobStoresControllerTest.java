@@ -32,6 +32,8 @@ import com.github.klboke.kkrepo.storage.file.admin.FileBlobStoreAdmin;
 import com.github.klboke.kkrepo.storage.file.config.FileStorageProperties;
 import com.github.klboke.kkrepo.storage.s3.config.S3StorageProperties;
 import com.github.klboke.kkrepo.storage.s3.admin.S3BlobStoreAdmin;
+import com.github.klboke.kkrepo.storage.s3.admin.S3BucketSummary;
+import com.github.klboke.kkrepo.storage.s3.admin.S3ProbeResult;
 import org.springframework.test.web.servlet.ResultMatcher;
 import java.math.BigInteger;
 import java.nio.file.Files;
@@ -333,6 +335,64 @@ class BlobStoresControllerTest {
   }
 
   @Test
+  void rejectsEveryBackendChangeBeforeValidatingSettingsEvenOnEmptyStores() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var mvc = MockMvcBuilders.standaloneSetup(azureController(dao)).build();
+    var engines = Map.of("file", "file", "azure", "azure", "aws-s3", "s3", "oss-native", "s3");
+    for (var from : engines.entrySet()) {
+      long id = dao.insert(new BlobStoreRecord(null, from.getKey(), from.getValue(), null, null,
+          null, "", Map.of("engine", from.getKey())));
+      var original = dao.findById(id).orElseThrow();
+      for (var to : engines.entrySet()) {
+        if (from.equals(to)) continue;
+        mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"type":"%s","engine":"%s"}
+                """.formatted(to.getValue(), to.getKey())))
+            .andExpect(status().isConflict())
+            .andExpect(jsonField("message",
+                "Blob store type and engine cannot be changed after creation. Create a new blob store instead."));
+        assertEquals(original, dao.findById(id).orElseThrow());
+      }
+    }
+  }
+
+  @Test
+  void validatesBothSelectorsAndKeepsTheStoredEngineForSettingsOnlyEdits() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var admin = mock(S3BlobStoreAdmin.class);
+    var controller = s3Controller(dao, new S3StorageProperties(), admin);
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    long id = dao.insert(new BlobStoreRecord(null, "oss", "s3", "https://oss.example.org", "cn-hangzhou",
+        "bucket", "", Map.of("engine", "oss", "accessKey", "ak", "secretKey", "sk")));
+    String path = "/internal/blob-stores/" + id;
+    for (String change : List.of(
+        "{\"type\":\"file\"}",
+        "{\"engine\":\"aws-s3\"}",
+        "{\"type\":\"s3\",\"engine\":\"azure\"}",
+        "{\"type\":\"azure\",\"engine\":\"oss-native\"}")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(change))
+          .andExpect(status().isConflict());
+    }
+    mvc.perform(put("/service/rest/v1/blobstores/file/oss").contentType(MediaType.APPLICATION_JSON)
+        .content("{\"path\":\"other\"}")).andExpect(status().isNotFound());
+    long awsId = dao.insert(new BlobStoreRecord(null, "aws", "s3", null, null, null, "",
+        Map.of("engine", "aws-s3")));
+    mvc.perform(put("/internal/blob-stores/" + awsId).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"engine\":\"unknown\"}")).andExpect(status().isConflict());
+    org.mockito.Mockito.verifyNoInteractions(admin);
+    for (String selector : List.of("", "\"engine\":\"oss-native\",")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("""
+          {%s"endpoint":"https://oss.example.org","region":"cn-hangzhou","bucket":"bucket","prefix":"updated"}
+          """.formatted(selector))).andExpect(status().isOk()).andExpect(jsonField("engine", "oss-native"));
+      var saved = dao.findById(id).orElseThrow();
+      assertEquals("oss", saved.storedEngine());
+      assertEquals("sk", saved.attributes().get("secretKey"));
+      assertEquals("updated", saved.prefix());
+    }
+  }
+
+  @Test
   void awsCreateAcceptsAbsentEmptyAndBlankCredentialsAndRejectsPartialPairs() throws Exception {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, new S3StorageProperties(), null)).build();
@@ -357,6 +417,68 @@ class BlobStoresControllerTest {
         .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"default\"")))
         .andExpect(status().isBadRequest());
     assertEquals(2, dao.list().size());
+  }
+
+  @Test
+  void ossRolesRequireAnExplicitOssSourceAndRejectKeyMaterial() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, new S3StorageProperties(), null)).build();
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      String source = ", \"credentialSource\":\"" + role + "\"";
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("bad", "aws-s3", source))).andExpect(status().isBadRequest());
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("bad", "oss-native", source + ", \"accessKey\":\"ak\", \"secretKey\":\"sk\"")))
+          .andExpect(status().isBadRequest());
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request(role, "oss-native", source)))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role))
+          .andExpect(jsonField("accessKeyConfigured", false)).andExpect(jsonField("secretConfigured", false));
+      assertEquals(role, dao.findByName(role).orElseThrow().attributes().get("credentialSource"));
+    }
+    assertEquals(2, dao.list().size());
+  }
+
+  @Test
+  void ossRoleEditsClearKeysSurviveSettingsUpdatesAndReachTheProbe() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var defaults = new S3StorageProperties();
+    defaults.setAccessKey("global-ak");
+    defaults.setSecretKey("global-sk");
+    var admin = mock(S3BlobStoreAdmin.class);
+    var summary = new S3BucketSummary("oss", "", "cn-hangzhou", "bucket", "Started", true, 0, 0, "");
+    org.mockito.Mockito.when(admin.summary(org.mockito.ArgumentMatchers.any())).thenReturn(summary);
+    org.mockito.Mockito.when(admin.probeReadWrite(org.mockito.ArgumentMatchers.any()))
+        .thenReturn(new S3ProbeResult(true, "dev/probe", "OK", summary));
+    var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, defaults, admin)).build();
+    mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native", ", \"accessKey\":\"ak\", \"secretKey\":\"sk\"")))
+        .andExpect(status().isOk()).andExpect(jsonField("credentialSource", "static"));
+    long id = dao.findByName("oss").orElseThrow().id();
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"" + role + "\"")))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role));
+      mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("oss", "oss-native", ", \"prefix\":\"team\", \"secretKey\":\"\"")))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role))
+          .andExpect(jsonField("secretConfigured", false));
+      var attributes = dao.findById(id).orElseThrow().attributes();
+      assertEquals("", attributes.get("accessKey"));
+      assertEquals("", attributes.get("secretKey"));
+      mvc.perform(post("/internal/blob-stores/" + id + "/check"))
+          .andExpect(status().isOk()).andExpect(jsonField("ok", true));
+      verify(admin).probeReadWrite(argThat(config -> config.credentialSource().id().equals(role)
+          && config.accessKey().isEmpty() && config.secretKey().isEmpty()));
+    }
+    mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"static\"")))
+        .andExpect(status().isBadRequest());
+    mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native",
+            ", \"credentialSource\":\"static\", \"accessKey\":\"new-ak\", \"secretKey\":\"new-sk\"")))
+        .andExpect(status().isOk()).andExpect(jsonField("credentialSource", "static"));
+    assertEquals("new-sk", dao.findById(id).orElseThrow().attributes().get("secretKey"));
   }
 
   @Test

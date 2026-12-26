@@ -408,6 +408,15 @@ public class BlobStorageRegistry {
     return forDescriptor(toDescriptor(record));
   }
 
+  /** Resolve both rows using normal provider precedence and node defaults without opening clients. */
+  public boolean sameBackend(BlobStoreRecord current, BlobStoreRecord proposed) {
+    var left = toDescriptor(current);
+    var right = toDescriptor(proposed);
+    var provider = providers.require(left);
+    return provider == providers.require(right)
+        && provider.backendEngine(left).equals(provider.backendEngine(right));
+  }
+
   private BlobStorage forDescriptor(BlobStoreDescriptor descriptor) {
     BlobStoreProvider provider = providers.require(descriptor);
     return cache.get(new StorageCacheKey(descriptor.id(), signature(provider, descriptor)),
