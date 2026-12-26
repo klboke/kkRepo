@@ -15,6 +15,7 @@ public record S3BlobStoreConfig(
     String prefix,
     String accessKey,
     String secretKey,
+    S3CredentialSource credentialSource,
     boolean pathStyleAccess,
     int maxConnections,
     int connectionTimeoutMs,
@@ -31,7 +32,7 @@ public record S3BlobStoreConfig(
     engine = normalizeEngine(engine);
     accessKey = normalizeCredential(accessKey);
     secretKey = normalizeCredential(secretKey);
-    validateCredentials(engine, accessKey, secretKey);
+    credentialSource = S3CredentialSource.resolve(engine, credentialSource, accessKey, secretKey);
     prefix = prefix == null ? "" : prefix;
     maxConnections = Math.max(1, maxConnections);
     connectionTimeoutMs = Math.max(1, connectionTimeoutMs);
@@ -61,6 +62,7 @@ public record S3BlobStoreConfig(
         prefix == null ? "" : prefix,
         stringAttr(attrs, "accessKey"),
         stringAttr(attrs, "secretKey"),
+        S3CredentialSource.parse(stringAttr(attrs, "credentialSource")),
         boolAttr(attrs, "pathStyleAccess", true),
         intAttr(attrs, "maxConnections", 200),
         intAttr(attrs, "connectionTimeoutMs", 5000),
@@ -76,29 +78,24 @@ public record S3BlobStoreConfig(
     return stringAttr(attrs, key, "");
   }
 
-  /** Explicit empty credentials select the SDK chain; only absent legacy attributes inherit defaults. */
+  /** Empty keys and explicit identities must never inherit the node's static credentials. */
   public static String credentialAttribute(Map<String, Object> attrs, String key, String fallback) {
-    Object value = attrs != null && attrs.containsKey(key) ? attrs.get(key) : fallback;
-    return normalizeCredential(value == null ? null : value.toString());
+    if (attrs != null && attrs.containsKey(key)) {
+      return normalizeCredential(Objects.toString(attrs.get(key), ""));
+    }
+    if (attrs != null && attrs.containsKey("credentialSource")) {
+      S3CredentialSource source = S3CredentialSource.parse(stringAttr(attrs, "credentialSource"));
+      if (source != null && source != S3CredentialSource.STATIC) return "";
+    }
+    return normalizeCredential(fallback);
   }
 
   private static String normalizeCredential(String value) {
     return value == null || value.isBlank() ? "" : value;
   }
 
-  public static void validateCredentials(String engine, String accessKey, String secretKey) {
-    boolean accessMissing = accessKey == null || accessKey.isBlank();
-    boolean secretMissing = secretKey == null || secretKey.isBlank();
-    if (accessMissing != secretMissing) {
-      throw new IllegalArgumentException("accessKey and secretKey must both be provided or both be empty");
-    }
-    if (Engine.fromValue(engine) == Engine.OSS_NATIVE && accessMissing) {
-      throw new IllegalArgumentException("accessKey and secretKey are required for oss-native");
-    }
-  }
-
   public boolean usesDefaultCredentials() {
-    return accessKey.isEmpty() && secretKey.isEmpty();
+    return credentialSource == S3CredentialSource.DEFAULT;
   }
 
   private static String stringAttr(Map<String, Object> attrs, String key, String fallback) {
@@ -139,7 +136,8 @@ public record S3BlobStoreConfig(
     return engine + "|" + endpoint + "|" + region + "|" + bucket + "|" + prefix + "|" + accessKey + "|"
         + secretKey + "|" + pathStyleAccess + "|" + maxConnections + "|" + connectionTimeoutMs
         + "|" + socketTimeoutMs + "|" + connectionAcquisitionTimeoutMs + "|" + tcpKeepAlive
-        + "|" + multipartThresholdBytes + "|" + multipartPartSizeBytes + "|" + multipartConcurrency;
+        + "|" + multipartThresholdBytes + "|" + multipartPartSizeBytes + "|" + multipartConcurrency
+        + (credentialSource.isOssRole() ? "|" + credentialSource.id() : "");
   }
 
   /**
@@ -153,7 +151,8 @@ public record S3BlobStoreConfig(
     if (!Objects.equals(region, other.region)) fields.add("region");
     if (!Objects.equals(bucket, other.bucket)) fields.add("bucket");
     if (!Objects.equals(prefix, other.prefix)) fields.add("prefix");
-    if (!Objects.equals(accessKey, other.accessKey) || !Objects.equals(secretKey, other.secretKey)) {
+    if (credentialSource != other.credentialSource
+        || !Objects.equals(accessKey, other.accessKey) || !Objects.equals(secretKey, other.secretKey)) {
       fields.add("credentials");
     }
     if (pathStyleAccess != other.pathStyleAccess) fields.add("pathStyleAccess");
@@ -197,13 +196,14 @@ public record S3BlobStoreConfig(
         && Objects.equals(region, that.region)
         && Objects.equals(bucket, that.bucket)
         && Objects.equals(prefix, that.prefix)
+        && credentialSource == that.credentialSource
         && Objects.equals(accessKey, that.accessKey)
         && Objects.equals(secretKey, that.secretKey);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(id, name, engine, endpoint, region, bucket, prefix, accessKey, secretKey,
+    return Objects.hash(id, name, engine, credentialSource, endpoint, region, bucket, prefix, accessKey, secretKey,
         pathStyleAccess, maxConnections, connectionTimeoutMs, socketTimeoutMs,
         connectionAcquisitionTimeoutMs, tcpKeepAlive, multipartThresholdBytes,
         multipartPartSizeBytes, multipartConcurrency);

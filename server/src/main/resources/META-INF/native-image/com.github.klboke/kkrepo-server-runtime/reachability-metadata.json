@@ -227,6 +227,12 @@
   "resources": [
     {
       "condition": {
+        "typeReached": "com.aliyun.credentials.http.CompatibleUrlConnClient"
+      },
+      "glob": "version.properties"
+    },
+    {
+      "condition": {
         "typeReached": "com.github.luben.zstd.util.Native"
       },
       "glob": "linux/amd64/libzstd-jni-*.so"

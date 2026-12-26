@@ -202,7 +202,9 @@ public class PubHostedService {
         session.md5(), session.sha1(), session.sha256(), session.sha512(), session.size());
     PubPackageMetadata metadata = new PubPackageMetadata(
         session.packageName(), session.version(), session.pubspec());
-    writer.persistStagedArchive(runtime, blobStorage(runtime), requireBlobStore(runtime), reference,
+    long stagedStoreId = session.blobStoreId() != null ? session.blobStoreId() : requireBlobStore(runtime);
+    BlobStorage stagedStorage = blobStorageRegistry.forBlobStoreId(stagedStoreId);
+    writer.persistStagedArchive(runtime, stagedStorage, stagedStoreId, reference,
         digests, metadata,
         publishAttributes("pub-client", principalUserId, principalApiKeyId, session.sessionId(), sourceClient),
         principalUserId, null);

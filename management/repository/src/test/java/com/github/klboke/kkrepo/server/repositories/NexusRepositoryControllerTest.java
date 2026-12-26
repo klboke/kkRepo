@@ -9,8 +9,12 @@ import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryRecipes;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
+import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
@@ -125,6 +129,31 @@ class NexusRepositoryControllerTest {
     body.put("yum", Map.of("deployPolicy", true));
     assertThrows(ResponseStatusException.class,
         () -> controller.update("yum", "hosted", "packages", body, request));
+  }
+
+  @Test
+  void nexusPostUsesOneSystemSnapshotAndPutPreservesTheOriginalRoute() {
+    var settings = mock(OutboundProxySettings.class);
+    service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
+    var enabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "proxy.example.org", 3128, null, null);
+    var disabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "", 0, null, null);
+    when(settings.runtimeProxy()).thenReturn(disabled, enabled, disabled);
+
+    var old = proxy();
+    old.put("name", "existing");
+    assertEquals(HttpStatus.CREATED, controller.create("raw", "proxy", old, request).getStatusCode());
+    assertEquals(Mode.DIRECT, service.get("existing").proxy().outboundProxyMode());
+
+    // The Nexus model has no route selector. Editing an old direct repository must not opt in.
+    controller.update("raw", "proxy", "existing", old, request);
+    assertEquals(Mode.DIRECT, service.get("existing").proxy().outboundProxyMode());
+    assertEquals(HttpStatus.CREATED, controller.create("raw", "proxy", proxy(), request).getStatusCode());
+    assertEquals(Mode.INHERIT, service.get("remote").proxy().outboundProxyMode());
+    verify(settings, times(2)).runtimeProxy();
+
+    controller.update("raw", "proxy", "remote", proxy(), request);
+    assertEquals(Mode.INHERIT, service.get("remote").proxy().outboundProxyMode());
+    verify(settings, times(3)).runtimeProxy();
   }
 
   @Test

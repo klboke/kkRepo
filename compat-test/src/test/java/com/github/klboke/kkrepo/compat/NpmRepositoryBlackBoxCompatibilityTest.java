@@ -271,6 +271,76 @@ class NpmRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void refusedMetadataAndTarballsDoNotBlockOtherPackages() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured() && config.writeEnabled(), "Requires disposable writable repositories");
+    String host = setting("compat.npm.upstreamHost", "NPM_COMPAT_UPSTREAM_HOST").orElse("host.docker.internal");
+    var upstream = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("0.0.0.0", 0), 0);
+    String remote = "http://" + host + ":" + upstream.getAddress().getPort() + "/";
+    String tarball = "allowed/-/allowed-1.0.0.tgz";
+    var refusals = new java.util.concurrent.atomic.AtomicInteger();
+    upstream.createContext("/", exchange -> {
+      try (exchange) {
+        String pkg = exchange.getRequestURI().getPath().substring(1);
+        if (pkg.equals("-/v1/search")) {
+          exchange.sendResponseHeaders(403, -1);
+          return;
+        }
+        if (pkg.equals("denied") || pkg.equals(tarball)) {
+          refusals.incrementAndGet();
+          exchange.getResponseHeaders().set("Retry-After", "120");
+          exchange.sendResponseHeaders(403, -1);
+          return;
+        }
+        byte[] metadata = MAPPER.writeValueAsBytes(Map.of("name", pkg, "dist-tags", Map.of("latest", "1.0.0"),
+            "versions", Map.of("1.0.0", Map.of("name", pkg, "version", "1.0.0",
+                "dist", Map.of("tarball", remote + pkg + "/-/" + pkg + "-1.0.0.tgz")))));
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, metadata.length);
+        exchange.getResponseBody().write(metadata);
+      }
+    });
+    upstream.start();
+    try (var access = allowNpmFixtureHost(config.nexusHosted(), host)) {
+      for (Endpoint endpoint : List.of(config.nexusHosted(), config.nexusPlusHosted())) {
+        boolean nexus = endpoint.baseUrl().equals(config.nexusHosted().baseUrl());
+        String name = "compat-refused-" + System.nanoTime();
+        String catalog = nexus ? "/service/rest/v1/repositories" : "/internal/repositories";
+        var payload = Map.of(
+            "name", name, "online", true,
+            "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", true),
+            "proxy", Map.of("remoteUrl", remote, "contentMaxAge", 1440, "metadataMaxAge", 1440),
+            "negativeCache", Map.of("enabled", true, "timeToLive", 5),
+            "httpClient", Map.of("blocked", false, "autoBlock", true));
+        assert2xx("create npm proxy", adminRequest(endpoint, "/service/rest/v1/repositories/npm/proxy",
+            "POST", MAPPER.writeValueAsBytes(payload)));
+        Endpoint proxy = endpoint.withRepository(name);
+        try {
+          int before = refusals.get();
+          for (String path : List.of("denied", tarball)) {
+            assertEquals(404, get(proxy, path).status());
+            assertEquals(404, get(proxy, path).status());
+          }
+          assertEquals(before + 2, refusals.get(), name);
+          // Older Nexus returns 502 for a denied query and newer Nexus returns 403.
+          int search = get(proxy, "-/v1/search?text=demo&size=10").status();
+          assertTrue(search == 502 || (nexus && search == 403), name + " search " + search);
+          assertEquals("healthy", getJson(proxy, "healthy").get("name"));
+        } finally {
+          if (!nexus) {
+            for (String path : List.of("allowed", "healthy")) {
+              adminRequest(endpoint, "/internal/browse/" + name + "?path=" + path + "&source=" + name, "DELETE", null);
+            }
+          }
+          assertEquals(204, adminRequest(endpoint, catalog + "/" + name, "DELETE", null).status());
+        }
+      }
+    } finally {
+      upstream.stop(0);
+    }
+  }
+
+  @Test
   @SuppressWarnings("unchecked")
   void mixedTarballPathsInstallFromAuthenticatedPackumentAndRemainCached(@TempDir Path tempDir) throws Exception {
     CompatConfig config = CompatConfig.load();
@@ -833,6 +903,25 @@ class NpmRepositoryBlackBoxCompatibilityTest {
   }
 
   @Test
+  void groupAuditRequestsFailLikeNexusWithoutAnAdvisorySourceWhenConfigured() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.configured(),
+        "Set NEXUS_COMPAT_BASE_URL and KKREPO_COMPAT_BASE_URL to run npm compatibility");
+
+    for (String route : List.of("advisories/bulk", "audits/quick", "audits")) {
+      String path = "-/npm/v1/security/" + route;
+      Exchange reference = postJson(config.nexusGroup(), path);
+      Exchange candidate = postJson(config.nexusPlusGroup(), path);
+
+      assertEquals(400, reference.status(), "Nexus " + route);
+      assertEquals(400, candidate.status(), "kkrepo " + route);
+      var error = MAPPER.readTree(candidate.body());
+      assertFalse(error.path("success").asBoolean(true), route);
+      assertTrue(error.path("error").asText().contains("npm audit is not supported"), route);
+    }
+  }
+
+  @Test
   void whoamiMatchesNexusWhenConfigured() throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.configured(),
@@ -1093,6 +1182,12 @@ class NpmRepositoryBlackBoxCompatibilityTest {
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .header("npm-auth-type", "web")
+        .POST(HttpRequest.BodyPublishers.ofString("{}")));
+  }
+
+  private static Exchange postJson(Endpoint endpoint, String path) throws Exception {
+    return send(endpoint.request(path)
+        .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString("{}")));
   }
 

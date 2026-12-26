@@ -369,11 +369,16 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView create(CreateCommand command) {
-    return create(command, Map.of(), null);
+    return create(command, Map.of(), null, false);
   }
 
   @Transactional
-  public RepositoryView create(CreateCommand command, Map<String, Object> options, List<String> policies) {
+  public RepositoryView createFromNexus(NexusRepositoryRequest input) {
+    return create(input.command(), input.options(), input.policies(), true);
+  }
+
+  private RepositoryView create(CreateCommand command, Map<String, Object> options,
+      List<String> policies, boolean nexusCreate) {
     String name = requireName(command.name());
     RepositoryRecipe recipe = requireRecipe(command.recipe());
     if (repositoryDao.existsByName(name)) {
@@ -404,6 +409,7 @@ public class RepositoryService implements RepositoryQueries {
     AptSettings apt = null;
     if (recipe.format() == RepositoryFormat.APT) {
       apt = normalizeApt(command.apt(), recipe.type());
+      validateApt(apt, recipe.type(), null);
       attributes.put("apt", aptAttributes(apt));
     }
     AlpineSettings alpine = null;
@@ -442,7 +448,7 @@ public class RepositoryService implements RepositoryQueries {
           layoutPolicy = (String) options.get("layoutPolicy");
         }
         ProxySettings proxy = proxyConfiguration.requireProxy(
-            command.proxy(), recipe.format(), outboundProxySettings);
+            command.proxy(), recipe.format(), outboundProxySettings, nexusCreate);
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
@@ -564,6 +570,7 @@ public class RepositoryService implements RepositoryQueries {
     if (recipe.format() == RepositoryFormat.APT) {
       AptSettings current = readAptAttributes(existing);
       AptSettings merged = mergeApt(current, command.apt(), existing.type());
+      validateApt(merged, existing.type(), current);
       attributes.put("apt", aptAttributes(merged));
     }
     if (recipe.format() == RepositoryFormat.ALPINE) {
@@ -1623,11 +1630,13 @@ public class RepositoryService implements RepositoryQueries {
     return normalizePypi(new PypiSettings(indexPath == null ? null : indexPath.toString()));
   }
 
-  // Nexus proxies can store "*" for multiple distributions. Only named suites have metadata.
+  // Nexus can persist "*" for either recipe. Only named suites have metadata.
   private static boolean hasConcreteAptDistribution(String distribution) {
     return distribution != null && !distribution.isBlank() && !"*".equals(distribution);
   }
 
+  // Read stored settings without applying write rules. An imported value must remain visible
+  // and editable even if it would be rejected when creating a repository.
   private static AptSettings normalizeApt(AptSettings input, RepositoryType type) {
     boolean hosted = type == RepositoryType.HOSTED;
     AptSettings source = input == null
@@ -1652,7 +1661,6 @@ public class RepositoryService implements RepositoryQueries {
     for (String architecture : rawArchitectures) {
       String normalized = architecture == null
           ? "" : architecture.trim().toLowerCase(java.util.Locale.ROOT);
-      requireAptSegment("architecture", normalized, 64);
       architectures.add(normalized);
     }
     boolean flat = Boolean.TRUE.equals(source.flat());
@@ -1661,21 +1669,36 @@ public class RepositoryService implements RepositoryQueries {
     String metadataMode = source.metadataMode() == null || source.metadataMode().isBlank()
         ? (hosted ? "RESIGN" : "PASSTHROUGH")
         : source.metadataMode().trim().toUpperCase(java.util.Locale.ROOT);
+    return new AptSettings(
+        distribution, component, List.copyOf(architectures), flat, enforce, metadataMode,
+        source.validUntilDays(), aptText(source.origin()), aptText(source.label()));
+  }
+
+  private static void validateApt(AptSettings settings, RepositoryType type, AptSettings previous) {
+    boolean hosted = type == RepositoryType.HOSTED;
+    String distribution = settings.distribution();
+    for (String architecture : settings.architectures()) {
+      requireAptSegment("architecture", architecture, 64);
+    }
     if (hosted && distribution.isBlank()) {
       throw new RepositoryValidationException("apt.distribution is required for hosted repositories");
     }
-    if (enforce && distribution.isBlank()) {
+    if (settings.enforceDistribution() && distribution.isBlank()) {
       throw new RepositoryValidationException(
           "apt.distribution is required when apt.enforceDistribution is enabled");
     }
-    if (type != RepositoryType.PROXY || hasConcreteAptDistribution(distribution)) {
+    // Only an imported hosted repository may keep its existing wildcard.
+    boolean keepHostedWildcard = hosted && "*".equals(distribution)
+        && previous != null && "*".equals(previous.distribution());
+    if (!keepHostedWildcard && (hosted || hasConcreteAptDistribution(distribution))) {
       requireAptSegment("distribution", distribution, 128);
     }
-    requireAptSegment("component", component, 128);
-    if (hosted && flat) {
+    requireAptSegment("component", settings.component(), 128);
+    String metadataMode = settings.metadataMode();
+    if (hosted && settings.flat()) {
       throw new RepositoryValidationException("apt.flat is only supported for proxy repositories");
     }
-    if (!hosted && flat && "RESIGN".equals(metadataMode)) {
+    if (!hosted && settings.flat() && "RESIGN".equals(metadataMode)) {
       throw new RepositoryValidationException(
           "apt.flat proxy repositories only support PASSTHROUGH metadata");
     }
@@ -1686,21 +1709,17 @@ public class RepositoryService implements RepositoryQueries {
       throw new RepositoryValidationException(
           "apt.metadataMode must be PASSTHROUGH or RESIGN");
     }
-    Integer validUntilDays = source.validUntilDays();
+    Integer validUntilDays = settings.validUntilDays();
     if (validUntilDays != null && (validUntilDays < 0 || validUntilDays > 3650)) {
       throw new RepositoryValidationException("apt.validUntilDays must be between 0 and 3650");
     }
-    String origin = boundedAptText("origin", source.origin(), "kkRepo", 128);
-    String label = boundedAptText("label", source.label(), "kkRepo", 128);
-    return new AptSettings(
-        distribution, component, List.copyOf(architectures), flat, enforce, metadataMode,
-        validUntilDays, origin, label);
+    validateAptText("origin", settings.origin());
+    validateAptText("label", settings.label());
   }
 
   private static AptSettings mergeApt(
-      AptSettings base, AptSettings incoming, RepositoryType type) {
-    if (incoming == null) return normalizeApt(base, type);
-    AptSettings current = normalizeApt(base, type);
+      AptSettings current, AptSettings incoming, RepositoryType type) {
+    if (incoming == null) return current;
     return normalizeApt(new AptSettings(
         incoming.distribution() == null ? current.distribution() : incoming.distribution(),
         incoming.component() == null ? current.component() : incoming.component(),
@@ -1760,14 +1779,15 @@ public class RepositoryService implements RepositoryQueries {
     }
   }
 
-  private static String boundedAptText(
-      String field, String value, String fallback, int maxLength) {
-    String normalized = value == null || value.isBlank() ? fallback : value.trim();
-    if (normalized.length() > maxLength || normalized.indexOf('\0') >= 0
-        || normalized.indexOf('\r') >= 0 || normalized.indexOf('\n') >= 0) {
+  private static String aptText(String value) {
+    return value == null || value.isBlank() ? "kkRepo" : value.trim();
+  }
+
+  private static void validateAptText(String field, String value) {
+    if (value.length() > 128 || value.indexOf('\0') >= 0
+        || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
       throw new RepositoryValidationException("Invalid apt." + field);
     }
-    return normalized;
   }
 
   private static AlpineSettings normalizeAlpine(
