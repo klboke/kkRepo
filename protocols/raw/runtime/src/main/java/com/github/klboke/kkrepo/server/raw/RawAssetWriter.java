@@ -555,6 +555,7 @@ class RawAssetWriter {
       AssetRecord prior = existing.orElseThrow();
       if (!assetAttrs.equals(prior.attributes())) {
         assetDao.updateAssetAttributes(prior.id(), assetAttrs);
+        assetMetadataCache.evictAfterCommit(runtime.id(), path);
         prior = new AssetRecord(
             prior.id(), prior.repositoryId(), prior.componentId(), prior.assetBlobId(),
             prior.format(), prior.path(), prior.pathHash(), prior.name(), prior.kind(),
