@@ -18,6 +18,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.staging.StagingService;
 import com.github.klboke.kkrepo.staging.StagingService.StagingItemView;
 import com.github.klboke.kkrepo.staging.StagingService.StagingRepositoryView;
@@ -34,8 +35,10 @@ class NexusStagingManagementServiceTest {
   private final StagingService staging = mock(StagingService.class);
   private final RepositoryDao repositories = mock(RepositoryDao.class);
   private final ForwardedHeaderPolicy forwarded = mock(ForwardedHeaderPolicy.class);
+  private final SecurityAuthenticationService authentication =
+      mock(SecurityAuthenticationService.class);
   private final NexusStagingManagementService service = new NexusStagingManagementService(
-      staging, repositories, new NexusStagingIdCodec(), forwarded);
+      staging, repositories, new NexusStagingIdCodec(), forwarded, authentication);
 
   @Test
   void exposesStagedAssetsUsingNexusShapes() {
@@ -99,6 +102,41 @@ class NexusStagingManagementServiceTest {
             org.springframework.web.server.ResponseStatusException.class,
             () -> service.searchAssets(null, null, null, request));
     assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, error.getStatusCode());
+  }
+
+  @Test
+  void lazilyAuthenticatedCredentialsReachTheStagedListing() {
+    // The maintenance listings authenticate lazily: the security filter never set the subject
+    // attribute, but the request carries valid Basic credentials. The listing must authenticate
+    // through the existing flow instead of failing with 401.
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/service/rest/v1/assets");
+    request.addHeader("Authorization", "Basic dXNlcjpwYXNz");
+    AuthenticatedSubject owner = new AuthenticatedSubject(
+        "LOCAL", "alice", "api-key", null, actor());
+    when(authentication.authenticate(request)).thenReturn(Optional.of(owner));
+    when(staging.getByKey(eq("7"), any())).thenReturn(session());
+    when(staging.itemsByKey(eq("7"), any())).thenReturn(List.of(
+        item(1, "a.txt", "a", "1.0")));
+    when(repositories.findById(1L)).thenReturn(Optional.of(repository()));
+
+    var page = service.searchAssets(null, "7", null, request);
+
+    assertEquals(1, page.items().size());
+    assertEquals(owner, request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
+  }
+
+  @Test
+  void presentedButUnresolvableCredentialsDoNotFallBackToAnonymous() {
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/service/rest/v1/assets");
+    request.addHeader("Authorization", "Basic dXNlcjpwYXNz");
+    when(authentication.authenticate(request)).thenReturn(Optional.empty());
+    when(staging.getByKey(eq("7"), any())).thenReturn(session());
+
+    org.springframework.web.server.ResponseStatusException error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> service.searchAssets(null, "7", null, request));
+    assertEquals(org.springframework.http.HttpStatus.UNAUTHORIZED, error.getStatusCode());
   }
 
   @Test

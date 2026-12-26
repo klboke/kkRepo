@@ -16,6 +16,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetPage;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.InvalidSearchRequestException;
 import com.github.klboke.kkrepo.server.management.NexusComponentSearchService.SearchCriteria;
+import com.github.klboke.kkrepo.staging.StagingService;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -126,6 +128,74 @@ class NexusAssetControllerTest {
 
     verify(live).list(eq("raw-hosted"), isNull(), any());
     verify(staging).searchAssets(eq("raw-hosted"), eq("s1"), isNull(), any());
+  }
+
+  @Test
+  void stagedListingsAuthenticatePresentedCredentialsThroughTheRealService() throws Exception {
+    // The mapping test above mocks the staging service, which hid that the staged listings only
+    // trusted the pre-authenticated request attribute and rejected valid Basic credentials with
+    // 401. This drives the real service: credentials presented but not yet authenticated must be
+    // resolved through the existing authentication flow on all three Nexus listing routes.
+    StagingService stagingService = mock(StagingService.class);
+    com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao repositoryDao =
+        mock(com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.class);
+    com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy forwarded =
+        mock(com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy.class);
+    com.github.klboke.kkrepo.server.security.SecurityAuthenticationService authentication =
+        mock(com.github.klboke.kkrepo.server.security.SecurityAuthenticationService.class);
+    NexusStagingManagementService real = new NexusStagingManagementService(
+        stagingService, repositoryDao, new NexusStagingIdCodec(), forwarded, authentication);
+    var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+        new NexusAssetController(
+            mock(NexusAssetManagementService.class),
+            mock(NexusComponentSearchService.class),
+            real)).build();
+    var status = org.springframework.test.web.servlet.result.MockMvcResultMatchers.status();
+
+    com.github.klboke.kkrepo.auth.PermissionSubject ownerSubject =
+        new com.github.klboke.kkrepo.auth.PermissionSubject("LOCAL", "alice", java.util.Set.of(), null);
+    com.github.klboke.kkrepo.server.security.AuthenticatedSubject owner =
+        new com.github.klboke.kkrepo.server.security.AuthenticatedSubject(
+            "LOCAL", "alice", "api-key", null, ownerSubject);
+    when(authentication.authenticate(any())).thenAnswer(invocation -> {
+      // The real authentication service resolves presented credentials only.
+      jakarta.servlet.http.HttpServletRequest request = invocation.getArgument(0);
+      return request.getHeader("Authorization") == null
+          ? java.util.Optional.empty() : java.util.Optional.of(owner);
+    });
+    Instant now = Instant.now();
+    com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord record =
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord(
+            7L, "release", "FROZEN", 1, "LOCAL", "alice", now, now,
+            now, null, now.plusSeconds(3600), null, Map.of());
+    StagingService.StagingSessionView view = new StagingService.StagingSessionView(
+        record, List.of(new StagingService.StagingRepositoryView(1L, "raw-hosted", "raw")), 1);
+    when(stagingService.getByKey(eq("7"), any())).thenReturn(view);
+    when(stagingService.itemsByKey(eq("7"), any())).thenReturn(List.of(
+        new StagingService.StagingItemView(
+            11L, 1L, "raw", "demo/a.txt", "ADD", "STAGED", "text/plain", 5L,
+            "a".repeat(64), "demo/a.txt",
+            Map.of("stagingComponent", Map.of("name", "a", "version", "1.0.0", "kind", "raw")),
+            now, now)));
+    com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord repository =
+        new com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord(
+            1L, "raw-hosted", com.github.klboke.kkrepo.core.RepositoryFormat.RAW,
+            com.github.klboke.kkrepo.core.RepositoryType.HOSTED, "raw-hosted", true,
+            1L, null, null, null, null, "ALLOW", true, Map.of());
+    when(repositoryDao.findById(1L)).thenReturn(java.util.Optional.of(repository));
+    when(repositoryDao.findByName("raw-hosted")).thenReturn(java.util.Optional.of(repository));
+    when(forwarded.serverBaseUrl(any())).thenReturn("https://repo.test");
+
+    for (String route : List.of(
+        "/service/rest/v1/assets?repository=raw-hosted&stagingSession=7",
+        "/service/rest/v1/search/assets?repository=raw-hosted&stagingSession=7",
+        "/service/rest/v1/components?repository=raw-hosted&stagingSession=7")) {
+      mvc.perform(get(route).header("Authorization", "Basic dXNlcjpwYXNz"))
+          .andExpect(status.isOk());
+    }
+    // Without credentials the listings still demand authentication.
+    mvc.perform(get("/service/rest/v1/assets?repository=raw-hosted&stagingSession=7"))
+        .andExpect(status.isUnauthorized());
   }
 
   @Test

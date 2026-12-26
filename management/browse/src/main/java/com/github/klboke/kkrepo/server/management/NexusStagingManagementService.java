@@ -11,6 +11,7 @@ import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.As
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.AssetSummaryView;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.management.NexusAssetManagementService.SearchAssetView;
 import com.github.klboke.kkrepo.staging.StagingService;
 import com.github.klboke.kkrepo.staging.StagingService.StagingItemView;
@@ -43,16 +44,19 @@ public class NexusStagingManagementService {
   private final RepositoryDao repositories;
   private final NexusStagingIdCodec ids;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
+  private final SecurityAuthenticationService authenticationService;
 
   public NexusStagingManagementService(
       StagingService staging,
       RepositoryDao repositories,
       NexusStagingIdCodec ids,
-      ForwardedHeaderPolicy forwardedHeaderPolicy) {
+      ForwardedHeaderPolicy forwardedHeaderPolicy,
+      SecurityAuthenticationService authenticationService) {
     this.staging = staging;
     this.repositories = repositories;
     this.ids = ids;
     this.forwardedHeaderPolicy = forwardedHeaderPolicy;
+    this.authenticationService = authenticationService;
   }
 
   public boolean isStagingId(String id) {
@@ -322,13 +326,29 @@ public class NexusStagingManagementService {
     return Map.copyOf(attributes);
   }
 
-  private static PermissionSubject subject(HttpServletRequest request) {
+  /**
+   * Resolves the acting subject through the existing authentication flow instead of trusting the
+   * request attribute alone.
+   *
+   * <p>The Nexus resource paths are authenticated lazily: the security filter only sets the
+   * attribute when it has already authenticated the request, so a request that carries valid Basic
+   * credentials but was not authenticated up front must authenticate here (like the live asset
+   * authorizer does). Anonymous access is only offered when no credentials were presented at all.
+   */
+  private PermissionSubject subject(HttpServletRequest request) {
     Object value = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
-    if (value instanceof AuthenticatedSubject authenticated
-        && authenticated.permissionSubject() != null) {
-      return authenticated.permissionSubject();
+    AuthenticatedSubject authenticated =
+        value instanceof AuthenticatedSubject existing
+            && existing.permissionSubject() != null
+            ? existing
+            : null;
+    if (authenticated == null) {
+      authenticated = authenticationService.authenticate(request)
+          .orElseThrow(() -> new ResponseStatusException(
+              HttpStatus.UNAUTHORIZED, "Authentication required"));
+      request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, authenticated);
     }
-    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    return authenticated.permissionSubject();
   }
 
   private record SessionContext(
