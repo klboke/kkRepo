@@ -109,19 +109,17 @@ class BlobGarbageCollectionWorkerTest {
     BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
     BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
-    BlobStorage storage = mock(BlobStorage.class);
     AssetBlobRecord blob = blob(12L);
     stubLockedReconcile(cursorDao);
     when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(blob));
     when(assetDao.lockDeletedBlobById(12L)).thenReturn(Optional.of(blob));
     when(assetDao.hasLiveBlobForObjectKeyHash(3L, blob.objectKeyHash())).thenReturn(true);
-    when(storageRegistry.forBlobStoreId(3L)).thenReturn(storage);
 
     worker(
         assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry())
         .drain();
 
-    verify(storage, never()).delete(any());
+    verifyNoInteractions(storageRegistry);
     verify(assetDao).hardDeleteBlobByIdIfDeleted(12L);
   }
 
@@ -131,19 +129,17 @@ class BlobGarbageCollectionWorkerTest {
     BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
     BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
-    BlobStorage storage = mock(BlobStorage.class);
     AssetBlobRecord blob = blob(14L);
     stubLockedReconcile(cursorDao);
     when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(blob));
     when(assetDao.lockDeletedBlobById(14L)).thenReturn(Optional.of(blob));
     when(blobReferences.isReferenced(14L)).thenReturn(true);
-    when(storageRegistry.forBlobStoreId(3L)).thenReturn(storage);
 
     worker(
         assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry())
         .drain();
 
-    verify(storage, never()).delete(any());
+    verifyNoInteractions(storageRegistry);
     verify(assetDao).releaseBlobGcClaim(14L);
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(14L);
     verify(assetDao, never()).hasLiveBlobForObjectKeyHash(anyLong(), any());
@@ -178,7 +174,6 @@ class BlobGarbageCollectionWorkerTest {
     BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
     BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
-    BlobStorage oldStorage = mock(BlobStorage.class);
     BlobStorage lockedStorage = mock(BlobStorage.class);
     RecordingTransactionManager txManager = new RecordingTransactionManager();
     AssetBlobRecord candidate = blob(15L);
@@ -187,10 +182,7 @@ class BlobGarbageCollectionWorkerTest {
     when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(candidate));
     when(assetDao.lockDeletedBlobById(15L)).thenReturn(Optional.of(locked));
     when(assetDao.hasLiveBlobForObjectKeyHash(9L, locked.objectKeyHash())).thenReturn(false);
-    when(storageRegistry.forBlobStoreId(3L)).thenAnswer(invocation -> {
-      assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
-      return oldStorage;
-    });
+    doThrow(new IllegalStateException("Blob store not found: 3")).when(storageRegistry).forBlobStoreId(3L);
     when(storageRegistry.forBlobStoreId(9L)).thenAnswer(invocation -> {
       assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
       return lockedStorage;
@@ -200,12 +192,50 @@ class BlobGarbageCollectionWorkerTest {
         assetDao, blobReferences, cursorDao, storageRegistry, txManager, true, new SimpleMeterRegistry())
         .drain();
 
-    verify(storageRegistry).forBlobStoreId(3L);
+    verify(storageRegistry, never()).forBlobStoreId(3L);
     verify(storageRegistry).forBlobStoreId(9L);
     verify(assetDao, times(2)).lockDeletedBlobById(15L);
-    verify(oldStorage, never()).delete(any());
     verify(lockedStorage).delete(new BlobReference("bucket-new", "key-new", locked.sha256(), locked.size()));
     verify(assetDao).hardDeleteBlobByIdIfDeleted(15L);
+  }
+
+  @Test
+  void retriesOutsideTransactionWhenStoreChangesBetweenDiscoveryAndDelete() {
+    AssetDao assetDao = mock(AssetDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
+    BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage storage9 = mock(BlobStorage.class);
+    BlobStorage storage10 = mock(BlobStorage.class);
+    RecordingTransactionManager txManager = new RecordingTransactionManager();
+    AssetBlobRecord candidate = blob(20L);
+    AssetBlobRecord locked9 = blob(20L, 9L, "blob://b9/k9", "k9", new byte[] {9});
+    AssetBlobRecord locked10 = blob(20L, 10L, "blob://b10/k10", "k10", new byte[] {10});
+    stubLockedReconcile(cursorDao);
+    when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(candidate));
+    when(assetDao.lockDeletedBlobById(20L))
+        .thenReturn(Optional.of(locked9), Optional.of(locked10), Optional.of(locked10));
+    when(assetDao.hasLiveBlobForObjectKeyHash(anyLong(), any())).thenReturn(false);
+    when(storageRegistry.forBlobStoreId(9L)).thenAnswer(invocation -> {
+      assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
+      return storage9;
+    });
+    when(storageRegistry.forBlobStoreId(10L)).thenAnswer(invocation -> {
+      assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
+      return storage10;
+    });
+
+    worker(
+        assetDao, blobReferences, cursorDao, storageRegistry, txManager, true, new SimpleMeterRegistry())
+        .drain();
+
+    verify(storageRegistry, never()).forBlobStoreId(3L);
+    verify(storageRegistry).forBlobStoreId(9L);
+    verify(storageRegistry).forBlobStoreId(10L);
+    verify(assetDao, times(3)).lockDeletedBlobById(20L);
+    verify(storage9, never()).delete(any());
+    verify(storage10).delete(new BlobReference("b10", "k10", locked10.sha256(), locked10.size()));
+    verify(assetDao).hardDeleteBlobByIdIfDeleted(20L);
   }
 
   @Test
@@ -214,7 +244,6 @@ class BlobGarbageCollectionWorkerTest {
     BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
     BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
-    BlobStorage oldStorage = mock(BlobStorage.class);
     BlobStorage newStorage = mock(BlobStorage.class);
     RecordingTransactionManager txManager = new RecordingTransactionManager();
     AssetBlobRecord candidate = blob(18L);
@@ -224,10 +253,6 @@ class BlobGarbageCollectionWorkerTest {
     when(assetDao.lockDeletedBlobById(18L)).thenReturn(Optional.of(locked));
     when(blobReferences.isReferenced(18L)).thenReturn(false, true);
     when(assetDao.hasLiveBlobForObjectKeyHash(9L, locked.objectKeyHash())).thenReturn(false);
-    when(storageRegistry.forBlobStoreId(3L)).thenAnswer(invocation -> {
-      assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
-      return oldStorage;
-    });
     when(storageRegistry.forBlobStoreId(9L)).thenAnswer(invocation -> {
       assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
       return newStorage;
@@ -237,7 +262,8 @@ class BlobGarbageCollectionWorkerTest {
         assetDao, blobReferences, cursorDao, storageRegistry, txManager, true, new SimpleMeterRegistry())
         .drain();
 
-    verify(oldStorage, never()).delete(any());
+    verify(storageRegistry, never()).forBlobStoreId(3L);
+    verify(storageRegistry).forBlobStoreId(9L);
     verify(newStorage, never()).delete(any());
     verify(assetDao).releaseBlobGcClaim(18L);
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(18L);
@@ -259,7 +285,8 @@ class BlobGarbageCollectionWorkerTest {
         Optional.of(blob(19L, 9L, "blob://b9/k", "k", new byte[] {9})),
         Optional.of(blob(19L, 10L, "blob://b10/k", "k", new byte[] {10})),
         Optional.of(blob(19L, 11L, "blob://b11/k", "k", new byte[] {11})),
-        Optional.of(blob(19L, 12L, "blob://b12/k", "k", new byte[] {12})));
+        Optional.of(blob(19L, 12L, "blob://b12/k", "k", new byte[] {12})),
+        Optional.of(blob(19L, 13L, "blob://b13/k", "k", new byte[] {13})));
     when(assetDao.hasLiveBlobForObjectKeyHash(anyLong(), any())).thenReturn(false);
     when(storageRegistry.forBlobStoreId(anyLong())).thenAnswer(invocation -> {
       assertFalse(txManager.inTransaction(), "forBlobStoreId must run outside transaction");
@@ -268,11 +295,12 @@ class BlobGarbageCollectionWorkerTest {
 
     worker(assetDao, blobReferences, cursorDao, storageRegistry, txManager, true, registry).drain();
 
-    verify(storageRegistry).forBlobStoreId(3L);
+    verify(storageRegistry, never()).forBlobStoreId(3L);
     verify(storageRegistry).forBlobStoreId(9L);
     verify(storageRegistry).forBlobStoreId(10L);
     verify(storageRegistry).forBlobStoreId(11L);
-    verify(storageRegistry, never()).forBlobStoreId(12L);
+    verify(storageRegistry).forBlobStoreId(12L);
+    verify(storageRegistry, never()).forBlobStoreId(13L);
     verify(storage, never()).delete(any());
     verify(assetDao).releaseBlobGcClaim(19L);
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(19L);
@@ -282,12 +310,11 @@ class BlobGarbageCollectionWorkerTest {
   }
 
   @Test
-  void handlesMissingRowAndSharedLiveObjectWithoutDeleting() {
+  void skipsStorageLookupWhenRowDisappearsOrObjectIsStillLive() {
     AssetDao assetDao = mock(AssetDao.class);
     BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
     BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
-    BlobStorage storage = mock(BlobStorage.class);
     AssetBlobRecord missing = blob(16L);
     AssetBlobRecord shared = blob(17L);
     stubLockedReconcile(cursorDao);
@@ -295,13 +322,13 @@ class BlobGarbageCollectionWorkerTest {
     when(assetDao.lockDeletedBlobById(16L)).thenReturn(Optional.empty());
     when(assetDao.lockDeletedBlobById(17L)).thenReturn(Optional.of(shared));
     when(assetDao.hasLiveBlobForObjectKeyHash(3L, shared.objectKeyHash())).thenReturn(true);
-    when(storageRegistry.forBlobStoreId(3L)).thenReturn(storage);
+    doThrow(new IllegalStateException("Blob store not found: 3")).when(storageRegistry).forBlobStoreId(3L);
 
     worker(
         assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry())
         .drain();
 
-    verify(storage, never()).delete(any());
+    verifyNoInteractions(storageRegistry);
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(16L);
     verify(assetDao).hardDeleteBlobByIdIfDeleted(17L);
   }

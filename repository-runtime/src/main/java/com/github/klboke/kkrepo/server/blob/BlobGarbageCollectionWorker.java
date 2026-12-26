@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.blob;
 
-import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.BlobReconcileWindow;
@@ -127,13 +126,16 @@ class BlobGarbageCollectionWorker {
   private void collectOne(AssetBlobRecord blob) {
     Timer.Sample itemSample = metrics.startTimer();
     try {
-      long resolvedStoreId = blob.blobStoreId();
-      BlobStorage storage = blobStorageRegistry.forBlobStoreId(resolvedStoreId);
+      // Discover eligibility and the authoritative store ID under the row lock first, then resolve
+      // BlobStorage strictly outside any transaction so deleted candidate stores, metadata-only
+      // cleanups, and BlobStorageRegistry.refreshLock can never block or deadlock under a row lock.
+      Long resolvedStoreId = null;
+      BlobStorage storage = null;
       long deletedBytes;
       for (int attempt = 0; ; attempt++) {
-        long expectedStoreId = resolvedStoreId;
+        Long expectedStoreId = resolvedStoreId;
         BlobStorage resolvedStorage = storage;
-        boolean finalAttempt = attempt >= MAX_STORE_CHANGE_RETRIES;
+        boolean finalAttempt = attempt > MAX_STORE_CHANGE_RETRIES;
         CollectAttempt result = transactionTemplate.execute(status -> {
           var lockedOpt = assetDao.lockDeletedBlobById(blob.id());
           if (lockedOpt.isEmpty()) {
@@ -147,14 +149,12 @@ class BlobGarbageCollectionWorker {
             return CollectAttempt.done(0);
           }
           if (!assetDao.hasLiveBlobForObjectKeyHash(locked.blobStoreId(), locked.objectKeyHash())) {
-            if (locked.blobStoreId() != expectedStoreId) {
+            if (expectedStoreId == null || locked.blobStoreId() != expectedStoreId) {
               if (finalAttempt) {
                 assetDao.releaseBlobGcClaim(locked.id());
                 return CollectAttempt.defer();
               }
-              // Resolve the new store outside the transaction so JDBC connections and row locks
-              // are never held while waiting on BlobStorageRegistry.refreshLock.
-              return CollectAttempt.retryStore(locked.blobStoreId());
+              return CollectAttempt.resolveStore(locked.blobStoreId());
             }
             resolvedStorage.delete(BlobReferenceCodec.reference(
                 locked.blobRef(), locked.objectKey(), locked.sha256(), locked.size()));
@@ -164,7 +164,7 @@ class BlobGarbageCollectionWorker {
           assetDao.hardDeleteBlobByIdIfDeleted(locked.id());
           return CollectAttempt.done(0);
         });
-        if (result.storeChanged()) {
+        if (result.needsStore()) {
           resolvedStoreId = result.nextStoreId();
           storage = blobStorageRegistry.forBlobStoreId(resolvedStoreId);
           continue;
@@ -187,12 +187,12 @@ class BlobGarbageCollectionWorker {
     }
   }
 
-  private record CollectAttempt(boolean storeChanged, boolean deferred, long nextStoreId, long deletedBytes) {
+  private record CollectAttempt(boolean needsStore, boolean deferred, long nextStoreId, long deletedBytes) {
     static CollectAttempt done(long deletedBytes) {
       return new CollectAttempt(false, false, 0, deletedBytes);
     }
 
-    static CollectAttempt retryStore(long nextStoreId) {
+    static CollectAttempt resolveStore(long nextStoreId) {
       return new CollectAttempt(true, false, nextStoreId, 0);
     }
 
