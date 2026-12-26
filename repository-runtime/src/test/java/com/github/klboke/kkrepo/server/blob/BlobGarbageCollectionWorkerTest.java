@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.BlobReconcileWindow;
@@ -167,6 +168,58 @@ class BlobGarbageCollectionWorkerTest {
 
     verify(assetDao).releaseBlobGcClaim(13L);
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(13L);
+  }
+
+  @Test
+  void resolvesStorageFromLockedRowAfterStoreChange() {
+    AssetDao assetDao = mock(AssetDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
+    BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage lockedStorage = mock(BlobStorage.class);
+    AssetBlobRecord candidate = blob(15L);
+    AssetBlobRecord locked = new AssetBlobRecord(
+        15L, 9L, "blob://bucket-new/key-new", candidate.blobRefHash(),
+        "key-new", new byte[] {9, 9}, candidate.sha1(), candidate.sha256(), candidate.md5(),
+        candidate.size(), candidate.contentType(), candidate.createdBy(), candidate.createdByIp(),
+        candidate.blobCreatedAt(), candidate.blobUpdatedAt(), candidate.attributes());
+    stubLockedReconcile(cursorDao);
+    when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(candidate));
+    when(assetDao.lockDeletedBlobById(15L)).thenReturn(Optional.of(locked));
+    when(assetDao.hasLiveBlobForObjectKeyHash(9L, locked.objectKeyHash())).thenReturn(false);
+    when(storageRegistry.forBlobStoreId(9L)).thenReturn(lockedStorage);
+
+    worker(
+        assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry())
+        .drain();
+
+    verify(storageRegistry).forBlobStoreId(9L);
+    verify(storageRegistry, never()).forBlobStoreId(3L);
+    verify(lockedStorage).delete(new BlobReference("bucket-new", "key-new", locked.sha256(), locked.size()));
+    verify(assetDao).hardDeleteBlobByIdIfDeleted(15L);
+  }
+
+  @Test
+  void skipsStorageLookupWhenRowDisappearsOrObjectIsStillLive() {
+    AssetDao assetDao = mock(AssetDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
+    BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
+    AssetBlobRecord missing = blob(16L);
+    AssetBlobRecord shared = blob(17L);
+    stubLockedReconcile(cursorDao);
+    when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(missing, shared));
+    when(assetDao.lockDeletedBlobById(16L)).thenReturn(Optional.empty());
+    when(assetDao.lockDeletedBlobById(17L)).thenReturn(Optional.of(shared));
+    when(assetDao.hasLiveBlobForObjectKeyHash(3L, shared.objectKeyHash())).thenReturn(true);
+
+    worker(
+        assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry())
+        .drain();
+
+    verify(storageRegistry, never()).forBlobStoreId(anyLong());
+    verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(16L);
+    verify(assetDao).hardDeleteBlobByIdIfDeleted(17L);
   }
 
   private static void stubLockedReconcile(MaintenanceCursorDao cursorDao) {
