@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.staging.StagingCredentialBinding;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -13,6 +15,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -34,6 +37,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import com.github.klboke.kkrepo.staging.StagingService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -587,6 +591,293 @@ class DockerRegistryControllerTest {
     verify(hosted).deleteBlob(runtime, digest);
   }
 
+  @Test
+  void manifestPutWithAQuerySelectorStagesInsteadOfPublishingLive() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
+    request.setParameter("stagingSession", "7");
+    request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+    ResponseEntity<?> response = controller.put(
+        request, null, null, "application/vnd.oci.image.manifest.v1+json", null);
+
+    assertEquals(HttpStatus.CREATED, response.getStatusCode());
+    verify(staging).putRequest(
+        eq(runtime), eq("7"), eq("manifest/library/alpine/latest"), any(), any(), any());
+    verify(hosted, never()).putManifest(
+        any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void manifestPutWithABoundStagingCredentialStagesWithoutAnyHeader() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
+    request.setAttribute(
+        com.github.klboke.kkrepo.staging.StagingCredentialBinding.SESSION_ATTRIBUTE, "7");
+    request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+    ResponseEntity<?> response = controller.put(
+        request, null, null, "application/vnd.oci.image.manifest.v1+json", null);
+
+    assertEquals(HttpStatus.CREATED, response.getStatusCode());
+    verify(staging).putRequest(
+        eq(runtime), eq("7"), eq("manifest/library/alpine/latest"), any(), any(), any());
+    verify(hosted, never()).putManifest(
+        any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void conflictingDockerSelectorsAreRejectedBeforeAnyLiveWrite() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(mock(StagingService.class));
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("PUT", "/v2/docker-hosted/library/alpine/manifests/latest");
+    bindTarget(request, runtime);
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setParameter("stagingSession", "8");
+    request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+    DockerProtocolException error = assertThrows(DockerProtocolException.class, () ->
+        controller.put(request, null, null, "application/vnd.oci.image.manifest.v1+json", null));
+
+    assertEquals(400, error.status());
+    verify(hosted, never()).putManifest(
+        any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aStagedManifestPutIsRecordedWithoutPublishingIt() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    var request = new MockHttpServletRequest(
+        "PUT", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    bindTarget(request, runtime);
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setContentType("application/vnd.oci.image.manifest.v1+json");
+    request.setContent("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+    ResponseEntity<?> response = controller.put(
+        request, null, List.of(), "application/vnd.oci.image.manifest.v1+json", null);
+
+    assertEquals(HttpStatus.CREATED, response.getStatusCode());
+    verify(staging).putRequest(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"),
+        eq(request), any(), any());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void aStagedPutWithoutStagingSupportIsRejected() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerRegistryController controller = controller(runtime, mock(DockerHostedService.class));
+    var request = new MockHttpServletRequest(
+        "PUT", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    bindTarget(request, runtime);
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setContentType("application/vnd.oci.image.manifest.v1+json");
+
+    DockerProtocolException error = assertThrows(DockerProtocolException.class,
+        () -> controller.put(request, null, List.of(), "application/vnd.oci.image.manifest.v1+json",
+            null));
+    assertEquals(503, error.status());
+  }
+
+  @Test
+  void aStagedManifestDeleteReportsWhetherTheSessionHeldIt() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    when(staging.deleteRaw(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"), any(), any()))
+        .thenReturn(1, 0);
+
+    var present = new MockHttpServletRequest(
+        "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    present.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(present, runtime);
+    assertEquals(HttpStatus.ACCEPTED, controller.delete(present).getStatusCode());
+
+    var missing = new MockHttpServletRequest(
+        "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    missing.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(missing, runtime);
+    assertEquals(HttpStatus.NOT_FOUND, controller.delete(missing).getStatusCode());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void tagListingMergesStagedTagsWithTheLivePage() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    when(hosted.tags(runtime, "library/alpine", null, 100))
+        .thenReturn(new DockerTagList("library/alpine", List.of("2.0", "1.0"), false));
+    when(staging.stagedDockerTags(eq(runtime), eq("7"), eq("library/alpine"), any()))
+        .thenReturn(List.of("1.5", "3.0"));
+
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/tags/list");
+    request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
+    ResponseEntity<?> response = controller.get(request, 100, null, null);
+    String body = String.valueOf(response.getBody());
+
+    assertTrue(body.contains("1.0") && body.contains("1.5")
+        && body.contains("2.0") && body.contains("3.0"), body);
+    // Tags stay sorted and the live page is still served when the request is not staged.
+    var live = new MockHttpServletRequest("GET", "/v2/docker-hosted/library/alpine/tags/list");
+    bindTarget(live, runtime);
+    String liveBody = String.valueOf(controller.get(live, 100, null, null).getBody());
+    assertTrue(!liveBody.contains("1.5"), liveBody);
+  }
+
+  @Test
+  void tagListingPagesTheMergedSetWithAContinuation() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    when(hosted.tags(runtime, "library/alpine", null, 2))
+        .thenReturn(new DockerTagList("library/alpine", List.of("a", "b"), false));
+    when(staging.stagedDockerTags(eq(runtime), eq("7"), eq("library/alpine"), any()))
+        .thenReturn(List.of("c"));
+
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/tags/list");
+    request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
+    ResponseEntity<?> response = controller.get(request, 2, null, null);
+
+    String page = String.valueOf(response.getBody());
+    assertTrue(page.contains("a") && page.contains("b") && !page.contains("c"), page);
+    // The merged set has one more tag than the page, so the client is given a continuation.
+    assertTrue(response.getHeaders().getFirst("Link") != null
+        && response.getHeaders().getFirst("Link").contains("last=b"),
+        String.valueOf(response.getHeaders()));
+  }
+
+  @Test
+  void stagedManifestReadsServeStagedContentForGetAndHead() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    var item = stagedItem(com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao.ITEM_ADD);
+    var blob = stagedBlob(item.sha256(), item.size());
+    when(staging.findStagedContent(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"), any()))
+        .thenReturn(Optional.of(new StagingService.StagedContent(item, blob)));
+    when(staging.readStagedBody(blob)).thenReturn(new byte[] {1, 2, 3});
+
+    var get = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    get.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(get, runtime);
+    ResponseEntity<?> response = controller.get(get, 100, null, null);
+
+    assertEquals(HttpStatus.OK, response.getStatusCode());
+    assertArrayEquals(new byte[] {1, 2, 3}, (byte[]) response.getBody());
+    assertEquals("application/vnd.oci.image.manifest.v1+json",
+        response.getHeaders().getContentType().toString());
+    assertEquals("sha256:" + item.sha256(),
+        response.getHeaders().getFirst("Docker-Content-Digest"));
+    assertEquals("\"sha256:" + item.sha256() + "\"", response.getHeaders().getETag());
+    assertEquals(3, response.getHeaders().getContentLength());
+
+    var head = new MockHttpServletRequest(
+        "HEAD", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    head.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(head, runtime);
+    ResponseEntity<?> headResponse = controller.head(head, List.of());
+
+    assertEquals(HttpStatus.OK, headResponse.getStatusCode());
+    assertNull(headResponse.getBody());
+    // Without an authenticated subject the host still resolves the session, with a null subject.
+    verify(staging, org.mockito.Mockito.times(2)).findStagedContent(eq(runtime), eq("7"),
+        eq("manifest/library/alpine/1.0"), org.mockito.ArgumentMatchers.isNull());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void aStagedManifestDeletionIsReportedAsNotFound() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    var item = stagedItem(com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao.ITEM_DELETE);
+    when(staging.findStagedContent(eq(runtime), eq("7"), eq("manifest/library/alpine/1.0"), any()))
+        .thenReturn(Optional.of(new StagingService.StagedContent(item, mock(
+            com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord.class))));
+
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
+    ResponseEntity<?> response = controller.get(request, 100, null, null);
+
+    assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    verifyNoInteractions(hosted);
+  }
+
+  @Test
+  void contradictorySelectorsOnAManifestReadAreProtocolErrors() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerRegistryController controller = controller(runtime, mock(DockerHostedService.class));
+    StagingService staging = mock(StagingService.class);
+    controller.setStagingService(staging);
+    var request = new MockHttpServletRequest(
+        "GET", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setParameter("stagingSession", "8");
+    bindTarget(request, runtime);
+
+    DockerProtocolException error = assertThrows(DockerProtocolException.class,
+        () -> controller.get(request, 100, null, null));
+
+    assertEquals(400, error.status());
+    assertTrue(error.getMessage().contains("Conflicting"));
+    verifyNoInteractions(staging);
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord stagedItem(
+      String action) {
+    Instant now = Instant.now();
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord(
+        4L, 1L, 1L, RepositoryFormat.DOCKER, "manifest/library/alpine/1.0", new byte[32],
+        action, "STAGED", 1L, 7L, "application/vnd.oci.image.manifest.v1+json", 3L,
+        "a".repeat(64), null, null, null, null, null, Map.of(), now, now);
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord stagedBlob(
+      String sha256, long size) {
+    Instant now = Instant.now();
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord(
+        7L, 1L, "blob-7", new byte[32], "objects/7", new byte[32],
+        "d".repeat(40), sha256, "c".repeat(32), size, "application/octet-stream", "alice",
+        "127.0.0.1", now, now, Map.of());
+  }
+
   private static DockerRegistryController controller(RepositoryRuntime runtime, DockerHostedService hosted) {
     return controller(runtime, hosted, null);
   }
@@ -770,5 +1061,48 @@ class DockerRegistryControllerTest {
         5000,
         connectorPublicUrl,
         List.of());
+  }
+
+  @Test
+  void aStagedBlobUploadIsRetainedByTheSession() throws Exception {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    StagingService staging = mock(StagingService.class);
+    var digest = com.github.klboke.kkrepo.protocol.docker.DockerDigest.sha256(new byte[] {1});
+    when(hosted.completeUpload(any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(new DockerUploadService.CompleteResult(digest, 1, 42L));
+    var request = new MockHttpServletRequest(
+        "PUT", "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1");
+    request.addHeader("X-KkRepo-Staging", "7");
+    request.setContent(new byte[] {1});
+    bindTarget(request, runtime);
+
+    DockerRegistryController withoutStaging = controller(runtime, hosted);
+    assertEquals(503, assertThrows(DockerProtocolException.class, () ->
+        withoutStaging.put(request, digest.value(), null, null, null)).status());
+    verifyNoInteractions(hosted);
+
+    DockerRegistryController controller = controller(runtime, hosted);
+    controller.setStagingService(staging);
+    assertEquals(HttpStatus.CREATED,
+        controller.put(request, digest.value(), null, null, null).getStatusCode());
+    // Without this reference the garbage collector could drop a layer before the promotion.
+    verify(staging).stageDockerBlob(
+        eq(runtime), eq("7"), eq(digest.value()), eq(42L), any(), any());
+  }
+
+  @Test
+  void aStagedManifestDeleteNeedsStagingSupport() {
+    RepositoryRuntime runtime = hosted("docker-hosted", null);
+    DockerHostedService hosted = mock(DockerHostedService.class);
+    var request = new MockHttpServletRequest(
+        "DELETE", "/v2/docker-hosted/library/alpine/manifests/1.0");
+    request.addHeader("X-KkRepo-Staging", "7");
+    bindTarget(request, runtime);
+
+    // Falling through would delete the live manifest instead of the staged one.
+    assertEquals(503, assertThrows(DockerProtocolException.class,
+        () -> controller(runtime, hosted).delete(request)).status());
+    verifyNoInteractions(hosted);
   }
 }

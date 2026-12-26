@@ -52,7 +52,9 @@ import com.github.klboke.kkrepo.server.r.RService;
 import com.github.klboke.kkrepo.server.raw.RawGroupService;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.raw.RawProxyService;
+import com.github.klboke.kkrepo.server.arch.ArchService;
 import com.github.klboke.kkrepo.server.routing.alpine.AlpineProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.arch.ArchProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ansible.AnsibleGalaxyProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.apt.AptProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.cargo.CargoProtocolHandler;
@@ -142,7 +144,8 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.RAW, new RawProtocolHandler(
           mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http)),
       Map.entry(RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http)),
-      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
+      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)),
+      Map.entry(RepositoryFormat.ARCH, new ArchProtocolHandler(mock(ArchService.class))));
 
   @Test
   void mavenAndDockerRejectPostWithoutReadingTheRequestBody() {

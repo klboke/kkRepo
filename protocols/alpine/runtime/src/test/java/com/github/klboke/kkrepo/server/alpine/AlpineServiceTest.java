@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineMediaTypes;
+import com.github.klboke.kkrepo.protocol.alpine.AlpinePath;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -734,6 +736,65 @@ class AlpineServiceTest {
         () -> service.get(group, NAMESPACE + "/APKINDEX.tar.gz", false));
     assertEquals(503, failure.getStatusCode().value());
     verify(assets, never()).serve(eq(group), anyString(), anyBoolean());
+  }
+
+  @Test
+  void stagedIndexServesHeadFromLiveStagedAndDeletedPackages() {
+    AlpinePath index = new AlpinePath(
+        AlpinePath.Kind.INDEX, NAMESPACE + "/APKINDEX.tar.gz", NAMESPACE + "/APKINDEX.tar.gz",
+        "v3.20", "main", "x86_64", "APKINDEX.tar.gz");
+    AlpineRegistryDao.PackageRecord live = packageRecord(
+        1L, hosted.id(), NAMESPACE + "/live-1.0-r0.apk", "a".repeat(64), 101L, 201L,
+        AlpineRegistryDao.SOURCE_HOSTED);
+    AlpineRegistryDao.PackageRecord kept = packageRecord(
+        2L, hosted.id(), NAMESPACE + "/kept-1.0-r0.apk", "b".repeat(64), 102L, 202L,
+        AlpineRegistryDao.SOURCE_HOSTED);
+    AlpineRegistryDao.PackageRecord staged = packageRecord(
+        null, hosted.id(), NAMESPACE + "/demo-1.0-r0.apk", "c".repeat(64), null, null,
+        AlpineRegistryDao.SOURCE_HOSTED);
+    List<AlpineRegistryDao.PackageRecord> rendered = new ArrayList<>();
+    when(indexBuilder.render(any(), any(), any(), any())).thenAnswer(invocation -> {
+      AlpineIndexBuilder.PackageSource source = invocation.getArgument(3);
+      source.visit(rendered::add);
+      return new byte[] {1, 2, 3};
+    });
+    org.mockito.Mockito.doAnswer(invocation -> {
+      java.util.function.Consumer<AlpineRegistryDao.PackageRecord> visitor =
+          invocation.getArgument(4);
+      visitor.accept(live);
+      visitor.accept(kept);
+      return null;
+    }).when(registry).visitPackages(
+        eq(hosted.id()), eq(NAMESPACE), eq("main"), eq("x86_64"), any());
+
+    RepositoryResponse response = service.stagedIndex(
+        hosted, index, List.of(staged), Set.of(live.path()), true);
+
+    assertEquals(200, response.status());
+    assertEquals(List.of(kept, staged), rendered);
+  }
+
+  @Test
+  void stagedIndexWritesTheBodyWhenDeletionsAreUnknown() {
+    AlpinePath index = new AlpinePath(
+        AlpinePath.Kind.INDEX, NAMESPACE + "/APKINDEX.tar.gz", NAMESPACE + "/APKINDEX.tar.gz",
+        "v3.20", "main", "x86_64", "APKINDEX.tar.gz");
+    when(indexBuilder.render(any(), any(), any(), any())).thenReturn(new byte[] {4, 5, 6});
+
+    RepositoryResponse response = service.stagedIndex(hosted, index, List.of(), null, false);
+
+    assertEquals(200, response.status());
+    assertEquals(AlpineMediaTypes.APK_INDEX, response.contentType());
+  }
+
+  @Test
+  void stagedIndexRejectsIndexesWithoutANamespace() {
+    AlpinePath rootless = new AlpinePath(
+        AlpinePath.Kind.INDEX, "APKINDEX.tar.gz", "APKINDEX.tar.gz", null, null, null,
+        "APKINDEX.tar.gz");
+
+    assertThrows(RepositoryExceptions.NotFoundException.class,
+        () -> service.stagedIndex(hosted, rootless, List.of(), Set.of(), false));
   }
 
   private static AlpineRepositorySettings.Settings settings(boolean resign, boolean stale) {

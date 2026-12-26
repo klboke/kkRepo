@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -20,7 +22,6 @@ import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
-import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
@@ -28,7 +29,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ConanRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CondaRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
@@ -37,7 +37,6 @@ import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.time.Instant;
-import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
@@ -3537,5 +3536,34 @@ class RepositoryServiceTest {
 
   private static BlobStoreRecord blobStore(long id, String name) {
     return new BlobStoreRecord(id, name, "s3", null, null, "bucket", null, Map.of());
+  }
+
+  @Test
+  void aGroupWriteTargetMustBeAHostedMemberOfTheSameFormat() {
+    StubRepositoryDao repositories = new StubRepositoryDao(
+        helmRepository(61L, "helm-private", RepositoryType.HOSTED),
+        helmRepository(62L, "helm-other", RepositoryType.HOSTED),
+        helmRepository(63L, "helm-nested", RepositoryType.GROUP),
+        rHostedRepository(71L, "cran"));
+    RepositoryService service = service(repositories);
+
+    RepositoryView created = service.create(helmGroup("helm-all", " helm-private "));
+    assertEquals("helm-private", created.group().writeRepository());
+    assertNull(service.create(helmGroup("helm-read-only", " ")).group().writeRepository());
+
+    for (Map.Entry<String, String> invalid : Map.of(
+        "helm-bad", "the group itself", "missing", "not a repository",
+        "cran", "different format", "helm-nested", "must be a hosted",
+        "helm-other", "must be a group member").entrySet()) {
+      RepositoryValidationException error = assertThrows(RepositoryValidationException.class,
+          () -> service.create(helmGroup("helm-bad", invalid.getKey())));
+      assertTrue(error.getMessage().contains(invalid.getValue()), error.getMessage());
+    }
+  }
+
+  private static CreateCommand helmGroup(String name, String writeRepository) {
+    return new CreateCommand(name, "helm-group", true, "default", true,
+        null, null, null, null, null,
+        new GroupSettings(List.of("helm-private", "helm-nested"), writeRepository, null));
   }
 }

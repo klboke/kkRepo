@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.management;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -583,6 +584,95 @@ class NexusAssetManagementServiceTest {
         () -> service.get(codec.encodeAssetId(repository.name(), 77L), request));
   }
 
+  @Test
+  void componentSearchRequiresAnExistingNonGroupRepository() {
+    assertThrows(InvalidSearchRequestException.class,
+        () -> service.components("  ", null, request));
+    assertThrows(InvalidSearchRequestException.class,
+        () -> service.components(null, null, request));
+    assertThrows(AssetNotFoundException.class,
+        () -> service.components("missing", null, request));
+
+    RepositoryRecord group = repository(RepositoryFormat.MAVEN2, RepositoryType.GROUP);
+    when(repositoryDao.findByName(group.name())).thenReturn(Optional.of(group));
+    assertThrows(InvalidSearchRequestException.class,
+        () -> service.components(group.name(), null, request));
+    verify(componentDao, never()).listByRepositoryId(any(Long.class));
+  }
+
+  @Test
+  void componentSearchRejectsATokenFromAnotherRepository() {
+    RepositoryRecord hosted = repository(RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
+    String foreign = codec.encodeContinuation(hosted.id() + 1, 5L);
+
+    assertThrows(InvalidSearchRequestException.class,
+        () -> service.components(hosted.name(), foreign, request));
+  }
+
+  @Test
+  void componentSearchKeepsOnlyComponentsWithVisibleAssets() {
+    RepositoryRecord hosted = repository(RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
+    when(componentDao.listByRepositoryId(hosted.id())).thenReturn(List.of(
+        component(10L, hosted, "com.acme", "tool", "1.0"),
+        component(11L, hosted, "com.acme", "hidden", "1.0"),
+        component(12L, hosted, "com.acme", "tool", "2.0")));
+    when(assetDao.listAssetsByComponent(10L)).thenReturn(List.of(asset(1L, hosted, 10L, "a/1.0/t.jar")));
+    when(assetDao.listAssetsByComponent(11L)).thenReturn(List.of());
+    when(assetDao.listAssetsByComponent(12L)).thenReturn(List.of(asset(2L, hosted, 12L, "a/2.0/t.jar")));
+
+    NexusAssetManagementService.ComponentPage page =
+        service.components(hosted.name(), null, request);
+
+    assertEquals(2, page.items().size());
+    assertEquals(List.of("1.0", "2.0"), page.items().stream()
+        .map(NexusAssetManagementService.ComponentSummaryView::version).toList());
+    assertEquals(hosted.name(), page.items().getFirst().repository());
+    assertEquals(1, page.items().getFirst().assets().size());
+    assertNull(page.continuationToken());
+  }
+
+  @Test
+  void componentSearchPagesByComponentIdAndResumesFromTheToken() {
+    RepositoryRecord hosted = repository(RepositoryFormat.MAVEN2, RepositoryType.HOSTED);
+    when(repositoryDao.findByName(hosted.name())).thenReturn(Optional.of(hosted));
+    List<ComponentRecord> components = new ArrayList<>();
+    for (long id = 1; id <= NexusAssetManagementService.PAGE_SIZE + 1; id++) {
+      components.add(component(id, hosted, "com.acme", "tool-" + id, "1.0"));
+    }
+    when(componentDao.listByRepositoryId(hosted.id())).thenReturn(components);
+    when(assetDao.listAssetsByComponent(any(Long.class))).thenAnswer(call ->
+        List.of(asset(call.<Long>getArgument(0), hosted, call.getArgument(0),
+            "a/" + call.getArgument(0) + ".jar")));
+
+    NexusAssetManagementService.ComponentPage first =
+        service.components(hosted.name(), null, request);
+    assertEquals(NexusAssetManagementService.PAGE_SIZE, first.items().size());
+    assertNotNull(first.continuationToken());
+
+    NexusAssetManagementService.ComponentPage second =
+        service.components(hosted.name(), first.continuationToken(), request);
+    assertEquals(1, second.items().size());
+    assertEquals("1.0", second.items().getFirst().version());
+    assertNull(second.continuationToken());
+  }
+
+  private static ComponentRecord component(
+      long id, RepositoryRecord repository, String namespace, String name, String version) {
+    return new ComponentRecord(
+        id, repository.id(), repository.format(), namespace, name, version,
+        "artifact", null, Map.of(), Instant.EPOCH);
+  }
+
+  private static AssetRecord asset(
+      long id, RepositoryRecord repository, long componentId, String path) {
+    return new AssetRecord(
+        id, repository.id(), componentId, id + 100, repository.format(), path, null,
+        path.substring(path.lastIndexOf('/') + 1), "ARTIFACT", "application/zip", 4L,
+        null, Instant.EPOCH, Map.of());
+  }
+
   private static RepositoryRecord repository(RepositoryFormat format, RepositoryType type) {
     String name = format == RepositoryFormat.RAW ? "raw-hosted" : "maven-releases";
     return new RepositoryRecord(
@@ -616,5 +706,36 @@ class NexusAssetManagementServiceTest {
         repository.id(), repository.name(), repository.format(), repository.type(),
         repository.recipeName(), true, repository.blobStoreId(), "ALLOW", null, null,
         true, null, 60, 60, true, "ATTACHMENT", List.of());
+  }
+
+  @Test
+  void aComponentIsReadableOnlyWithItsRepositoryAndVisibleAssets() {
+    RepositoryRecord repository = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
+    AssetWithBlob stored = stored(12L, repository, 92L, "tool/tool.zip");
+    ComponentRecord component = mock(ComponentRecord.class);
+    when(component.id()).thenReturn(33L);
+    when(component.name()).thenReturn("tool");
+    when(component.repositoryId()).thenReturn(repository.id());
+    when(repositoryDao.findByName(repository.name())).thenReturn(Optional.of(repository));
+    when(componentDao.findById(33L)).thenReturn(Optional.of(component));
+    when(assetDao.listAssetsByComponent(33L)).thenReturn(List.of(stored.asset()));
+    String id = new NexusComponentIdCodec().encode(repository.name(), 33L);
+
+    var view = service.getComponent(id, request);
+    assertEquals(id, view.id());
+    assertEquals("tool/tool.zip", view.assets().getFirst().path());
+    verify(authorizer).requireRepositoryAction(request, repository, null, PermissionAction.READ);
+
+    // Nothing is disclosed when the caller may not browse any asset of the component.
+    when(authorizer.repositoryActionAllowed(
+        eq(request), any(RepositoryRecord.class), anyString(), eq(PermissionAction.BROWSE)))
+        .thenReturn(false);
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(id, request));
+
+    when(component.repositoryId()).thenReturn(repository.id() + 1);
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(id, request));
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent("forged", request));
+    assertThrows(AssetNotFoundException.class, () -> service.getComponent(
+        new NexusComponentIdCodec().encode("unknown", 33L), request));
   }
 }

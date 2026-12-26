@@ -564,12 +564,22 @@ public final class RepositoryCommands {
   public record PypiSettings(String indexPath) {
   }
 
-  public record GroupSettings(List<String> memberNames, String writableMember) {
+  public record GroupSettings(
+      List<String> memberNames,
+      String writeRepository,
+      String writableMember) {
+    /** Compatibility constructor for callers that do not configure a group write target. */
     public GroupSettings(List<String> memberNames) {
-      this(memberNames, null);
+      this(memberNames, null, null);
+    }
+
+    /** Constructor for callers that configure only the Docker writable member. */
+    public GroupSettings(List<String> memberNames, String writableMember) {
+      this(memberNames, null, writableMember);
     }
 
     public GroupSettings {
+      writeRepository = writeRepository == null || writeRepository.isBlank() ? null : writeRepository.trim();
       writableMember = writableMember == null || writableMember.isBlank() ? null : writableMember.trim();
     }
   }

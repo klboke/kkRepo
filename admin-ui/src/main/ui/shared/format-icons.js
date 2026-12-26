@@ -16,6 +16,7 @@ const FORMAT_ICON_NAMES = Object.freeze({
   r: "r",
   huggingface: "huggingface",
   gitlfs: "gitlfs",
+  arch: "arch",
   go: "go",
   helm: "helm",
   docker: "docker",
