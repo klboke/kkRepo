@@ -65,6 +65,9 @@ class YumMetadataMigrationRuntimeTest {
         concurrentFirstImportsFinishWithoutARestart(target);
         replicasShareTheFilesOfOneJob(target);
         overlappingJobsServeTheChecksumOfTheServedDocument(target);
+        firstImportsDoNotWaitForAnotherUpload(target, context);
+        checksumsWithoutTheirDocumentAreRepairedByTheJobThatEndsLast(target);
+        swappedChecksumsAreRepairedTogether(target);
       }
     }
   }
@@ -170,6 +173,85 @@ class YumMetadataMigrationRuntimeTest {
     }
     assertEquals(new String(second, StandardCharsets.UTF_8), target.read(targetId, document));
     assertEquals(new String(checksum(".sha1", second), StandardCharsets.UTF_8), target.read(targetId, sha1));
+  }
+
+  /** An upload keeps a shared lock on its repository until it commits. It must not stop the import of other files. */
+  private static void firstImportsDoNotWaitForAnotherUpload(Target target, ConfigurableApplicationContext context)
+      throws Exception {
+    String repository = "open-upload";
+    long targetId = target.create(repository);
+    target.worker.runPackages(target.discover(repository, targetId, publish(target, repository, 1, 1)));
+    // The new files have a folder that exists. The first file of a folder tree is a different lock.
+    List<String> paths = publish(target, repository, 3, 1).stream().filter(path -> !path.contains("group0000")).toList();
+    long migration = target.discover(repository, targetId, paths);
+    try (var connection = context.getBean(javax.sql.DataSource.class).getConnection();
+        var statement = connection.createStatement()) {
+      connection.setAutoCommit(false);
+      try {
+        statement.executeQuery("SELECT id FROM repository WHERE id = " + targetId + " FOR SHARE").close();
+        CompletableFuture.runAsync(() -> target.worker.runPackages(migration)).get(20, TimeUnit.SECONDS);
+      } finally {
+        connection.rollback();
+        connection.setAutoCommit(true);
+      }
+    }
+    List<String> unfinished = new ArrayList<>();
+    collectUnfinished(target, migration, paths.size(), unfinished);
+    assertEquals(List.of(), unfinished);
+    assertServed(target, repository, targetId, paths);
+  }
+
+  /** One job has the new documents, another has the checksum files of the older ones. Both start together. */
+  private static void checksumsWithoutTheirDocumentAreRepairedByTheJobThatEndsLast(Target target) throws Exception {
+    for (int round = 0; round < 10; round++) {
+      String repository = "separate-jobs-" + round;
+      long targetId = target.create(repository);
+      List<String> checksums = publish(target, repository, 10, 1).stream()
+          .filter(path -> !path.endsWith(".xml")).toList();
+      long checksumJob = target.discover(repository, targetId, checksums);
+      Map<String, byte[]> older = new HashMap<>();
+      checksums.forEach(path -> older.put(path, target.source.get(repository, path)));
+      List<String> paths = publish(target, repository, 10, 2);
+      older.forEach((path, content) -> target.source.put(repository, path, content));
+      long documentJob = target.discover(repository, targetId,
+          paths.stream().filter(path -> path.endsWith(".xml")).toList());
+      CompletableFuture.allOf(
+          CompletableFuture.runAsync(() -> target.worker.runPackages(checksumJob)),
+          CompletableFuture.runAsync(() -> target.worker.runPackages(documentJob))).get(60, TimeUnit.SECONDS);
+      List<String> unfinished = new ArrayList<>();
+      collectUnfinished(target, checksumJob, checksums.size(), unfinished);
+      collectUnfinished(target, documentJob, 10, unfinished);
+      assertEquals(List.of(), unfinished);
+      publish(target, repository, 10, 2);
+      assertServed(target, repository, targetId, paths);
+    }
+  }
+
+  /** The correct content of each file is the current, only used blob of another file. */
+  private static void swappedChecksumsAreRepairedTogether(Target target) throws Exception {
+    for (int round = 0; round < 10; round++) {
+      String repository = "swapped-" + round;
+      long targetId = target.create(repository);
+      List<String> paths = publish(target, repository, 10, 1);
+      List<String> checksums = paths.stream().filter(path -> path.endsWith(".sha1")).toList();
+      for (int index = 0; index < 10; index++) {
+        String document = paths.get((index ^ 1) * 5);
+        target.source.put(repository, checksums.get(index), checksum(".sha1", target.source.get(repository, document)));
+      }
+      target.worker.runPackages(target.discover(repository, targetId, checksums));
+      long documents = target.discover(repository, targetId,
+          paths.stream().filter(path -> path.endsWith(".xml")).toList());
+      long repair = target.discover(repository, targetId, checksums);
+      CompletableFuture.allOf(
+          CompletableFuture.runAsync(() -> target.worker.runPackages(documents)),
+          CompletableFuture.runAsync(() -> target.worker.runPackages(repair))).get(60, TimeUnit.SECONDS);
+      List<String> unfinished = new ArrayList<>();
+      collectUnfinished(target, documents, 10, unfinished);
+      collectUnfinished(target, repair, 10, unfinished);
+      assertEquals(List.of(), unfinished);
+      publish(target, repository, 10, 1);
+      assertServed(target, repository, targetId, checksums);
+    }
   }
 
   private static byte[] checksum(String suffix, byte[] content) {

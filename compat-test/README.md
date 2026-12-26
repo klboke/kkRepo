@@ -641,8 +641,9 @@ if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The tes
 temporary permissive Yum repositories on a reference that exports blob sizes and SHA-256.
 It imports two same-length versions of `maven-metadata.xml`, repeats the unchanged import,
 then replaces one target checksum. Next, it publishes a new XML before discovery and another one
-before the transfer, without their checksums, and completes that publication before the last import.
-It expects 5, 5, 0, 1, 1 and 0 pending transfers respectively and verifies all four downloaded
+before the transfer, without their checksums, and completes that publication before the next import.
+Last, it puts the same outdated SHA-1 file on both servers. It expects 5, 5, 0, 1, 1, 0 and 1 pending
+transfers respectively and verifies all four downloaded
 checksums against the XML after each import. The second test checks that a checksum file with an
 uppercase suffix, a line break or no XML next to it keeps its source bytes.
 

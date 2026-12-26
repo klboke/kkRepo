@@ -15,7 +15,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
-import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import jakarta.annotation.PreDestroy;
@@ -213,8 +212,18 @@ class RepositoryDataMigrationWorker {
       long target = repositoryJob.targetRepositoryId();
       Map<ByteBuffer, TargetAssetRef> existingTargets = migrationDao.findTargetAssetsByPathHash(target, immutablePaths);
       if (!expected.isEmpty()) {
-        existingTargets = new HashMap<>(existingTargets);
-        existingTargets.putAll(migrationDao.findMatchingTargetAssets(target, expected));
+        Map<ByteBuffer, TargetAssetRef> matches = new HashMap<>(migrationDao.findMatchingTargetAssets(target, expected));
+        // Equal files can still be a pair that was copied while the source replaced it. Examine those again.
+        Map<String, ExpectedContent> files = new LinkedHashMap<>();
+        for (var record : records) {
+          ByteBuffer key = ByteBuffer.wrap(record.sourcePathHash());
+          if (matches.containsKey(key)) files.put(record.sourcePath(), expected.get(key));
+        }
+        for (String path : writer.findInconsistentYumChecksums(target, files)) {
+          matches.remove(ByteBuffer.wrap(PersistenceHashes.pathHash(path)));
+        }
+        matches.putAll(existingTargets);
+        existingTargets = matches;
       }
       return migrationDao.storeDiscoveryPage(repositoryJob.id(), expectedCursor, nextCursor,
           complete, release, records, existingTargets);
@@ -343,14 +352,6 @@ class RepositoryDataMigrationWorker {
 
   private RepositoryDataMigrationWriter.WriteResult downloadAndWriteOnce(
       AssetClaim claim, NexusRestClient client, boolean checksumValidation) throws IOException, InterruptedException {
-    var yumChecksum = RepositoryDataMigrationPaths.yumMetadataChecksum(
-        claim.repositoryFormat(), claim.asset().sourcePath(), claim.asset().size());
-    if (yumChecksum != null) {
-      // Describe the document on the target. The source can publish between two downloads.
-      var generated = writer.writeYumMetadataChecksum(claim.targetRepositoryId(), claim.asset(), yumChecksum);
-      if (generated.isPresent()) return generated.get();
-    }
-    Set<HashType> yumChecksums = discoveredYumChecksums(claim);
     boolean packument = RepositoryDataMigrationPaths.requiresRefresh(
         claim.repositoryFormat(), claim.asset().sourcePath());
     var expected = packument
@@ -363,26 +364,21 @@ class RepositoryDataMigrationWorker {
             + " for " + claim.sourceRepositoryName() + "/" + claim.asset().sourcePath());
       }
       String contentType = response.headers().firstValue("Content-Type").orElse(claim.asset().contentType());
-      boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
-      if (!yumChecksums.isEmpty() || yumChecksum != null) {
-        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected,
-            yumChecksums, yumChecksum == null ? null : yumChecksum.documentPath());
+      String path = claim.asset().sourcePath();
+      if (RepositoryDataMigrationPaths.isYumMavenMetadataDocument(claim.repositoryFormat(), path)) {
+        return writer.writeYumMetadataDocument(claim.targetRepositoryId(), claim.asset(), body, contentType, expected);
       }
+      var yumChecksum = RepositoryDataMigrationPaths.yumMetadataChecksum(claim.repositoryFormat(), path);
+      if (yumChecksum != null) {
+        return writer.writeYumMetadataChecksum(
+            claim.targetRepositoryId(), claim.asset(), body, contentType, expected, yumChecksum);
+      }
+      boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
       if (packument) {
         return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected);
       }
       return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize);
     }
-  }
-
-  /** The checksum files to write with a Yum maven-metadata.xml. The writer adds those on the target. */
-  private Set<HashType> discoveredYumChecksums(AssetClaim claim) {
-    String document = claim.asset().sourcePath();
-    if (!RepositoryDataMigrationPaths.isYumMavenMetadataDocument(claim.repositoryFormat(), document)) {
-      return Set.of();
-    }
-    return RepositoryDataMigrationPaths.yumMetadataChecksumTypes(migrationDao.findDiscoveredAssetSizes(
-        claim.asset().repositoryJobId(), RepositoryDataMigrationPaths.yumMetadataChecksumPaths(document)));
   }
 
   private int packageConcurrency(Long migrationJobId) {
@@ -402,11 +398,6 @@ class RepositoryDataMigrationWorker {
   }
 
   static boolean shouldValidateDownloadedSize(AssetClaim claim) {
-    if (RepositoryDataMigrationPaths.isYumMavenMetadataDocument(
-        claim.repositoryFormat(), claim.asset().sourcePath())) {
-      // The source can publish a longer or shorter document after discovery.
-      return false;
-    }
     if (claim.repositoryFormat() == RepositoryFormat.NPM
         && !claim.asset().sourcePath().toLowerCase().endsWith(".tgz")) {
       return false;

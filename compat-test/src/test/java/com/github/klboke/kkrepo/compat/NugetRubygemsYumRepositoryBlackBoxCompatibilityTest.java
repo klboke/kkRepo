@@ -539,7 +539,8 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       // Publish a same-length change, repeat unchanged, then repair just one stale target file.
       // Pass 5 transfers while a publisher has replaced the XML but not yet its checksums.
       // Pass 6 runs after that publisher has finished, and has nothing left to copy.
-      for (int pass = 1; pass <= 6; pass++) {
+      // Pass 7 finds the same outdated SHA-1 file on both servers.
+      for (int pass = 1; pass <= 7; pass++) {
         byte[] xml = yumMetadata(Math.min(pass, 2));
         if (pass <= 2) {
           assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
@@ -560,6 +561,12 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
             assert2xx("finish publishing", put(config.nexus.repository(repository, path + checksum.getKey()),
                 checksumBytes(checksum.getValue(), xml), "text/plain"));
           }
+        } else if (pass == 7) {
+          xml = yumMetadata(10);
+          for (Endpoint endpoint : created) {
+            assert2xx("outdated SHA-1", put(endpoint.repository(repository, path + ".sha1"),
+                "0".repeat(40).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+          }
         }
 
         String api = "/internal/migration/nexus/repository-data";
@@ -572,7 +579,7 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         long pending = discovery.path("discoveredAssets").asLong() - discovery.path("migratedAssets").asLong();
         assertEquals(switch (pass) {
           case 3, 6 -> 0;
-          case 4, 5 -> 1;
+          case 4, 5, 7 -> 1;
           default -> 5;
         }, pending, "pending transfers after discovery on pass " + pass);
         if (pass == 5) {
@@ -586,7 +593,7 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
 
         Exchange migrated = get(config.nexusPlus.repository(repository, path));
         assertBodyMatches("XML pass " + pass, get(config.nexus.repository(repository, path)), migrated, xml);
-        boolean published = pass != 5;
+        boolean published = pass != 5 && pass != 7;
         assertAll("checksums for pass " + pass, checksums.entrySet().stream().map(checksum -> () -> {
           String file = path + checksum.getKey();
           if (!published) {
@@ -614,10 +621,14 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
     byte[] sha1 = checksumBytes("SHA-1", xml);
     byte[] withNewline = java.util.Arrays.copyOf(sha1, 41);
     withNewline[40] = '\n';
+    byte[] sameLength = sha1.clone();
+    sameLength[39] = '\n';
     return Map.of(
         "verbatim/maven-metadata.xml", xml,
         "verbatim/maven-metadata.xml.sha1", withNewline,
         "verbatim/maven-metadata.xml.SHA256", checksumBytes("SHA-256", xml),
+        "short/maven-metadata.xml", xml,
+        "short/maven-metadata.xml.sha1", sameLength,
         "standalone/maven-metadata.xml.sha1", sha1);
   }
 

@@ -27,6 +27,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -261,129 +262,241 @@ class RepositoryDataMigrationWriterTest {
   private static final String YUM_XML = "org/acme/dist/maven-metadata.xml";
 
   @Test
-  void yumDocumentAndTheChecksumFilesOfTheSourceAreStoredTogether() {
+  void yumDocumentReplacesTheBareDigestsOfTheTargetAndAddsNoFile() {
     var target = new YumTarget();
-    target.writer.write(17L, yumSource(YUM_XML), new ByteArrayInputStream(SAMPLE), "application/xml", false,
-        target.writer.captureNpmPackument(17L, YUM_XML),
-        Set.of(HashType.SHA1, HashType.SHA256), null);
-    assertEquals(Set.of(YUM_XML, YUM_XML + ".sha1", YUM_XML + ".sha256"), target.assets.byPath.keySet());
-    assertArrayEquals(SAMPLE, target.served(YUM_XML));
-    assertEquals(digest(HashType.SHA1), target.text(YUM_XML + ".sha1"));
-    assertEquals(digest(HashType.SHA256), target.text(YUM_XML + ".sha256"));
-  }
-
-  @Test
-  void yumDocumentAlsoReplacesTheChecksumFilesOfTheTarget() {
-    var target = new YumTarget();
-    byte[] copied = (digest(HashType.SHA256) + "\n").getBytes(StandardCharsets.US_ASCII);
-    // Older than the start date of the job, or written by another job. The second one is not reproducible.
+    byte[] sameLength = ("0".repeat(63) + "\n").getBytes(StandardCharsets.US_ASCII);
+    byte[] longer = ("0".repeat(128) + "\n").getBytes(StandardCharsets.US_ASCII);
     target.store(YUM_XML + ".md5", "0".repeat(32).getBytes(StandardCharsets.US_ASCII));
-    target.store(YUM_XML + ".sha256", copied);
-    target.storeDocument(Set.of(HashType.SHA1));
-    assertEquals(digest(HashType.MD5), target.text(YUM_XML + ".md5"));
-    assertEquals(digest(HashType.SHA1), target.text(YUM_XML + ".sha1"));
-    assertArrayEquals(copied, target.served(YUM_XML + ".sha256"));
-    assertFalse(target.assets.byPath.containsKey(YUM_XML + ".sha512"));
-  }
-
-  @Test
-  void yumDocumentIsRejectedWhenItsChecksumFilesChangedBeforeTheLock() {
-    String path = YUM_XML + ".sha1";
-    byte[] bare = "0".repeat(40).getBytes(StandardCharsets.US_ASCII);
-    byte[] copied = ("0".repeat(40) + "\n").getBytes(StandardCharsets.US_ASCII);
-    var target = new YumTarget();
-    List<Runnable> changes = List.of(() -> target.store(path, bare), () -> target.store(path, copied),
-        () -> target.store(path, bare), () -> target.assets.byPath.remove(path));
-    target.store(YUM_XML, "older".getBytes(StandardCharsets.UTF_8));
-    for (Runnable change : changes) {
-      target.assets.beforeLock = change;
-      assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
-          () -> target.storeDocument(Set.of()));
-      assertEquals("older", new String(target.served(YUM_XML), StandardCharsets.UTF_8));
-    }
-    target.store(path, bare);
-    target.storeDocument(Set.of());
+    target.store(YUM_XML + ".sha256", sameLength);
+    target.store(YUM_XML + ".sha512", longer);
+    target.storeDocument(SAMPLE);
     assertArrayEquals(SAMPLE, target.served(YUM_XML));
-    assertEquals(digest(HashType.SHA1), target.text(path));
-  }
-
-  @Test
-  void yumChecksumThatWasStoredWithItsDocumentIsNotWrittenAgain() {
-    var target = new YumTarget();
-    String path = YUM_XML + ".sha1";
-    target.storeDocument(Set.of(HashType.SHA1));
-    var stored = target.assets.byPath.get(path);
-    int updates = target.assets.updates;
-    var result = target.writer.writeYumMetadataChecksum(17L, yumSource(path),
-        new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1)).orElseThrow();
-    assertEquals(stored.id(), result.assetId());
-    assertEquals(stored.assetBlobId(), result.assetBlobId());
-    assertEquals(updates, target.assets.updates);
-    // A file with a wrong recorded size is written again: the import of the document selects files by this size.
-    target.assets.byPath.put(path, YumAssetDao.bind(stored, stored.id(), stored.assetBlobId(), 41));
-    target.writer.writeYumMetadataChecksum(17L, yumSource(path),
-        new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1)).orElseThrow();
-    assertEquals(40L, target.assets.byPath.get(path).size());
-  }
-
-  @Test
-  void resumedYumChecksumItemsReplaceStaleBytesWithTheDigestOfTheTargetDocument() {
-    var target = new YumTarget();
-    target.store(YUM_XML, SAMPLE);
-    target.store(YUM_XML + ".sha1", "0".repeat(40).getBytes(StandardCharsets.US_ASCII));
-    // Ordinary uploads do not record a SHA-512, and an old row can miss it with no attributes.
-    target.assets.dropRecordedSha512(YUM_XML);
-    for (HashType type : HashType.values()) {
-      String path = YUM_XML + "." + type.ext();
-      var result = target.writer.writeYumMetadataChecksum(17L, yumSource(path),
-          new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, type)).orElseThrow();
-      assertEquals(digest(type), target.text(path), path);
-      assertEquals(target.assets.byPath.get(path).id(), result.assetId());
-      assertEquals(target.assets.byPath.get(path).assetBlobId(), result.assetBlobId());
-    }
-  }
-
-  @Test
-  void yumChecksumIsNotGeneratedFromAnAbsentOrReplacedDocument() {
-    var target = new YumTarget();
-    var sha1 = new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1);
-    var source = yumSource(YUM_XML + ".sha1");
-    assertTrue(target.writer.writeYumMetadataChecksum(17L, source, sha1).isEmpty());
-    target.store(YUM_XML, SAMPLE);
-    target.assets.beforeLock = () -> target.store(YUM_XML, "newer".getBytes(StandardCharsets.UTF_8));
-    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
-        () -> target.writer.writeYumMetadataChecksum(17L, source, sha1));
+    assertEquals(digest(HashType.MD5), target.text(YUM_XML + ".md5"));
+    assertArrayEquals(sameLength, target.served(YUM_XML + ".sha256"));
+    assertArrayEquals(longer, target.served(YUM_XML + ".sha512"));
     assertFalse(target.assets.byPath.containsKey(YUM_XML + ".sha1"));
   }
 
   @Test
-  void copiedYumChecksumIsRejectedWhenTheDocumentArrivedDuringItsDownload() {
+  void yumDocumentReplacesAChecksumFileWithoutReadableContent() {
     var target = new YumTarget();
     String path = YUM_XML + ".sha1";
-    var before = target.writer.captureNpmPackument(17L, path);
-    byte[] copied = "1".repeat(40).getBytes(StandardCharsets.US_ASCII);
-    target.writer.write(17L, yumSource(path), new ByteArrayInputStream(copied), "text/plain", false,
-        before, Set.of(), YUM_XML);
-    assertArrayEquals(copied, target.served(path));
-    target.store(YUM_XML, SAMPLE);
-    var again = target.writer.captureNpmPackument(17L, path);
-    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
-        () -> target.writer.write(17L, yumSource(path), new ByteArrayInputStream(copied), "text/plain", false,
-            again, Set.of(), YUM_XML));
+    target.store(path, "0".repeat(40).getBytes(StandardCharsets.US_ASCII));
+    target.storage.streams.clear();
+    target.storeDocument(SAMPLE);
+    assertEquals(digest(HashType.SHA1), target.text(path));
   }
 
   @Test
-  void copiedYumChecksumIsRejectedWhenTheDocumentArrivedBeforeTheRepositoryLock() {
+  void yumDocumentIsRejectedWhenAKnownChecksumFileChangedBeforeTheLock() {
+    String path = YUM_XML + ".sha1";
+    byte[] bare = "0".repeat(40).getBytes(StandardCharsets.US_ASCII);
+    byte[] copied = ("0".repeat(39) + "\n").getBytes(StandardCharsets.US_ASCII);
+    var target = new YumTarget();
+    target.store(YUM_XML, "older".getBytes(StandardCharsets.UTF_8));
+    target.store(path, bare);
+    for (Runnable change : List.<Runnable>of(
+        () -> target.store(path, copied), () -> target.store(path, bare), () -> target.assets.byPath.remove(path))) {
+      target.assets.beforeLock = change;
+      assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class, () -> target.storeDocument(SAMPLE));
+      assertEquals("older", target.text(YUM_XML));
+    }
+    target.store(path, bare);
+    target.storeDocument(SAMPLE);
+    assertEquals(digest(HashType.SHA1), target.text(path));
+  }
+
+  @Test
+  void yumDocumentRepairsAChecksumFileThatArrivedDuringItsImport() throws Exception {
+    var target = new YumTarget();
+    byte[] verbatim = ("0".repeat(63) + "\n").getBytes(StandardCharsets.US_ASCII);
+    target.assets.beforeInsert = () -> {
+      target.store(YUM_XML + ".sha1", "0".repeat(40).getBytes(StandardCharsets.US_ASCII));
+      target.store(YUM_XML + ".sha256", verbatim);
+    };
+    var result = target.storeDocument(SAMPLE);
+    assertEquals(target.assets.byPath.get(YUM_XML).id(), result.assetId());
+    assertEquals(digest(HashType.SHA1), target.text(YUM_XML + ".sha1"));
+    assertArrayEquals(verbatim, target.served(YUM_XML + ".sha256"));
+  }
+
+  @Test
+  void yumChecksumIsRepairedWhenTheDocumentArrivedDuringItsImport() throws Exception {
     var target = new YumTarget();
     String path = YUM_XML + ".sha1";
-    when(target.repositories.lockByName("yum-hosted")).thenAnswer(invocation -> {
-      target.store(YUM_XML, SAMPLE);
-      return Optional.empty();
-    }).thenReturn(Optional.empty());
+    target.assets.beforeInsert = () -> target.storeDocument(SAMPLE);
+    var result = target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    assertEquals(digest(HashType.SHA1), target.text(path));
+    assertEquals(target.assets.byPath.get(path).assetBlobId(), result.assetBlobId());
+  }
+
+  @Test
+  void yumChecksumWithoutADocumentKeepsItsSourceBytes() throws Exception {
+    var target = new YumTarget();
+    target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    assertEquals("0".repeat(40), target.text(YUM_XML + ".sha1"));
+    assertEquals(Set.of(YUM_XML + ".sha1"), target.assets.byPath.keySet());
+  }
+
+  @Test
+  void yumChecksumThatIsMoreThanTheDigestKeepsItsSourceBytes() throws Exception {
+    var target = new YumTarget();
+    target.storeDocument(SAMPLE);
+    for (HashType type : HashType.values()) {
+      String digest = digest(type);
+      for (String content : List.of(digest.substring(1) + "\n", digest + "\n", digest + "  maven-metadata.xml", "")) {
+        target.storeChecksum(type, content);
+        assertEquals(content, target.text(YUM_XML + "." + type.ext()));
+      }
+    }
+  }
+
+  @Test
+  void yumChecksumThatAgreesIsNotWrittenAgain() throws Exception {
+    var target = new YumTarget();
+    String path = YUM_XML + ".sha1";
+    target.storeDocument(SAMPLE);
+    target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    var stored = target.assets.byPath.get(path);
+    int updates = target.assets.updates;
+    var result = target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    assertEquals(stored.id(), result.assetId());
+    assertEquals(stored.assetBlobId(), result.assetBlobId());
+    assertEquals(updates, target.assets.updates);
+  }
+
+  @Test
+  void yumChecksumThatAgreesIsWrittenAgainWhenItsBlobCannotBeUsed() throws Exception {
+    String path = YUM_XML + ".sha1";
+    java.util.function.BiFunction<AssetBlobRecord, long[], AssetBlobRecord> with = (blob, values) ->
+        new AssetBlobRecord(blob.id(), values[0], blob.blobRef(), blob.blobRefHash(), blob.objectKey(),
+            blob.objectKeyHash(), blob.sha1(), blob.sha256(), blob.md5(), values[1], blob.contentType(),
+            blob.createdBy(), blob.createdByIp(), blob.blobCreatedAt(), blob.blobUpdatedAt(), blob.attributes());
+    List<java.util.function.BiConsumer<YumAssetDao, Long>> defects = List.of(
+        (assets, id) -> assets.deleted.add(id),
+        (assets, id) -> assets.blobs.computeIfPresent(id, (key, blob) -> with.apply(blob, new long[] {2, 40})),
+        (assets, id) -> assets.blobs.computeIfPresent(id, (key, blob) -> with.apply(blob, new long[] {1, 41})));
+    for (var defect : defects) {
+      var target = new YumTarget();
+      target.storeDocument(SAMPLE);
+      target.storeChecksum(HashType.SHA1, "0".repeat(40));
+      long broken = target.assets.byPath.get(path).assetBlobId();
+      defect.accept(target.assets, broken);
+      var result = target.storeChecksum(HashType.SHA1, "0".repeat(40));
+      assertTrue(result.assetBlobId() != broken);
+      assertEquals(result.assetBlobId(), target.assets.byPath.get(path).assetBlobId());
+      assertEquals(digest(HashType.SHA1), target.text(path));
+    }
+    // The asset row has its own size.
+    var target = new YumTarget();
+    target.storeDocument(SAMPLE);
+    target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    target.assets.byPath.computeIfPresent(path,
+        (key, asset) -> YumAssetDao.bind(asset, asset.id(), asset.assetBlobId(), 41));
+    target.storeChecksum(HashType.SHA1, "0".repeat(40));
+    assertEquals(40L, target.assets.byPath.get(path).size());
+  }
+
+  @Test
+  void yumChecksumsAreGeneratedFromTheTargetDocumentAlsoWithoutARecordedDigest() throws Exception {
+    var target = new YumTarget();
+    target.storeDocument(SAMPLE);
+    // Ordinary uploads do not record a SHA-512, and an old row can miss it with no attributes.
+    target.assets.dropRecordedSha512(YUM_XML);
+    for (HashType type : HashType.values()) {
+      target.storeChecksum(type, "A".repeat(digest(type).length()));
+      assertEquals(digest(type), target.text(YUM_XML + "." + type.ext()));
+    }
+  }
+
+  @Test
+  void yumChecksumIsNotGeneratedFromAReplacedDocument() {
+    var target = new YumTarget();
+    target.storeDocument(SAMPLE);
+    target.assets.beforeLock = () -> target.store(YUM_XML, "newer".getBytes(StandardCharsets.UTF_8));
     assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
-        () -> target.writer.write(17L, yumSource(path), new ByteArrayInputStream(new byte[40]), "text/plain", false,
-            target.writer.captureNpmPackument(17L, path), Set.of(), YUM_XML));
-    assertEquals(Set.of(YUM_XML), target.assets.byPath.keySet());
+        () -> target.storeChecksum(HashType.SHA1, "0".repeat(40)));
+    assertFalse(target.assets.byPath.containsKey(YUM_XML + ".sha1"));
+  }
+
+  @Test
+  void yumChecksumIsNotStoredWhenTheDocumentChangedDuringTheUpload() {
+    var target = new YumTarget();
+    target.storeDocument(SAMPLE);
+    // The first lock is the search for a file that agrees. The second one is in the write transaction.
+    target.assets.beforeLock = () -> target.assets.beforeLock =
+        () -> target.store(YUM_XML, "newer".getBytes(StandardCharsets.UTF_8));
+    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
+        () -> target.storeChecksum(HashType.SHA1, "0".repeat(40)));
+    assertFalse(target.assets.byPath.containsKey(YUM_XML + ".sha1"));
+  }
+
+  @Test
+  void yumRepairDoesNotReplaceACopyThatArrivedAfterItsDecision() {
+    String path = YUM_XML + ".sha1";
+    String bare = "0".repeat(40);
+    byte[] copy = ("0".repeat(39) + "\n").getBytes(StandardCharsets.US_ASCII);
+    var document = new YumTarget();
+    document.assets.beforeInsert = () -> {
+      document.store(path, bare.getBytes(StandardCharsets.US_ASCII));
+      document.assets.beforeLock = () -> document.store(path, copy);
+    };
+    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class, () -> document.storeDocument(SAMPLE));
+    assertArrayEquals(copy, document.served(path));
+
+    var existing = new YumTarget();
+    existing.storeDocument(SAMPLE);
+    existing.assets.beforeLock = () -> existing.store(path, copy);
+    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
+        () -> existing.storeChecksum(HashType.SHA1, bare));
+    assertArrayEquals(copy, existing.served(path));
+
+    var copied = new YumTarget();
+    copied.assets.beforeInsert = () -> {
+      copied.storeDocument(SAMPLE);
+      copied.assets.beforeLock = () -> copied.store(path, copy);
+    };
+    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
+        () -> copied.storeChecksum(HashType.SHA1, bare));
+    assertArrayEquals(copy, copied.served(path));
+  }
+
+  @Test
+  void aReusableBlobThatDisappearsBeforeTheWriteCausesAnotherDownload() {
+    var target = new YumTarget();
+    target.store("first.bin", SAMPLE);
+    long blob = target.assets.byPath.get("first.bin").assetBlobId();
+    var before = target.writer.captureNpmPackument(17L, YUM_XML);
+    target.assets.afterReuse = () -> target.assets.deleted.add(blob);
+    assertThrows(RepositoryDataMigrationWriter.StaleNpmPackumentException.class,
+        () -> target.writer.writeYumMetadataDocument(17L, yumSource(YUM_XML), new ByteArrayInputStream(SAMPLE),
+            "application/xml", before));
+    target.storeDocument(SAMPLE);
+    assertTrue(target.assets.byPath.get(YUM_XML).assetBlobId() != blob);
+  }
+
+  @Test
+  void inconsistentYumChecksumsAreThoseThatDoNotAgreeWithTheTargetDocument() throws Exception {
+    var target = new YumTarget();
+    var files = new java.util.LinkedHashMap<String, RepositoryDataMigrationDao.ExpectedContent>();
+    for (HashType type : HashType.values()) {
+      byte[] digest = digest(type).getBytes(StandardCharsets.US_ASCII);
+      files.put(YUM_XML + "." + type.ext(), new RepositoryDataMigrationDao.ExpectedContent(sha256(digest), digest.length));
+    }
+    var other = new RepositoryDataMigrationDao.ExpectedContent("0".repeat(64), 40);
+    files.put(YUM_XML, other);
+    files.put("org/acme/app-1.0.rpm.sha1", other);
+    files.put("absent/maven-metadata.xml.sha1", other);
+    assertEquals(Set.of(), target.writer.findInconsistentYumChecksums(17L, files));
+    target.storeDocument(SAMPLE);
+    assertEquals(Set.of(), target.writer.findInconsistentYumChecksums(17L, files));
+    // A digest with a line break is a copy. A repeated import must not transfer it again.
+    files.put(YUM_XML + ".sha1", new RepositoryDataMigrationDao.ExpectedContent("0".repeat(64), 41));
+    assertEquals(Set.of(), target.writer.findInconsistentYumChecksums(17L, files));
+    files.put(YUM_XML + ".sha1", other);
+    target.assets.dropRecordedSha512(YUM_XML);
+    assertEquals(Set.of(YUM_XML + ".sha1", YUM_XML + ".sha512"),
+        target.writer.findInconsistentYumChecksums(17L, files));
   }
 
   private static RepositoryDataMigrationAssetRecord yumSource(String path) {
@@ -434,9 +547,18 @@ class RepositoryDataMigrationWriterTest {
           writer.captureNpmPackument(17L, path));
     }
 
-    private void storeDocument(Set<HashType> discoveredChecksums) {
-      writer.write(17L, yumSource(YUM_XML), new ByteArrayInputStream(SAMPLE), "application/xml", false,
-          writer.captureNpmPackument(17L, YUM_XML), discoveredChecksums, null);
+    private RepositoryDataMigrationWriter.WriteResult storeDocument(byte[] content) {
+      return writer.writeYumMetadataDocument(17L, yumSource(YUM_XML), new ByteArrayInputStream(content),
+          "application/xml", writer.captureNpmPackument(17L, YUM_XML));
+    }
+
+    private RepositoryDataMigrationWriter.WriteResult storeChecksum(HashType type, String content)
+        throws java.io.IOException {
+      String path = YUM_XML + "." + type.ext();
+      return writer.writeYumMetadataChecksum(17L, yumSource(path),
+          new ByteArrayInputStream(content.getBytes(StandardCharsets.US_ASCII)), "text/plain",
+          writer.captureNpmPackument(17L, path),
+          new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, type));
     }
 
     private byte[] served(String path) {
@@ -453,6 +575,9 @@ class RepositoryDataMigrationWriterTest {
     private final Map<Long, AssetBlobRecord> blobs = new java.util.TreeMap<>();
     private long nextId = 1;
     private Runnable beforeLock = () -> { };
+    private Runnable beforeInsert = () -> { };
+    private Runnable afterReuse = () -> { };
+    private final Set<Long> deleted = new java.util.HashSet<>();
     private int updates;
 
     private YumAssetDao() {
@@ -482,8 +607,25 @@ class RepositoryDataMigrationWriterTest {
     }
 
     @Override
+    public Optional<AssetBlobRecord> lockLiveBlobById(long id) {
+      return deleted.contains(id) ? Optional.empty() : findBlobById(id);
+    }
+
+    @Override
+    public Map<Long, AssetBlobRecord> findBlobsByIds(java.util.Collection<Long> ids) {
+      var found = new java.util.TreeMap<>(blobs);
+      found.keySet().retainAll(ids);
+      return found;
+    }
+
+    @Override
     public Optional<AssetBlobRecord> findReusableBlobBySha256(long blobStoreId, String sha256, long size) {
-      return blobs.values().stream().filter(blob -> blob.sha256().equals(sha256)).findFirst();
+      var found = blobs.values().stream().filter(blob -> blob.sha256().equals(sha256) && blob.size() == size
+          && blob.blobStoreId() == blobStoreId && !deleted.contains(blob.id())).findFirst();
+      Runnable action = afterReuse;
+      afterReuse = () -> { };
+      action.run();
+      return found;
     }
 
     @Override
@@ -503,6 +645,9 @@ class RepositoryDataMigrationWriterTest {
 
     @Override
     public OptionalLong tryInsertAsset(AssetRecord record) {
+      Runnable action = beforeInsert;
+      beforeInsert = () -> { };
+      action.run();
       long id = nextId++;
       byPath.put(record.path(), bind(record, id, record.assetBlobId(), record.size()));
       return OptionalLong.of(id);

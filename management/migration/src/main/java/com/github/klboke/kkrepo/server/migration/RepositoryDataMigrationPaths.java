@@ -18,12 +18,8 @@ import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.swift.SwiftRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.terraform.TerraformRepositoryDataMigrationWriter;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Stream;
 
 final class RepositoryDataMigrationPaths {
   private static final List<String> MAVEN_CHECKSUM_SUFFIXES = List.of(".md5", ".sha1", ".sha256", ".sha512");
@@ -59,16 +55,11 @@ final class RepositoryDataMigrationPaths {
     return format == RepositoryFormat.YUM && path.substring(path.lastIndexOf('/') + 1).equals(METADATA_FILENAME);
   }
 
-  /**
-   * The document and algorithm of a Yum checksum file that generation reproduces, otherwise null.
-   * Another spelling of the suffix, or a length other than the bare digest, must be copied verbatim.
-   * Generation writes the digest in lowercase, also if the source file has uppercase digits.
-   */
-  static YumMetadataChecksum yumMetadataChecksum(RepositoryFormat format, String path, Long size) {
-    if (size == null) return null;
+  /** The document and algorithm of a checksum file next to a Yum maven-metadata.xml, otherwise null. */
+  static YumMetadataChecksum yumMetadataChecksum(RepositoryFormat format, String path) {
     for (HashType type : HashType.values()) {
       String suffix = "." + type.ext();
-      if (path.endsWith(suffix) && size == hexLength(type)) {
+      if (path.endsWith(suffix)) {
         String document = path.substring(0, path.length() - suffix.length());
         return isYumMavenMetadataDocument(format, document) ? new YumMetadataChecksum(document, type) : null;
       }
@@ -77,29 +68,27 @@ final class RepositoryDataMigrationPaths {
   }
 
   static List<String> yumMetadataChecksumPaths(String document) {
-    return Stream.of(HashType.values()).map(type -> document + "." + type.ext()).toList();
-  }
-
-  /** The types of the files, by path and size, that generation reproduces. */
-  static Set<HashType> yumMetadataChecksumTypes(Map<String, Long> sizes) {
-    Set<HashType> types = EnumSet.noneOf(HashType.class);
-    sizes.forEach((path, size) -> {
-      var checksum = yumMetadataChecksum(RepositoryFormat.YUM, path, size);
-      if (checksum != null) types.add(checksum.type());
-    });
-    return types;
-  }
-
-  private static int hexLength(HashType type) {
-    return switch (type) {
-      case MD5 -> 32;
-      case SHA1 -> 40;
-      case SHA256 -> 64;
-      case SHA512 -> 128;
-    };
+    return MAVEN_CHECKSUM_SUFFIXES.stream().map(document::concat).toList();
   }
 
   record YumMetadataChecksum(String documentPath, HashType type) {
+    int digestLength() {
+      return switch (type) {
+        case MD5 -> 32;
+        case SHA1 -> 40;
+        case SHA256 -> 64;
+        case SHA512 -> 128;
+      };
+    }
+
+    /** Only a file with the digest and nothing else can be generated. Any other content is copied. */
+    boolean isBareDigest(byte[] content) {
+      if (content.length != digestLength()) return false;
+      for (byte value : content) {
+        if (Character.digit(value, 16) < 0) return false;
+      }
+      return true;
+    }
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

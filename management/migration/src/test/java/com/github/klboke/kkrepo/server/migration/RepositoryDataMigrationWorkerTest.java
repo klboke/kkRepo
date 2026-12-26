@@ -420,69 +420,24 @@ class RepositoryDataMigrationWorkerTest {
   private static final String YUM_XML = "org/acme/dist/maven-metadata.xml";
 
   @Test
-  void yumChecksumIsWrittenFromTheTargetDocumentWithoutADownload() {
-    Fixture fixture = fixture();
-    try {
-      // Also the item of a job that an older version discovered, or that did not discover the document.
-      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".sha1", 40L);
-      NexusRestClient client = mock(NexusRestClient.class);
-      when(fixture.writer.writeYumMetadataChecksum(1L, claim.asset(),
-          new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1)))
-          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException())
-          .thenReturn(Optional.of(new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object")));
-      migrate(fixture, claim, client);
-      verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
-      org.mockito.Mockito.verifyNoInteractions(client);
-    } finally {
-      fixture.worker.shutdown();
-    }
-  }
-
-  @Test
-  void yumChecksumFailsAfterTheTargetDocumentKeepsChanging() {
-    Fixture fixture = fixture();
-    try {
-      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".sha1", 40L);
-      when(fixture.writer.writeYumMetadataChecksum(anyLong(), any(), any()))
-          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException());
-      migrate(fixture, claim, mock(NexusRestClient.class));
-      verify(fixture.writer, org.mockito.Mockito.times(5)).writeYumMetadataChecksum(anyLong(), any(), any());
-      verify(fixture.migrationDao).markAssetFailed(eq(claim), eq(5), any());
-    } finally {
-      fixture.worker.shutdown();
-    }
-  }
-
-  @Test
-  void yumChecksumKeepsItsSourceBytesWhenGenerationDoesNotCoverIt() throws Exception {
-    record Case(String path, long size, String absentDocument) {}
-    for (Case item : List.of(
-        new Case(YUM_XML + ".SHA1", 40, null),
-        new Case(YUM_XML + ".sha1", 41, null),
-        // The target has no document yet, thus the write checks that it stays absent.
-        new Case(YUM_XML + ".sha1", 40, YUM_XML))) {
+  void yumMetadataFilesAreDownloadedAgainAfterTheTargetChanged() throws Exception {
+    for (String path : List.of(YUM_XML, YUM_XML + ".sha1")) {
       Fixture fixture = fixture();
       try {
-        AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, item.path(), item.size());
-        NexusRestClient client = okClient(item.path());
-        var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(null, null);
-        var written = new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object");
-        when(fixture.writer.captureNpmPackument(1L, item.path())).thenReturn(before);
-        when(fixture.writer.writeYumMetadataChecksum(anyLong(), any(), any())).thenReturn(Optional.empty());
-        when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before)))
-            .thenReturn(written);
-        when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before),
-            eq(Set.of()), eq(YUM_XML))).thenReturn(written);
+        AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, path, 40L);
+        var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(20L, 30L);
+        var stale = new RepositoryDataMigrationWriter.StaleNpmPackumentException();
+        var written = new RepositoryDataMigrationWriter.WriteResult(null, 20L, 31L, "object");
+        when(fixture.writer.captureNpmPackument(1L, path)).thenReturn(before);
+        when(fixture.writer.writeYumMetadataDocument(eq(1L), eq(claim.asset()), any(), any(), eq(before)))
+            .thenThrow(stale).thenReturn(written);
+        when(fixture.writer.writeYumMetadataChecksum(eq(1L), eq(claim.asset()), any(), any(), eq(before),
+            eq(new RepositoryDataMigrationPaths.YumMetadataChecksum(YUM_XML, HashType.SHA1))))
+            .thenThrow(stale).thenReturn(written);
+        NexusRestClient client = okClient(path);
         migrate(fixture, claim, client);
-        verify(client).getRepositoryAsset("source", item.path());
-        if (item.absentDocument() == null) {
-          verify(fixture.writer, never()).writeYumMetadataChecksum(anyLong(), any(), any());
-          verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before));
-        } else {
-          verify(fixture.writer).write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before),
-              eq(Set.of()), eq(YUM_XML));
-        }
-        verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
+        verify(client, org.mockito.Mockito.times(2)).getRepositoryAsset("source", path);
+        verify(fixture.migrationDao).markAssetMigrated(claim, null, 20L, 31L);
       } finally {
         fixture.worker.shutdown();
       }
@@ -490,25 +445,60 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
-  void yumDocumentIsWrittenAgainWithItsDiscoveredChecksumsAfterTheTargetChanged() throws Exception {
+  void yumChecksumFailsAfterTheTargetDocumentKeepsChanging() throws Exception {
     Fixture fixture = fixture();
     try {
-      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML, 12L);
-      var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(20L, 30L);
-      var discovered = new java.util.HashMap<String, Long>();
-      discovered.put(YUM_XML + ".sha1", 40L);
-      discovered.put(YUM_XML + ".sha256", 65L);
-      discovered.put(YUM_XML + ".sha512", null);
-      when(fixture.migrationDao.findDiscoveredAssetSizes(eq(10L), any())).thenReturn(discovered);
-      when(fixture.writer.captureNpmPackument(1L, YUM_XML)).thenReturn(before);
-      when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(false), eq(before),
-          eq(Set.of(HashType.SHA1)), org.mockito.ArgumentMatchers.isNull()))
-          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException())
-          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(null, 20L, 31L, "object"));
-      NexusRestClient client = okClient(YUM_XML);
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".sha1", 40L);
+      when(fixture.writer.writeYumMetadataChecksum(anyLong(), any(), any(), any(), any(), any()))
+          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException());
+      NexusRestClient client = okClient(YUM_XML + ".sha1");
       migrate(fixture, claim, client);
-      verify(client, org.mockito.Mockito.times(2)).getRepositoryAsset("source", YUM_XML);
-      verify(fixture.migrationDao).markAssetMigrated(claim, null, 20L, 31L);
+      verify(client, org.mockito.Mockito.times(5)).getRepositoryAsset("source", YUM_XML + ".sha1");
+      verify(fixture.migrationDao).markAssetFailed(eq(claim), eq(5), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void yumChecksumWithAnotherSuffixIsCopied() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML + ".SHA1", 40L);
+      var before = new RepositoryDataMigrationWriter.NpmPackumentSnapshot(null, null);
+      when(fixture.writer.captureNpmPackument(1L, YUM_XML + ".SHA1")).thenReturn(before);
+      when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true), eq(before)))
+          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object"));
+      migrate(fixture, claim, okClient(YUM_XML + ".SHA1"));
+      verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void discoveryQueuesAReusableChecksumThatDoesNotAgreeWithTheTargetDocument() {
+    String sha1 = YUM_XML + ".sha1";
+    String digest = "a".repeat(64);
+    var checksums = Map.<String, Object>of("checksum", Map.of("sha256", digest));
+    var page = new RepositoryAssetPage("source", null, sha1, true, List.of(
+        yumFile(YUM_XML, 12L, "xml", checksums), yumFile(sha1, 40L, "sha1", checksums)), List.of());
+    var document = ByteBuffer.wrap(PersistenceHashes.pathHash(YUM_XML));
+    var checksum = ByteBuffer.wrap(PersistenceHashes.pathHash(sha1));
+    var target = new RepositoryDataMigrationDao.TargetAssetRef(null, 2L, 3L);
+    Fixture fixture = fixture();
+    try {
+      when(fixture.migrationDao.findMatchingTargetAssets(eq(9L), any()))
+          .thenReturn(Map.of(document, target, checksum, target));
+      when(fixture.writer.findInconsistentYumChecksums(9L, Map.of(
+          YUM_XML, new RepositoryDataMigrationDao.ExpectedContent(digest, 12),
+          sha1, new RepositoryDataMigrationDao.ExpectedContent(digest, 40))))
+          .thenReturn(Set.of(sha1));
+      invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
+          RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+      }, repositoryJob(RepositoryFormat.YUM, Map.of("sourceType", "HOSTED")), page, null, null, false);
+      verify(fixture.migrationDao).storeDiscoveryPage(eq(7L), eq(null), eq(sha1), eq(true), eq(false), any(),
+          eq(Map.of(document, target)));
     } finally {
       fixture.worker.shutdown();
     }

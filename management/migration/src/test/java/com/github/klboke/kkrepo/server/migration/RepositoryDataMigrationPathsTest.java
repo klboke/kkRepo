@@ -52,17 +52,23 @@ class RepositoryDataMigrationPathsTest {
     var lengths = java.util.Map.of(HashType.MD5, 32L, HashType.SHA1, 40L, HashType.SHA256, 64L, HashType.SHA512, 128L);
     lengths.forEach((type, length) -> {
       String path = xml + "." + type.ext();
-      assertEquals(new RepositoryDataMigrationPaths.YumMetadataChecksum(xml, type),
-          RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, length));
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, length + 1));
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path, null));
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.MAVEN2, path, length));
+      var checksum = RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path);
+      assertEquals(new RepositoryDataMigrationPaths.YumMetadataChecksum(xml, type), checksum);
+      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.MAVEN2, path));
       assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
-          xml + "." + type.ext().toUpperCase(java.util.Locale.ROOT), length));
+          xml + "." + type.ext().toUpperCase(java.util.Locale.ROOT)));
       assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
-          "org/acme/dist/dist-1.0.rpm." + type.ext(), length));
+          "org/acme/dist/dist-1.0.rpm." + type.ext()));
+      int digits = length.intValue();
+      for (String bare : new String[] {"a".repeat(digits), "F".repeat(digits), "0".repeat(digits)}) {
+        assertTrue(checksum.isBareDigest(bare.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+      }
+      for (String other : new String[] {"", "a".repeat(digits - 1), "a".repeat(digits - 1) + "\n",
+          "a".repeat(digits) + "\n", "g".repeat(digits)}) {
+        assertFalse(checksum.isBareDigest(other.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+      }
     });
-    assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, xml, 40L));
+    assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, xml));
     assertTrue(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, xml));
     assertFalse(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, "a/my-maven-metadata.xml"));
   }

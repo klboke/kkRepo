@@ -81,7 +81,6 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -8551,13 +8550,6 @@ public abstract class PersistenceApiContract {
     assertFalse(inTransaction(() -> dao.storeDiscoveryPage(repo, "four", "older", true, true, List.of(first), Map.of())));
     assertEquals(2, dao.jobProgress(job).totalAssets());
     assertEquals("ready", dao.findRepositoryJob(repo).orElseThrow().status());
-    assertTrue(dao.findDiscoveredAssetSizes(repo, List.of()).isEmpty());
-    assertTrue(dao.findDiscoveredAssetSizes(repo + 1, List.of(first.sourcePath())).isEmpty());
-    var sizes = new HashMap<String, Long>();
-    sizes.put(first.sourcePath(), first.size());
-    sizes.put(second.sourcePath(), second.size());
-    assertEquals(sizes, dao.findDiscoveredAssetSizes(repo,
-        List.of(first.sourcePath(), second.sourcePath(), "not/discovered")));
     assertTrue(dao.listRepositoriesForJobs(List.of()).isEmpty());
     assertEquals(1, dao.listRepositoriesForJobs(List.of(job, createMigrationJob(false))).size());
     var firstAttempt = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, 300));
@@ -8801,7 +8793,7 @@ public abstract class PersistenceApiContract {
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
     String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
     return new RepositoryDataMigrationAssetRecord(
-          null, repo, "source-asset-" + index, "source-component", path, PersistenceHashes.pathHash(path),
+          null, repo, "source-asset-" + index, "source-component", path, sha256(path),
           RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,
