@@ -490,7 +490,7 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
-  void yumDocumentIsWrittenWithTheBareChecksumFilesOfTheSourceAndTheTarget() throws Exception {
+  void yumDocumentIsWrittenAgainWithItsDiscoveredChecksumsAfterTheTargetChanged() throws Exception {
     Fixture fixture = fixture();
     try {
       AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, YUM_XML, 12L);
@@ -500,17 +500,34 @@ class RepositoryDataMigrationWorkerTest {
       discovered.put(YUM_XML + ".sha256", 65L);
       discovered.put(YUM_XML + ".sha512", null);
       when(fixture.migrationDao.findDiscoveredAssetSizes(eq(10L), any())).thenReturn(discovered);
-      // Older than the start date of the job, thus not discovered. The source wins where it was.
-      when(fixture.writer.findAssetSizes(eq(1L), any())).thenReturn(
-          Map.of(YUM_XML + ".md5", 32L, YUM_XML + ".sha256", 64L));
       when(fixture.writer.captureNpmPackument(1L, YUM_XML)).thenReturn(before);
       when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(false), eq(before),
-          eq(Set.of(HashType.MD5, HashType.SHA1)), org.mockito.ArgumentMatchers.isNull()))
+          eq(Set.of(HashType.SHA1)), org.mockito.ArgumentMatchers.isNull()))
+          .thenThrow(new RepositoryDataMigrationWriter.StaleNpmPackumentException())
           .thenReturn(new RepositoryDataMigrationWriter.WriteResult(null, 20L, 31L, "object"));
       NexusRestClient client = okClient(YUM_XML);
       migrate(fixture, claim, client);
-      verify(client).getRepositoryAsset("source", YUM_XML);
+      verify(client, org.mockito.Mockito.times(2)).getRepositoryAsset("source", YUM_XML);
       verify(fixture.migrationDao).markAssetMigrated(claim, null, 20L, 31L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aDeadlockInTheCompletionUpdateIsRetriedWithoutAnotherDownload() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.MAVEN2, "com/acme/app.jar");
+      NexusRestClient client = okClient("com/acme/app.jar");
+      when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true)))
+          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(20L, 30L, 40L, "object"));
+      org.mockito.Mockito.doThrow(new org.springframework.dao.CannotAcquireLockException("deadlock")).doNothing()
+          .when(fixture.migrationDao).markAssetMigrated(claim, 20L, 30L, 40L);
+      migrate(fixture, claim, client);
+      verify(fixture.migrationDao, org.mockito.Mockito.times(2)).markAssetMigrated(claim, 20L, 30L, 40L);
+      verify(client).getRepositoryAsset("source", "com/acme/app.jar");
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
     } finally {
       fixture.worker.shutdown();
     }
@@ -599,7 +616,8 @@ class RepositoryDataMigrationWorkerTest {
         migrationDao,
         writer,
         new RepositoryDataMigrationWorker(
-            new ObjectMapper(), migrationJobDao, migrationDao, migrationService, writer, transactions));
+            new ObjectMapper(), migrationJobDao, migrationDao, migrationService, writer, transactions,
+            new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(transactions, 3, 0)));
   }
 
   private static RepositoryDataMigrationRepositoryRecord repositoryJob(

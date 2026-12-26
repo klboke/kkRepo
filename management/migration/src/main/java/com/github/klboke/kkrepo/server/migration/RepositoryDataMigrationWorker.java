@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrati
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
 import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
+import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +25,6 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,7 +41,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -64,6 +63,7 @@ class RepositoryDataMigrationWorker {
   private final RepositoryDataMigrationService migrationService;
   private final RepositoryDataMigrationWriter writer;
   private final TransactionTemplate transactionTemplate;
+  private final TransientTransactionRetry transactionRetry;
   private final ExecutorService executor;
   private final ExecutorService triggerExecutor;
   private final Set<String> runningTriggers = ConcurrentHashMap.newKeySet();
@@ -74,13 +74,15 @@ class RepositoryDataMigrationWorker {
       RepositoryDataMigrationDao migrationDao,
       RepositoryDataMigrationService migrationService,
       RepositoryDataMigrationWriter writer,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      TransientTransactionRetry transactionRetry) {
     this.objectMapper = objectMapper;
     this.migrationJobDao = migrationJobDao;
     this.migrationDao = migrationDao;
     this.migrationService = migrationService;
     this.writer = writer;
     this.transactionTemplate = new TransactionTemplate(transactionManager);
+    this.transactionRetry = transactionRetry;
     this.executor = Executors.newFixedThreadPool(MAX_CONCURRENCY, threadFactory("repository-data-migration-"));
     this.triggerExecutor = Executors.newCachedThreadPool(threadFactory("repository-data-migration-trigger-"));
   }
@@ -207,7 +209,7 @@ class RepositoryDataMigrationWorker {
         if (content != null) expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
       }
     }
-    boolean stored = transactionTemplate.execute(status -> {
+    boolean stored = transactionRetry.execute("Store discovery page for " + repositoryJob.sourceRepositoryName(), () -> {
       long target = repositoryJob.targetRepositoryId();
       Map<ByteBuffer, TargetAssetRef> existingTargets = migrationDao.findTargetAssetsByPathHash(target, immutablePaths);
       if (!expected.isEmpty()) {
@@ -304,82 +306,83 @@ class RepositoryDataMigrationWorker {
   private void migrateOne(AssetClaim claim, NexusRestClient client, boolean checksumValidation) {
     try {
       if (!shouldMigrateSourceAsset(claim.repositoryFormat(), claim.asset().sourcePath())) {
-        migrationDao.markAssetMigrated(claim, null, null, null);
+        recordCompletion(claim, () -> migrationDao.markAssetMigrated(claim, null, null, null));
         return;
       }
       RepositoryDataMigrationWriter.WriteResult result = downloadAndWrite(claim, client, checksumValidation);
-      migrationDao.markAssetMigrated(claim,
+      recordCompletion(claim, () -> migrationDao.markAssetMigrated(claim,
           result.componentId(),
           result.assetId(),
-          result.assetBlobId());
+          result.assetBlobId()));
     } catch (Exception e) {
       log.warn("repository data asset migration failed for repo={} path={}",
           claim.sourceRepositoryName(), claim.asset().sourcePath(), e);
-      migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e));
+      recordCompletion(claim, () -> migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e)));
     }
+  }
+
+  // The file is already stored. A deadlock on its foreign keys must not send the item back to the queue,
+  // where it stays until its lease expires and nothing starts the job again.
+  private void recordCompletion(AssetClaim claim, Runnable update) {
+    transactionRetry.retryTransaction("Record migration result for asset " + claim.asset().id(), () -> {
+      update.run();
+      return null;
+    });
   }
 
   private RepositoryDataMigrationWriter.WriteResult downloadAndWrite(
       AssetClaim claim, NexusRestClient client, boolean checksumValidation) throws IOException, InterruptedException {
-    boolean packument = RepositoryDataMigrationPaths.requiresRefresh(
-        claim.repositoryFormat(), claim.asset().sourcePath());
-    Set<HashType> yumChecksums = yumChecksumsToGenerate(claim);
-    var yumChecksum = RepositoryDataMigrationPaths.yumMetadataChecksum(
-        claim.repositoryFormat(), claim.asset().sourcePath(), claim.asset().size());
     for (int attempt = 1; ; attempt++) {
-      var expected = packument
-          ? writer.captureNpmPackument(claim.targetRepositoryId(), claim.asset().sourcePath()) : null;
-      if (yumChecksum != null) {
-        // Describe the document on the target. The source can publish between two downloads.
-        try {
-          var generated = writer.writeYumMetadataChecksum(claim.targetRepositoryId(), claim.asset(), yumChecksum);
-          if (generated.isPresent()) return generated.get();
-        } catch (RepositoryDataMigrationWriter.StaleNpmPackumentException stale) {
-          if (attempt >= MAX_ATTEMPTS) throw stale;
-          continue;
-        }
-      }
-      HttpResponse<InputStream> response = client.getRepositoryAsset(
-          claim.sourceRepositoryName(), claim.asset().sourcePath());
-      try (InputStream body = response.body()) {
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-          throw new IOException("Source asset returned HTTP " + response.statusCode()
-              + " for " + claim.sourceRepositoryName() + "/" + claim.asset().sourcePath());
-        }
-        String contentType = response.headers().firstValue("Content-Type").orElse(claim.asset().contentType());
-        boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
-        if (!yumChecksums.isEmpty() || yumChecksum != null) {
-          return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected,
-              yumChecksums, yumChecksum == null ? null : yumChecksum.documentPath());
-        }
-        if (packument) {
-          return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected);
-        }
-        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize);
+      try {
+        return downloadAndWriteOnce(claim, client, checksumValidation);
       } catch (RepositoryDataMigrationWriter.StaleNpmPackumentException stale) {
         if (attempt >= MAX_ATTEMPTS) throw stale;
       }
     }
   }
 
-  /**
-   * The checksum files that are written together with a Yum maven-metadata.xml: those of the source,
-   * and those on the target that this job did not discover because they are older than its start date.
-   */
-  private Set<HashType> yumChecksumsToGenerate(AssetClaim claim) {
+  private RepositoryDataMigrationWriter.WriteResult downloadAndWriteOnce(
+      AssetClaim claim, NexusRestClient client, boolean checksumValidation) throws IOException, InterruptedException {
+    var yumChecksum = RepositoryDataMigrationPaths.yumMetadataChecksum(
+        claim.repositoryFormat(), claim.asset().sourcePath(), claim.asset().size());
+    if (yumChecksum != null) {
+      // Describe the document on the target. The source can publish between two downloads.
+      var generated = writer.writeYumMetadataChecksum(claim.targetRepositoryId(), claim.asset(), yumChecksum);
+      if (generated.isPresent()) return generated.get();
+    }
+    Set<HashType> yumChecksums = discoveredYumChecksums(claim);
+    boolean packument = RepositoryDataMigrationPaths.requiresRefresh(
+        claim.repositoryFormat(), claim.asset().sourcePath());
+    var expected = packument
+        ? writer.captureNpmPackument(claim.targetRepositoryId(), claim.asset().sourcePath()) : null;
+    HttpResponse<InputStream> response = client.getRepositoryAsset(
+        claim.sourceRepositoryName(), claim.asset().sourcePath());
+    try (InputStream body = response.body()) {
+      if (response.statusCode() < 200 || response.statusCode() >= 300) {
+        throw new IOException("Source asset returned HTTP " + response.statusCode()
+            + " for " + claim.sourceRepositoryName() + "/" + claim.asset().sourcePath());
+      }
+      String contentType = response.headers().firstValue("Content-Type").orElse(claim.asset().contentType());
+      boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
+      if (!yumChecksums.isEmpty() || yumChecksum != null) {
+        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected,
+            yumChecksums, yumChecksum == null ? null : yumChecksum.documentPath());
+      }
+      if (packument) {
+        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected);
+      }
+      return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize);
+    }
+  }
+
+  /** The checksum files to write with a Yum maven-metadata.xml. The writer adds those on the target. */
+  private Set<HashType> discoveredYumChecksums(AssetClaim claim) {
     String document = claim.asset().sourcePath();
     if (!RepositoryDataMigrationPaths.isYumMavenMetadataDocument(claim.repositoryFormat(), document)) {
       return Set.of();
     }
-    List<String> paths = Stream.of(HashType.values()).map(type -> document + "." + type.ext()).toList();
-    Map<String, Long> sizes = new HashMap<>(writer.findAssetSizes(claim.targetRepositoryId(), paths));
-    sizes.putAll(migrationDao.findDiscoveredAssetSizes(claim.asset().repositoryJobId(), paths));
-    Set<HashType> types = EnumSet.noneOf(HashType.class);
-    sizes.forEach((path, size) -> {
-      var checksum = RepositoryDataMigrationPaths.yumMetadataChecksum(claim.repositoryFormat(), path, size);
-      if (checksum != null) types.add(checksum.type());
-    });
-    return types;
+    return RepositoryDataMigrationPaths.yumMetadataChecksumTypes(migrationDao.findDiscoveredAssetSizes(
+        claim.asset().repositoryJobId(), RepositoryDataMigrationPaths.yumMetadataChecksumPaths(document)));
   }
 
   private int packageConcurrency(Long migrationJobId) {

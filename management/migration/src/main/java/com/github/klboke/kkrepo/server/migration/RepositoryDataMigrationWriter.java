@@ -69,6 +69,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -262,12 +263,33 @@ class RepositoryDataMigrationWriter {
     this.huggingFaceRegistry = huggingFaceRegistry;
   }
 
-  /** The size of each path that exists on the target. */
-  Map<String, Long> findAssetSizes(long repositoryId, List<String> paths) {
+  /** The checksum files that belong to a Yum maven-metadata.xml: those of the job and those on the target. */
+  private Set<HashType> yumChecksumTypes(long repositoryId, String document, Set<HashType> discovered) {
     Map<String, Long> sizes = new LinkedHashMap<>();
-    paths.forEach(path -> assetDao.findAssetByPath(repositoryId, path)
-        .ifPresent(asset -> sizes.put(path, asset.size())));
-    return sizes;
+    findYumChecksums(repositoryId, document).forEach((path, asset) -> sizes.put(path, asset.size()));
+    Set<HashType> types = RepositoryDataMigrationPaths.yumMetadataChecksumTypes(sizes);
+    types.addAll(discovered);
+    return types;
+  }
+
+  private Map<String, AssetRecord> findYumChecksums(long repositoryId, String document) {
+    return assetDao.findAssetsByPaths(repositoryId, RepositoryDataMigrationPaths.yumMetadataChecksumPaths(document));
+  }
+
+  /**
+   * Each migration of a Yum maven-metadata.xml or of its generated checksums locks the document first, then the
+   * checksum files, then components and blobs. The foreign keys of a migration item lock in the same order.
+   */
+  private Optional<AssetRecord> lockYumDocument(RepositoryRecord repository, String path) {
+    Optional<AssetRecord> document = assetDao.findAssetByPath(repository.id(), path);
+    if (document.isPresent()) {
+      return Optional.of(assetDao.findAssetByIdForUpdate(document.get().id())
+          .orElseThrow(StaleNpmPackumentException::new));
+    }
+    // An absent document has no row to lock. Its insert needs a foreign key lock on the repository row.
+    repositoryDao.lockByName(repository.name());
+    if (assetDao.findAssetByPath(repository.id(), path).isPresent()) throw new StaleNpmPackumentException();
+    return Optional.empty();
   }
 
   NpmPackumentSnapshot captureNpmPackument(long repositoryId, String path) {
@@ -286,7 +308,7 @@ class RepositoryDataMigrationWriter {
   }
 
   /**
-   * @param yumChecksums checksum files to write in the same transaction as a Yum maven-metadata.xml
+   * @param yumChecksums the discovered checksum files to write in the transaction of a Yum maven-metadata.xml
    * @param absentYumDocument the document of a Yum checksum file, which must still be absent at commit
    */
   WriteResult write(long targetRepositoryId, RepositoryDataMigrationAssetRecord source, InputStream body,
@@ -405,8 +427,12 @@ class RepositoryDataMigrationWriter {
     Map<MavenPath, WriteResult> checksumResults = new LinkedHashMap<>();
     try {
       validateHuggingFaceMigration(source, upload, huggingFaceIdentity);
+      boolean yumDocument = RepositoryDataMigrationPaths.isYumMavenMetadataDocument(
+          repository.format(), source.sourcePath());
+      Set<HashType> yumTypes = yumDocument
+          ? yumChecksumTypes(repository.id(), source.sourcePath(), yumChecksums) : Set.of();
       checksumUploads.putAll(generatedMavenChecksumUploads(
-          repository, storage, source, upload.digests(), yumChecksums));
+          repository, storage, source, upload.digests(), yumTypes));
       String contentType = firstNonBlank(source.contentType(), responseContentType);
       WriteResult result = transactionRetry.execute(
           "Persist migrated asset " + repository.name() + "/" + source.sourcePath(),
@@ -414,12 +440,20 @@ class RepositoryDataMigrationWriter {
             if (repository.format() == RepositoryFormat.DOCKER && dockerRegistryDao != null) {
               dockerRegistryDao.lockRepositoryForMutation(repository.id());
             }
-            WriteResult persisted = persist(repository, source, upload, contentType, null, expectedPackument, null);
-            if (absentYumDocument != null
-                && assetDao.findAssetByPathForUpdate(repository.id(), absentYumDocument).isPresent()) {
-              // The document and its checksums arrived during this download. Generate from it instead.
+            if (absentYumDocument != null && lockYumDocument(repository, absentYumDocument).isPresent()) {
+              // The document arrived during this download. Generate from it instead.
               throw new StaleNpmPackumentException();
             }
+            if (yumDocument) {
+              lockYumDocument(repository, source.sourcePath());
+              assetDao.findAssetsByIdsForUpdate(findYumChecksums(repository.id(), source.sourcePath())
+                  .values().stream().map(AssetRecord::id).toList());
+              // Another job can add, replace or remove a checksum file until this point.
+              if (!yumTypes.equals(yumChecksumTypes(repository.id(), source.sourcePath(), yumChecksums))) {
+                throw new StaleNpmPackumentException();
+              }
+            }
+            WriteResult persisted = persist(repository, source, upload, contentType, null, expectedPackument, null);
             indexMigratedDockerAsset(repository, source, upload, contentType, persisted);
             projectMigratedHuggingFace(
                 repository, source, upload, contentType, persisted, huggingFaceIdentity);
@@ -464,7 +498,8 @@ class RepositoryDataMigrationWriter {
   }
 
   /**
-   * Writes a Yum checksum file from the maven-metadata.xml on the target, without a download.
+   * Makes a Yum checksum file agree with the maven-metadata.xml on the target, without a download. A file that
+   * already agrees, usually because the document was stored with it, is reused without a write.
    * Returns empty if the target has no document yet.
    */
   Optional<WriteResult> writeYumMetadataChecksum(long targetRepositoryId,
@@ -477,19 +512,17 @@ class RepositoryDataMigrationWriter {
     AssetBlobRecord documentBlob = assetDao.findBlobById(document.assetBlobId())
         .orElseThrow(StaleNpmPackumentException::new);
     byte[] payload = ChecksumPayload.format(blobDigest(storage, documentBlob, checksum.type()));
+    String operation = "Persist checksum " + repository.name() + "/" + source.sourcePath();
+    Optional<WriteResult> stored = transactionRetry.execute(operation,
+        () -> lockMatchingYumChecksum(repository, document, source.sourcePath(), payload));
+    if (stored.isPresent()) return stored;
     DigestedUpload upload = uploadWithDigests(
         repository, storage, source, new ByteArrayInputStream(payload), false);
     try {
-      WriteResult result = transactionRetry.execute(
-          "Persist checksum " + repository.name() + "/" + source.sourcePath(), () -> {
-            // Lock the document before its checksum, in the order of the document's own transaction.
-            var current = assetDao.findAssetByIdForUpdate(document.id());
-            if (!NpmPackumentSnapshot.of(Optional.of(document)).equals(NpmPackumentSnapshot.of(current))) {
-              throw new StaleNpmPackumentException();
-            }
-            return persist(repository, source, upload,
-                firstNonBlank(source.contentType(), MavenContentType.CHECKSUM), null, null, null);
-          });
+      WriteResult result = transactionRetry.execute(operation,
+          () -> lockMatchingYumChecksum(repository, document, source.sourcePath(), payload)
+              .orElseGet(() -> persist(repository, source, upload,
+                  firstNonBlank(source.contentType(), MavenContentType.CHECKSUM), null, null, null)));
       cleanupUnusedUploadedBlob(storage, repository.blobStoreId(), upload, result);
       return Optional.of(result);
     } catch (RuntimeException e) {
@@ -498,6 +531,22 @@ class RepositoryDataMigrationWriter {
     } finally {
       deleteTemp(upload);
     }
+  }
+
+  /** Locks the unchanged document and its checksum file. Returns the file if it has the payload. */
+  private Optional<WriteResult> lockMatchingYumChecksum(
+      RepositoryRecord repository, AssetRecord document, String path, byte[] payload) {
+    var current = assetDao.findAssetByIdForUpdate(document.id());
+    if (!NpmPackumentSnapshot.of(Optional.of(document)).equals(NpmPackumentSnapshot.of(current))) {
+      throw new StaleNpmPackumentException();
+    }
+    String sha256 = hex(digest(HashType.SHA256.javaAlgorithm()).digest(payload));
+    return assetDao.findAssetByPath(repository.id(), path)
+        .flatMap(asset -> assetDao.findAssetByIdForUpdate(asset.id()))
+        .filter(asset -> asset.assetBlobId() != null && Objects.equals(asset.size(), (long) payload.length))
+        .flatMap(asset -> assetDao.findBlobById(asset.assetBlobId())
+            .filter(blob -> sha256.equalsIgnoreCase(blob.sha256()))
+            .map(blob -> new WriteResult(asset.componentId(), asset.id(), blob.id(), blob.objectKey())));
   }
 
   private static String blobDigest(BlobStorage storage, AssetBlobRecord blob, HashType type) {
@@ -538,7 +587,7 @@ class RepositoryDataMigrationWriter {
     Map<GeneratedMavenChecksum, Digests> payloads = new LinkedHashMap<>();
     Map<String, Long> sizes = new LinkedHashMap<>();
     for (var checksum : generatedMavenChecksums(mainPath, digests)) {
-      if (!maven && yumChecksums.stream().noneMatch(type -> checksum.path().path().endsWith("." + type.ext()))) {
+      if (!maven && !yumChecksums.contains(checksum.path().hashType())) {
         continue;
       }
       byte[] bytes = checksum.payload();

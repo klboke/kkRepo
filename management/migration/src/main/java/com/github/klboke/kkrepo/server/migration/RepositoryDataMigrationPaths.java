@@ -18,8 +18,12 @@ import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.swift.SwiftRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.terraform.TerraformRepositoryDataMigrationWriter;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 
 final class RepositoryDataMigrationPaths {
   private static final List<String> MAVEN_CHECKSUM_SUFFIXES = List.of(".md5", ".sha1", ".sha256", ".sha512");
@@ -40,8 +44,7 @@ final class RepositoryDataMigrationPaths {
     };
   }
 
-  // Permissive Yum repositories store the source checksum files verbatim.
-  // Only MAVEN2 regenerates them when the XML is imported.
+  // Permissive Yum repositories store the XML and its checksum files as separate files.
   private static boolean isYumMavenMetadata(String path) {
     int nameStart = path.lastIndexOf('/') + 1;
     if (!path.startsWith(METADATA_FILENAME, nameStart)) {
@@ -71,6 +74,20 @@ final class RepositoryDataMigrationPaths {
       }
     }
     return null;
+  }
+
+  static List<String> yumMetadataChecksumPaths(String document) {
+    return Stream.of(HashType.values()).map(type -> document + "." + type.ext()).toList();
+  }
+
+  /** The types of the files, by path and size, that generation reproduces. */
+  static Set<HashType> yumMetadataChecksumTypes(Map<String, Long> sizes) {
+    Set<HashType> types = EnumSet.noneOf(HashType.class);
+    sizes.forEach((path, size) -> {
+      var checksum = yumMetadataChecksum(RepositoryFormat.YUM, path, size);
+      if (checksum != null) types.add(checksum.type());
+    });
+    return types;
   }
 
   private static int hexLength(HashType type) {
