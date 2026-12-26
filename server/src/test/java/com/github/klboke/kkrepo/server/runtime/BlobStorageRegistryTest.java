@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,6 +20,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.BlobStoreDeletionService;
 import com.github.klboke.kkrepo.server.support.dao.BlobStoreDaoAdapter;
+import com.github.klboke.kkrepo.storage.azure.AzureBlobStoreProvider;
+import com.github.klboke.kkrepo.storage.azure.config.AzureStorageProperties;
 import com.github.klboke.kkrepo.storage.file.FileBlobStorageFactory;
 import com.github.klboke.kkrepo.storage.file.FileBlobStoreProvider;
 import com.github.klboke.kkrepo.storage.file.FileBlobStoreConfig;
@@ -59,6 +62,32 @@ import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 class BlobStorageRegistryTest {
+  @Test
+  void comparesResolvedEnginesWithoutOpeningClientsOrComparingCredentials() {
+    var defaults = new S3StorageProperties();
+    defaults.setEngine("oss-native");
+    var registry = new BlobStorageRegistry(null, List.of(
+        new S3BlobStoreProvider(null, defaults), new FileBlobStoreProvider(null),
+        new AzureBlobStoreProvider(null, new AzureStorageProperties())), false, null, null);
+    var oss = backend("s3", Map.of("engine", "oss-native"));
+    var aws = backend("s3", Map.of("engine", "aws-s3"));
+    var file = backend("file", Map.of("engine", "file"));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "oss")), oss));
+    assertTrue(registry.sameBackend(backend("s3", Map.of()), oss));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "aws")), aws));
+    assertTrue(registry.sameBackend(backend("file", Map.of()), file));
+    assertTrue(registry.sameBackend(backend("s3", Map.of("engine", "file")), file));
+    assertTrue(registry.sameBackend(backend("azure-blob", Map.of("credentialType", "managed-identity")),
+        backend("azure", Map.of("engine", "azure", "credentialType", "default"))));
+    assertFalse(registry.sameBackend(file, oss));
+    assertFalse(registry.sameBackend(aws, oss));
+    assertFalse(registry.sameBackend(backend("s3", Map.of()), aws));
+  }
+
+  private static BlobStoreRecord backend(String type, Map<String, Object> attributes) {
+    return new BlobStoreRecord(null, "store", type, null, null, null, "", attributes);
+  }
+
   @Test
   void uncachedRefreshPreservesWrapperCreatedAfterItsDatabaseSnapshot() throws Exception {
     BlobStoreDao dao = mock(BlobStoreDao.class);
@@ -411,6 +440,38 @@ class BlobStorageRegistryTest {
     assertEquals("new-bucket", siblingNode.descriptorFor(1).bucket());
     assertEquals(1, broadcaster.publishCalls);
     assertEquals(0, dao.findByIdCalls);
+  }
+
+  @Test
+  void ossIdentityChangeReplacesWrappersOnBothReplicasWithoutRequiringNewKeys() {
+    var dao = new InMemoryBlobStoreDao();
+    var defaults = new S3StorageProperties();
+    var broadcaster = new InMemoryBroadcaster();
+    var factory = mock(S3BlobStorageFactory.class);
+    when(factory.forStore(any())).thenAnswer(invocation -> mock(BlobStorage.class));
+    var first = registry(dao, factory, null, defaults, true, broadcaster);
+    var second = registry(dao, factory, null, defaults, true, broadcaster);
+    try {
+      dao.put(ossRoleStore("ecs-ram-role"));
+      first.warmUpBlobStoreCatalog();
+      second.warmUpBlobStoreCatalog();
+      var firstEcs = first.forBlobStoreId(1);
+      var secondEcs = second.forBlobStoreId(1);
+      dao.put(ossRoleStore("oidc-role-arn"));
+      first.refreshAllAndBroadcast();
+      assertNotSame(firstEcs, first.forBlobStoreId(1));
+      assertNotSame(secondEcs, second.forBlobStoreId(1));
+      assertEquals("oidc-role-arn", second.descriptorFor(1).attributes().get("credentialSource"));
+    } finally {
+      first.shutdown();
+      second.shutdown();
+    }
+  }
+
+  private static BlobStoreRecord ossRoleStore(String role) {
+    return new BlobStoreRecord(1L, "oss", "s3", "https://oss-cn-hangzhou.aliyuncs.com",
+        "cn-hangzhou", "bucket", "", Map.of("engine", "oss-native", "credentialSource", role,
+            "accessKey", "", "secretKey", ""));
   }
 
   @Test

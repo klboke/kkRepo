@@ -14,6 +14,9 @@ public final class RepositoryRequestAttributes {
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.TERRAFORM_URL_TOKEN_SEGMENT";
   public static final String INTERNAL_SCANNER_REQUEST =
       "com.github.klboke.kkrepo.server.securityscan.ArtifactDownloadPolicy.INTERNAL_SCANNER_REQUEST";
+  /** Set when a client sends this request in normal use and the repository always refuses it. */
+  public static final String EXPECTED_REFUSAL =
+      "com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.EXPECTED_REFUSAL";
 
   private RepositoryRequestAttributes() {}
 }

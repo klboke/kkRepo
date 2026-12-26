@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 import org.apache.maven.artifact.versioning.ComparableVersion;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.CacheControl;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,9 +22,13 @@ public class VersionUpdateController {
       Pattern.compile("^[0-9]+(?:\\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?$");
 
   private final LatestReleaseSource latestReleaseSource;
+  private final boolean enabled;
 
-  VersionUpdateController(LatestReleaseSource latestReleaseSource) {
+  VersionUpdateController(
+      LatestReleaseSource latestReleaseSource,
+      @Value("${kkrepo.version-update.enabled:true}") boolean enabled) {
     this.latestReleaseSource = latestReleaseSource;
+    this.enabled = enabled;
   }
 
   @GetMapping("/internal/version-update")
@@ -33,6 +38,9 @@ public class VersionUpdateController {
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.BAD_REQUEST,
             "Invalid release version"));
+    if (!enabled) {
+      return unavailableResponse();
+    }
     LatestRelease latest;
     try {
       latest = latestReleaseSource.fetch();
@@ -51,12 +59,15 @@ public class VersionUpdateController {
         current,
         latestVersion,
         updateAvailable,
-        latest.url().toString());
+        latest.url().toString(),
+        null);
     return noStore(response);
   }
 
   private ResponseEntity<VersionUpdateResponse> unavailableResponse() {
-    return noStore(new VersionUpdateResponse("unavailable", null, null, null, null));
+    // Only an explicit opt-out should stop polling. GitHub failures are retryable.
+    return noStore(new VersionUpdateResponse(
+        "unavailable", null, null, null, null, enabled ? null : Boolean.FALSE));
   }
 
   private ResponseEntity<VersionUpdateResponse> noStore(VersionUpdateResponse response) {
@@ -83,5 +94,6 @@ public class VersionUpdateController {
       String currentVersion,
       String latestVersion,
       Boolean updateAvailable,
-      String releaseUrl) {}
+      String releaseUrl,
+      Boolean enabled) {}
 }
