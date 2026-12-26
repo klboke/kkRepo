@@ -83,6 +83,7 @@ For the Nexus-compatible repository entrypoints, the baseline mapping is:
 | Generic repository `PUT` | `edit` |
 | Generic repository `DELETE` | `delete` |
 | Nexus Components API `POST /service/rest/v1/components` | repository `edit`; for Raw and Maven, `edit` on every destination path (see below) |
+| Nexus Assets API under `/service/rest/v1/assets` | `browse` for the list, `read` for one asset, `delete` for the deletion |
 | Manage repository configuration | repository administration privilege |
 | Manage users, roles, realms, blob stores | application/security/blob-store privileges |
 

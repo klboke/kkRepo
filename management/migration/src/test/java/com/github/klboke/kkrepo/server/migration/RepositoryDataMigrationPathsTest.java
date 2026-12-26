@@ -1,12 +1,9 @@
 package com.github.klboke.kkrepo.server.migration;
 
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import org.junit.jupiter.api.Test;
 
@@ -44,33 +41,6 @@ class RepositoryDataMigrationPathsTest {
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.NPM, "left-pad/-/left-pad-1.0.0.tgz"));
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0.jar"));
     assertFalse(RepositoryDataMigrationPaths.requiresRefresh(RepositoryFormat.YUM, "el9/app-1.0-1.noarch.rpm"));
-  }
-
-  @Test
-  void onlyBareDigestsWithLowercaseSuffixesCanBeGeneratedForYum() {
-    String xml = "org/acme/dist/maven-metadata.xml";
-    var lengths = java.util.Map.of(HashType.MD5, 32L, HashType.SHA1, 40L, HashType.SHA256, 64L, HashType.SHA512, 128L);
-    lengths.forEach((type, length) -> {
-      String path = xml + "." + type.ext();
-      var checksum = RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, path);
-      assertEquals(new RepositoryDataMigrationPaths.YumMetadataChecksum(xml, type), checksum);
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.MAVEN2, path));
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
-          xml + "." + type.ext().toUpperCase(java.util.Locale.ROOT)));
-      assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM,
-          "org/acme/dist/dist-1.0.rpm." + type.ext()));
-      int digits = length.intValue();
-      for (String bare : new String[] {"a".repeat(digits), "F".repeat(digits), "0".repeat(digits)}) {
-        assertTrue(checksum.isBareDigest(bare.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
-      }
-      for (String other : new String[] {"", "a".repeat(digits - 1), "a".repeat(digits - 1) + "\n",
-          "a".repeat(digits) + "\n", "g".repeat(digits)}) {
-        assertFalse(checksum.isBareDigest(other.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
-      }
-    });
-    assertNull(RepositoryDataMigrationPaths.yumMetadataChecksum(RepositoryFormat.YUM, xml));
-    assertTrue(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, xml));
-    assertFalse(RepositoryDataMigrationPaths.isYumMavenMetadataDocument(RepositoryFormat.YUM, "a/my-maven-metadata.xml"));
   }
 
   @Test
@@ -212,5 +182,17 @@ class RepositoryDataMigrationPathsTest {
   @Test
   void checksumSuffixMatchIsCaseInsensitive() {
     assertTrue(RepositoryDataMigrationPaths.isMavenChecksumPath("a/b/c.JAR.SHA512"));
+  }
+
+  @Test
+  void aYumChecksumBelongsToTheDocumentInItsFolder() {
+    for (String document : java.util.List.of("maven-metadata.xml", "a/maven-metadata.xml")) {
+      for (String suffix : java.util.List.of("", ".md5", ".sha1", ".sha256", ".sha512")) {
+        org.junit.jupiter.api.Assertions.assertEquals(document, RepositoryDataMigrationPaths.yumMavenMetadataDocument(document + suffix));
+      }
+    }
+    for (String other : java.util.List.of("a/old-maven-metadata.xml", "a/maven-metadata.xml.rpm", "a/maven-metadata.xml.SHA1", "a/b.rpm.sha1")) {
+      org.junit.jupiter.api.Assertions.assertNull(RepositoryDataMigrationPaths.yumMavenMetadataDocument(other), other);
+    }
   }
 }

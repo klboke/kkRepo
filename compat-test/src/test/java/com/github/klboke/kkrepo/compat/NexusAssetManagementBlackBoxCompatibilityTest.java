@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.compat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -215,6 +216,245 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
     }
   }
 
+  /** A group lists the assets of its members under its own name. */
+  @Test
+  void populatedGroupListsMemberAssetsLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run group listing compatibility");
+    String name = "asset-group-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint())) {
+      List<String> members = List.of(name + "-a", name + "-b");
+      try {
+        for (String member : members) {
+          createRepository(endpoint, "maven/hosted", """
+              {"name":"%s","online":true,
+               "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+               "maven":{"versionPolicy":"RELEASE","layoutPolicy":"PERMISSIVE"}}
+              """.formatted(member));
+          putPoms(List.of(endpoint), member, "compat.group", List.of("shared", member));
+        }
+        createRepository(endpoint, "maven/group", """
+            {"name":"%s","online":true,
+             "storage":{"blobStoreName":"default","strictContentTypeValidation":false},
+             "group":{"memberNames":["%s","%s"]}}
+            """.formatted(name, members.get(0), members.get(1)));
+
+        // Read each file through the group, so that the result does not depend on the Nexus version.
+        for (String artifact : List.of("shared", members.get(0), members.get(1))) {
+          assertEquals(200, send(endpoint.request(
+              contentPath(name, pomPath("compat.group", artifact))).GET()).status(), endpoint.baseUrl());
+        }
+        Set<String> poms = new java.util.TreeSet<>();
+        for (JsonNode item : listAssets(endpoint, name)) {
+          assertEquals(name, requiredText(item, "repository"));
+          assertTrue(requiredText(item, "downloadUrl").contains("/repository/" + name + "/"), item.toString());
+          assertEquals(200, send(endpoint.absolute(requiredText(item, "downloadUrl")).GET()).status());
+          assertEquals(200, send(endpoint.request(
+              "/service/rest/v1/assets/" + encodeSegment(requiredText(item, "id"))).GET()).status());
+          String path = comparablePath(endpoint, requiredText(item, "path"));
+          if (path.endsWith(".pom")) {
+            poms.add(path);
+          }
+        }
+        assertEquals(java.util.stream.Stream.of("shared", members.get(0), members.get(1))
+                .map(artifact -> pomPath("compat.group", artifact)).sorted().toList(),
+            List.copyOf(poms), endpoint.baseUrl());
+      } finally {
+        deleteRepositories(endpoint, List.of(name, members.get(0), members.get(1)));
+      }
+    }
+  }
+
+  @Test
+  void deletionOfTheLastNpmVersionRemovesThePackageLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run npm asset deletion compatibility");
+    String repository = "asset-npm-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), Endpoint.candidateEndpoint())) {
+      try {
+        createNpmRepository(endpoint, repository);
+        for (String version : List.of("1.0.0", "2.0.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+
+        assertEquals(204, deleteTarball(endpoint, repository, "1.0.0"), endpoint.baseUrl());
+        Exchange packument = send(endpoint.request("/repository/" + repository + "/demo").GET());
+        assertEquals(200, packument.status(), endpoint.baseUrl());
+        assertEquals(List.of("2.0.0"), fieldNames(json(packument.body()).path("versions")), endpoint.baseUrl());
+        assertEquals(1, tarballs(endpoint, repository).size(), endpoint.baseUrl());
+
+        publishNpm(endpoint, repository, "3.0.0");
+        assertEquals(204, deleteTarball(endpoint, repository, "3.0.0"), endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "2.0.0");
+
+        assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
+        assertEquals(404, send(endpoint.request("/repository/" + repository + "/demo").GET()).status(),
+            endpoint.baseUrl());
+        assertEquals(0, listAssets(endpoint, repository).size(), endpoint.baseUrl());
+      } finally {
+        deleteRepositories(endpoint, List.of(repository));
+      }
+    }
+  }
+
+  @Test
+  void npmAssetDeletionRestoresLatestFromStableVersionsFirstWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run npm latest compatibility");
+    Endpoint reference = Endpoint.referenceEndpoint();
+    int minor = nexusMinorVersion(reference);
+    String repository = "asset-npm-latest-" + System.nanoTime();
+    for (Endpoint endpoint : List.of(reference, Endpoint.candidateEndpoint())) {
+      // Older references such as 3.75.1 can select a prerelease over an available release.
+      if (endpoint.reference() && minor < 92) continue;
+      try {
+        createNpmRepository(endpoint, repository);
+        for (String version : List.of("1.0.0", "1.0.0-zzz", "2.0.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+        assertEquals(204, deleteTarball(endpoint, repository, "2.0.0"), endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "1.0.0");
+
+        for (String version : List.of("3.0.0-beta.11", "3.0.0-beta.2", "2.1.0")) {
+          publishNpm(endpoint, repository, version);
+        }
+        assertEquals(204, deleteTarball(endpoint, repository, "2.1.0"), endpoint.baseUrl());
+        assertNpmLatest(endpoint, repository, "1.0.0");
+
+        // Nexus 3.92 and 3.94 leave latest unset here. Follow 3.97 for prerelease-only packages.
+        if (!endpoint.reference() || minor >= 97) {
+          assertEquals(204, deleteTarball(endpoint, repository, "1.0.0"), endpoint.baseUrl());
+          assertNpmLatest(endpoint, repository, "3.0.0-beta.11");
+        }
+      } finally {
+        deleteRepositories(endpoint, List.of(repository));
+      }
+    }
+  }
+
+  private static void createNpmRepository(Endpoint endpoint, String repository) throws Exception {
+    createRepository(endpoint, "npm/hosted", """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"}}
+        """.formatted(repository));
+  }
+
+  private static void assertNpmLatest(Endpoint endpoint, String repository, String expected) throws Exception {
+    Exchange result = send(endpoint.request("/repository/" + repository + "/demo").GET());
+    assertEquals(200, result.status(), endpoint.baseUrl());
+    assertEquals(expected, json(result.body()).path("dist-tags").path("latest").asText(), endpoint.baseUrl());
+  }
+
+  /** An old ID gives 404 and keeps the content that was published again at the same path. */
+  @Test
+  void deletionWithAnOldIdKeepsARepublishedAssetLikeNexusWhenWriteEnabled() throws Exception {
+    assumeTrue(writeEnabled(), "Set COMPAT_WRITE_ENABLED=true to run stale asset ID compatibility");
+    String name = "asset-stale-" + System.nanoTime();
+    String storage = "\"online\":true,\"storage\":{\"blobStoreName\":\"default\","
+        + "\"strictContentTypeValidation\":false,\"writePolicy\":\"ALLOW\"}";
+    Endpoint candidate = Endpoint.candidateEndpoint();
+    for (Endpoint endpoint : List.of(Endpoint.referenceEndpoint(), candidate)) {
+      try {
+        createRepository(endpoint, "npm/hosted", "{\"name\":\"" + name + "-npm\"," + storage + "}");
+        createRepository(endpoint, "maven/hosted", "{\"name\":\"" + name + "-maven\"," + storage
+            + ",\"maven\":{\"versionPolicy\":\"RELEASE\",\"layoutPolicy\":\"PERMISSIVE\"}}");
+        for (boolean npm : List.of(true, false)) {
+          String repository = name + (npm ? "-npm" : "-maven");
+          String path = npm ? "demo/-/demo-1.0.0.tgz" : pomPath("compat.stale", "demo");
+          for (int round = 0; round < 8; round++) {
+            republish(endpoint, repository, npm);
+            JsonNode asset = listAssets(endpoint, repository).stream()
+                .filter(item -> item.path("path").asText().endsWith(path)).findFirst().orElseThrow();
+            HttpRequest delete = endpoint.request(
+                "/service/rest/v1/assets/" + encodeSegment(requiredText(asset, "id"))).DELETE().build();
+            // kkRepo gets the requests at the same time. They race with each other and the publication.
+            var deletes = new ArrayList<java.util.concurrent.CompletableFuture<Integer>>();
+            for (int i = 0; i < (endpoint == candidate ? 6 : 1); i++) {
+              deletes.add(HTTP.sendAsync(delete, HttpResponse.BodyHandlers.ofByteArray())
+                  .thenApply(HttpResponse::statusCode));
+            }
+            java.util.concurrent.CompletableFuture.anyOf(deletes.toArray(
+                java.util.concurrent.CompletableFuture[]::new)).get();
+            republish(endpoint, repository, npm);
+            List<Integer> statuses = new ArrayList<>();
+            for (var response : deletes) {
+              statuses.add(response.get());
+            }
+            String label = endpoint.baseUrl() + " " + repository + " round " + round + " " + statuses;
+            assertTrue(statuses.stream().allMatch(status -> status == 204 || status == 404), label);
+            assertEquals(1L, statuses.stream().filter(status -> status == 204).count(), label);
+            JsonNode replacement = listAssets(endpoint, repository).stream()
+                .filter(item -> item.path("path").asText().endsWith(path)).findFirst().orElseThrow();
+            assertNotEquals(requiredText(asset, "id"), requiredText(replacement, "id"), label);
+            assertEquals(404, HTTP.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode(), label);
+            assertEquals(200, send(endpoint.request(contentPath(repository, path)).GET()).status(), label);
+          }
+        }
+      } finally {
+        deleteRepositories(endpoint, List.of(name + "-npm", name + "-maven"));
+      }
+    }
+  }
+
+  private static void republish(Endpoint endpoint, String repository, boolean npm) throws Exception {
+    if (npm) {
+      publishNpm(endpoint, repository, "1.0.0");
+    } else {
+      putPoms(List.of(endpoint), repository, "compat.stale", List.of("demo"));
+    }
+  }
+
+  private static void publishNpm(Endpoint endpoint, String repository, String version) throws Exception {
+    byte[] content = ("tarball " + version).getBytes(StandardCharsets.UTF_8);
+    String file = "demo-" + version + ".tgz";
+    String body = """
+        {"_id":"demo","name":"demo","dist-tags":{"latest":"%1$s"},
+         "versions":{"%1$s":{"name":"demo","version":"%1$s","dist":{"shasum":"%2$s",
+           "tarball":"%3$s/repository/%4$s/demo/-/%5$s"}}},
+         "_attachments":{"%5$s":{"content_type":"application/octet-stream","data":"%6$s","length":%7$d}}}
+        """.formatted(version, digest("SHA-1", content), endpoint.baseUrl(), repository, file,
+        Base64.getEncoder().encodeToString(content), content.length);
+    Exchange published = send(endpoint.request("/repository/" + repository + "/demo")
+        .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body)));
+    assertEquals(2, published.status() / 100, "publish " + version + " at " + endpoint.baseUrl());
+  }
+
+  private static int deleteTarball(Endpoint endpoint, String repository, String version) throws Exception {
+    JsonNode tarball = tarballs(endpoint, repository).stream()
+        .filter(item -> item.path("path").asText().endsWith("-" + version + ".tgz")).findFirst().orElseThrow();
+    return send(endpoint.request(
+        "/service/rest/v1/assets/" + encodeSegment(requiredText(tarball, "id"))).DELETE()).status();
+  }
+
+  private static List<JsonNode> tarballs(Endpoint endpoint, String repository) throws Exception {
+    return listAssets(endpoint, repository).stream()
+        .filter(item -> item.path("path").asText().endsWith(".tgz")).toList();
+  }
+
+  private static List<JsonNode> listAssets(Endpoint endpoint, String repository) throws Exception {
+    Exchange response = send(endpoint.request(
+        "/service/rest/v1/assets?repository=" + query(repository)).GET());
+    assertEquals(200, response.status(), "asset list at " + endpoint.baseUrl());
+    List<JsonNode> items = new ArrayList<>();
+    json(response.body()).path("items").forEach(items::add);
+    return items;
+  }
+
+  private static List<String> fieldNames(JsonNode object) {
+    List<String> names = new ArrayList<>();
+    object.fieldNames().forEachRemaining(names::add);
+    return names;
+  }
+
+  private static void createRepository(Endpoint endpoint, String recipe, String body) throws Exception {
+    Exchange created = send(endpoint.request("/service/rest/v1/repositories/" + recipe)
+        .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+    assertEquals(201, created.status(), recipe + " at " + endpoint.baseUrl());
+  }
+
+  private static void deleteRepositories(Endpoint endpoint, List<String> names) throws Exception {
+    for (String name : names) {
+      send(endpoint.request("/service/rest/v1/repositories/" + encodeSegment(name)).DELETE());
+    }
+  }
+
   private static final List<String> KEYWORD_NAMES = List.of(
       "Tool", "tool", "toolbox", "acme", "acme-widget", "widget", "go", "alpha", "beta", "gamma");
 
@@ -341,12 +581,16 @@ class NexusAssetManagementBlackBoxCompatibilityTest {
   }
 
   private static boolean elasticsearchNexus(Endpoint endpoint) throws Exception {
+    return nexusMinorVersion(endpoint) <= 70;
+  }
+
+  private static int nexusMinorVersion(Endpoint endpoint) throws Exception {
     String server = HTTP.send(endpoint.request("/service/rest/v1/status").GET().build(),
             HttpResponse.BodyHandlers.discarding())
         .headers().firstValue("Server").orElse("");
     Matcher version = Pattern.compile("Nexus/3\\.(\\d+)\\.").matcher(server);
     assertTrue(version.find(), "reference must report its Nexus version: " + server);
-    return Integer.parseInt(version.group(1)) <= 70;
+    return Integer.parseInt(version.group(1));
   }
 
   /** Polls because Nexus indexes components after the upload returns. */

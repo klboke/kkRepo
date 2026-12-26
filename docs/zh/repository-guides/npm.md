@@ -59,7 +59,9 @@ pnpm login --registry=https://nexus.example.com/repository/npm-hosted/
   有效的 `Retry-After` 可调整等待时间，最长 30 分钟。搜索请求被上游拒绝时仍返回 502。
   这些拒绝响应都不会改变仓库自动阻断状态。
 - Group 按成员优先级读取，并保证 metadata/tarball 从选中的同一来源解析。
-- 支持客户端所需的 npm audit 兼容入口；策略执行仍属于 kkRepo 安全扫描能力。
+- kkRepo 未接入 npm audit 所需的漏洞公告来源。audit 接口返回 `400`，因此 `npm audit` 会失败，而不会
+  报告零漏洞。`npm install` 和 `npm ci` 仍可成功，但安装成功不代表依赖树已经过漏洞检查。策略执行仍属于
+  kkRepo 安全扫描能力。
 
 ## 运维与排障
 

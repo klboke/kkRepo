@@ -229,10 +229,7 @@ public class DockerProxyService {
               stored.blob().size(),
               blobContentType(stored.blob().contentType()),
               stored.asset().lastUpdatedAt())
-          : DockerResponse.body(200, () -> blobStore.storage(runtime).get(
-              com.github.klboke.kkrepo.server.blob.BlobReferenceCodec.reference(
-                  stored.blob().blobRef(), stored.blob().objectKey(), stored.blob().sha256(), stored.blob().size()))
-              .orElseThrow(),
+          : DockerResponse.body(200, () -> blobStore.openBlob(stored.blob()),
               stored.blob().size(),
               blobContentType(stored.blob().contentType()),
               stored.asset().lastUpdatedAt());

@@ -357,6 +357,40 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void blobStoreBackendIsImmutableEvenForEmptyStoresAndImports() {
+    var dao = stores().blobStores();
+    String name = "immutable-store";
+    long id = dao.insert(new BlobStoreRecord(null, name, "s3", "https://s3.example.org", "us-east-1",
+        "bucket", "", Map.of("engine", "aws-s3")));
+    var before = dao.findById(id).orElseThrow();
+    var file = new BlobStoreRecord(id, name, "file", null, null, null, "",
+        Map.of("engine", "file", "path", "local"));
+    var oss = new BlobStoreRecord(id, name, "s3", "https://oss-cn-hangzhou.aliyuncs.com",
+        "cn-hangzhou", "other", "", Map.of("engine", "oss-native"));
+    for (var change : List.of(file, oss)) {
+      assertThrows(IllegalArgumentException.class, () -> dao.updateById(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.update(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.upsertByName(change));
+      assertEquals(before, dao.findById(id).orElseThrow());
+    }
+    dao.upsertByName(before.withSettings(before.endpoint(), before.region(), before.bucket(), "team", Map.of()));
+    assertEquals("team", dao.findById(id).orElseThrow().prefix());
+    assertEquals("aws-s3", dao.findById(id).orElseThrow().storedEngine());
+  }
+
+  @Test
+  void blobStoreSettingsKeepLegacyRowsWithoutAnEngineEditable() {
+    var dao = stores().blobStores();
+    long id = dao.insert(new BlobStoreRecord(null, "legacy-file", "file", null, null, null, "",
+        Map.of("path", "local")));
+    var store = dao.findById(id).orElseThrow();
+    var edit = store.withSettings(null, null, null, "", Map.of("engine", "file", "path", "data"));
+    dao.updateById(edit);
+    dao.updateById(edit);
+    assertEquals(Map.of("path", "data"), dao.findById(id).orElseThrow().attributes());
+  }
+
+  @Test
   void blobStoreCredentialsRoundTripFromStaticToEmptyAndNull() {
     var dao = stores().blobStores();
     long id = dao.insert(new BlobStoreRecord(null, "s3-credentials-contract", "s3",
@@ -375,6 +409,20 @@ public abstract class PersistenceApiContract {
       assertTrue(reread.attributes().containsKey("secretKey"));
       assertEquals(empty, reread.attributes().get("accessKey"));
       assertEquals(empty, reread.attributes().get("secretKey"));
+    }
+  }
+
+  @Test
+  void ossRoleSelectionRoundTripsWithoutThePreviousStaticCredentials() {
+    var dao = stores().blobStores();
+    String endpoint = "https://oss-cn-hangzhou.aliyuncs.com";
+    long id = dao.insert(new BlobStoreRecord(null, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "",
+        Map.of("engine", "oss-native", "accessKey", "test-ak", "secretKey", "test-sk")));
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      Map<String, Object> attributes = Map.of("engine", "oss-native", "credentialSource", role,
+          "accessKey", "", "secretKey", "");
+      dao.updateById(new BlobStoreRecord(id, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "", attributes));
+      assertEquals(attributes, dao.findById(id).orElseThrow().attributes());
     }
   }
 
@@ -8517,6 +8565,18 @@ public abstract class PersistenceApiContract {
     assertEquals(8, progress.migratedAssets());
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
+
+    assertFalse(dao.hasOutstandingAssets(repositoryJobId));
+    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "not correct on the target");
+    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "already failed");
+    // The counters change with the asset, before the recount.
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
+    dao.refreshRepositoryProgress(repositoryJobId);
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(1, dao.retryFailedAssets(migrationJobId));
+    assertTrue(dao.hasOutstandingAssets(repositoryJobId));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId));
   }
 
   @Test
@@ -8564,6 +8624,55 @@ public abstract class PersistenceApiContract {
       assertEquals(1, dao.jobProgress(job).migratedAssets());
       return null;
     });
+  }
+
+  @Test
+  void browseUploadRecreatesAncestorsPrunedAfterItsPathLookup() throws Exception {
+    long repo = createRepository("browse-parent-pruned", RepositoryFormat.RAW);
+    var nodes = stores().browseNodes();
+    String oldPath = "keep/rebuild/dir/old";
+    String newPath = "keep/rebuild/dir/new";
+    long oldAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        oldPath, sha256(oldPath), "old", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    long newAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        newPath, sha256(newPath), "new", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    String sibling = "keep/sibling";
+    long kept = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        sibling, sha256(sibling), "sibling", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    nodes.upsertPathAncestors(repo, sibling, kept, null);
+    nodes.upsertPathAncestors(repo, oldPath, oldAsset, null);
+    var pruned = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var uploading = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var deletion = executor.submit(() -> inTransaction(() -> {
+        int removed = nodes.deleteByAssetId(oldAsset);
+        pruned.countDown();
+        await(commit);
+        return removed;
+      }));
+      await(pruned);
+      var upload = executor.submit(() -> inTransaction(() -> {
+        assertTrue(nodes.findNode(repo, "keep/rebuild/dir").isPresent());
+        uploading.countDown();
+        nodes.upsertPathAncestors(repo, newPath, newAsset, null);
+        return null;
+      }));
+      try {
+        await(uploading);
+        // The directory still appears in the reader's snapshot, but the prune owns its lock.
+        assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> upload.get(150, java.util.concurrent.TimeUnit.MILLISECONDS));
+      } finally {
+        commit.countDown();
+      }
+      assertEquals(1, deletion.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      upload.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertTrue(nodes.findNode(repo, oldPath).isEmpty());
+    assertEquals(kept, nodes.findNode(repo, sibling).orElseThrow().assetId());
+    assertEquals(newAsset, nodes.findNode(repo, newPath).orElseThrow().assetId());
+    assertEquals(List.of(newPath), nodes.listChildPaths(repo, "keep/rebuild/dir"));
   }
 
   @Test
@@ -8793,7 +8902,8 @@ public abstract class PersistenceApiContract {
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
     String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
     return new RepositoryDataMigrationAssetRecord(
-          null, repo, "source-asset-" + index, "source-component", path, sha256(path),
+          null, repo, "source-asset-" + index, "source-component", path,
+          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
           RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,

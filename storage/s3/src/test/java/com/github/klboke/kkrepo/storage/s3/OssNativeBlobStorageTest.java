@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -26,14 +28,19 @@ import com.aliyun.sdk.service.oss2.models.InitiateMultipartUploadResult;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.models.UploadPartRequest;
 import com.aliyun.sdk.service.oss2.models.UploadPartResult;
+import com.github.klboke.kkrepo.core.BlobIntegrityException;
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import com.github.klboke.kkrepo.core.BlobReference;
+import com.github.klboke.kkrepo.core.VerifiedBlobReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -60,6 +67,7 @@ class OssNativeBlobStorageTest {
     byte[] bytes = new byte[com.github.klboke.kkrepo.core.VerifiedBlobReader.PART_BYTES + 1];
     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
     var target = storage.prepareVerifiedUpload("lfs", sha, bytes.length);
+    assertFalse(target.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
     var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes), id -> {
       assertEquals("durable-handle", id);
       verify(client, never()).uploadPart(any(UploadPartRequest.class));
@@ -78,14 +86,120 @@ class OssNativeBlobStorageTest {
   }
 
   @Test
+  void verifiedSmallObjectUsesSinglePutAndRejectsCorruptOrTruncatedContent() throws Exception {
+    OSSClient client = mock(OSSClient.class);
+    OssNativeBlobStorage storage = new OssNativeBlobStorage(client, config(1));
+    byte[] bytes = "small-verified-oss".getBytes(StandardCharsets.UTF_8);
+    String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    var target = storage.prepareVerifiedUpload("lfs", sha, bytes.length);
+    assertTrue(target.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
+
+    var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes),
+        id -> fail("Small object must not start multipart upload"));
+    assertEquals(sha, result.sha256());
+    assertEquals(bytes.length, result.size());
+    var putRequest = ArgumentCaptor.forClass(PutObjectRequest.class);
+    verify(client).putObject(putRequest.capture());
+    assertEquals(target.bucket(), putRequest.getValue().bucket());
+    assertEquals(target.objectKey(), putRequest.getValue().key());
+    assertEquals(Map.of("sha256", sha), putRequest.getValue().metadata());
+    assertArrayEquals(bytes, putRequest.getValue().body().toBytes());
+    verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
+
+    // Abandoned single-PUT cleanup must delete directly even when ListMultipartUploads returns 403.
+    OSSClient singlePutCleanupClient = mock(OSSClient.class);
+    OssNativeBlobStorage singlePutCleanupStorage = new OssNativeBlobStorage(singlePutCleanupClient, config(1));
+    var forbidden = mock(ServiceException.class);
+    when(forbidden.statusCode()).thenReturn(403);
+    org.mockito.Mockito.doThrow(forbidden)
+        .when(singlePutCleanupClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    singlePutCleanupStorage.discardVerifiedUpload(target, null);
+    verify(singlePutCleanupClient, never())
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    verify(singlePutCleanupClient, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+    var directDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
+    verify(singlePutCleanupClient).deleteObject(directDeleted.capture());
+    assertEquals(target.objectKey(), directDeleted.getValue().key());
+    singlePutCleanupStorage.close();
+
+    // Legacy small attempts without the single-PUT suffix still require multipart-upload recovery.
+    OSSClient legacyClient = mock(OSSClient.class);
+    OssNativeBlobStorage legacyStorage = new OssNativeBlobStorage(legacyClient, config(1));
+    var legacyTarget = new BlobReference(target.bucket(),
+        BlobObjectKeys.immutableObjectKey("prefix", "lfs", sha), sha, bytes.length);
+    var legacyResult = mock(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsResult.class);
+    var legacyUpload = mock(com.aliyun.sdk.service.oss2.models.Upload.class);
+    when(legacyUpload.key()).thenReturn(legacyTarget.objectKey());
+    when(legacyUpload.uploadId()).thenReturn("legacy-handle");
+    when(legacyResult.uploads()).thenReturn(List.of(legacyUpload));
+    org.mockito.Mockito.doReturn(legacyResult)
+        .when(legacyClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    legacyStorage.discardVerifiedUpload(legacyTarget, null);
+    verify(legacyClient)
+        .listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    var legacyAborted = ArgumentCaptor.forClass(AbortMultipartUploadRequest.class);
+    verify(legacyClient).abortMultipartUpload(legacyAborted.capture());
+    assertEquals("legacy-handle", legacyAborted.getValue().uploadId());
+    assertEquals(legacyTarget.objectKey(), legacyAborted.getValue().key());
+    var legacyDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
+    verify(legacyClient).deleteObject(legacyDeleted.capture());
+    assertEquals(legacyTarget.objectKey(), legacyDeleted.getValue().key());
+    legacyStorage.close();
+
+    clearInvocations(client);
+    byte[] oversized = new byte[bytes.length + 1];
+    System.arraycopy(bytes, 0, oversized, 0, bytes.length);
+    var badSha = storage.prepareVerifiedUpload("lfs", "0".repeat(64), bytes.length);
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(badSha, new ByteArrayInputStream(bytes),
+            id -> fail("Corrupt object must not start multipart upload")));
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(target, InputStream.nullInputStream(),
+            id -> fail("Truncated object must not start multipart upload")));
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(target, new ByteArrayInputStream(oversized),
+            id -> fail("Oversized object must not start multipart upload")));
+    verify(client, never()).putObject(any(PutObjectRequest.class));
+
+    clearInvocations(client);
+    byte[] exactPart = new byte[VerifiedBlobReader.PART_BYTES];
+    String partSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(exactPart));
+    var exactTarget = storage.prepareVerifiedUpload("lfs", partSha, exactPart.length);
+    assertTrue(exactTarget.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
+    assertEquals(exactPart.length, storage.uploadVerified(exactTarget, new ByteArrayInputStream(exactPart),
+        id -> fail("Exact PART_BYTES object must not start multipart upload")).size());
+    verify(client).putObject(any(PutObjectRequest.class));
+    verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
+    storage.discardVerifiedUpload(exactTarget, null);
+    verify(client, never()).listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    var exactDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
+    verify(client).deleteObject(exactDeleted.capture());
+    assertEquals(exactTarget.objectKey(), exactDeleted.getValue().key());
+    storage.close();
+  }
+
+  @Test
   void verifiedEmptyObjectsAndCrashRecoveryUseExactAttemptKeys() {
     OSSClient client = mock(OSSClient.class);
     var storage = new OssNativeBlobStorage(client, config(1));
-    var target = storage.prepareVerifiedUpload("lfs",
+    var emptyTarget = storage.prepareVerifiedUpload("lfs",
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0);
-    assertEquals(0, storage.uploadVerified(target, InputStream.nullInputStream(), id -> org.junit.jupiter.api.Assertions.fail()).size());
+    assertTrue(emptyTarget.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
+    assertEquals(0, storage.uploadVerified(emptyTarget, InputStream.nullInputStream(), id -> org.junit.jupiter.api.Assertions.fail()).size());
     verify(client).putObject(any(PutObjectRequest.class));
     verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
+    storage.discardVerifiedUpload(emptyTarget, null);
+    verify(client, never()).listMultipartUploads(any(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.class));
+    var emptyDeleted = ArgumentCaptor.forClass(com.aliyun.sdk.service.oss2.models.DeleteObjectRequest.class);
+    verify(client).deleteObject(emptyDeleted.capture());
+    assertEquals(emptyTarget.objectKey(), emptyDeleted.getValue().key());
+
+    clearInvocations(client);
+    var target = new BlobReference(emptyTarget.bucket(),
+        BlobObjectKeys.immutableObjectKey("prefix", "lfs", "a".repeat(64)),
+        "a".repeat(64), VerifiedBlobReader.PART_BYTES + 1L);
     var result = mock(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsResult.class);
     var lost = mock(com.aliyun.sdk.service.oss2.models.Upload.class);
     var other = mock(com.aliyun.sdk.service.oss2.models.Upload.class);

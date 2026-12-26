@@ -3,7 +3,6 @@ package com.github.klboke.kkrepo.server.migration;
 import static com.github.klboke.kkrepo.protocol.maven.MavenConstants.METADATA_FILENAME;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.protocol.maven.path.HashType;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
@@ -40,7 +39,17 @@ final class RepositoryDataMigrationPaths {
     };
   }
 
-  // Permissive Yum repositories store the XML and its checksum files as separate files.
+  /** The maven-metadata.xml that a Yum path is, or that it is a checksum file of. Null for all other paths. */
+  static String yumMavenMetadataDocument(String path) {
+    String document = path;
+    for (String suffix : MAVEN_CHECKSUM_SUFFIXES) {
+      if (path.endsWith(suffix)) document = path.substring(0, path.length() - suffix.length());
+    }
+    return document.substring(document.lastIndexOf('/') + 1).equals(METADATA_FILENAME) ? document : null;
+  }
+
+  // Permissive Yum repositories store the source checksum files verbatim. The source can publish between two
+  // downloads, thus RepositoryDataMigrationWriter.repairYumChecksums examines them after the last download.
   private static boolean isYumMavenMetadata(String path) {
     int nameStart = path.lastIndexOf('/') + 1;
     if (!path.startsWith(METADATA_FILENAME, nameStart)) {
@@ -49,46 +58,6 @@ final class RepositoryDataMigrationPaths {
     int suffixStart = nameStart + METADATA_FILENAME.length();
     return path.length() == suffixStart
         || MAVEN_CHECKSUM_SUFFIXES.contains(path.substring(suffixStart).toLowerCase(Locale.ROOT));
-  }
-
-  static boolean isYumMavenMetadataDocument(RepositoryFormat format, String path) {
-    return format == RepositoryFormat.YUM && path.substring(path.lastIndexOf('/') + 1).equals(METADATA_FILENAME);
-  }
-
-  /** The document and algorithm of a checksum file next to a Yum maven-metadata.xml, otherwise null. */
-  static YumMetadataChecksum yumMetadataChecksum(RepositoryFormat format, String path) {
-    for (HashType type : HashType.values()) {
-      String suffix = "." + type.ext();
-      if (path.endsWith(suffix)) {
-        String document = path.substring(0, path.length() - suffix.length());
-        return isYumMavenMetadataDocument(format, document) ? new YumMetadataChecksum(document, type) : null;
-      }
-    }
-    return null;
-  }
-
-  static List<String> yumMetadataChecksumPaths(String document) {
-    return MAVEN_CHECKSUM_SUFFIXES.stream().map(document::concat).toList();
-  }
-
-  record YumMetadataChecksum(String documentPath, HashType type) {
-    int digestLength() {
-      return switch (type) {
-        case MD5 -> 32;
-        case SHA1 -> 40;
-        case SHA256 -> 64;
-        case SHA512 -> 128;
-      };
-    }
-
-    /** Only a file with the digest and nothing else can be generated. Any other content is copied. */
-    boolean isBareDigest(byte[] content) {
-      if (content.length != digestLength()) return false;
-      for (byte value : content) {
-        if (Character.digit(value, 16) < 0) return false;
-      }
-      return true;
-    }
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

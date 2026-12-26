@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -480,16 +481,20 @@ class ProgressiveProxyServiceTest {
     when(runtime.format()).thenReturn(RepositoryFormat.DOCKER);
     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
     CountDownLatch dockerCached = new CountDownLatch(1);
+    AtomicInteger cachedBlobOpens = new AtomicInteger();
     var docker = DockerProgressiveFetch.fetch(service, fetcher::fetch, request, "pkg.bin", runtime,
         true, sha, result -> {
           dockerCached.countDown();
-          return com.github.klboke.kkrepo.server.docker.DockerResponse.body(200,
-              InputStream::nullInputStream, 0, null, null);
+          return com.github.klboke.kkrepo.server.docker.DockerResponse.body(200, () -> {
+            cachedBlobOpens.incrementAndGet();
+            return new ByteArrayInputStream(content);
+          }, content.length, null, null);
         });
     assertEquals("sha256:" + sha, docker.headers().get("Docker-Content-Digest"));
     try (var body = docker.body()) { assertArrayEquals(content, body.readAllBytes()); }
     assertTrue(dockerCached.await(5, TimeUnit.SECONDS));
     awaitCleanup();
+    assertEquals(0, cachedBlobOpens.get(), "Discarding the cache write result must not reopen the Docker blob");
   }
 
   @Test void invalidatedRepositoryAndUnsupportedResponsesStayBuffered() throws Exception {

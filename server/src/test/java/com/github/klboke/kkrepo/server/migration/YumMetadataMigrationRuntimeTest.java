@@ -18,8 +18,10 @@ import com.github.klboke.kkrepo.server.KkRepoApplication;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.HostedSettings;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.ProxySettings;
 import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +70,12 @@ class YumMetadataMigrationRuntimeTest {
         firstImportsDoNotWaitForAnotherUpload(target, context);
         checksumsWithoutTheirDocumentAreRepairedByTheJobThatEndsLast(target);
         swappedChecksumsAreRepairedTogether(target);
+        aWrongDocumentResponseIsNotImported(target);
+        aDocumentThatIsPublishedAfterDiscoveryIsImported(target);
+        aRepairUpdatesTheFilesOfTheJob(target, context);
+        aRepairOfAnotherJobUpdatesTheFilesOfTheJobThatEndsLast(target, context);
+        aFinishedJobRepairsItsChecksumsAgain(target);
+        anUpdateThatWaitedForAnotherReplicaDoesNotKeepAnOldReference(target, context);
       }
     }
   }
@@ -162,6 +170,7 @@ class YumMetadataMigrationRuntimeTest {
       assertTrue(hold.reached().await(30, TimeUnit.SECONDS), "The document was not requested");
       target.source.put(repository, sha1, checksum(".sha1", second));
       target.worker.runPackages(checksumJob);
+      assertEquals(new String(checksum(".sha1", first), StandardCharsets.UTF_8), target.read(targetId, sha1));
     } finally {
       hold.release().countDown();
     }
@@ -254,6 +263,159 @@ class YumMetadataMigrationRuntimeTest {
     }
   }
 
+  /** The source has the correct file, but its response is short or has other bytes of the same length. */
+  private static void aWrongDocumentResponseIsNotImported(Target target) throws Exception {
+    String document = "org/acme/maven-metadata.xml";
+    byte[] xml = "<metadata>v1</metadata>".getBytes(StandardCharsets.UTF_8);
+    for (String recipe : List.of("yum-hosted", "yum-proxy")) {
+      for (String response : List.of("<me", "<html>an error </html>\n")) {
+        String repository = recipe + "-wrong-response-" + response.length();
+        long targetId = target.create(repository, recipe);
+        target.source.put(repository, document, xml);
+        target.source.put(repository, document + ".sha1", checksum(".sha1", xml));
+        long migration = target.discover(repository, targetId, List.of(document, document + ".sha1"));
+        target.source.respond(repository, document, response.getBytes(StandardCharsets.UTF_8));
+        target.worker.runPackages(migration);
+        assertEquals(1, target.migrations.jobProgress(migration).migratedAssets(), repository);
+        assertTrue(target.assets.findAssetByPath(targetId, document).isEmpty(), repository);
+        assertEquals(new String(checksum(".sha1", xml), StandardCharsets.UTF_8),
+            target.read(targetId, document + ".sha1"), repository);
+      }
+    }
+  }
+
+  private static void aDocumentThatIsPublishedAfterDiscoveryIsImported(Target target) throws Exception {
+    for (String recipe : List.of("yum-hosted", "yum-proxy")) {
+      String repository = recipe + "-published";
+      long targetId = target.create(repository, recipe);
+      List<String> paths = publish(target, repository, 3, 1);
+      long migration = target.discover(repository, targetId, paths);
+      publish(target, repository, 3, 1000);
+      // These files are between the start of the recheck and the document.
+      for (int index = 0; index < 250; index++) {
+        target.source.put(repository, "org/acme/group0001/maven-metadata.xm%03d".formatted(index), new byte[1]);
+      }
+      target.worker.runPackages(migration);
+      List<String> unfinished = new ArrayList<>();
+      collectUnfinished(target, migration, paths.size(), unfinished);
+      assertEquals(List.of(), unfinished);
+      assertServed(target, repository, targetId, paths);
+    }
+  }
+
+  private static void aRepairUpdatesTheFilesOfTheJob(Target target, ConfigurableApplicationContext context)
+      throws Exception {
+    String repository = "repaired-files";
+    long targetId = target.create(repository);
+    List<String> paths = publish(target, repository, 2, 1);
+    for (String path : paths) {
+      if (!path.endsWith(".xml")) {
+        target.source.put(repository, path, checksum(path.substring(path.lastIndexOf('.')), new byte[] {1}));
+      }
+    }
+    long migration = target.discover(repository, targetId, paths);
+    target.worker.runPackages(migration);
+    List<String> unfinished = new ArrayList<>();
+    collectUnfinished(target, migration, paths.size(), unfinished);
+    assertEquals(List.of(), unfinished);
+    publish(target, repository, 2, 1);
+    assertServed(target, repository, targetId, paths);
+    assertCurrentFiles(context, migration, paths.size());
+  }
+
+  private static void aRepairOfAnotherJobUpdatesTheFilesOfTheJobThatEndsLast(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    String repository = "repaired-by-another-job";
+    long targetId = target.create(repository);
+    List<String> paths = publish(target, repository, 1, 1).stream()
+        .filter(path -> path.endsWith(".xml") || path.endsWith(".sha1")).toList();
+    String document = paths.getFirst();
+    String sha1 = paths.getLast();
+    target.worker.runPackages(target.discover(repository, targetId, List.of(document)));
+    target.source.put(repository, sha1, checksum(".sha1", new byte[] {1}));
+    long last = target.discover(repository, targetId, paths);
+    var hold = target.source.hold(repository, document);
+    var run = CompletableFuture.runAsync(() -> target.worker.runPackages(last));
+    try {
+      assertTrue(hold.reached().await(30, TimeUnit.SECONDS), "The document was not requested");
+      for (int wait = 0; wait < 600 && target.migrations.jobProgress(last).migratedAssets() == 0; wait++) Thread.sleep(50);
+      assertEquals(1, target.migrations.jobProgress(last).migratedAssets(), "The outdated checksum was not imported");
+      long other = target.discover(repository, targetId, List.of(sha1));
+      target.worker.runPackages(other);
+      assertCurrentFiles(context, other, 1);
+    } finally {
+      hold.release().countDown();
+    }
+    run.get(60, TimeUnit.SECONDS);
+    publish(target, repository, 1, 1);
+    assertServed(target, repository, targetId, paths);
+    assertCurrentFiles(context, last, 2);
+  }
+
+  /** The state after a worker stopped between its last import and the repair of a repository that another one finished. */
+  private static void aFinishedJobRepairsItsChecksumsAgain(Target target) throws Exception {
+    String repository = "finished-job";
+    long targetId = target.create(repository);
+    List<String> paths = publish(target, repository, 1, 1);
+    long migration = target.discover(repository, targetId, paths);
+    target.worker.runPackages(migration);
+    var yum = target.yum;
+    yum.put(target.runtimes.resolve(repository).orElseThrow(), paths.getLast(),
+        new java.io.ByteArrayInputStream(checksum(".sha512", new byte[] {1})), "text/plain", "client", "127.0.0.1");
+    target.worker.runPackages(migration);
+    assertServed(target, repository, targetId, paths);
+    List<String> unfinished = new ArrayList<>();
+    collectUnfinished(target, migration, paths.size(), unfinished);
+    assertEquals(List.of(), unfinished);
+  }
+
+  /** Another replica changes a file and the row of the job, while this one waits for that row. */
+  private static void anUpdateThatWaitedForAnotherReplicaDoesNotKeepAnOldReference(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    String repository = "waiting-replica";
+    long targetId = target.create(repository);
+    List<String> paths = publish(target, repository, 1, 1);
+    long migration = target.discover(repository, targetId, paths);
+    target.worker.runPackages(migration);
+    // A file that is not a bare SHA-1 is not repaired, so that only the references of the job change.
+    var sha1 = target.assets.findAssetByPath(targetId, paths.get(2)).orElseThrow();
+    long older = target.assets.findAssetByPath(targetId, paths.get(1)).orElseThrow().assetBlobId();
+    long newer = target.assets.findAssetByPath(targetId, paths.get(3)).orElseThrow().assetBlobId();
+    var dataSource = context.getBean(javax.sql.DataSource.class);
+    new org.springframework.jdbc.core.JdbcTemplate(dataSource)
+        .update("UPDATE asset SET asset_blob_id = ? WHERE id = ?", older, sha1.id());
+    CompletableFuture<Void> run;
+    try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+      connection.setAutoCommit(false);
+      try {
+        statement.executeUpdate("UPDATE asset SET asset_blob_id = " + newer + " WHERE id = " + sha1.id());
+        assertEquals(1, statement.executeUpdate("UPDATE repository_data_migration_asset SET target_asset_blob_id = "
+            + newer + " WHERE target_asset_id = " + sha1.id()));
+        run = CompletableFuture.runAsync(() -> target.worker.runPackages(migration));
+        Thread.sleep(2000);
+        assertTrue(!run.isDone(), "The update did not wait");
+        connection.commit();
+      } finally {
+        connection.rollback();
+        connection.setAutoCommit(true);
+      }
+    }
+    run.get(60, TimeUnit.SECONDS);
+    assertEquals(newer, target.assets.findAssetByPath(targetId, paths.get(2)).orElseThrow().assetBlobId());
+    assertCurrentFiles(context, migration, paths.size());
+  }
+
+  private static void assertCurrentFiles(ConfigurableApplicationContext context, long migration, int files) {
+    var jdbc = new org.springframework.jdbc.core.JdbcTemplate(context.getBean(javax.sql.DataSource.class));
+    assertEquals(files, jdbc.queryForObject("""
+        SELECT COUNT(*) FROM repository_data_migration_asset m
+        JOIN repository_data_migration_repository r ON r.id = m.repository_job_id
+        JOIN asset a ON a.id = m.target_asset_id AND a.asset_blob_id = m.target_asset_blob_id
+        JOIN asset_blob b ON b.id = a.asset_blob_id AND b.deleted_at IS NULL
+        WHERE r.migration_job_id = ? AND m.status = 'migrated'
+        """, Integer.class, migration));
+  }
+
   private static byte[] checksum(String suffix, byte[] content) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance(ALGORITHMS.get(suffix)).digest(content))
@@ -299,6 +461,8 @@ class YumMetadataMigrationRuntimeTest {
     private final RepositoryDataMigrationWorker worker;
     private final AssetDao assets;
     private final BlobStorageRegistry storages;
+    private final com.github.klboke.kkrepo.server.yum.YumService yum;
+    private final com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry runtimes;
 
     private Target(ConfigurableApplicationContext context, Source source) {
       this.source = source;
@@ -308,11 +472,20 @@ class YumMetadataMigrationRuntimeTest {
       worker = context.getBean(RepositoryDataMigrationWorker.class);
       assets = context.getBean(AssetDao.class);
       storages = context.getBean(BlobStorageRegistry.class);
+      yum = context.getBean(com.github.klboke.kkrepo.server.yum.YumService.class);
+      runtimes = context.getBean(com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry.class);
     }
 
     private long create(String name) {
-      return repositories.create(new CreateCommand(name, "yum-hosted", true, "default", false,
-          new HostedSettings("ALLOW", null, null), null, null, null, null, null)).id();
+      return create(name, "yum-hosted");
+    }
+
+    private long create(String name, String recipe) {
+      boolean hosted = "yum-hosted".equals(recipe);
+      return repositories.create(new CreateCommand(name, recipe, true, "default", false,
+          hosted ? new HostedSettings("ALLOW", null, null) : null,
+          hosted ? null : new ProxySettings(source.url(), 60, 5, false),
+          null, null, null, null)).id();
     }
 
     /** Stores the result of a discovery, without the reuse of files that are already on the target. */
@@ -326,12 +499,13 @@ class YumMetadataMigrationRuntimeTest {
       options.put("packageMigrationEnabled", true);
       long job = jobs.create("3.70.1", source.url(), options);
       long repositoryJob = migrations.createRepositoryJob(job, repository, repository, targetId,
-          RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+          RepositoryFormat.YUM, 100, Map.of("sourceType",
+              repositories.get(repository).type().name().toLowerCase(java.util.Locale.ROOT)));
       migrations.upsertDiscoveredAssets(repositoryJob, paths.stream()
           .map(path -> new RepositoryDataMigrationAssetRecord(null, repositoryJob, path, null, path,
               PersistenceHashes.pathHash(path), RepositoryFormat.YUM, null, path, null, null, "text/plain",
-              (long) source.get(repository, path).length, null, null, null, null, null, null, null,
-              RepositoryDataMigrationDao.ASSET_PENDING, 0, null, null, null, null, null, null, Map.of(), null))
+              (long) source.get(repository, path).length, "blob", null, null, null, null, null, null,
+              RepositoryDataMigrationDao.ASSET_PENDING, 0, null, null, null, null, null, null, Map.of("attributes", source.attributes(repository, path)), null))
           .toList(), Map.of());
       migrations.finishDiscoveryPage(repositoryJob, null, true);
       return job;
@@ -353,6 +527,7 @@ class YumMetadataMigrationRuntimeTest {
   private static final class Source implements AutoCloseable {
     private final Map<String, byte[]> files = new ConcurrentHashMap<>();
     private final Map<String, Hold> holds = new ConcurrentHashMap<>();
+    private final Map<String, byte[]> responses = new ConcurrentHashMap<>();
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final HttpServer server;
 
@@ -362,7 +537,7 @@ class YumMetadataMigrationRuntimeTest {
       server.createContext("/repository/", exchange -> {
         try (exchange) {
           String path = exchange.getRequestURI().getPath().substring("/repository/".length());
-          byte[] body = files.get(path);
+          byte[] body = responses.getOrDefault(path, files.get(path));
           Hold hold = holds.remove(path);
           if (hold != null) {
             hold.reached().countDown();
@@ -374,7 +549,41 @@ class YumMetadataMigrationRuntimeTest {
           Thread.currentThread().interrupt();
         }
       });
+      server.createContext("/service/rest/v1/script", exchange -> {
+        try (exchange) {
+          byte[] body = exchange.getRequestURI().getPath().endsWith("/run")
+              ? page(new ObjectMapper().readTree(exchange.getRequestBody())) : new byte[0];
+          exchange.sendResponseHeaders(body.length == 0 ? 204 : 200, body.length == 0 ? -1 : body.length);
+          if (body.length > 0) exchange.getResponseBody().write(body);
+        }
+      });
       server.start();
+    }
+
+    /** The result of the export script: the files after a path, with the size and the digest of the stored bytes. */
+    private byte[] page(com.fasterxml.jackson.databind.JsonNode request) throws java.io.IOException {
+      String repository = request.path("repositoryName").asText();
+      List<Map<String, Object>> assets = files.keySet().stream().filter(key -> key.startsWith(repository + "/"))
+          .map(key -> key.substring(repository.length() + 1))
+          .filter(path -> path.compareTo(request.path("afterPath").asText()) > 0).sorted()
+          .limit(request.path("pageSize").asInt())
+          .map(path -> Map.<String, Object>of("path", path, "format", "yum", "size", get(repository, path).length,
+              "sourceBlobRef", "blob", "attributes", attributes(repository, path)))
+          .toList();
+      var json = new ObjectMapper();
+      return json.writeValueAsBytes(Map.of("result", json.writeValueAsString(Map.of("repositoryName", repository,
+          "nextAfterPath", assets.isEmpty() ? "" : assets.getLast().get("path"),
+          "complete", assets.size() < request.path("pageSize").asInt(), "assets", assets))));
+    }
+
+    private Map<String, Object> attributes(String repository, String path) {
+      return Map.of("checksums", Map.of(
+          "sha256", new String(checksum(".sha256", get(repository, path)), StandardCharsets.UTF_8)));
+    }
+
+    /** The response has other bytes than the stored file. */
+    private void respond(String repository, String path, byte[] content) {
+      responses.put(repository + "/" + path, content);
     }
 
     private String url() {

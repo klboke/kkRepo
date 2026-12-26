@@ -81,6 +81,7 @@ kkrepo 使用 Nexus 风格 privilege。仓库权限动作包括：
 | 通用仓库 `PUT` | `edit` |
 | 通用仓库 `DELETE` | `delete` |
 | Nexus Components API `POST /service/rest/v1/components` | 仓库 `edit`；Raw 和 Maven 需要对每个目标路径拥有 `edit`（见下文） |
+| Nexus Assets API `/service/rest/v1/assets` | 列表需要 `browse`，读取单个资产需要 `read`，删除需要 `delete` |
 | 管理仓库配置 | repository administration privilege |
 | 管理用户、角色、realm、blob store | application/security/blob-store privilege |
 

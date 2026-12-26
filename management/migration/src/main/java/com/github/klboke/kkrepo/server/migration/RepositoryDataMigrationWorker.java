@@ -23,7 +23,9 @@ import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Instant;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,6 +57,8 @@ class RepositoryDataMigrationWorker {
   private static final int DISCOVERY_PAGES_PER_RUN = 100;
   private static final int MAX_ATTEMPTS = 5;
   private static final int CLAIM_RETRY_SECONDS = 300;
+  private static final int SOURCE_RECHECK_PAGE_SIZE = 100;
+  private static final int YUM_DOCUMENTS_PER_REPAIR = 200;
 
   private final ObjectMapper objectMapper;
   private final MigrationJobDao migrationJobDao;
@@ -120,7 +124,19 @@ class RepositoryDataMigrationWorker {
     // A restart can fall between the last asset commit and the final progress
     // refresh. No new claim will arrive to finish such a repository.
     for (var repository : migrationDao.listRepositories(migrationJobId)) {
-      if (RepositoryDataMigrationDao.REPOSITORY_MIGRATING.equals(repository.status())
+      if (isHostedYum(repository)) {
+        // Only a worker that sees no open asset can finish the repository, and only after the repair. A finished
+        // repository is examined too: another worker can finish it, or stop, before the files of this one agree.
+        try {
+          if (!migrationDao.hasOutstandingAssets(repository.id())) {
+            repairYumChecksums(repository, migrationDao.listYumMavenMetadataPaths(repository.id()));
+            migrationDao.refreshRepositoryProgress(repository.id());
+          }
+        } catch (RuntimeException e) {
+          // The repository is not finished. The next run examines it again, and the other repositories continue.
+          log.warn("Cannot finish hosted Yum repository {}", repository.targetRepositoryName(), e);
+        }
+      } else if (RepositoryDataMigrationDao.REPOSITORY_MIGRATING.equals(repository.status())
           || RepositoryDataMigrationDao.REPOSITORY_READY.equals(repository.status())) {
         migrationDao.refreshRepositoryProgress(repository.id());
       }
@@ -198,32 +214,32 @@ class RepositoryDataMigrationWorker {
     }
     List<byte[]> immutablePaths = new ArrayList<>(records.size());
     Map<ByteBuffer, ExpectedContent> expected = new LinkedHashMap<>();
-    boolean hostedYum = repositoryJob.format() == RepositoryFormat.YUM
-        && "HOSTED".equalsIgnoreCase(optionString(repositoryJob, "sourceType"));
+    Set<String> yumMetadata = new LinkedHashSet<>();
+    boolean hostedYum = isHostedYum(repositoryJob);
     for (var record : records) {
       if (!RepositoryDataMigrationPaths.requiresRefresh(repositoryJob.format(), record.sourcePath())) {
         immutablePaths.add(record.sourcePathHash());
       } else if (hostedYum) {
         ExpectedContent content = yumBlobContent(record);
-        if (content != null) expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
+        if (content != null) {
+          expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
+          yumMetadata.add(record.sourcePath());
+        }
       }
+    }
+    // Equal files can still be a pair that was copied while the source replaced it. Import one file of the pair
+    // again, so that the package run repairs the checksum.
+    Map<String, List<String>> yumFiles = yumFilesByDocument(yumMetadata);
+    for (var outdated : writer.findOutdatedYumChecksums(repositoryJob.targetRepositoryId(), yumMetadata)) {
+      String path = yumFileToImport(outdated.checksum().path(), yumFiles);
+      expected.remove(ByteBuffer.wrap(PersistenceHashes.pathHash(path)));
     }
     boolean stored = transactionRetry.execute("Store discovery page for " + repositoryJob.sourceRepositoryName(), () -> {
       long target = repositoryJob.targetRepositoryId();
       Map<ByteBuffer, TargetAssetRef> existingTargets = migrationDao.findTargetAssetsByPathHash(target, immutablePaths);
       if (!expected.isEmpty()) {
-        Map<ByteBuffer, TargetAssetRef> matches = new HashMap<>(migrationDao.findMatchingTargetAssets(target, expected));
-        // Equal files can still be a pair that was copied while the source replaced it. Examine those again.
-        Map<String, ExpectedContent> files = new LinkedHashMap<>();
-        for (var record : records) {
-          ByteBuffer key = ByteBuffer.wrap(record.sourcePathHash());
-          if (matches.containsKey(key)) files.put(record.sourcePath(), expected.get(key));
-        }
-        for (String path : writer.findInconsistentYumChecksums(target, files)) {
-          matches.remove(ByteBuffer.wrap(PersistenceHashes.pathHash(path)));
-        }
-        matches.putAll(existingTargets);
-        existingTargets = matches;
+        existingTargets = new HashMap<>(existingTargets);
+        existingTargets.putAll(migrationDao.findMatchingTargetAssets(target, expected));
       }
       return migrationDao.storeDiscoveryPage(repositoryJob.id(), expectedCursor, nextCursor,
           complete, release, records, existingTargets);
@@ -235,13 +251,16 @@ class RepositoryDataMigrationWorker {
     return complete || !stored;
   }
 
+  private static ExpectedContent yumBlobContent(RepositoryDataMigrationAssetRecord record) {
+    String digest = blobSha256(record);
+    return digest == null || record.sourceBlobRef() == null || record.size() == null || record.size() < 0
+        ? null : new ExpectedContent(digest, record.size());
+  }
+
   // Hosted Yum serves the stored bytes. Only trust the asset blob's own checksum,
   // never a package digest nested in component attributes or protocol metadata.
-  private static ExpectedContent yumBlobContent(RepositoryDataMigrationAssetRecord record) {
-    if (record.sourceBlobRef() == null || record.size() == null || record.size() < 0
-        || !(record.metadata().get("attributes") instanceof Map<?, ?> attributes)) {
-      return null;
-    }
+  static String blobSha256(RepositoryDataMigrationAssetRecord record) {
+    if (!(record.metadata().get("attributes") instanceof Map<?, ?> attributes)) return null;
     // OrientDB exports checksum, the datastore exporter supplies checksums.
     Object raw = attributes.containsKey("checksums") ? attributes.get("checksums") : attributes.get("checksum");
     if (!(raw instanceof Map<?, ?> checksums)) return null;
@@ -255,7 +274,7 @@ class RepositoryDataMigrationWorker {
       }
       digest = value;
     }
-    return digest == null ? null : new ExpectedContent(digest, record.size());
+    return digest;
   }
 
   private List<AssetClaim> claim(long jobId, int limit) {
@@ -263,11 +282,15 @@ class RepositoryDataMigrationWorker {
         migrationDao.claimAssetsForMigration(jobId, limit, MAX_ATTEMPTS, CLAIM_RETRY_SECONDS));
   }
 
+  /** Does not finish hosted Yum repositories, because their checksum repair must not delay the renewal of claims. */
   private void transfer(long jobId, int width, List<AssetClaim> next,
       NexusRestClient client, boolean checksumValidation, long heartbeatNanos) throws InterruptedException {
     var completions = new ExecutorCompletionService<Void>(executor);
     Map<Future<Void>, AssetClaim> active = new HashMap<>();
     Set<Long> changed = new LinkedHashSet<>();
+    Set<Long> hostedYum = migrationDao.listRepositories(jobId).stream()
+        .filter(RepositoryDataMigrationWorker::isHostedYum)
+        .map(RepositoryDataMigrationRepositoryRecord::id).collect(Collectors.toSet());
     int completed = 0;
     long heartbeat = System.nanoTime() + heartbeatNanos;
     try {
@@ -293,7 +316,8 @@ class RepositoryDataMigrationWorker {
         } catch (ExecutionException failure) {
           log.warn("Failed to record migration result for asset {}", asset.asset().id(), failure.getCause());
         }
-        changed.add(asset.asset().repositoryJobId());
+        long repositoryJobId = asset.asset().repositoryJobId();
+        if (!hostedYum.contains(repositoryJobId)) changed.add(repositoryJobId);
         if (++completed == width) {
           changed.forEach(migrationDao::refreshRepositoryProgress);
           changed.clear();
@@ -310,6 +334,55 @@ class RepositoryDataMigrationWorker {
     } finally {
       active.keySet().forEach(task -> task.cancel(true));
     }
+  }
+
+  // A file that cannot be repaired is a failed asset. The job shows it, and a retry imports it again.
+  private void repairYumChecksums(RepositoryDataMigrationRepositoryRecord job, List<String> paths) {
+    Map<String, List<String>> files = yumFilesByDocument(paths);
+    if (files.isEmpty()) return;
+    // Each group is repaired before the next one is read, so that a large repository does not fill the memory.
+    List<String> documents = List.copyOf(files.keySet());
+    for (int i = 0; i < documents.size(); i += YUM_DOCUMENTS_PER_REPAIR) {
+      repairYumChecksums(job, documents.subList(i, Math.min(i + YUM_DOCUMENTS_PER_REPAIR, documents.size())), files);
+    }
+    // An overlapping job can replace a file of this job, also after this job repaired it. An update that waited for
+    // another replica can write the reference that it read before. Thus the last update must find nothing to change.
+    int changed;
+    do {
+      changed = transactionRetry.retryTransaction("Update migrated Yum metadata of " + job.targetRepositoryName(),
+          () -> migrationDao.retargetYumMavenMetadata(job.id()));
+    } while (changed > 0);
+  }
+
+  private void repairYumChecksums(RepositoryDataMigrationRepositoryRecord job, List<String> documents,
+      Map<String, List<String>> files) {
+    Map<String, Exception> failures;
+    try {
+      failures = writer.repairYumChecksums(job.targetRepositoryId(), documents, (path, result) ->
+          migrationDao.retargetMigratedAsset(job.id(), path, result.componentId(), result.assetId(), result.assetBlobId()));
+    } catch (RuntimeException e) {
+      failures = Map.of(documents.getFirst(), e);
+    }
+    failures.forEach((path, failure) -> {
+      log.warn("Yum checksum repair failed for repo={} path={}", job.targetRepositoryName(), path, failure);
+      migrationDao.failMigratedAsset(job.id(), yumFileToImport(path, files), errorSummary(failure));
+    });
+  }
+
+  private static boolean isHostedYum(RepositoryDataMigrationRepositoryRecord job) {
+    return job.format() == RepositoryFormat.YUM && "HOSTED".equalsIgnoreCase(optionString(job, "sourceType"));
+  }
+
+  private static Map<String, List<String>> yumFilesByDocument(Collection<String> paths) {
+    return paths.stream().filter(path -> RepositoryDataMigrationPaths.yumMavenMetadataDocument(path) != null)
+        .collect(Collectors.groupingBy(RepositoryDataMigrationPaths::yumMavenMetadataDocument));
+  }
+
+  // The job does not always contain the file itself, because the target can have more files than the source.
+  private static String yumFileToImport(String path, Map<String, List<String>> filesByDocument) {
+    String document = RepositoryDataMigrationPaths.yumMavenMetadataDocument(path);
+    List<String> files = filesByDocument.get(document);
+    return files.contains(path) ? path : files.contains(document) ? document : files.getFirst();
   }
 
   private void migrateOne(AssetClaim claim, NexusRestClient client, boolean checksumValidation) {
@@ -341,44 +414,74 @@ class RepositoryDataMigrationWorker {
 
   private RepositoryDataMigrationWriter.WriteResult downloadAndWrite(
       AssetClaim claim, NexusRestClient client, boolean checksumValidation) throws IOException, InterruptedException {
+    boolean packument = RepositoryDataMigrationPaths.requiresRefresh(
+        claim.repositoryFormat(), claim.asset().sourcePath());
+    RepositoryDataMigrationAssetRecord asset = claim.asset();
     for (int attempt = 1; ; attempt++) {
-      try {
-        return downloadAndWriteOnce(claim, client, checksumValidation);
+      var expected = packument
+          ? writer.captureNpmPackument(claim.targetRepositoryId(), claim.asset().sourcePath()) : null;
+      HttpResponse<InputStream> response = client.getRepositoryAsset(
+          claim.sourceRepositoryName(), claim.asset().sourcePath());
+      try (InputStream body = response.body()) {
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+          throw new IOException("Source asset returned HTTP " + response.statusCode()
+              + " for " + claim.sourceRepositoryName() + "/" + claim.asset().sourcePath());
+        }
+        String contentType = response.headers().firstValue("Content-Type").orElse(claim.asset().contentType());
+        boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
+        if (packument) {
+          return writer.write(claim.targetRepositoryId(), asset, body, contentType, validateSize, expected);
+        }
+        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize);
       } catch (RepositoryDataMigrationWriter.StaleNpmPackumentException stale) {
         if (attempt >= MAX_ATTEMPTS) throw stale;
+      } catch (RepositoryDataMigrationWriter.YumDocumentMismatchException mismatch) {
+        // The source can publish a new document after discovery. Download it again only if the source has one.
+        if (attempt >= MAX_ATTEMPTS) throw mismatch;
+        RepositoryDataMigrationAssetRecord current = currentSourceAsset(claim, client, mismatch);
+        if (sameContent(asset, current)) throw mismatch;
+        asset = current;
       }
     }
   }
 
-  private RepositoryDataMigrationWriter.WriteResult downloadAndWriteOnce(
-      AssetClaim claim, NexusRestClient client, boolean checksumValidation) throws IOException, InterruptedException {
-    boolean packument = RepositoryDataMigrationPaths.requiresRefresh(
-        claim.repositoryFormat(), claim.asset().sourcePath());
-    var expected = packument
-        ? writer.captureNpmPackument(claim.targetRepositoryId(), claim.asset().sourcePath()) : null;
-    HttpResponse<InputStream> response = client.getRepositoryAsset(
-        claim.sourceRepositoryName(), claim.asset().sourcePath());
-    try (InputStream body = response.body()) {
-      if (response.statusCode() < 200 || response.statusCode() >= 300) {
-        throw new IOException("Source asset returned HTTP " + response.statusCode()
-            + " for " + claim.sourceRepositoryName() + "/" + claim.asset().sourcePath());
+  private RepositoryDataMigrationAssetRecord currentSourceAsset(AssetClaim claim, NexusRestClient client,
+      RuntimeException mismatch) throws InterruptedException {
+    String path = claim.asset().sourcePath();
+    // A page contains the paths after its cursor. A path without its last character is always before the path.
+    String prefix = path.substring(0, path.length() - 1);
+    String cursor = prefix;
+    var job = migrationDao.findRepositoryJob(claim.asset().repositoryJobId()).orElseThrow(() -> mismatch);
+    RepositoryDataMigrationAssetRecord current = null;
+    try (var script = client.openRepositoryDataScript()) {
+      while (current == null) {
+        RepositoryAssetPage page = script.readPage(claim.sourceRepositoryName(), claim.repositoryFormat().id(),
+            metadataEngine(claim.jobOptions()), cursor, SOURCE_RECHECK_PAGE_SIZE, null);
+        for (var asset : page.assets()) {
+          if (path.equals(asset.path())) current = assetRecord(job, asset);
+        }
+        String next = page.nextAfterPath();
+        // The paths with the same prefix follow each other. Do not read the remaining repository.
+        if (current == null
+            && (page.complete() || next == null || next.equals(cursor) || !next.startsWith(prefix))) throw mismatch;
+        cursor = next;
       }
-      String contentType = response.headers().firstValue("Content-Type").orElse(claim.asset().contentType());
-      String path = claim.asset().sourcePath();
-      if (RepositoryDataMigrationPaths.isYumMavenMetadataDocument(claim.repositoryFormat(), path)) {
-        return writer.writeYumMetadataDocument(claim.targetRepositoryId(), claim.asset(), body, contentType, expected);
-      }
-      var yumChecksum = RepositoryDataMigrationPaths.yumMetadataChecksum(claim.repositoryFormat(), path);
-      if (yumChecksum != null) {
-        return writer.writeYumMetadataChecksum(
-            claim.targetRepositoryId(), claim.asset(), body, contentType, expected, yumChecksum);
-      }
-      boolean validateSize = checksumValidation && shouldValidateDownloadedSize(claim);
-      if (packument) {
-        return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize, expected);
-      }
-      return writer.write(claim.targetRepositoryId(), claim.asset(), body, contentType, validateSize);
+    } catch (IOException e) {
+      mismatch.addSuppressed(e);
+      // The answer of the source is valid also if only the removal of the script failed.
+      if (current == null) throw mismatch;
+      log.warn("Cannot remove the export script after a recheck of {}", path, e);
     }
+    return current;
+  }
+
+  private static boolean sameContent(RepositoryDataMigrationAssetRecord known, RepositoryDataMigrationAssetRecord current) {
+    String digest = blobSha256(current);
+    String knownDigest = blobSha256(known);
+    // A size or a digest that the source does not give any more is not a new document.
+    if (digest == null && knownDigest != null) return true;
+    return (current.size() == null || current.size().equals(known.size()))
+        && (digest == null || digest.equalsIgnoreCase(knownDigest));
   }
 
   private int packageConcurrency(Long migrationJobId) {

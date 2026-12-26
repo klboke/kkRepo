@@ -29,6 +29,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   private final JdbcTemplate jdbcTemplate;
   private final boolean guardMissingRoot;
   private final DirectoryDeletionSql deletion;
+  private final String parentLock;
   private final RowMapper<BrowseChild> childRowMapper = (rs, rowNum) -> new BrowseChild(
       rs.getLong("id"),
       rs.getString("path"),
@@ -48,12 +49,14 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = dialect.migrations().requiresBrowseRootGuard();
     this.deletion = dialect.directoryDeletion();
+    this.parentLock = dialect.foreignKeyReferenceLock();
   }
 
   JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, boolean guardMissingRoot) {
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = guardMissingRoot;
     this.deletion = null;
+    this.parentLock = "FOR SHARE";
   }
 
   /**
@@ -66,9 +69,11 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
    * over the same directory chain. The batched form below issues a single
    * {@code WHERE path_hash IN (...)} lookup for all segments, then only INSERTs the missing ones
    * (in order, because each child needs its parent's auto-generated id) and updates the leaf row
-   * if the asset/component linkage changed. Steady state cost drops from {@code 2N} to
-   * {@code 1 select + at most 1 update}.
+   * if the asset/component linkage changed. An existing path needs one lookup and at most
+   * one update. Extending a path also locks the reused parent by ID until the insert commits.
    */
+  @Override
+  @Transactional
   public void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId) {
     List<Segment> levels = segments(fullPath);
     if (!levels.isEmpty()) upsertPath(repositoryId, levels, assetId, componentId, batchFindIds(repositoryId, levels));
@@ -97,11 +102,13 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   }
 
   @Override
+  @Transactional
   public void upsertSiblingAssets(long repositoryId, Map<String, Long> paths, Long componentId) {
     Map<Long, List<Segment>> byAsset = new LinkedHashMap<>();
     Map<String, Segment> unique = new LinkedHashMap<>();
     paths.forEach((path, assetId) -> {
       var levels = segments(path);
+      if (levels.isEmpty()) return;
       byAsset.put(assetId, levels);
       levels.forEach(segment -> unique.put(segment.path(), segment));
     });
@@ -126,8 +133,29 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     return levels;
   }
 
+  // Lock only the closest existing parent, once per sibling batch. Avoid range locks on missing paths.
+  // A prune can commit after the batch lookup. Walk back to a surviving prefix and recreate
+  // any missing directories, even when a repeatable-read snapshot still contains the old IDs.
+  private void lockExistingParent(List<Segment> levels, Map<ByteBuffer, ExistingNode> existing) {
+    if (existing.isEmpty() || existing.containsKey(ByteBuffer.wrap(levels.getLast().pathHash))) return;
+    for (int i = levels.size() - 2; i >= 0; i--) {
+      ByteBuffer key = ByteBuffer.wrap(levels.get(i).pathHash);
+      ExistingNode parent = existing.get(key);
+      if (parent == null) continue;
+      if (parent.locked()) return;
+      var current = jdbcTemplate.queryForList(
+          "SELECT has_asset_subtree FROM browse_node WHERE id = ? " + parentLock, Boolean.class, parent.id());
+      if (!current.isEmpty()) {
+        existing.put(key, new ExistingNode(parent.id(), current.getFirst(), true));
+        return;
+      }
+      existing.remove(key);
+    }
+  }
+
   private void upsertPath(long repositoryId, List<Segment> levels, Long assetId, Long componentId,
       Map<ByteBuffer, ExistingNode> existingByHash) {
+    lockExistingParent(levels, existingByHash);
     boolean containsAsset = assetId != null;
     int last = levels.size() - 1;
     Long parentId = null;
@@ -172,7 +200,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
                 """, Long.class, repositoryId, level.pathHash, expectedParentId == null);
             if (!parents.isEmpty()) {
               parentId = parents.getFirst();
-              existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true));
+              existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true, true));
               continue;
             }
           }
@@ -190,7 +218,16 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
               expectedParentId, assetForRow != null, componentForRow,
               assetForRow != null, assetForRow, containsAsset, repositoryId, level.pathHash,
               expectedParentId != null, assetForRow != null, containsAsset);
-          parentId = findIdByPathHash(repositoryId, level.pathHash);
+          // A concurrent insert may have committed after the initial snapshot. Read its
+          // current ID under lock before using it as a parent for another segment.
+          var winners = jdbcTemplate.queryForList(
+              "SELECT id FROM browse_node WHERE repository_id = ? AND path_hash = ? " + parentLock,
+              Long.class, repositoryId, level.pathHash);
+          if (winners.isEmpty()) {
+            throw new org.springframework.dao.CannotAcquireLockException(
+                "Browse node was pruned while reconciling a concurrent insert");
+          }
+          parentId = winners.getFirst();
         }
       } else {
         if (leaf && (assetForRow != null || componentForRow != null)) {
@@ -206,7 +243,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
         parentId = existing.id();
       }
       if (!leaf && containsAsset && (existing == null || !existing.hasAssetSubtree())) {
-        existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true));
+        existingByHash.put(ByteBuffer.wrap(level.pathHash), new ExistingNode(parentId, true, true));
       }
     }
   }
@@ -227,15 +264,14 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
     Map<ByteBuffer, ExistingNode> map = new HashMap<>(levels.size() * 2);
     jdbcTemplate.query(sql, rs -> {
       byte[] hash = rs.getBytes("path_hash");
-      map.put(ByteBuffer.wrap(hash), new ExistingNode(rs.getLong("id"), rs.getBoolean("has_asset_subtree")));
+      map.put(ByteBuffer.wrap(hash), new ExistingNode(rs.getLong("id"), rs.getBoolean("has_asset_subtree"), false));
     }, args);
     return map;
   }
 
   private record Segment(String path, String displayName, int depth, byte[] pathHash) {}
 
-
-  private record ExistingNode(long id, boolean hasAssetSubtree) {}
+  private record ExistingNode(long id, boolean hasAssetSubtree, boolean locked) {}
 
   private Long findIdByPathHash(long repositoryId, byte[] pathHash) {
     List<Long> ids = jdbcTemplate.queryForList(

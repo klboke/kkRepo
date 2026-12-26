@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.metrics;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -28,6 +29,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.session.web.http.SessionRepositoryFilter;
@@ -120,7 +122,13 @@ public class RepositoryRequestMetricsFilter extends OncePerRequestFilter {
         || nonSuccessRequestLogExcludedStatuses.contains(status)) {
       return;
     }
-    log.warn(
+    Level level = status == 400
+        && request.getAttribute(RepositoryRequestAttributes.EXPECTED_REFUSAL) != null
+            ? Level.DEBUG : Level.WARN;
+    if (!log.isEnabledForLevel(level)) {
+      return;
+    }
+    log.atLevel(level).log(
         "Repository request completed with non-success status: status={} method={} uri={} path={} params={} "
             + "repo={} format={} type={} operation={} route={} user={} userSource={} remoteAddr={} "
             + "userAgent={} failure={}",
