@@ -29,12 +29,15 @@ class StagingRepositoryDeletionMySqlIntegrationTest extends MySqlIntegrationTest
 
   @Test
   void listSessionsByRepositoryFindsEveryReferencingSession() {
-    long repositoryId = insertRepository("staging-members", "raw");
-    long open = staging.insertSession(session("open-release", StagingDao.SESSION_OPEN));
-    long frozen = staging.insertSession(session("frozen-release", StagingDao.SESSION_FROZEN));
+    String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
+    long repositoryId = insertRepository("staging-members-" + suffix, "raw");
+    long open = staging.insertSession(session("open-release-" + suffix, StagingDao.SESSION_OPEN));
+    long frozen =
+        staging.insertSession(session("frozen-release-" + suffix, StagingDao.SESSION_FROZEN));
     staging.addRepository(open, repositoryId, "raw");
     staging.addRepository(frozen, repositoryId, "raw");
-    long unrelated = staging.insertSession(session("other-release", StagingDao.SESSION_OPEN));
+    long unrelated =
+        staging.insertSession(session("other-release-" + suffix, StagingDao.SESSION_OPEN));
 
     List<StagingSessionRecord> sessions = staging.listSessionsByRepository(repositoryId);
 
@@ -46,16 +49,18 @@ class StagingRepositoryDeletionMySqlIntegrationTest extends MySqlIntegrationTest
 
   @Test
   void repositoryDeletionCascadesStagingItemsButStrandsTheirBlobReferencesUntilReleased() {
-    long blobStoreId = insertBlobStore("staging-delete-store");
+    String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
+    long blobStoreId = insertBlobStore("staging-delete-store-" + suffix);
     jdbc().update("""
         INSERT INTO repository
           (name, format, type, recipe_name, blob_store_id, attributes_json)
-        VALUES ('staging-delete', 'raw', 'hosted', 'raw-hosted', ?, '{}')
-        """, blobStoreId);
+        VALUES (?, 'raw', 'hosted', 'raw-hosted', ?, '{}')
+        """, "staging-delete-" + suffix, blobStoreId);
     long repositoryId = jdbc().queryForObject(
-        "SELECT id FROM repository WHERE name = 'staging-delete'", Long.class);
+        "SELECT id FROM repository WHERE name = ?", Long.class, "staging-delete-" + suffix);
     long blobId = insertBlob(blobStoreId);
-    long sessionId = staging.insertSession(session("frozen-release", StagingDao.SESSION_FROZEN));
+    long sessionId = staging.insertSession(
+        session("frozen-release-" + suffix, StagingDao.SESSION_FROZEN));
     staging.addRepository(sessionId, repositoryId, "raw");
     StagingItemRecord item = item(sessionId, repositoryId, "docs/a.txt");
     long itemId = staging.tryInsertItem(item).orElseThrow();
