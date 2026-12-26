@@ -93,27 +93,20 @@ public final class S3BlobStorage implements BlobStorage {
   @Override
   public BlobReference prepareVerifiedUpload(String repository, String sha256, long size) {
     return new BlobReference(config.bucket(),
-        BlobObjectKeys.immutableObjectKey(config.prefix(), repository, sha256), sha256, size);
+        BlobObjectKeys.verifiedUploadObjectKey(config.prefix(), repository, sha256, size), sha256, size);
   }
 
   @Override
   public com.github.klboke.kkrepo.core.VerifiedBlobDigests uploadVerified(
       BlobReference target, InputStream content, java.util.function.Consumer<String> multipartStarted) {
     var reader = new VerifiedBlobReader(target, content);
-    if (target.size() == 0) {
+    if (BlobObjectKeys.isSinglePutVerifiedAttempt(target)) {
+      byte[] body = target.size() == 0 ? new byte[0] : reader.nextPart();
       var digests = reader.finish();
       clients.call(c -> c.putObject(PutObjectRequest.builder().bucket(target.bucket()).key(target.objectKey())
-          .contentType("application/octet-stream").metadata(Map.of("sha256", target.sha256())).build(),
-          RequestBody.empty()));
-      return digests;
-    }
-    if (target.size() <= VerifiedBlobReader.PART_BYTES) {
-      byte[] part = reader.nextPart();
-      var digests = reader.finish();
-      clients.call(c -> c.putObject(PutObjectRequest.builder().bucket(target.bucket()).key(target.objectKey())
-          .contentType("application/octet-stream").contentLength((long) part.length)
+          .contentType("application/octet-stream").contentLength((long) body.length)
           .metadata(Map.of("sha256", target.sha256())).build(),
-          RequestBody.fromBytes(part)));
+          body.length == 0 ? RequestBody.empty() : RequestBody.fromBytes(body)));
       return digests;
     }
     String uploadId = clients.call(c -> c.createMultipartUpload(
@@ -150,8 +143,9 @@ public final class S3BlobStorage implements BlobStorage {
   public void discardVerifiedUpload(BlobReference target, String multipartId) {
     if (multipartId != null) {
       abortVerifiedMultipart(target, multipartId);
-    } else {
-      // Recover the crash window between provider initiation and persisting its handle.
+    } else if (!BlobObjectKeys.isSinglePutVerifiedAttempt(target)) {
+      // Recover the crash window between provider initiation and persisting its handle,
+      // including legacy small attempts that used multipart before single-PUT keys existed.
       var uploads = clients.call(c -> c.listMultipartUploads(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.builder()
           .bucket(target.bucket()).prefix(target.objectKey()).maxUploads(10).build()));
       for (var upload : uploads.uploads()) {

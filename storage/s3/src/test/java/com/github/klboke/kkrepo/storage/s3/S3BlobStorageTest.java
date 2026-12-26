@@ -72,6 +72,7 @@ class S3BlobStorageTest {
     byte[] bytes = new byte[com.github.klboke.kkrepo.core.VerifiedBlobReader.PART_BYTES + 1];
     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
     var target = storage.prepareVerifiedUpload("lfs", sha, bytes.length);
+    assertFalse(target.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
     var order = org.mockito.Mockito.inOrder(client);
     var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes), id -> {
       assertEquals("durable-handle", id);
@@ -98,6 +99,7 @@ class S3BlobStorageTest {
     byte[] bytes = "small-verified-blob".getBytes(StandardCharsets.UTF_8);
     String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     var target = storage.prepareVerifiedUpload("lfs", sha, bytes.length);
+    assertTrue(target.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
 
     var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes),
         id -> fail("Small object must not start multipart upload"));
@@ -115,6 +117,35 @@ class S3BlobStorageTest {
       assertArrayEquals(bytes, uploaded.readAllBytes());
     }
     verify(client, never()).createMultipartUpload(any(CreateMultipartUploadRequest.class));
+
+    // Abandoned single-PUT cleanup must delete directly even when ListMultipartUploads returns 403.
+    clearInvocations(client);
+    org.mockito.Mockito.doThrow(S3Exception.builder().statusCode(403).build())
+        .when(client).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    storage.discardVerifiedUpload(target, null);
+    verify(client, never()).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+    var directDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+    verify(client).deleteObject(directDeleted.capture());
+    assertEquals(target.objectKey(), directDeleted.getValue().key());
+
+    // Legacy small attempts without the single-PUT suffix still require multipart-upload recovery.
+    clearInvocations(client);
+    var legacyTarget = new BlobReference(target.bucket(),
+        BlobObjectKeys.immutableObjectKey("prefix", "lfs", sha), sha, bytes.length);
+    when(client.listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class)))
+        .thenReturn(software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse.builder().uploads(
+            software.amazon.awssdk.services.s3.model.MultipartUpload.builder()
+                .key(legacyTarget.objectKey()).uploadId("legacy-handle").build()).build());
+    storage.discardVerifiedUpload(legacyTarget, null);
+    verify(client).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    var legacyAborted = ArgumentCaptor.forClass(AbortMultipartUploadRequest.class);
+    verify(client).abortMultipartUpload(legacyAborted.capture());
+    assertEquals("legacy-handle", legacyAborted.getValue().uploadId());
+    assertEquals(legacyTarget.objectKey(), legacyAborted.getValue().key());
+    var legacyDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+    verify(client).deleteObject(legacyDeleted.capture());
+    assertEquals(legacyTarget.objectKey(), legacyDeleted.getValue().key());
 
     clearInvocations(client);
     byte[] oversized = new byte[bytes.length + 1];
@@ -135,10 +166,22 @@ class S3BlobStorageTest {
     byte[] exactPart = new byte[VerifiedBlobReader.PART_BYTES];
     String partSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(exactPart));
     var exactTarget = storage.prepareVerifiedUpload("lfs", partSha, exactPart.length);
+    assertTrue(exactTarget.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
     assertEquals(exactPart.length, storage.uploadVerified(exactTarget, new ByteArrayInputStream(exactPart),
         id -> fail("Exact PART_BYTES object must not start multipart upload")).size());
-    verify(client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    var exactPut = ArgumentCaptor.forClass(PutObjectRequest.class);
+    verify(client).putObject(exactPut.capture(), any(RequestBody.class));
+    assertEquals((long) exactPart.length, exactPut.getValue().contentLength());
     verify(client, never()).createMultipartUpload(any(CreateMultipartUploadRequest.class));
+    storage.discardVerifiedUpload(exactTarget, null);
+    verify(client, never()).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    var exactDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+    verify(client).deleteObject(exactDeleted.capture());
+    assertEquals(exactTarget.objectKey(), exactDeleted.getValue().key());
+    assertFalse(BlobObjectKeys.isSinglePutVerifiedSize(-1));
+    assertFalse(BlobObjectKeys.isSinglePutVerifiedAttempt(new BlobReference("b", null, sha, bytes.length)));
+    assertFalse(BlobObjectKeys.isSinglePutVerifiedAttempt(
+        new BlobReference("b", "key" + BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX, sha, VerifiedBlobReader.PART_BYTES + 1L)));
     storage.close();
   }
 
@@ -146,11 +189,22 @@ class S3BlobStorageTest {
   void verifiedEmptyObjectsAndCrashRecoveryNeverDeleteAnotherAttempt() {
     S3Client client = mock(S3Client.class);
     var storage = new S3BlobStorage(client, config(1));
-    var target = storage.prepareVerifiedUpload("lfs",
+    var emptyTarget = storage.prepareVerifiedUpload("lfs",
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0);
-    assertEquals(0, storage.uploadVerified(target, InputStream.nullInputStream(), id -> org.junit.jupiter.api.Assertions.fail()).size());
+    assertTrue(emptyTarget.objectKey().endsWith(BlobObjectKeys.SINGLE_PUT_VERIFIED_SUFFIX));
+    assertEquals(0, storage.uploadVerified(emptyTarget, InputStream.nullInputStream(), id -> org.junit.jupiter.api.Assertions.fail()).size());
     verify(client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     verify(client, never()).createMultipartUpload(any(CreateMultipartUploadRequest.class));
+    storage.discardVerifiedUpload(emptyTarget, null);
+    verify(client, never()).listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class));
+    var emptyDeleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+    verify(client).deleteObject(emptyDeleted.capture());
+    assertEquals(emptyTarget.objectKey(), emptyDeleted.getValue().key());
+
+    clearInvocations(client);
+    var target = new BlobReference(emptyTarget.bucket(),
+        BlobObjectKeys.immutableObjectKey("prefix", "lfs", "a".repeat(64)),
+        "a".repeat(64), VerifiedBlobReader.PART_BYTES + 1L);
     when(client.listMultipartUploads(any(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.class)))
         .thenReturn(software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse.builder().uploads(
             software.amazon.awssdk.services.s3.model.MultipartUpload.builder().key(target.objectKey()).uploadId("lost-handle").build(),
