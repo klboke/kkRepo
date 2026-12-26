@@ -686,14 +686,41 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   }
 
   @Override
-  public int retargetYumMavenMetadata(long repositoryJobId) {
+  public String firstAssetFailure(long repositoryJobId) {
+    return jdbcTemplate.query("""
+        SELECT source_path, last_error FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND status = ? ORDER BY id LIMIT 1
+        """, (rs, rowNum) -> rs.getString("source_path") + ": " + rs.getString("last_error"),
+        repositoryJobId, ASSET_FAILED).stream().findFirst().orElse(null);
+  }
+
+  @Override
+  public void recordRepositoryError(long repositoryJobId, String error) {
+    jdbcTemplate.update("UPDATE repository_data_migration_repository SET last_error = ? WHERE id = ? AND status <> ?",
+        truncate(error), repositoryJobId, REPOSITORY_DISCOVERING);
+  }
+
+  @Override
+  public int retargetYumMavenMetadata(long repositoryJobId, Collection<String> paths) {
+    if (paths.isEmpty()) return 0;
+    List<Object> args = new ArrayList<>();
+    args.add(repositoryJobId);
+    paths.forEach(path -> args.add(HashColumns.pathHash(path)));
     return jdbcTemplate.update("""
         UPDATE repository_data_migration_asset
         SET target_asset_blob_id = (SELECT a.asset_blob_id FROM asset a WHERE a.id = target_asset_id)
-        WHERE repository_job_id = ? AND status = 'migrated' AND source_path LIKE '%maven-metadata.xml%'
+        WHERE repository_job_id = ? AND status = 'migrated' AND source_path_hash IN (%s)
           AND EXISTS (SELECT 1 FROM asset a WHERE a.id = target_asset_id AND a.asset_blob_id IS NOT NULL
             AND (target_asset_blob_id IS NULL OR a.asset_blob_id <> target_asset_blob_id))
-        """, repositoryJobId);
+        """.formatted(parameters(paths.size())), args.toArray());
+  }
+
+  @Override
+  public boolean reopenFinishedRepository(long repositoryJobId) {
+    return jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET status = ?, finished_at = NULL, last_error = NULL
+        WHERE id = ? AND status IN (?, ?)
+        """, REPOSITORY_MIGRATING, repositoryJobId, REPOSITORY_FINISHED, REPOSITORY_FINISHED_WITH_FAILURES) == 1;
   }
 
   @Override

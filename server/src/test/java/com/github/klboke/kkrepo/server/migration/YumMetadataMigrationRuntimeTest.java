@@ -384,23 +384,26 @@ class YumMetadataMigrationRuntimeTest {
     var dataSource = context.getBean(javax.sql.DataSource.class);
     new org.springframework.jdbc.core.JdbcTemplate(dataSource)
         .update("UPDATE asset SET asset_blob_id = ? WHERE id = ?", older, sha1.id());
-    CompletableFuture<Void> run;
+    assertTrue(!target.migrations.jobProgress(migration).active());
     try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
       connection.setAutoCommit(false);
       try {
         statement.executeUpdate("UPDATE asset SET asset_blob_id = " + newer + " WHERE id = " + sha1.id());
         assertEquals(1, statement.executeUpdate("UPDATE repository_data_migration_asset SET target_asset_blob_id = "
             + newer + " WHERE target_asset_id = " + sha1.id()));
-        run = CompletableFuture.runAsync(() -> target.worker.runPackages(migration));
+        target.worker.triggerPackages(migration);
+        // The job must not show that it is finished while it examines the checksums again.
+        assertTrue(target.migrations.jobProgress(migration).active());
         Thread.sleep(2000);
-        assertTrue(!run.isDone(), "The update did not wait");
+        assertTrue(target.migrations.jobProgress(migration).active(), "The update did not wait");
         connection.commit();
       } finally {
         connection.rollback();
         connection.setAutoCommit(true);
       }
     }
-    run.get(60, TimeUnit.SECONDS);
+    for (int wait = 0; wait < 600 && target.migrations.jobProgress(migration).active(); wait++) Thread.sleep(50);
+    assertTrue(!target.migrations.jobProgress(migration).active());
     assertEquals(newer, target.assets.findAssetByPath(targetId, paths.get(2)).orElseThrow().assetBlobId());
     assertCurrentFiles(context, migration, paths.size());
   }

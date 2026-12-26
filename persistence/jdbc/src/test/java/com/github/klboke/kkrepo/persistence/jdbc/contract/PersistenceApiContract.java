@@ -8567,16 +8567,30 @@ public abstract class PersistenceApiContract {
     assertFalse(progress.active());
 
     assertFalse(dao.hasOutstandingAssets(repositoryJobId));
+    assertNull(dao.firstAssetFailure(repositoryJobId));
     dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "not correct on the target");
     dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "already failed");
+    assertEquals(claimed.getFirst().asset().sourcePath() + ": not correct on the target",
+        dao.firstAssetFailure(repositoryJobId));
     // The counters change with the asset, before the recount.
     assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
     assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
     dao.refreshRepositoryProgress(repositoryJobId);
     assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+    dao.recordRepositoryError(repositoryJobId, "a file cannot be repaired");
+    assertEquals("a file cannot be repaired", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+    dao.refreshRepositoryProgress(repositoryJobId);
+    assertFalse(dao.jobProgress(migrationJobId).active());
     assertEquals(1, dao.retryFailedAssets(migrationJobId));
     assertTrue(dao.hasOutstandingAssets(repositoryJobId));
-    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of()));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of("a/maven-metadata.xml", "b/maven-metadata.xml")));
+    // Only a finished repository is opened again.
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
   }
 
   @Test
@@ -8589,6 +8603,9 @@ public abstract class PersistenceApiContract {
     assertEquals(repository, targets.get("migration-sparse").id());
     long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
         RepositoryFormat.MAVEN2, 100, Map.of());
+    // A package run must not remove the error of a discovery that is not complete.
+    dao.recordRepositoryError(repo, "an error of a package run");
+    assertNull(dao.findRepositoryJob(repo).orElseThrow().lastError());
     var first = migrationAsset(repo, 1);
     var second = migrationAsset(repo, 2);
     assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isPresent());

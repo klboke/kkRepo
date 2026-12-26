@@ -158,8 +158,11 @@ runs. When all downloads of the job are complete, `Sync packages` compares each 
 with its checksum files, and replaces each file that is only a digest of the correct length, but not the digest of
 the document. Other checksum files keep their source bytes, for example a file with a line break or with an
 uppercase suffix. If jobs on the same repository overlap, the files agree after the last of them finishes. A proxy
-backup always keeps the source bytes. If a checksum file cannot be repaired, the job shows a failed asset, which
-`Retry failed` imports again.
+backup always keeps the source bytes.
+
+If a file cannot be repaired, the job ends as `finished_with_failures` and the `Error` column shows the file and the
+cause. Click `Retry failed`, then `Sync packages`, to import it again. If the source does not have the file, restore its
+content on the target or remove it.
 
 A downloaded Yum `maven-metadata.xml` must have the size and the SHA-256 that the source recorded, if they are known. This
 check also applies if checksum validation is off. If they are different, the worker reads the metadata of the source
@@ -193,9 +196,11 @@ Metadata sync saves the cursor and counters together after each page and reconci
 Workers renew active downloads every 100 seconds using the database clock. Leases expire five minutes after the last renewal. After a worker stops, click `Sync packages` again after that interval if assets still appear in progress. The next queue scan marks an expired final attempt as failed so you can requeue it with `Retry failed`.
 
 An interrupted job can leave a hosted Yum `maven-metadata.xml` and its checksum files that disagree. To recover, wait
-until the leases expire and click `Sync packages` again on the same job, also if the job shows `finished`. The job imports
-the remaining files and then compares and repairs the checksums. If that job is not available, start a **new**
-`Sync metadata` job with `Metadata since` unset, then run `Sync packages`.
+until the leases expire and click `Sync packages` again on the same job, also if the job shows `finished`. The job shows
+`running` while it imports the remaining files, and then compares and repairs the checksums. If the comparison stops,
+for example because the database is not available, the job stays `running`. The log has the cause, and the `Error`
+column shows it if the database could store it. Click `Sync packages` again after you repair it. If that job is not
+available, start a **new** `Sync metadata` job with `Metadata since` unset, then run `Sync packages`.
 
 Clicking `Sync packages` again validates the target repositories and resumes work without rewriting an already enabled job. Replicas claim separate assets in the shared database. Each success or final failure updates the repository counters in the same transaction as the asset. The worker reconciles the counters when the queue drains or failed assets are requeued.
 

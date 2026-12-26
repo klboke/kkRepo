@@ -95,8 +95,17 @@ public interface RepositoryDataMigrationDao {
   /** The discovered paths that contain maven-metadata.xml. Reads all assets of the repository job one time. */
   List<String> listYumMavenMetadataPaths(long repositoryJobId);
 
+  /** The path and the error of the first failed asset, or null. */
+  String firstAssetFailure(long repositoryJobId);
+
+  /** The error that the status of the repository shows, or null. Keeps the error of a discovery that is not complete. */
+  void recordRepositoryError(long repositoryJobId, String error);
+
   /** Makes the migrated maven-metadata.xml files and checksums refer to the current blobs of their target assets. */
-  int retargetYumMavenMetadata(long repositoryJobId);
+  int retargetYumMavenMetadata(long repositoryJobId, Collection<String> paths);
+
+  /** Shows a finished repository as active again. {@link #refreshRepositoryProgress} finishes it. */
+  boolean reopenFinishedRepository(long repositoryJobId);
 
   /** Reports an asset that was imported, but whose content is not correct on the target. */
   void failMigratedAsset(long repositoryJobId, String sourcePath, String error);

@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.migration;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -405,6 +406,9 @@ class RepositoryDataMigrationWriterTest {
           () -> target.importRecorded(YUM_XML, body, yumDigest("SHA-256"), true));
       assertFalse(target.assets.byPath.containsKey(YUM_XML));
     }
+    assertTrue(assertThrows(RepositoryDataMigrationWriter.YumDocumentMismatchException.class,
+        () -> target.importRecorded(YUM_XML, sameSize, yumDigest("SHA-256"), true)).getMessage()
+        .contains("expected " + YUM_CONTENT.length + " bytes with SHA-256 " + yumDigest("SHA-256") + ", actual "));
     // Without a recorded digest only the size can be compared.
     assertThrows(RepositoryDataMigrationWriter.YumDocumentMismatchException.class,
         () -> target.importRecorded(YUM_XML, new byte[3], null, true));
@@ -458,8 +462,10 @@ class RepositoryDataMigrationWriterTest {
       target.storage.streams.remove(target.assets.blobs.get(target.assets.byPath.get(missing).assetBlobId()).sha256());
       long before = target.assets.byPath.get(YUM_XML + ".sha512").assetBlobId();
       var failures = target.writer.repairYumChecksums(17L, List.of(YUM_XML), (path, result) -> { });
-      assertEquals(Set.of(YUM_XML + ".sha512"), failures.keySet());
-      assertTrue(failures.get(YUM_XML + ".sha512").getMessage().startsWith("Cannot read "));
+      // The file that is missing is imported again, and not only its checksum.
+      assertEquals(Set.of(missing), failures.keySet());
+      assertTrue(failures.get(missing).getMessage().startsWith("Cannot read " + missing + ": "));
+      assertNotNull(failures.get(missing).getCause());
       assertEquals(before, target.assets.byPath.get(YUM_XML + ".sha512").assetBlobId());
     }
   }
@@ -507,6 +513,75 @@ class RepositoryDataMigrationWriterTest {
     org.mockito.Mockito.verifyNoInteractions(target.browse);
     assertEquals("METADATA", target.assets.lastAttributes.get("sourceAssetKind"));
     assertEquals(List.of(), target.deleted);
+  }
+
+  @Test
+  void aFileThatChangesAtEachAttemptIsReportedAsAYumFile() {
+    var target = new YumTarget();
+    target.store(YUM_XML, YUM_CONTENT);
+    target.store(YUM_XML + ".sha1", ascii("0".repeat(40)));
+    int[] version = {0};
+    Runnable[] change = new Runnable[1];
+    change[0] = () -> {
+      target.store(YUM_XML, ascii("version " + ++version[0]));
+      target.assets.beforeLock = change[0];
+    };
+    target.assets.beforeLock = change[0];
+    var failures = target.writer.repairYumChecksums(17L, List.of(YUM_XML), (path, result) -> { });
+    assertEquals(YUM_XML + ".sha1 or its document changed during the repair", failures.get(YUM_XML + ".sha1").getMessage());
+  }
+
+  @Test
+  void aRepairKeepsTheAttributesOfTheChecksumFile() {
+    var target = new YumTarget();
+    target.store(YUM_XML, YUM_CONTENT);
+    target.store(YUM_XML + ".sha1", ascii("0".repeat(40)));
+    var before = target.assets.byPath.get(YUM_XML + ".sha1");
+    var attributes = new java.util.LinkedHashMap<String, Object>(before.attributes());
+    attributes.put("sourceBlobRef", "source-blob");
+    attributes.put("sourceAttributes", Map.of("checksum", Map.of("sha1", "0".repeat(40))));
+    attributes.put("addedOnTheTarget", "value");
+    target.assets.byPath.put(before.path(), new AssetRecord(before.id(), before.repositoryId(), before.componentId(),
+        before.assetBlobId(), before.format(), before.path(), before.pathHash(), before.name(), before.kind(),
+        before.contentType(), before.size(), before.lastDownloadedAt(), before.lastUpdatedAt(), attributes));
+    assertEquals(Map.of(), target.writer.repairYumChecksums(17L, List.of(YUM_XML), (path, result) -> { }));
+    var expected = new java.util.LinkedHashMap<>(attributes);
+    expected.put("sha512", java.util.HexFormat.of().formatHex(digestOf("SHA-512", ascii(yumDigest("SHA-1")))));
+    assertEquals(expected, target.assets.lastAttributes);
+  }
+
+  @Test
+  void aLargeDocumentWithoutARecordedDigestIsNotReadIntoMemory() {
+    var target = new YumTarget();
+    target.store(YUM_XML, YUM_CONTENT);
+    target.store(YUM_XML + ".sha512", ascii("0".repeat(128)));
+    target.assets.dropRecordedSha512(YUM_XML);
+    target.largeFile = yumDigest("SHA-256");
+    assertEquals(Map.of(), target.writer.repairYumChecksums(17L, List.of(YUM_XML), (path, result) -> { }));
+    assertEquals(yumDigest("SHA-512"), target.text(YUM_XML + ".sha512"));
+  }
+
+  @Test
+  void aRepairKeepsTheContentTypeAndKindThatChangedAfterTheComparison() {
+    var target = new YumTarget();
+    target.store(YUM_XML, YUM_CONTENT);
+    target.store(YUM_XML + ".sha1", ascii("0".repeat(40)));
+    target.assets.beforeLock = () -> target.assets.byPath.computeIfPresent(YUM_XML + ".sha1", (path, before) ->
+        new AssetRecord(before.id(), before.repositoryId(), before.componentId(), before.assetBlobId(), before.format(),
+            before.path(), before.pathHash(), before.name(), "yum", "application/x-checksum", before.size(),
+            before.lastDownloadedAt(), before.lastUpdatedAt(), before.attributes()));
+    assertEquals(Map.of(), target.writer.repairYumChecksums(17L, List.of(YUM_XML), (path, result) -> { }));
+    assertEquals("application/x-checksum", target.assets.lastContentType);
+    assertEquals("yum", target.assets.lastKind);
+    assertEquals(yumDigest("SHA-1"), target.text(YUM_XML + ".sha1"));
+  }
+
+  private static byte[] digestOf(String algorithm, byte[] content) {
+    try {
+      return java.security.MessageDigest.getInstance(algorithm).digest(content);
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Test
@@ -584,12 +659,19 @@ class RepositoryDataMigrationWriterTest {
       @Override
       public Optional<InputStream> get(BlobReference reference) {
         if (reference.sha256().equals(unreadable)) throw new IllegalStateException("storage is not available");
-        return Optional.ofNullable(streams.get(reference.sha256())).map(ByteArrayInputStream::new);
+        return Optional.ofNullable(streams.get(reference.sha256())).map(content -> new ByteArrayInputStream(content) {
+          @Override
+          public byte[] readAllBytes() {
+            if (reference.sha256().equals(largeFile)) throw new AssertionError("The whole file was read into memory");
+            return super.readAllBytes();
+          }
+        });
       }
     };
     private final RepositoryDataMigrationWriter writer;
 
     private String unreadable;
+    private String largeFile;
     private final List<BlobReference> deleted = new java.util.ArrayList<>();
 
     private YumTarget() {
@@ -643,6 +725,7 @@ class RepositoryDataMigrationWriterTest {
     private boolean strict;
     private boolean live = true;
     private String lastContentType;
+    private String lastKind;
     private Map<String, Object> lastAttributes;
 
     private YumAssetDao() {
@@ -735,6 +818,7 @@ class RepositoryDataMigrationWriterTest {
         long size, Instant lastUpdatedAt, Map<String, Object> attributes) {
       updates++;
       lastContentType = contentType;
+      lastKind = kind;
       lastAttributes = attributes;
       byPath.replaceAll((path, asset) -> asset.id() == assetId ? bind(asset, assetId, assetBlobId, size) : asset);
       return 1;
