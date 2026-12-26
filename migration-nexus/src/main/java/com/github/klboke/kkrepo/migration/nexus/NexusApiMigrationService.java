@@ -329,12 +329,14 @@ public class NexusApiMigrationService {
     });
     NexusRoutingRuleMigration.Plan routingPlan = routingPlan(inventory);
     warnings.addAll(routingPlan.errors());
+    List<BlobStoreMigrationPlan> stores = blobStorePlans(inventory, targetBlobStore);
+    checkTargetBackends(stores, targetBlobStore);
     return new NexusMigrationPreflight(
         inventory.blobStores().size(),
         inventory.repositories().size(),
         supported,
         unsupported.size(),
-        blobStorePlans(inventory, targetBlobStore),
+        stores,
         repositoriesToMigrate,
         unsupported,
         groupRepositories,
@@ -345,6 +347,20 @@ public class NexusApiMigrationService {
         warnings,
         sourceProfile,
         migrationPlan, routingPlan);
+  }
+
+  private void checkTargetBackends(List<BlobStoreMigrationPlan> plans, NexusMigrationTargetBlobStore template) {
+    // Source stores can have a different backend. Only compare existing kkRepo targets
+    // with the settings the migration would actually write.
+    var target = template == null ? NexusMigrationTargetBlobStore.defaultS3() : template;
+    var proposed = blobStoreRecord(target.name(), Map.of(), target);
+    for (var name : plans.stream().map(BlobStoreMigrationPlan::targetName).distinct().toList()) {
+      var existing = blobStoreDao.findByName(name).orElse(null);
+      if (existing != null && !existing.hasSameBackend(proposed)) {
+        throw new IllegalArgumentException("Existing target blob store '" + existing.name()
+            + "' uses a different type or engine. Migration cannot change its backend.");
+      }
+    }
   }
 
   private List<BlobStoreMigrationPlan> blobStorePlans(

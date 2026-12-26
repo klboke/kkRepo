@@ -319,7 +319,7 @@ public class BlobStoresController {
   }
 
   private BlobStoreRecord toCreateRecord(String name, BlobStoreRequest request) {
-    if (isFileRequest(request, null)) {
+    if (isFileRequest(request)) {
       return new BlobStoreRecord(
           null,
           name,
@@ -330,7 +330,7 @@ public class BlobStoresController {
           "",
           fileAttributes(required(request.path(), "path")));
     }
-    if (isAzureRequest(request, null)) {
+    if (isAzureRequest(request)) {
       return new BlobStoreRecord(
           null,
           name,
@@ -368,11 +368,12 @@ public class BlobStoresController {
   }
 
   private BlobStoreRecord toUpdateRecord(BlobStoreRecord existing, BlobStoreRequest request) {
-    if (isFileRequest(request, existing)) {
-      return new BlobStoreRecord(
-          existing.id(),
-          existing.name(),
-          FileBlobStoreConfig.TYPE,
+    // Changing the client for the same store id would reinterpret existing blob references,
+    // including soft-deleted blobs that are still waiting for GC.
+    String engine = storedEngine(existing);
+    requireSameBackend(request, engine);
+    if (FileBlobStoreConfig.ENGINE.equals(engine)) {
+      return existing.withSettings(
           null,
           null,
           null,
@@ -381,11 +382,8 @@ public class BlobStoresController {
               request.path(),
               stringAttr(existing.attributes(), FileBlobStoreConfig.ATTR_PATH, ""))));
     }
-    if (isAzureRequest(request, existing)) {
-      return new BlobStoreRecord(
-          existing.id(),
-          existing.name(),
-          BlobStoreTypes.AZURE,
+    if (BlobStoreTypes.AZURE.equals(engine)) {
+      return existing.withSettings(
           // Omitted keeps the stored value; an explicit blank clears it so the endpoint is derived
           // again and the prefix is removed.
           request.endpoint() == null ? existing.endpoint() : valueOrDefault(request.endpoint(), null),
@@ -396,13 +394,8 @@ public class BlobStoresController {
               : request.prefix().trim(),
           azureAttributes(request, existing, nodeDefaultAzureCredentialType()));
     }
-    String engine = normalizeS3Engine(valueOrDefault(
-        request.engine(), stringAttr(existing.attributes(), "engine", s3Properties.getEngine())));
     S3CredentialSource source = credentialSource(request, existing);
-    return new BlobStoreRecord(
-        existing.id(),
-        existing.name(),
-        "s3",
+    return existing.withSettings(
         required(request.endpoint(), "endpoint"),
         valueOrDefault(request.region(), s3Properties.getRegion()),
         required(request.bucket(), "bucket"),
@@ -626,16 +619,12 @@ public class BlobStoresController {
       BlobStoreSummary summary,
       boolean configured,
       String source) {
-    boolean fileStore = isFileStore(record);
-    boolean azureStore = !fileStore && isAzureStore(record);
+    String engine = storedEngine(record);
+    boolean fileStore = FileBlobStoreConfig.ENGINE.equals(engine);
+    boolean azureStore = BlobStoreTypes.AZURE.equals(engine);
     AzureBlobStoreConfig azureConfig = azureStore ? toAzureConfig(record) : null;
     // S3-only settings stay absent for other backends instead of reporting misleading defaults.
     boolean s3Store = !fileStore && !azureStore;
-    String engine = fileStore
-        ? FileBlobStoreConfig.ENGINE
-        : azureStore
-            ? BlobStoreTypes.AZURE
-            : normalizeS3Engine(stringAttr(record.attributes(), "engine", s3Properties.getEngine()));
     boolean accessConfigured = s3Store && !S3BlobStoreConfig.credentialAttribute(
         record.attributes(), "accessKey", s3Properties.getAccessKey()).isBlank();
     boolean secretConfigured = s3Store && !S3BlobStoreConfig.credentialAttribute(
@@ -735,29 +724,43 @@ public class BlobStoresController {
         toSummary(result.summary()));
   }
 
-  private static boolean isFileRequest(BlobStoreRequest request, BlobStoreRecord existing) {
-    if (FileBlobStoreConfig.TYPE.equals(normalize(request.type()))
-        || FileBlobStoreConfig.ENGINE.equals(normalize(request.engine()))) {
-      return true;
+  private String storedEngine(BlobStoreRecord record) {
+    if (isFileStore(record)) return FileBlobStoreConfig.ENGINE;
+    if (isAzureStore(record)) return BlobStoreTypes.AZURE;
+    return normalizeS3Engine(stringAttr(record.attributes(), "engine", s3Properties.getEngine()));
+  }
+
+  private static void requireSameBackend(BlobStoreRequest request, String engine) {
+    String type = switch (engine) {
+      case BlobStoreTypes.FILE, BlobStoreTypes.AZURE -> engine;
+      default -> BlobStoreTypes.S3;
+    };
+    String requestedType = normalizeBackend(request.type());
+    String requestedEngine = Engine.parse(request.engine()).map(Engine::id)
+        .orElseGet(() -> normalizeBackend(request.engine()));
+    if ((!requestedType.isEmpty() && !type.equals(requestedType))
+        || (!requestedEngine.isEmpty() && !engine.equals(requestedEngine))) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Blob store type and engine cannot be changed after creation. Create a new blob store instead.");
     }
-    if (request.type() == null && request.engine() == null && existing != null) {
-      return isFileStore(existing);
-    }
-    return false;
+  }
+
+  private static String normalizeBackend(String value) {
+    String normalized = normalize(value);
+    return isAzureKeyword(normalized) ? BlobStoreTypes.AZURE : normalized;
+  }
+
+  private static boolean isFileRequest(BlobStoreRequest request) {
+    return FileBlobStoreConfig.TYPE.equals(normalize(request.type()))
+        || FileBlobStoreConfig.ENGINE.equals(normalize(request.engine()));
   }
 
   private boolean isAzureStore(BlobStoreRecord record) {
     return azureBlobStoreProvider != null && azureBlobStoreProvider.supports(toDescriptor(record));
   }
 
-  private boolean isAzureRequest(BlobStoreRequest request, BlobStoreRecord existing) {
-    if (isAzureKeyword(normalize(request.type())) || isAzureKeyword(normalize(request.engine()))) {
-      return true;
-    }
-    if (request.type() == null && request.engine() == null && existing != null) {
-      return isAzureStore(existing);
-    }
-    return false;
+  private static boolean isAzureRequest(BlobStoreRequest request) {
+    return isAzureKeyword(normalize(request.type())) || isAzureKeyword(normalize(request.engine()));
   }
 
   private static boolean isAzureKeyword(String value) {

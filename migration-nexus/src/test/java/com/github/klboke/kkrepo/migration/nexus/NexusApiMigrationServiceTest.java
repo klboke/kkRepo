@@ -415,6 +415,26 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
+  void preflightAndImportRejectBackendChangesBeforeWritingAnyTargetStore() {
+    var inventory = new NexusInventory(List.of(Map.of("name", "new"), Map.of("name", "used")),
+        List.of(), NexusSecurityExport.empty(), List.of());
+    var target = new NexusMigrationTargetBlobStore("default", "s3", "https://s3.example.org",
+        "us-east-1", "bucket", "", Map.of("engine", "aws-s3"));
+    for (String engine : List.of("file", "oss-native")) {
+      var stores = new FakeBlobStoreDao();
+      stores.upsertByName(new BlobStoreRecord(null, "used", "file".equals(engine) ? "file" : "s3",
+          null, null, null, "", Map.of("engine", engine)));
+      var before = stores.snapshot();
+      var service = service(stores, new FakeRepositoryDao());
+      assertTrue(assertThrows(IllegalArgumentException.class, () -> service.preflight(inventory, target))
+          .getMessage().contains("'used'"));
+      var request = new NexusMigrationRequest("https://source.example", "admin", "secret", null, false, target);
+      assertThrows(IllegalArgumentException.class, () -> service.migrate(inventory, request));
+      assertEquals(before, stores.snapshot());
+    }
+  }
+
+  @Test
   void preservesNugetNtlmAuthenticationDuringMigration() {
     FakeBlobStoreDao blobStores = new FakeBlobStoreDao();
     FakeRepositoryDao repositories = new FakeRepositoryDao();
