@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -26,14 +28,19 @@ import com.aliyun.sdk.service.oss2.models.InitiateMultipartUploadResult;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.models.UploadPartRequest;
 import com.aliyun.sdk.service.oss2.models.UploadPartResult;
+import com.github.klboke.kkrepo.core.BlobIntegrityException;
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import com.github.klboke.kkrepo.core.BlobReference;
+import com.github.klboke.kkrepo.core.VerifiedBlobReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -74,6 +81,52 @@ class OssNativeBlobStorageTest {
         () -> storage.uploadVerified(invalid, new ByteArrayInputStream(bytes), id -> {}));
     verify(client, never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
     verify(client).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+    storage.close();
+  }
+
+  @Test
+  void verifiedSmallObjectUsesSinglePutAndRejectsCorruptOrTruncatedContent() throws Exception {
+    OSSClient client = mock(OSSClient.class);
+    OssNativeBlobStorage storage = new OssNativeBlobStorage(client, config(1));
+    byte[] bytes = "small-verified-oss".getBytes(StandardCharsets.UTF_8);
+    String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    var target = storage.prepareVerifiedUpload("lfs", sha, bytes.length);
+
+    var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes),
+        id -> fail("Small object must not start multipart upload"));
+    assertEquals(sha, result.sha256());
+    assertEquals(bytes.length, result.size());
+    var putRequest = ArgumentCaptor.forClass(PutObjectRequest.class);
+    verify(client).putObject(putRequest.capture());
+    assertEquals(target.bucket(), putRequest.getValue().bucket());
+    assertEquals(target.objectKey(), putRequest.getValue().key());
+    assertEquals(Map.of("sha256", sha), putRequest.getValue().metadata());
+    assertArrayEquals(bytes, putRequest.getValue().body().toBytes());
+    verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
+
+    clearInvocations(client);
+    byte[] oversized = new byte[bytes.length + 1];
+    System.arraycopy(bytes, 0, oversized, 0, bytes.length);
+    var badSha = storage.prepareVerifiedUpload("lfs", "0".repeat(64), bytes.length);
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(badSha, new ByteArrayInputStream(bytes),
+            id -> fail("Corrupt object must not start multipart upload")));
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(target, InputStream.nullInputStream(),
+            id -> fail("Truncated object must not start multipart upload")));
+    assertThrows(BlobIntegrityException.class,
+        () -> storage.uploadVerified(target, new ByteArrayInputStream(oversized),
+            id -> fail("Oversized object must not start multipart upload")));
+    verify(client, never()).putObject(any(PutObjectRequest.class));
+
+    clearInvocations(client);
+    byte[] exactPart = new byte[VerifiedBlobReader.PART_BYTES];
+    String partSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(exactPart));
+    var exactTarget = storage.prepareVerifiedUpload("lfs", partSha, exactPart.length);
+    assertEquals(exactPart.length, storage.uploadVerified(exactTarget, new ByteArrayInputStream(exactPart),
+        id -> fail("Exact PART_BYTES object must not start multipart upload")).size());
+    verify(client).putObject(any(PutObjectRequest.class));
+    verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
     storage.close();
   }
 

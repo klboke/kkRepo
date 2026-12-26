@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
+import com.github.klboke.kkrepo.core.VerifiedBlobReader;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -98,11 +99,18 @@ public final class OssNativeBlobStorage implements BlobStorage {
   @Override
   public com.github.klboke.kkrepo.core.VerifiedBlobDigests uploadVerified(
       BlobReference target, InputStream content, java.util.function.Consumer<String> multipartStarted) {
-    var reader = new com.github.klboke.kkrepo.core.VerifiedBlobReader(target, content);
+    var reader = new VerifiedBlobReader(target, content);
     if (target.size() == 0) {
       var digests = reader.finish();
       clients.call(c -> c.putObject(PutObjectRequest.newBuilder().bucket(target.bucket()).key(target.objectKey())
           .metadata(Map.of("sha256", target.sha256())).body(BinaryData.fromBytes(new byte[0])).build()));
+      return digests;
+    }
+    if (target.size() <= VerifiedBlobReader.PART_BYTES) {
+      byte[] part = reader.nextPart();
+      var digests = reader.finish();
+      clients.call(c -> c.putObject(PutObjectRequest.newBuilder().bucket(target.bucket()).key(target.objectKey())
+          .metadata(Map.of("sha256", target.sha256())).body(BinaryData.fromBytes(part)).build()));
       return digests;
     }
     String uploadId = clients.call(c -> c.initiateMultipartUpload(InitiateMultipartUploadRequest.newBuilder()

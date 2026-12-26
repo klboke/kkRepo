@@ -4,6 +4,7 @@ import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
+import com.github.klboke.kkrepo.core.VerifiedBlobReader;
 import java.io.FilterInputStream;
 import java.io.InputStream;
 import java.io.IOException;
@@ -98,12 +99,21 @@ public final class S3BlobStorage implements BlobStorage {
   @Override
   public com.github.klboke.kkrepo.core.VerifiedBlobDigests uploadVerified(
       BlobReference target, InputStream content, java.util.function.Consumer<String> multipartStarted) {
-    var reader = new com.github.klboke.kkrepo.core.VerifiedBlobReader(target, content);
+    var reader = new VerifiedBlobReader(target, content);
     if (target.size() == 0) {
       var digests = reader.finish();
       clients.call(c -> c.putObject(PutObjectRequest.builder().bucket(target.bucket()).key(target.objectKey())
           .contentType("application/octet-stream").metadata(Map.of("sha256", target.sha256())).build(),
           RequestBody.empty()));
+      return digests;
+    }
+    if (target.size() <= VerifiedBlobReader.PART_BYTES) {
+      byte[] part = reader.nextPart();
+      var digests = reader.finish();
+      clients.call(c -> c.putObject(PutObjectRequest.builder().bucket(target.bucket()).key(target.objectKey())
+          .contentType("application/octet-stream").contentLength((long) part.length)
+          .metadata(Map.of("sha256", target.sha256())).build(),
+          RequestBody.fromBytes(part)));
       return digests;
     }
     String uploadId = clients.call(c -> c.createMultipartUpload(
