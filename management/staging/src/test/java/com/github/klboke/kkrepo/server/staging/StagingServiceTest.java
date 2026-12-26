@@ -1221,6 +1221,181 @@ class StagingServiceTest {
   }
 
   @Test
+  void aStagedDeletionCapturesTheLiveIdentityAndPublishesAgainstIt() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/live.bin")))
+        .thenReturn(Optional.empty());
+    when(fixture.assets.findAssetByPath(1L, "docs/live.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, "a".repeat(64), 5L)));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(java.util.OptionalLong.of(6L));
+
+    fixture.service.deleteRaw(fixture.runtime, "1", "docs/live.bin", ALICE, "127.0.0.1");
+
+    org.mockito.ArgumentCaptor<StagingItemRecord> insert =
+        org.mockito.ArgumentCaptor.forClass(StagingItemRecord.class);
+    verify(fixture.staging).tryInsertItem(insert.capture());
+    assertEquals(StagingDao.ITEM_DELETE, insert.getValue().action());
+    // The live content the deletion was staged against is recorded for the promotion recheck.
+    assertEquals("a".repeat(64), insert.getValue().expectedSha256());
+    assertEquals(5L, insert.getValue().expectedSize());
+  }
+
+  @Test
+  void aStagedDeletionRefusesToRemoveNewerLiveContent() {
+    Fixture fixture = new Fixture();
+    StagingItemRecord item = deletionItem(3L, "docs/a.bin", "a".repeat(64), 5L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    // v2 was uploaded normally at the same path after the deletion was staged: the promotion
+    // must conflict for the whole session instead of deleting the newer bytes.
+    when(fixture.assets.findAssetByPathForUpdate(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, "b".repeat(64), 7L)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+    org.mockito.Mockito.verifyNoInteractions(fixture.rawHosted);
+  }
+
+  @Test
+  void aStagedDeletionPublishesWhenTheLiveIdentityStillMatches() {
+    Fixture fixture = new Fixture();
+    StagingItemRecord item = deletionItem(3L, "docs/a.bin", "a".repeat(64), 5L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findAssetByPathForUpdate(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, "a".repeat(64), 5L)));
+    when(fixture.rawHosted.deleteInternal(fixture.runtime, "docs/a.bin"))
+        .thenReturn(com.github.klboke.kkrepo.server.runtime.RepositoryResponse.noBody(204));
+
+    StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+
+    assertEquals("deleted", report.items().getFirst().get("result"));
+    verify(fixture.staging).updateItemStatus(3L, StagingDao.ITEM_PROMOTED);
+    verify(fixture.blobReferences).releaseOwner(
+        StagingServiceImpl.BLOB_OWNER_TYPE, 3L);
+  }
+
+  @Test
+  void aStagedDeletionFailsWhenNewerContentAppearsAfterValidation() {
+    Fixture fixture = new Fixture();
+    StagingItemRecord item = deletionItem(3L, "docs/a.bin", "a".repeat(64), 5L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findAssetByPathForUpdate(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    // Both validations read the staged identity; the live write lands before the mutation.
+    when(fixture.assets.findBlobById(20L)).thenReturn(
+        Optional.of(fixture.blob(20L, "a".repeat(64), 5L)),
+        Optional.of(fixture.blob(20L, "a".repeat(64), 5L)),
+        Optional.of(fixture.blob(20L, "b".repeat(64), 7L)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+    verify(fixture.rawHosted, never()).deleteInternal(any(), any());
+  }
+
+  @Test
+  void aStagedReplacementRefusesToOverwriteNewerLiveContent() {
+    Fixture fixture = new Fixture();
+    // The replacement was staged against live v1; v2 replaced it before promotion.
+    StagingItemRecord item = withExpected(
+        item(3L, 1L, "docs/a.bin", StagingDao.ITEM_REPLACE, "a".repeat(64), 5L, 11L),
+        "c".repeat(64), 5L);
+    fixture.session.set(session(StagingDao.SESSION_PREFLIGHTED, 2));
+    StagingPromotionRecord promotion = new StagingPromotionRecord(
+        5L, 1L, StagingDao.PROMOTION_PREFLIGHT, null, manifest(List.of(item)),
+        Map.of("promotable", true), null, null, Instant.now());
+    when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.lockPromotion(5L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.findLatestPromotion(1L)).thenReturn(Optional.of(promotion));
+    when(fixture.staging.lockRepositories(any())).thenReturn(List.of(1L));
+    when(fixture.repositories.findById(1L)).thenReturn(Optional.of(fixture.repository));
+    when(fixture.runtimes.resolve(fixture.repository)).thenReturn(Optional.of(fixture.runtime));
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findAssetByPathForUpdate(1L, "docs/a.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, "b".repeat(64), 7L)));
+    when(fixture.assets.findBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+    when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, "a".repeat(64), 5L)));
+
+    assertStatus(HttpStatus.CONFLICT, () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+    verify(fixture.rawHosted, never()).linkInternalBlobWithComponentAtBrowsePath(
+        any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aStagedDeletionHonoursTheItemLimitWhileUnstagingStillWorks() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.staging.countItems(1L)).thenReturn(100L);
+    when(fixture.assets.findAssetByPath(1L, "docs/live.bin"))
+        .thenReturn(Optional.of(liveAsset(20L)));
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/live.bin")))
+        .thenReturn(Optional.empty());
+
+    // A new DELETE item would exceed the limit: rejected under the session lock.
+    assertStatus(HttpStatus.CONFLICT,
+        () -> fixture.service.deleteRaw(fixture.runtime, "1", "docs/live.bin", ALICE, "127.0.0.1"));
+
+    // Replacing an existing item or removing a staged-only upload still works at the limit.
+    when(fixture.staging.findItem(1L, 1L, PersistenceHashes.pathHash("docs/staged.bin")))
+        .thenReturn(Optional.of(itemWithBlob(9L, "docs/staged.bin", 11L, StagingDao.ITEM_ADD)));
+    when(fixture.assets.findAssetByPath(1L, "docs/staged.bin")).thenReturn(Optional.empty());
+    assertEquals(1,
+        fixture.service.deleteRaw(fixture.runtime, "1", "docs/staged.bin", ALICE, "127.0.0.1"));
+    verify(fixture.staging).deleteItem(9L);
+  }
+
+  private static StagingItemRecord deletionItem(
+      long id, String path, String expectedSha256, Long expectedSize) {
+    Instant now = Instant.now();
+    return new StagingItemRecord(
+        id, 1L, 1L, RepositoryFormat.RAW, path, PersistenceHashes.pathHash(path),
+        StagingDao.ITEM_DELETE, StagingDao.ITEM_STAGED, null, null, null, null, null, null,
+        null, path, expectedSha256, expectedSize, Map.of(), now, now);
+  }
+
+  private static StagingItemRecord withExpected(
+      StagingItemRecord item, String expectedSha256, Long expectedSize) {
+    return new StagingItemRecord(
+        item.id(), item.sessionId(), item.repositoryId(), item.format(), item.logicalPath(),
+        item.logicalPathHash(), item.action(), item.status(), item.blobStoreId(),
+        item.assetBlobId(), item.contentType(), item.size(), item.sha256(), item.md5(),
+        item.sha1(), item.sourcePath(), expectedSha256, expectedSize,
+        item.attributes(), item.createdAt(), item.updatedAt());
+  }
+
+  @Test
   void stagedAdapterReadsUseTheFormatAdapter() {
     StagingContentAdapter adapter = mock(StagingContentAdapter.class);
     when(adapter.supports(RepositoryFormat.MAVEN2)).thenReturn(true);

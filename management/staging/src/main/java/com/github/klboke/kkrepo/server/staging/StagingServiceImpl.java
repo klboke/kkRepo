@@ -86,7 +86,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class StagingServiceImpl implements StagingService {
   public static final String TOKEN_HEADER = "X-KkRepo-Staging-Token";
-  public static final String BLOB_OWNER_TYPE = "staging_item";
+  public static final String BLOB_OWNER_TYPE = StagingDao.ITEM_BLOB_OWNER_TYPE;
   /** Temporary ownership held between storing an upload body and recording its staging item. */
   public static final String UPLOAD_BLOB_OWNER_TYPE = "staging_upload";
   private static final java.security.SecureRandom UPLOAD_OWNERS =
@@ -604,6 +604,14 @@ public class StagingServiceImpl implements StagingService {
           HttpStatus.CONFLICT, "Previous blob is unavailable for " + path);
     }
     Map<String, Object> attributes = mapValue(row.get("stagedAttributes"));
+    // The inverse publishes against the bytes the original promotion made live. Recording that
+    // published identity reuses the same drift protection a staged deletion or replacement has:
+    // if newer live content appeared after the promotion, compensation fails instead of undoing
+    // it. The inverse ADD re-publishes previously deleted content, so it carries no expectation.
+    String publishedSha256 = stringValue(row.get("sha256"));
+    Long publishedSize = row.get("size") == null
+        ? null : longValue(row.get("size"), -1L);
+    boolean expectsLiveIdentity = !inverse.equals(StagingDao.ITEM_ADD);
     StagingItemRecord item = new StagingItemRecord(
         null,
         newSessionId,
@@ -621,8 +629,8 @@ public class StagingServiceImpl implements StagingService {
         previous == null ? null : previous.md5(),
         previous == null ? null : previous.sha1(),
         path,
-        null,
-        null,
+        expectsLiveIdentity && !publishedSha256.isBlank() ? publishedSha256 : null,
+        expectsLiveIdentity && publishedSize != null && publishedSize >= 0 ? publishedSize : null,
         attributes,
         Instant.now(),
         Instant.now());
@@ -1099,6 +1107,9 @@ public class StagingServiceImpl implements StagingService {
       row.put("action", item.action());
       row.put("result", result);
       row.put("sha256", item.sha256());
+      // The published identity lets compensation protect the promoted bytes against newer
+      // live content the same way a staged deletion or replacement does.
+      row.put("size", item.size());
       row.put("stagedAttributes", item.attributes());
       if (previousBlob != null) {
         row.put("previousAssetBlobId", previousBlob.id());
@@ -1147,6 +1158,11 @@ public class StagingServiceImpl implements StagingService {
     String createdBy = actorUserId(actor);
     StagingContentAdapter adapter = adapterFor(item.format());
     if (item.action().equals(StagingDao.ITEM_DELETE)) {
+      // Atomic recheck against the row-locked live asset immediately before the mutation.
+      String drift = expectedLiveIdentityDrift(runtime.id(), item, "deletion");
+      if (drift != null) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, drift);
+      }
       boolean deleted = adapter != null
           ? adapter.delete(runtime, item.logicalPath())
           : rawHosted.deleteInternal(runtime, item.logicalPath()).status() != 404;
@@ -1156,6 +1172,13 @@ public class StagingServiceImpl implements StagingService {
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.CONFLICT, "Staged blob is no longer available for " + item.logicalPath()));
     requireBlobMatchesItem(blob, item);
+    if (item.action().equals(StagingDao.ITEM_REPLACE)) {
+      // Atomic recheck against the row-locked live asset immediately before the mutation.
+      String drift = expectedLiveIdentityDrift(runtime.id(), item, "replacement");
+      if (drift != null) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, drift);
+      }
+    }
     if (adapter != null) {
       Optional<String> promoted = adapter.promote(
           runtime, item, blob, preparedSource(preparedPayload, blob), actorUserId(actor), "staging");
@@ -1656,6 +1679,12 @@ public class StagingServiceImpl implements StagingService {
     String action = live.isPresent()
         ? StagingDao.ITEM_REPLACE
         : StagingDao.ITEM_ADD;
+    // A replacement publishes against the live asset that existed when it was staged; its
+    // content-addressed identity is rechecked atomically with the promotion mutation below so
+    // newer live content can never be overwritten silently.
+    AssetBlobRecord expectedLiveBlob = live.isEmpty() || live.get().assetBlobId() == null
+        ? null
+        : assets.findBlobById(live.get().assetBlobId()).orElse(null);
     Instant now = Instant.now();
     StagingItemRecord candidate = new StagingItemRecord(
         existing.map(StagingItemRecord::id).orElse(null),
@@ -1675,8 +1704,8 @@ public class StagingServiceImpl implements StagingService {
         blob.md5(),
         blob.sha1(),
         path,
-        null,
-        null,
+        expectedLiveBlob == null ? null : expectedLiveBlob.sha256(),
+        expectedLiveBlob == null ? null : expectedLiveBlob.size(),
         attributes,
         now,
         now);
@@ -1746,6 +1775,17 @@ public class StagingServiceImpl implements StagingService {
           "unstaged", Map.of("repository", runtime.name(), "path", path));
       return 1;
     }
+    // Removing a staged-only upload replaces an existing item; only a brand new DELETE item
+    // consumes the item budget, so the limit never blocks unstaging at capacity.
+    if (existing.isEmpty() && staging.countItems(session.id()) >= maxItems) {
+      throw itemBudgetExceeded();
+    }
+    // The DELETE only publishes against the live asset that existed when it was staged. Its
+    // content-addressed identity is rechecked atomically with the promotion mutation, so a newer
+    // upload at the same path fails the session instead of being silently removed.
+    AssetBlobRecord expectedLiveBlob = live.get().assetBlobId() == null
+        ? null
+        : assets.findBlobById(live.get().assetBlobId()).orElse(null);
     Instant now = Instant.now();
     StagingItemRecord candidate = new StagingItemRecord(
         existing.map(StagingItemRecord::id).orElse(null),
@@ -1764,8 +1804,8 @@ public class StagingServiceImpl implements StagingService {
         null,
         null,
         path,
-        null,
-        null,
+        expectedLiveBlob == null ? null : expectedLiveBlob.sha256(),
+        expectedLiveBlob == null ? null : expectedLiveBlob.size(),
         Map.of("stagedBy", actorUserId(actor)),
         now,
         now);
@@ -1919,6 +1959,11 @@ public class StagingServiceImpl implements StagingService {
       }
       Optional<AssetRecord> live = assets.findAssetByPath(repository.id(), item.logicalPath());
       if (item.action().equals(StagingDao.ITEM_DELETE)) {
+        String drift = expectedLiveIdentityDrift(repository.id(), item, "deletion");
+        if (drift != null) {
+          results.add(new ItemValidation(item, StagingDao.ITEM_CONFLICT, drift));
+          continue;
+        }
         results.add(new ItemValidation(item, StagingDao.ITEM_VALIDATED, null));
         continue;
       }
@@ -1968,9 +2013,56 @@ public class StagingServiceImpl implements StagingService {
             "Write policy ALLOW_ONCE forbids replacing a live asset"));
         continue;
       }
+      if (item.action().equals(StagingDao.ITEM_REPLACE)) {
+        String drift = expectedLiveIdentityDrift(repository.id(), item, "replacement");
+        if (drift != null) {
+          results.add(new ItemValidation(item, StagingDao.ITEM_CONFLICT, drift));
+          continue;
+        }
+      }
       results.add(new ItemValidation(item, StagingDao.ITEM_VALIDATED, null));
     }
     return results;
+  }
+
+  /**
+   * Detects live drift for staged DELETE and REPLACE items that captured the live asset identity
+   * when they were staged.
+   *
+   * <p>The check locks the live asset row inside the caller's transaction, so a concurrent normal
+   * upload at the same path serializes behind the promotion instead of interleaving with the
+   * mutation, and the promotion fails as a whole on drift. Items staged before the identity was
+   * captured (both fields null) keep their previous semantics.
+   */
+  private String expectedLiveIdentityDrift(
+      long repositoryId, StagingItemRecord item, String label) {
+    if (item.expectedSha256() == null && item.expectedSize() == null) {
+      return null;
+    }
+    Optional<AssetRecord> live =
+        assets.findAssetByPathForUpdate(repositoryId, item.logicalPath());
+    if (live.isEmpty()) {
+      // The expected content is already gone: the deletion publishes nothing and a replacement
+      // would re-add staged content without overwriting anything newer.
+      return item.action().equals(StagingDao.ITEM_DELETE)
+          ? null
+          : "The live asset at this path was removed after it was staged";
+    }
+    AssetBlobRecord liveBlob = live.get().assetBlobId() == null
+        ? null
+        : assets.findBlobById(live.get().assetBlobId()).orElse(null);
+    if (liveBlob == null) {
+      return "The live blob at this path is no longer available";
+    }
+    if (item.expectedSha256() != null
+        && !item.expectedSha256().equalsIgnoreCase(
+            liveBlob.sha256() == null ? "" : liveBlob.sha256())) {
+      return "Newer live content exists at this path; re-stage the " + label;
+    }
+    if (item.expectedSize() != null && item.expectedSize() != liveBlob.size()) {
+      return "Newer live content exists at this path; re-stage the " + label;
+    }
+    return null;
   }
 
   private List<GroupValidation> validateGroupChanges(

@@ -58,6 +58,7 @@ class StagingCompensationServiceTest {
     StagingSessionRecord original = new StagingSessionRecord(
         1L, "release", StagingDao.SESSION_PROMOTED, 4, "Local", "alice", now, now,
         now, now, now.plus(1, ChronoUnit.DAYS), 5L, Map.of());
+    String publishedSha = "a".repeat(64);
     StagingPromotionRecord promotion = new StagingPromotionRecord(
         5L, 1L, StagingDao.PROMOTION_SUCCEEDED, null, "a".repeat(64),
         Map.of("items", List.of(Map.of(
@@ -65,6 +66,8 @@ class StagingCompensationServiceTest {
             "path", "docs/a.txt",
             "action", "ADD",
             "result", "published",
+            "sha256", publishedSha,
+            "size", 5L,
             "stagedAttributes", Map.of()))),
         now, now, now);
     RepositoryRecord repository = new RepositoryRecord(
@@ -87,6 +90,10 @@ class StagingCompensationServiceTest {
     verify(staging).tryInsertItem(captor.capture());
     assertEquals(StagingDao.ITEM_DELETE, captor.getValue().action());
     assertEquals("docs/a.txt", captor.getValue().logicalPath());
+    // The inverse deletion is fenced to the identity the original promotion published, so a
+    // newer live upload at the same path makes the compensation fail instead of undoing it.
+    assertEquals(publishedSha, captor.getValue().expectedSha256());
+    assertEquals(5L, captor.getValue().expectedSize());
   }
 
   private static PlatformTransactionManager transactionManager() {
