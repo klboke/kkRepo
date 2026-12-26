@@ -2,9 +2,19 @@ package com.github.klboke.kkrepo.server.pub;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.BlobReference;
+import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
@@ -12,6 +22,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
 import com.github.klboke.kkrepo.protocol.pub.PubContentTypes;
+import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.dao.ComponentDaoAdapter;
@@ -102,6 +113,71 @@ class PubHostedServiceTest {
     PubHostedService.validateFieldToken(session, Map.of("token", "field-token"));
   }
 
+  @Test
+  void finalizeUploadUsesSessionBlobStoreWhenPresent() {
+    RepositoryRuntime runtimeOnStore2 = runtime(2L);
+    PubUploadSessionRecord session = uploadedSession(1L);
+    PubUploadSessionDao uploadSessionDao = mock(PubUploadSessionDao.class);
+    BlobStorageRegistry blobStorageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage sourceStorage = mock(BlobStorage.class);
+    PubAssetWriter writer = mock(PubAssetWriter.class);
+    when(uploadSessionDao.lock(runtimeOnStore2.id(), session.sessionId())).thenReturn(Optional.of(session));
+    when(blobStorageRegistry.forBlobStoreId(1L)).thenReturn(sourceStorage);
+    PubHostedService service = new PubHostedService(
+        null, null, uploadSessionDao, blobStorageRegistry, writer, null, null, MAPPER);
+
+    RepositoryResponse response = service.finalizeUpload(
+        runtimeOnStore2, session.sessionId(), "alice", 42L, "dart-pub", false);
+
+    assertEquals(200, response.status());
+    assertEquals(PubContentTypes.JSON, response.contentType());
+    verify(blobStorageRegistry).forBlobStoreId(1L);
+    verify(blobStorageRegistry, never()).forBlobStoreId(2L);
+    verify(writer).persistStagedArchive(
+        eq(runtimeOnStore2),
+        same(sourceStorage),
+        eq(1L),
+        eq(new BlobReference("file-store", "pub/uploads/session-1.tar.gz", "c".repeat(64), 123L)),
+        eq(new PubAssetWriter.Digests("a".repeat(32), "b".repeat(40), "c".repeat(64), "d".repeat(128), 123L)),
+        eq(new PubPackageMetadata("example_package", "1.0.0", Map.of("name", "example_package", "version", "1.0.0"))),
+        any(),
+        eq("alice"),
+        isNull());
+    verify(uploadSessionDao).markFinalized(eq(session.id()), any(Instant.class));
+  }
+
+  @Test
+  void finalizeUploadFallsBackToRuntimeBlobStoreWhenSessionBlobStoreIsNull() {
+    RepositoryRuntime runtimeOnStore2 = runtime(2L);
+    PubUploadSessionRecord session = uploadedSession(null);
+    PubUploadSessionDao uploadSessionDao = mock(PubUploadSessionDao.class);
+    BlobStorageRegistry blobStorageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage targetStorage = mock(BlobStorage.class);
+    PubAssetWriter writer = mock(PubAssetWriter.class);
+    when(uploadSessionDao.lock(runtimeOnStore2.id(), session.sessionId())).thenReturn(Optional.of(session));
+    when(blobStorageRegistry.forBlobStoreId(2L)).thenReturn(targetStorage);
+    PubHostedService service = new PubHostedService(
+        null, null, uploadSessionDao, blobStorageRegistry, writer, null, null, MAPPER);
+
+    RepositoryResponse response = service.finalizeUpload(
+        runtimeOnStore2, session.sessionId(), "alice", 42L, "dart-pub", false);
+
+    assertEquals(200, response.status());
+    assertEquals(PubContentTypes.JSON, response.contentType());
+    verify(blobStorageRegistry).forBlobStoreId(2L);
+    verify(writer).persistStagedArchive(
+        eq(runtimeOnStore2),
+        same(targetStorage),
+        eq(2L),
+        eq(new BlobReference("file-store", "pub/uploads/session-1.tar.gz", "c".repeat(64), 123L)),
+        eq(new PubAssetWriter.Digests("a".repeat(32), "b".repeat(40), "c".repeat(64), "d".repeat(128), 123L)),
+        eq(new PubPackageMetadata("example_package", "1.0.0", Map.of("name", "example_package", "version", "1.0.0"))),
+        any(),
+        eq("alice"),
+        isNull());
+    verify(uploadSessionDao).markFinalized(eq(session.id()), any(Instant.class));
+  }
+
   private static ComponentRecord component(String name, String version, String sha256, Instant updatedAt) {
     Map<String, Object> pubspec = new LinkedHashMap<>();
     pubspec.put("name", name);
@@ -151,6 +227,33 @@ class PubHostedServiceTest {
         Instant.now());
   }
 
+  private static PubUploadSessionRecord uploadedSession(Long blobStoreId) {
+    return new PubUploadSessionRecord(
+        1L,
+        1L,
+        "session-1",
+        "field-token",
+        "alice",
+        42L,
+        PubUploadSessionDao.STATUS_UPLOADED,
+        Instant.now().plusSeconds(300),
+        blobStoreId,
+        "blob://file-store/pub/uploads/session-1.tar.gz",
+        "pub/uploads/session-1.tar.gz",
+        "a".repeat(32),
+        "b".repeat(40),
+        "c".repeat(64),
+        "d".repeat(128),
+        123L,
+        "example_package",
+        "1.0.0",
+        Map.of("name", "example_package", "version", "1.0.0"),
+        null,
+        null,
+        Instant.now(),
+        Instant.now());
+  }
+
   private static Map<String, Object> readJson(RepositoryResponse response) throws IOException {
     try (var body = response.body()) {
       return MAPPER.readValue(body, JSON_MAP);
@@ -158,6 +261,10 @@ class PubHostedServiceTest {
   }
 
   private static RepositoryRuntime runtime() {
+    return runtime(1L);
+  }
+
+  private static RepositoryRuntime runtime(long blobStoreId) {
     return new RepositoryRuntime(
         1L,
         "pub-hosted",
@@ -165,7 +272,7 @@ class PubHostedServiceTest {
         RepositoryType.HOSTED,
         "pub-hosted",
         true,
-        1L,
+        blobStoreId,
         "ALLOW_ONCE",
         null,
         null,
