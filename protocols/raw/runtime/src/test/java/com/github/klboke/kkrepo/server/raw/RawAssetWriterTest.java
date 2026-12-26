@@ -298,6 +298,40 @@ class RawAssetWriterTest {
   }
 
   @Test
+  void evictsAssetMetadataCacheWhenOnConflictKeepUpdatesAttributes() {
+    byte[] body = "body".getBytes(StandardCharsets.UTF_8);
+    AssetBlobRecord existingBlob = blob(5L, "existing");
+    AssetRecord prior = new AssetRecord(
+        11L, 1L, 22L, 5L, RepositoryFormat.RAW, PATH, new byte[32], "package.har",
+        "RAW", "text/plain", (long) body.length, null, Instant.EPOCH, Map.of("path", PATH));
+    ComponentRecord component = new ComponentRecord(
+        22L, 1L, RepositoryFormat.RAW, null, "pkg", "1.0.0", "logical",
+        new byte[32], Map.of(), Instant.EPOCH);
+
+    Fixture changed = fixture();
+    stubUploadedBlob(changed);
+    when(changed.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.of(prior));
+    when(changed.assetDao.findBlobById(5L)).thenReturn(Optional.of(existingBlob));
+    changed.writer.writeVerifiedWithComponentAtBrowsePathIfAbsent(
+        runtime(), changed.storage, 1L, PATH, new ByteArrayInputStream(body),
+        "text/plain", Map.of(), Map.of("remoteEtag", "etag-1"), "alice", "127.0.0.1",
+        component, PATH, (long) body.length, null, null);
+    verify(changed.assetDao).updateAssetAttributes(11L, Map.of("path", PATH, "remoteEtag", "etag-1"));
+    verify(changed.cache).evictAfterCommit(1L, PATH);
+
+    Fixture unchanged = fixture();
+    stubUploadedBlob(unchanged);
+    when(unchanged.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.of(prior));
+    when(unchanged.assetDao.findBlobById(5L)).thenReturn(Optional.of(existingBlob));
+    unchanged.writer.writeVerifiedWithComponentAtBrowsePathIfAbsent(
+        runtime(), unchanged.storage, 1L, PATH, new ByteArrayInputStream(body),
+        "text/plain", Map.of(), Map.of(), "alice", "127.0.0.1",
+        component, PATH, (long) body.length, null, null);
+    verify(unchanged.assetDao, never()).updateAssetAttributes(anyLong(), any());
+    verify(unchanged.cache, never()).evictAfterCommit(anyLong(), anyString());
+  }
+
+  @Test
   void cleansUploadedBlobWhenMetadataPersistenceFails() {
     Fixture fixture = fixture();
     BlobReference uploaded = new BlobReference("bucket", "uploaded", "sha256", 4L);
