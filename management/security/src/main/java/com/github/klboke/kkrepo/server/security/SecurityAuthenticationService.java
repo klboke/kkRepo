@@ -667,7 +667,7 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     }
     // Legacy cache entry: the domain was not stored with the subject, re-read it.
     Optional<ApiKeyRecord> key = securityDao.findApiKey(subject.get().apiKeyId());
-    if (key.isEmpty() || StagingCredentialService.DOMAIN.equals(key.get().domain())) {
+    if (key.isEmpty() || StagingScopes.isStagingToken(key.get())) {
       return Optional.empty();
     }
     return subject.map(AuthenticatedSubject::asOrdinaryApiKey);

@@ -18,7 +18,13 @@ public final class StagingScopes {
   }
 
   public static boolean isStagingToken(ApiKeyRecord key) {
-    return key != null && StagingCredentialService.DOMAIN.equals(key.domain());
+    if (key == null || key.domain() == null) {
+      return false;
+    }
+    // Sessions issued before the per-session domain used the bare "StagingToken" domain; new
+    // credentials use "StagingToken.<sessionId>" so each session owns an independent lifecycle.
+    return StagingCredentialService.DOMAIN.equals(key.domain())
+        || key.domain().startsWith(StagingCredentialService.DOMAIN_PREFIX);
   }
 
   public static Optional<Long> sessionId(ApiKeyRecord key) {

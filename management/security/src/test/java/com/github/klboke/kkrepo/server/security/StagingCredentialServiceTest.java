@@ -39,18 +39,54 @@ class StagingCredentialServiceTest {
   @Test
   void issuesAUserOwnedSessionScopedToken() {
     when(security.createApiKeyForOwnerUncached(eq("LOCAL"), eq("alice"), any()))
-        .thenReturn(new CreatedApiKeyView(apiKeyView(), "StagingToken.raw"));
+        .thenReturn(new CreatedApiKeyView(apiKeyView(), "StagingToken.7.raw"));
 
     StagingCredentialService.IssuedCredential issued = service.issue(
         session(), new PermissionSubject("LOCAL", "alice", java.util.Set.of(), null));
 
-    assertEquals("StagingToken.raw", issued.token());
+    // The client authenticates with the bare secret; the domain prefix is transport-only.
+    assertEquals("raw", issued.token());
     assertEquals(9L, issued.apiKeyId());
     var command = org.mockito.ArgumentCaptor.forClass(
         com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyCommand.class);
     verify(security).createApiKeyForOwnerUncached(eq("LOCAL"), eq("alice"), command.capture());
-    assertEquals(StagingCredentialService.DOMAIN, command.getValue().domain());
+    assertEquals(
+        StagingCredentialService.sessionDomain(7L), command.getValue().domain());
     assertTrue(command.getValue().scopes().contains("staging:session:7"));
+  }
+
+  @Test
+  void twoSessionsUnderOneAccountGetIndependentCredentials() {
+    StagingSessionRecord first = session();
+    StagingSessionRecord second = new StagingSessionRecord(
+        8L, "release-2", "OPEN", 1, "LOCAL", "alice", Instant.EPOCH, Instant.EPOCH,
+        null, null, Instant.now().plusSeconds(3600), null, Map.of());
+    when(security.createApiKeyForOwnerUncached(any(), any(), any()))
+        .thenReturn(new CreatedApiKeyView(apiKeyView(), "StagingToken.7.raw"));
+
+    StagingCredentialService.IssuedCredential firstCredential = service.issue(
+        first, new PermissionSubject("LOCAL", "alice", java.util.Set.of(), null));
+    service.issue(second, new PermissionSubject("LOCAL", "alice", java.util.Set.of(), null));
+
+    var commands = org.mockito.ArgumentCaptor.forClass(
+        com.github.klboke.kkrepo.server.security.SecurityPayloads.ApiKeyCommand.class);
+    verify(security, org.mockito.Mockito.times(2))
+        .createApiKeyForOwnerUncached(any(), any(), commands.capture());
+    // Each session owns its credential row (domain, owner), so creation never collides and
+    // closing one session never invalidates the other.
+    assertEquals(StagingCredentialService.sessionDomain(7L), commands.getAllValues().get(0).domain());
+    assertEquals(StagingCredentialService.sessionDomain(8L), commands.getAllValues().get(1).domain());
+    assertEquals(firstCredential.token(), service.issue(
+        first, new PermissionSubject("LOCAL", "alice", java.util.Set.of(), null)).token());
+
+    // Closing the first session revokes only the first credential.
+    StagingSessionRecord closingFirst = new StagingSessionRecord(
+        7L, "release-1", "FROZEN", 2, "LOCAL", "alice", Instant.EPOCH, Instant.EPOCH,
+        null, null, Instant.now().plusSeconds(3600), null, Map.of("stagingTokenId", 9));
+    when(securityDao.findApiKey(9L)).thenReturn(Optional.of(apiKey()));
+    service.revoke(closingFirst);
+    verify(security).deleteApiKey(9L);
+    verify(security, never()).deleteApiKey(eq(10L));
   }
 
   @Test
@@ -234,7 +270,7 @@ class StagingCredentialServiceTest {
   private static ApiKeyRecord apiKey() {
     return new ApiKeyRecord(
         9L,
-        StagingCredentialService.DOMAIN,
+        StagingCredentialService.sessionDomain(7L),
         "LOCAL",
         "alice",
         "Staging session release-1",
@@ -252,7 +288,7 @@ class StagingCredentialServiceTest {
   private static ApiKeyView apiKeyView() {
     return new ApiKeyView(
         9L,
-        StagingCredentialService.DOMAIN,
+        StagingCredentialService.sessionDomain(7L),
         "LOCAL",
         "alice",
         "Staging session release-1",

@@ -40,6 +40,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class StagingCredentialService implements StagingCredentialBinding {
   private static final Logger log = LoggerFactory.getLogger(StagingCredentialService.class);
   public static final String DOMAIN = "StagingToken";
+  /**
+   * Per-session domain prefix. API keys are unique per (domain, owner), so every session issues its
+   * credential under {@code StagingToken.<sessionId>}: independent CI jobs under the same account
+   * get independent credentials, and closing one session never invalidates another's.
+   */
+  public static final String DOMAIN_PREFIX = DOMAIN + ".";
+
+  /** The credential domain of one session: {@code StagingToken.<sessionId>}. */
+  public static String sessionDomain(long sessionId) {
+    return DOMAIN_PREFIX + sessionId;
+  }
+
   /** Fail-closed marker bound when a staging credential carries no usable session scope. */
   public static final String INVALID_SESSION = "invalid";
   public static final String TOKEN_ID_ATTRIBUTE = "stagingTokenId";
@@ -63,7 +75,7 @@ public class StagingCredentialService implements StagingCredentialBinding {
     var created = securityManagement.createApiKeyForOwnerUncached(
         actor.source(), actor.userId(),
         new ApiKeyCommand(
-            DOMAIN,
+            sessionDomain(session.id()),
             actor.source(),
             actor.userId(),
             "Staging session " + session.name(),
@@ -75,7 +87,14 @@ public class StagingCredentialService implements StagingCredentialBinding {
             expiry(session),
             null,
             null));
-    return new IssuedCredential(created.token(), created.apiKey().id());
+    // The presented token is "<domain>.<secret>"; the domain itself contains the session id, so
+    // clients authenticate with the bare secret and token lookup goes through the unique hash.
+    String domain = sessionDomain(session.id());
+    String token = created.token();
+    String bare = token != null && token.startsWith(domain + ".")
+        ? token.substring(domain.length() + 1)
+        : token;
+    return new IssuedCredential(bare, created.apiKey().id());
   }
 
   /**
