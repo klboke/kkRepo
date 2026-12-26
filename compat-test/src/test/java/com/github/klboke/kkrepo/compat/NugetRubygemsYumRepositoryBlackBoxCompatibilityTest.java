@@ -537,9 +537,11 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
           "sourcePassword", config.nexus.password().orElseThrow(),
           "repositories", List.of(repository), "checksumValidation", true));
       // Publish a same-length change, repeat unchanged, then repair just one stale target file.
-      for (int pass = 1; pass <= 4; pass++) {
-        byte[] xml = ("<metadata><version>" + Math.min(pass, 2) + "</version></metadata>")
-            .getBytes(StandardCharsets.UTF_8);
+      // Pass 5 transfers while a publisher has replaced the XML but not yet its checksums.
+      // Pass 6 runs after that publisher has finished, and has nothing left to copy.
+      // Pass 7 finds the same outdated SHA-1 file on both servers.
+      for (int pass = 1; pass <= 7; pass++) {
+        byte[] xml = yumMetadata(Math.min(pass, 2));
         if (pass <= 2) {
           assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
           for (var checksum : checksums.entrySet()) {
@@ -550,6 +552,21 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         } else if (pass == 4) {
           assert2xx("replace target SHA-1", put(config.nexusPlus.repository(repository, path + ".sha1"),
               "0".repeat(40).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+        } else if (pass == 5) {
+          xml = yumMetadata(3);
+          assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
+        } else if (pass == 6) {
+          xml = yumMetadata(10);
+          for (var checksum : checksums.entrySet()) {
+            assert2xx("finish publishing", put(config.nexus.repository(repository, path + checksum.getKey()),
+                checksumBytes(checksum.getValue(), xml), "text/plain"));
+          }
+        } else if (pass == 7) {
+          xml = yumMetadata(10);
+          for (Endpoint endpoint : created) {
+            assert2xx("outdated SHA-1", put(endpoint.repository(repository, path + ".sha1"),
+                "0".repeat(40).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+          }
         }
 
         String api = "/internal/migration/nexus/repository-data";
@@ -561,18 +578,27 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         JsonNode discovery = awaitYumMigration(config.nexusPlus, job, false);
         long pending = discovery.path("discoveredAssets").asLong() - discovery.path("migratedAssets").asLong();
         assertEquals(switch (pass) {
-          case 3 -> 0;
-          case 4 -> 1;
+          case 3, 6 -> 0;
+          case 4, 5, 7 -> 1;
           default -> 5;
         }, pending, "pending transfers after discovery on pass " + pass);
-        assert2xx("start package transfer", send(config.nexusPlus.raw(job + "/packages/start")
-            .POST(HttpRequest.BodyPublishers.noBody())));
-        awaitYumMigration(config.nexusPlus, job, true);
+        if (pass == 5) {
+          // The source publishes a longer XML between discovery and the downloads.
+          xml = yumMetadata(10);
+          assert2xx("upload XML", put(config.nexus.repository(repository, path), xml, "application/xml"));
+        }
+        transferYumPackages(config.nexusPlus, job, pending);
 
         Exchange migrated = get(config.nexusPlus.repository(repository, path));
         assertBodyMatches("XML pass " + pass, get(config.nexus.repository(repository, path)), migrated, xml);
+        boolean published = pass != 5 && pass != 7;
         assertAll("checksums for pass " + pass, checksums.entrySet().stream().map(checksum -> () -> {
           String file = path + checksum.getKey();
+          if (!published) {
+            assertArrayEquals(checksumBytes(checksum.getValue(), migrated.body()),
+                get(config.nexusPlus.repository(repository, file)).body(), file);
+            return;
+          }
           assertBodyMatches(file, get(config.nexus.repository(repository, file)),
               get(config.nexusPlus.repository(repository, file)), checksumBytes(checksum.getValue(), migrated.body()));
         }));
@@ -586,6 +612,26 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
         send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
       }
     }
+  }
+
+  /** Files that generation cannot reproduce must arrive with their own names and bytes. */
+  private static Map<String, byte[]> verbatimYumFiles(byte[] xml) throws Exception {
+    byte[] sha1 = checksumBytes("SHA-1", xml);
+    byte[] withNewline = java.util.Arrays.copyOf(sha1, 41);
+    withNewline[40] = '\n';
+    byte[] sameLength = sha1.clone();
+    sameLength[39] = '\n';
+    return Map.of(
+        "verbatim/maven-metadata.xml", xml,
+        "verbatim/maven-metadata.xml.sha1", withNewline,
+        "verbatim/maven-metadata.xml.SHA256", checksumBytes("SHA-256", xml),
+        "short/maven-metadata.xml", xml,
+        "short/maven-metadata.xml.sha1", sameLength,
+        "standalone/maven-metadata.xml.sha1", sha1);
+  }
+
+  private static byte[] yumMetadata(int version) {
+    return ("<metadata><version>" + version + "</version></metadata>").getBytes(StandardCharsets.UTF_8);
   }
 
   private static byte[] checksumBytes(String algorithm, byte[] xml) throws Exception {
@@ -610,6 +656,82 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       Thread.sleep(250);
     } while (System.nanoTime() < deadline);
     throw new AssertionError("Timed out waiting for Yum migration " + job);
+  }
+
+  @Test
+  void yumMigrationKeepsChecksumFilesThatCannotBeGenerated() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.writeEnabled() && config.setupEnabled() && Boolean.parseBoolean(
+        setting("compat.yum.migration.enabled", "COMPAT_YUM_MIGRATION_ENABLED").orElse("false")),
+        "Enable Yum migration checks with a script-enabled Nexus reference");
+    assumeLiveEndpoints(config);
+    String repository = "yum-verbatim-" + Long.toUnsignedString(System.nanoTime());
+    Map<String, byte[]> files = verbatimYumFiles(yumMetadata(1));
+    String targetOnly = "short/maven-metadata.xml.md5";
+    String collection = "/service/rest/v1/repositories/yum/hosted";
+    byte[] settings = """
+        {"name":"%s","online":true,
+         "storage":{"blobStoreName":"default","strictContentTypeValidation":false,"writePolicy":"ALLOW"},
+         "yum":{"repodataDepth":0,"deployPolicy":"PERMISSIVE"}}
+        """.formatted(repository).getBytes(StandardCharsets.UTF_8);
+    List<Endpoint> created = new ArrayList<>();
+    try {
+      for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+        assert2xx("create " + endpoint.name(), post(endpoint.raw(collection), settings, "application/json"));
+        created.add(endpoint);
+      }
+      for (var file : files.entrySet()) {
+        assert2xx("upload " + file.getKey(),
+            put(config.nexus.repository(repository, file.getKey()), file.getValue(), "text/plain"));
+      }
+      assertEquals(files.size(), migrateYum(config, repository), "pending transfers of the first import");
+      assertEquals(0, migrateYum(config, repository), "pending transfers of the unchanged import");
+      assertAll(files.entrySet().stream().map(file -> () -> assertBodyMatches(file.getKey(),
+          get(config.nexus.repository(repository, file.getKey())),
+          get(config.nexusPlus.repository(repository, file.getKey())), file.getValue())));
+      for (String absent : List.of("verbatim/maven-metadata.xml.md5", "verbatim/maven-metadata.xml.sha512",
+          "verbatim/maven-metadata.xml.sha256", "standalone/maven-metadata.xml")) {
+        assertEquals(404, get(config.nexusPlus.repository(repository, absent)).status(), absent);
+      }
+      // The XML did not change, and the source does not have this file.
+      assert2xx("outdated MD5", put(config.nexusPlus.repository(repository, targetOnly),
+          "0".repeat(32).getBytes(StandardCharsets.US_ASCII), "text/plain"));
+      assertEquals(1, migrateYum(config, repository), "pending transfers of the repair");
+      assertArrayEquals(checksumBytes("MD5", yumMetadata(1)),
+          get(config.nexusPlus.repository(repository, targetOnly)).body());
+      assertEquals(0, migrateYum(config, repository), "pending transfers after the repair");
+    } finally {
+      for (Endpoint endpoint : created) {
+        for (String file : files.keySet()) send(endpoint.repository(repository, file).DELETE());
+        send(endpoint.repository(repository, targetOnly).DELETE());
+        send(endpoint.raw("/service/rest/v1/repositories/" + repository).DELETE());
+      }
+    }
+  }
+
+  /** Runs one import to its end. Returns the number of transfers that were pending after discovery. */
+  private static long migrateYum(CompatConfig config, String repository) throws Exception {
+    String api = "/internal/migration/nexus/repository-data";
+    Exchange started = post(config.nexusPlus.raw(api + "/start"), MAPPER.writeValueAsBytes(Map.of(
+        "sourceBaseUrl", setting("compat.yum.migration.sourceUrl", "YUM_MIGRATION_SOURCE_URL")
+            .orElse(config.nexus.baseUrl().orElseThrow()),
+        "sourceUsername", config.nexus.username().orElseThrow(),
+        "sourcePassword", config.nexus.password().orElseThrow(),
+        "repositories", List.of(repository), "checksumValidation", true)), "application/json");
+    assert2xx("start migration", started);
+    String job = api + "/jobs/" + MAPPER.readTree(started.body()).path("jobId").asLong();
+    JsonNode discovery = awaitYumMigration(config.nexusPlus, job, false);
+    long pending = discovery.path("discoveredAssets").asLong() - discovery.path("migratedAssets").asLong();
+    transferYumPackages(config.nexusPlus, job, pending);
+    return pending;
+  }
+
+  /** Discovery finishes a job without pending transfers. A package run of it could end after the next change. */
+  private static void transferYumPackages(Endpoint target, String job, long pending) throws Exception {
+    if (pending == 0) return;
+    assert2xx("start package transfer", send(target.raw(job + "/packages/start")
+        .POST(HttpRequest.BodyPublishers.noBody())));
+    awaitYumMigration(target, job, true);
   }
 
   @Test

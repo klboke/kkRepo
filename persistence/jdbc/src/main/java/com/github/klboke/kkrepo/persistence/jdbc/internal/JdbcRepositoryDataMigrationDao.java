@@ -667,8 +667,48 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   public void refreshRepositoryProgress(long repositoryJobId) {
     // Completed assets already updated the counters. Check for outstanding work
     // with the (repository_job_id, status, id) index instead of counting every row.
-    if (!hasAssets(repositoryJobId, ASSET_PENDING) && !hasAssets(repositoryJobId, ASSET_MIGRATING)) {
+    if (!hasOutstandingAssets(repositoryJobId)) {
       reconcileRepositoryProgress(repositoryJobId);
+    }
+  }
+
+  @Override
+  public boolean hasOutstandingAssets(long repositoryJobId) {
+    return hasAssets(repositoryJobId, ASSET_PENDING) || hasAssets(repositoryJobId, ASSET_MIGRATING);
+  }
+
+  @Override
+  public List<String> listYumMavenMetadataPaths(long repositoryJobId) {
+    return jdbcTemplate.queryForList("""
+        SELECT source_path FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND source_path LIKE '%maven-metadata.xml%'
+        """, String.class, repositoryJobId);
+  }
+
+  @Override
+  public int retargetYumMavenMetadata(long repositoryJobId) {
+    return jdbcTemplate.update("""
+        UPDATE repository_data_migration_asset
+        SET target_asset_blob_id = (SELECT a.asset_blob_id FROM asset a WHERE a.id = target_asset_id)
+        WHERE repository_job_id = ? AND status = 'migrated' AND source_path LIKE '%maven-metadata.xml%'
+          AND EXISTS (SELECT 1 FROM asset a WHERE a.id = target_asset_id AND a.asset_blob_id IS NOT NULL
+            AND (target_asset_blob_id IS NULL OR a.asset_blob_id <> target_asset_blob_id))
+        """, repositoryJobId);
+  }
+
+  @Override
+  @Transactional
+  public void failMigratedAsset(long repositoryJobId, String sourcePath, String error) {
+    int changed = jdbcTemplate.update("""
+        UPDATE repository_data_migration_asset SET status = 'failed', last_error = ?
+        WHERE repository_job_id = ? AND source_path_hash = ? AND status = 'migrated'
+        """, truncate(error), repositoryJobId, HashColumns.pathHash(sourcePath));
+    if (changed == 1) {
+      jdbcTemplate.update("""
+          UPDATE repository_data_migration_repository
+          SET migrated_assets = migrated_assets - 1, failed_assets = failed_assets + 1
+          WHERE id = ? AND migrated_assets > 0
+          """, repositoryJobId);
     }
   }
 

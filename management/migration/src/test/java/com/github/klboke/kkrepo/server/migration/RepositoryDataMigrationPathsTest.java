@@ -183,4 +183,16 @@ class RepositoryDataMigrationPathsTest {
   void checksumSuffixMatchIsCaseInsensitive() {
     assertTrue(RepositoryDataMigrationPaths.isMavenChecksumPath("a/b/c.JAR.SHA512"));
   }
+
+  @Test
+  void aYumChecksumBelongsToTheDocumentInItsFolder() {
+    for (String document : java.util.List.of("maven-metadata.xml", "a/maven-metadata.xml")) {
+      for (String suffix : java.util.List.of("", ".md5", ".sha1", ".sha256", ".sha512")) {
+        org.junit.jupiter.api.Assertions.assertEquals(document, RepositoryDataMigrationPaths.yumMavenMetadataDocument(document + suffix));
+      }
+    }
+    for (String other : java.util.List.of("a/old-maven-metadata.xml", "a/maven-metadata.xml.rpm", "a/maven-metadata.xml.SHA1", "a/b.rpm.sha1")) {
+      org.junit.jupiter.api.Assertions.assertNull(RepositoryDataMigrationPaths.yumMavenMetadataDocument(other), other);
+    }
+  }
 }

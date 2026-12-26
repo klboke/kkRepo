@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -253,6 +255,83 @@ class RepositoryDataMigrationWorkerTest {
     }
   }
 
+  @Test
+  void anEqualYumFileIsImportedAgainWhenItsChecksumIsOutdated() {
+    String xml = "org/acme/maven-metadata.xml";
+    var checksums = Map.<String, Object>of("checksum", Map.of("sha256", "a".repeat(64)));
+    // The file that must be queued: the checksum, else its document, else a different checksum of the document.
+    var pages = Map.of(xml + ".sha1", List.of(xml, xml + ".md5", xml + ".sha1"), xml, List.of(xml, xml + ".md5"),
+        xml + ".md5", List.of(xml + ".md5"));
+    pages.forEach((queued, paths) -> {
+      Fixture fixture = fixture();
+      try {
+        when(fixture.writer.findOutdatedYumChecksums(eq(9L), any())).thenReturn(List.of(
+            new RepositoryDataMigrationWriter.OutdatedYumChecksum(yumAsset(xml), yumAsset(xml + ".sha1"), null)));
+        invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
+            RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+        }, repositoryJob(RepositoryFormat.YUM, Map.of("sourceType", "HOSTED")),
+            new RepositoryAssetPage("source", null, xml, true,
+                paths.stream().map(path -> yumFile(path, 1L, "blob", checksums)).toList(), List.of()), null, null, false);
+        var compared = new java.util.HashMap<ByteBuffer, RepositoryDataMigrationDao.ExpectedContent>();
+        paths.stream().filter(path -> !path.equals(queued)).forEach(path -> compared.put(
+            ByteBuffer.wrap(PersistenceHashes.pathHash(path)),
+            new RepositoryDataMigrationDao.ExpectedContent("a".repeat(64), 1)));
+        if (compared.isEmpty()) verify(fixture.migrationDao, never()).findMatchingTargetAssets(eq(9L), any());
+        else verify(fixture.migrationDao).findMatchingTargetAssets(9L, compared);
+      } finally {
+        fixture.worker.shutdown();
+      }
+    });
+  }
+
+  private static com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord yumAsset(String path) {
+    return new com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord(1L, 9L, null, 1L, RepositoryFormat.YUM,
+        path, PersistenceHashes.pathHash(path), path, "METADATA", "text/plain", 1L, null, null, Map.of());
+  }
+
+  @Test
+  void yumChecksumsAreRepairedAfterTheLastImportAndBeforeTheRepositoryIsFinished() {
+    String xml = "org/acme/maven-metadata.xml";
+    var error = new IllegalStateException("storage is not available");
+    // The failed checksum file, or the document if the job does not contain that file.
+    assertYumRepair(Map.of("sourceType", "HOSTED"), false, writer -> when(writer.repairYumChecksums(eq(9L), eq(List.of(xml)), any()))
+        .thenReturn(Map.of(xml + ".sha1", error)), xml + ".sha1");
+    assertYumRepair(Map.of("sourceType", "HOSTED"), false, writer -> when(writer.repairYumChecksums(eq(9L), eq(List.of(xml)), any()))
+        .thenReturn(Map.of(xml + ".sha512", error)), xml);
+    assertYumRepair(Map.of("sourceType", "HOSTED"), false, writer -> when(writer.repairYumChecksums(eq(9L), eq(List.of(xml)), any()))
+        .thenThrow(error), xml);
+    assertYumRepair(Map.of("sourceType", "HOSTED"), true, writer -> { }, null);
+    assertYumRepair(Map.of("sourceType", "PROXY"), false, writer -> { }, null);
+  }
+
+  private static void assertYumRepair(Map<String, Object> options, boolean outstanding,
+      java.util.function.Consumer<RepositoryDataMigrationWriter> answer, String failedPath) {
+    String xml = "org/acme/maven-metadata.xml";
+    Fixture fixture = fixture();
+    try {
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.YUM, "migrating", null, 100, 2, 2, 2, 0, null, null, options, null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(active));
+      when(fixture.migrationDao.hasOutstandingAssets(8L)).thenReturn(outstanding);
+      when(fixture.migrationDao.listYumMavenMetadataPaths(8L))
+          .thenReturn(List.of(xml + ".md5", xml, xml + ".sha1", "a/maven-metadata.xml.rpm"));
+      answer.accept(fixture.writer);
+      fixture.worker.runPackages(100L);
+      var order = org.mockito.Mockito.inOrder(fixture.migrationDao);
+      if (failedPath != null) order.verify(fixture.migrationDao).failMigratedAsset(eq(8L), eq(failedPath), any());
+      else {
+        verify(fixture.migrationDao, never()).listYumMavenMetadataPaths(anyLong());
+        verify(fixture.migrationDao, never()).failMigratedAsset(anyLong(), any(), any());
+      }
+      if (failedPath != null) order.verify(fixture.migrationDao).retargetYumMavenMetadata(8L);
+      // If a file is still open, its worker finishes the repository. This one did not see all files.
+      if (outstanding) verify(fixture.migrationDao, never()).refreshRepositoryProgress(anyLong());
+      else order.verify(fixture.migrationDao).refreshRepositoryProgress(8L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
   private static RepositoryAssetMetadata yumFile(String path, Long size, String blob, Map<String, Object> attributes) {
     return new RepositoryAssetMetadata("source", path, null, path, "yum", null, null, null, "NON_YUM",
         "application/octet-stream", size, blob, null, null, null, null, null, null, attributes,
@@ -415,6 +494,303 @@ class RepositoryDataMigrationWorkerTest {
   }
 
   @Test
+  void discoveryComparesTheYumFilesOfThePage() {
+    Fixture fixture = fixture();
+    try {
+      String xml = "org/acme/maven-metadata.xml";
+      var checksums = Map.<String, Object>of("checksum", Map.of("sha256", "a".repeat(64)));
+      invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
+          RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+      }, repositoryJob(RepositoryFormat.YUM, Map.of("sourceType", "HOSTED")),
+          new RepositoryAssetPage("source", null, xml, true, List.of(yumFile(xml, 1L, "blob", checksums)), List.of()), null, null, false);
+      verify(fixture.writer).findOutdatedYumChecksums(9L, java.util.Set.of(xml));
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aRepairUpdatesTheRowOfTheJob() {
+    Fixture fixture = fixture();
+    try {
+      String xml = "org/acme/maven-metadata.xml";
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.YUM, "migrating", null, 100, 2, 2, 2, 0, null, null, Map.of("sourceType", "hosted"), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(active));
+      when(fixture.migrationDao.listYumMavenMetadataPaths(8L)).thenReturn(List.of(xml));
+      when(fixture.writer.repairYumChecksums(eq(9L), any(), any())).thenAnswer(call -> {
+        java.util.function.BiConsumer<String, RepositoryDataMigrationWriter.WriteResult> repaired = call.getArgument(2);
+        repaired.accept(xml + ".sha1", new RepositoryDataMigrationWriter.WriteResult(20L, 30L, 40L, "object"));
+        return Map.of(xml + ".sha1", new IllegalStateException("storage is not available"));
+      });
+      fixture.worker.runPackages(100L);
+      verify(fixture.migrationDao).retargetMigratedAsset(8L, xml + ".sha1", 20L, 30L, 40L);
+      verify(fixture.migrationDao).failMigratedAsset(eq(8L), eq(xml), org.mockito.ArgumentMatchers.contains("storage is not available"));
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aFailedGroupOfDocumentsDoesNotStopTheOtherGroups() {
+    Fixture fixture = fixture();
+    try {
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.YUM, "migrating", null, 100, 2, 2, 2, 0, null, null, Map.of("sourceType", "HOSTED"), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(active));
+      when(fixture.migrationDao.listYumMavenMetadataPaths(8L)).thenReturn(java.util.stream.IntStream.range(0, 401)
+          .mapToObj(index -> "g" + index + "/maven-metadata.xml").toList());
+      var groups = new java.util.ArrayList<List<String>>();
+      when(fixture.writer.repairYumChecksums(eq(9L), any(), any())).thenAnswer(call -> {
+        groups.add(List.copyOf(call.<java.util.Collection<String>>getArgument(1)));
+        if (groups.size() == 2) throw new IllegalStateException("database is not available");
+        return Map.of();
+      });
+      fixture.worker.runPackages(100L);
+      assertEquals(List.of(200, 200, 1), groups.stream().map(List::size).toList());
+      assertEquals(401, groups.stream().flatMap(List::stream).distinct().count());
+      verify(fixture.migrationDao, org.mockito.Mockito.times(1)).failMigratedAsset(anyLong(), any(), any());
+      verify(fixture.migrationDao).failMigratedAsset(eq(8L), eq(groups.get(1).getFirst()), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aYumRepositoryThatCannotBeFinishedDoesNotStopTheOthers() {
+    Fixture fixture = fixture();
+    try {
+      var yum = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.YUM, "migrating", null, 100, 2, 2, 2, 0, null, null, Map.of("sourceType", "HOSTED"), null, null);
+      var maven = new RepositoryDataMigrationRepositoryRecord(11L, 100L, "source2", "target2", 12L,
+          RepositoryFormat.MAVEN2, "migrating", null, 100, 2, 2, 2, 0, null, null, Map.of("sourceType", "HOSTED"), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(yum, maven));
+      when(fixture.migrationDao.listYumMavenMetadataPaths(8L)).thenReturn(List.of("a/maven-metadata.xml"));
+      when(fixture.migrationDao.retargetYumMavenMetadata(8L)).thenThrow(new IllegalStateException("database is not available"));
+      fixture.worker.runPackages(100L);
+      verify(fixture.migrationDao, never()).refreshRepositoryProgress(8L);
+      verify(fixture.migrationDao).refreshRepositoryProgress(11L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aHostedMavenRepositoryIsNotRepaired() {
+    Fixture fixture = fixture();
+    try {
+      var active = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
+          RepositoryFormat.MAVEN2, "migrating", null, 100, 2, 2, 2, 0, null, null, Map.of("sourceType", "HOSTED"), null, null);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(active));
+      fixture.worker.runPackages(100L);
+      verify(fixture.migrationDao, never()).listYumMavenMetadataPaths(anyLong());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aDeadlockInTheUpdateOfASkippedOrFailedItemIsRetried() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      for (var claim : List.of(claim(10L, 100L, RepositoryFormat.MAVEN2, "com/acme/app.jar"),
+          claim(11L, 100L, RepositoryFormat.CARGO, "config.json"))) {
+        boolean skipped = claim.repositoryFormat() == RepositoryFormat.CARGO;
+        NexusRestClient client = okClient("com/acme/app.jar");
+        when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true))).thenThrow(new IllegalStateException("x"));
+        var stub = org.mockito.Mockito.doThrow(new org.springframework.dao.CannotAcquireLockException("deadlock")).doNothing()
+            .when(fixture.migrationDao);
+        if (skipped) stub.markAssetMigrated(claim, null, null, null);
+        else stub.markAssetFailed(eq(claim), anyInt(), any());
+        migrate(fixture, claim, client);
+        verify(fixture.migrationDao, org.mockito.Mockito.times(skipped ? 0 : 2)).markAssetFailed(eq(claim), anyInt(), any());
+        verify(fixture.migrationDao, org.mockito.Mockito.times(skipped ? 2 : 0)).markAssetMigrated(claim, null, null, null);
+      }
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aDeadlockInTheDiscoveryTransactionIsRetried() {
+    Fixture fixture = fixture();
+    try {
+      when(fixture.migrationDao.storeDiscoveryPage(anyLong(), any(), any(), anyBoolean(), anyBoolean(), any(), any()))
+          .thenThrow(new org.springframework.dao.CannotAcquireLockException("deadlock")).thenReturn(true);
+      invoke(fixture.worker, "processDiscoveryPage", new Class<?>[] {
+          RepositoryDataMigrationRepositoryRecord.class, RepositoryAssetPage.class, Instant.class, String.class, boolean.class
+      }, repositoryJob(RepositoryFormat.YUM, Map.of("sourceType", "HOSTED")),
+          new RepositoryAssetPage("source", null, "a", true, List.of(), List.of()), null, null, false);
+      verify(fixture.migrationDao, org.mockito.Mockito.times(2))
+          .storeDiscoveryPage(anyLong(), any(), any(), anyBoolean(), anyBoolean(), any(), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aDeadlockInTheCompletionUpdateIsRetriedWithoutAnotherDownload() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.MAVEN2, "com/acme/app.jar");
+      NexusRestClient client = okClient("com/acme/app.jar");
+      when(fixture.writer.write(eq(1L), eq(claim.asset()), any(), any(), eq(true)))
+          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(20L, 30L, 40L, "object"));
+      org.mockito.Mockito.doThrow(new org.springframework.dao.CannotAcquireLockException("deadlock")).doNothing()
+          .when(fixture.migrationDao).markAssetMigrated(claim, 20L, 30L, 40L);
+      migrate(fixture, claim, client);
+      verify(fixture.migrationDao, org.mockito.Mockito.times(2)).markAssetMigrated(claim, 20L, 30L, 40L);
+      verify(client).getRepositoryAsset("source", "com/acme/app.jar");
+      verify(fixture.migrationDao, never()).markAssetFailed(any(), anyInt(), any());
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aYumDocumentThatDoesNotMatchIsDownloadedAgainOnlyIfTheSourceHasANewOne() throws Exception {
+    String xml = "org/acme/maven-metadata.xml";
+    var published = yumFile(xml, 2L, "blob", Map.of());
+    var published2 = yumFile(xml, 3L, "blob", Map.of());
+    var unchanged = yumFile(xml, 1L, "blob", Map.of());
+    var noSize = yumFile(xml, null, null, Map.of());
+    var other = yumFile(xml + ".sha1", 2L, "blob", Map.of());
+    var before = yumFile("org/acme/maven-metadata.xm0", 1L, "blob", Map.of());
+    // The files that the source has at each recheck, the number of downloads, and the result.
+    assertYumRecheck(List.of(List.of(published)), 2, true);
+    assertYumRecheck(List.of(List.of(published), List.of(published2)), 3, true);
+    assertYumRecheck(List.of(List.of(published), List.of(published)), 2, false);
+    assertYumRecheck(List.of(List.of(unchanged)), 1, false);
+    assertYumRecheck(List.of(List.of(noSize)), 1, false);
+    // A new document can have the size of the old one.
+    var sameSize = yumFile(xml, 1L, "blob", Map.of("checksum", Map.of("sha256", "a".repeat(64))));
+    assertYumRecheck(List.of(List.of(sameSize)), 2, true);
+    var upper = yumFile(xml, 1L, "blob", Map.of("checksum", Map.of("sha256", "A".repeat(64))));
+    var noDigest = yumFile(xml, 1L, "blob", Map.of());
+    assertYumRecheck(List.of(List.of(sameSize), List.of(upper)), 2, false);
+    assertYumRecheck(List.of(List.of(sameSize), List.of(noDigest)), 2, false);
+    assertYumRecheck(List.of(List.of(sameSize), List.of(sameSize)), 2, false);
+    // The digest is sufficient if the source does not give a size.
+    var digestOnly = yumFile(xml, null, "blob", Map.of("checksum", Map.of("sha256", "a".repeat(64))));
+    var digestOnly2 = yumFile(xml, null, "blob", Map.of("checksum", Map.of("sha256", "b".repeat(64))));
+    assertYumRecheck(List.of(List.of(digestOnly), List.of(digestOnly2)), 3, true);
+    assertYumRecheck(List.of(List.of(digestOnly), List.of(digestOnly)), 2, false);
+    assertYumRecheck(List.of(List.of(other)), 1, false);
+    assertYumRecheck(List.of(List.of()), 1, false);
+    assertYumRecheck(List.of(), 1, false);
+    // The last download is not followed by a recheck, because its result cannot be used.
+    assertYumRecheck(List.of(List.of(published), List.of(published2), List.of(published), List.of(published2)), 5, false);
+    // The document can be on a later page, but the other files of the repository are not read.
+    assertYumRecheck(List.of(List.of(before), List.of(published)), 2, true);
+    assertYumRecheck(List.of(List.of(other), List.of(published)), 1, false);
+    assertYumRecheck(List.of(List.of(before), List.of(published)), 1, false, true, false);
+    assertYumRecheck(List.of(List.of(published)), 2, true, true, true);
+    // A source that does not advance must not keep the worker.
+    assertYumRecheck(List.of(List.of(before), List.of(before), List.of(published)), 1, false);
+  }
+
+  private static void assertYumRecheck(List<List<RepositoryAssetMetadata>> pages, int downloads, boolean imported)
+      throws Exception {
+    assertYumRecheck(pages, downloads, imported, false, false);
+  }
+
+  private static void assertYumRecheck(List<List<RepositoryAssetMetadata>> pages, int downloads, boolean imported,
+      boolean complete, boolean closeFails) throws Exception {
+    String xml = "org/acme/maven-metadata.xml";
+    Fixture fixture = fixture();
+    try {
+      AssetClaim base = claim(10L, 100L, RepositoryFormat.YUM, xml);
+      AssetClaim claim = new AssetClaim(base.asset(), 100L, "source", "target", 1L, RepositoryFormat.YUM,
+          base.sourceBaseUrl(), Map.of("sourceProfile", Map.of("metadataEngine", "ORIENTDB")), Instant.EPOCH);
+      NexusRestClient client = okClient(xml);
+      var script = mock(NexusRestClient.RepositoryDataScriptSession.class);
+      if (pages.isEmpty()) when(client.openRepositoryDataScript()).thenThrow(new java.io.IOException("no script API"));
+      else org.mockito.Mockito.doReturn(script).when(client).openRepositoryDataScript();
+      if (closeFails) org.mockito.Mockito.doThrow(new java.io.IOException("cannot remove the script")).when(script).close();
+      var remaining = new java.util.ArrayDeque<>(pages);
+      when(script.readPage(eq("source"), eq("yum"), eq("ORIENTDB"), any(), anyInt(), org.mockito.ArgumentMatchers.isNull())).thenAnswer(call -> {
+        String cursor = call.getArgument(3);
+        assertTrue(java.util.Set.of("org/acme/maven-metadata.xm", "org/acme/maven-metadata.xm0").contains(cursor), cursor);
+        var assets = remaining.removeFirst();
+        String last = assets.isEmpty() ? null : "org/acme/maven-metadata.xml.sha1".equals(assets.getLast().path())
+            ? "org/acme/other" : assets.getLast().path();
+        return new RepositoryAssetPage("source", null, last, complete, assets, List.of());
+      });
+      when(fixture.migrationDao.findRepositoryJob(10L)).thenReturn(Optional.of(repositoryJob(RepositoryFormat.YUM, Map.of())));
+      var attempts = new java.util.concurrent.atomic.AtomicInteger();
+      var recorded = new java.util.ArrayList<String>();
+      when(fixture.writer.write(eq(1L), any(), any(), any(), eq(true), any())).thenAnswer(call -> {
+        RepositoryDataMigrationAssetRecord asset = call.getArgument(1);
+        recorded.add(asset.size() + " " + RepositoryDataMigrationWorker.blobSha256(asset));
+        if (imported && attempts.incrementAndGet() == downloads) {
+          return new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object");
+        }
+        throw new RepositoryDataMigrationWriter.YumDocumentMismatchException(asset,
+            new RepositoryDataMigrationWriter.Digests("", "", "", "", 9));
+      });
+      migrate(fixture, claim, client);
+      verify(client, org.mockito.Mockito.times(downloads)).getRepositoryAsset("source", xml);
+      verify(fixture.migrationDao, imported ? org.mockito.Mockito.times(1) : never())
+          .markAssetMigrated(claim, null, 30L, 40L);
+      verify(fixture.migrationDao, imported ? never() : org.mockito.Mockito.times(1))
+          .markAssetFailed(eq(claim), anyInt(), org.mockito.ArgumentMatchers.contains("is not the file that the source recorded"));
+      // Each new download is compared with the file that the source had at the last recheck.
+      var documents = pages.stream().flatMap(List::stream).filter(asset -> xml.equals(asset.path())).toList();
+      for (int i = 1; i < downloads; i++) {
+        var checksums = (Map<?, ?>) documents.get(i - 1).attributes().get("checksum");
+        assertEquals(documents.get(i - 1).size() + " " + (checksums == null ? null : checksums.get("sha256")), recorded.get(i));
+      }
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aYumRepositoryThatAnotherWorkerFinishedIsCheckedAfterTheLastImport() throws Exception {
+    Fixture fixture = fixture();
+    try {
+      var finished = new RepositoryDataMigrationRepositoryRecord(10L, 100L, "source", "target", 9L,
+          RepositoryFormat.YUM, "finished", null, 100, 1, 1, 1, 0, null, null, Map.of("sourceType", "HOSTED"), null, null);
+      String xml = "org/acme/maven-metadata.xml";
+      AssetClaim claim = claim(10L, 100L, RepositoryFormat.YUM, xml);
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(finished));
+      when(fixture.migrationDao.claimAssetsForMigration(eq(100L), anyInt(), anyInt(), anyInt()))
+          .thenReturn(List.of(claim)).thenReturn(List.of());
+      when(fixture.migrationDao.listYumMavenMetadataPaths(10L)).thenReturn(List.of(xml));
+      when(fixture.writer.write(eq(1L), any(), any(), any(), anyBoolean(), any()))
+          .thenReturn(new RepositoryDataMigrationWriter.WriteResult(null, 30L, 40L, "object"));
+      NexusRestClient source = okClient(xml);
+      try (var clients = org.mockito.Mockito.mockConstruction(NexusRestClient.class, (client, context) ->
+          when(client.getRepositoryAsset(any(), any())).thenAnswer(call -> source.getRepositoryAsset("source", xml)))) {
+        fixture.worker.runPackages(100L);
+      }
+      var order = org.mockito.Mockito.inOrder(fixture.migrationDao, fixture.writer);
+      order.verify(fixture.migrationDao).markAssetMigrated(claim, null, 30L, 40L);
+      order.verify(fixture.writer).repairYumChecksums(eq(9L), eq(List.of(xml)), any());
+      order.verify(fixture.migrationDao).refreshRepositoryProgress(10L);
+      verify(fixture.migrationDao).refreshRepositoryProgress(10L);
+    } finally {
+      fixture.worker.shutdown();
+    }
+  }
+
+  private static void migrate(Fixture fixture, AssetClaim claim, NexusRestClient client) {
+    invoke(fixture.worker, "migrateOne", new Class<?>[] {AssetClaim.class, NexusRestClient.class, boolean.class},
+        claim, client, true);
+  }
+
+  private static NexusRestClient okClient(String path) throws Exception {
+    NexusRestClient client = mock(NexusRestClient.class);
+    @SuppressWarnings("unchecked")
+    HttpResponse<InputStream> response = mock(HttpResponse.class);
+    when(response.statusCode()).thenReturn(200);
+    when(response.headers()).thenReturn(HttpHeaders.of(Map.of(), (a, b) -> true));
+    when(response.body()).thenReturn(new ByteArrayInputStream(new byte[0]));
+    when(client.getRepositoryAsset("source", path)).thenReturn(response);
+    return client;
+  }
+
+  @Test
   void migrateOneMarksHttpFailureAndSkipsDerivedCargoConfig() throws Exception {
     Fixture fixture = fixture();
     try {
@@ -481,7 +857,8 @@ class RepositoryDataMigrationWorkerTest {
         migrationDao,
         writer,
         new RepositoryDataMigrationWorker(
-            new ObjectMapper(), migrationJobDao, migrationDao, migrationService, writer, transactions));
+            new ObjectMapper(), migrationJobDao, migrationDao, migrationService, writer, transactions,
+            new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(transactions, 3, 0)));
   }
 
   private static RepositoryDataMigrationRepositoryRecord repositoryJob(

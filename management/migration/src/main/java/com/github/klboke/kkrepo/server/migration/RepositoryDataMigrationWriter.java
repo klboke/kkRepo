@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -53,6 +54,7 @@ import com.github.klboke.kkrepo.server.r.RRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.swift.SwiftRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.terraform.TerraformRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
+import java.nio.charset.StandardCharsets;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -63,18 +65,30 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
+import java.util.regex.Pattern;
+import java.util.Objects;
+import java.util.Collection;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 class RepositoryDataMigrationWriter {
+  private static final Logger log = LoggerFactory.getLogger(RepositoryDataMigrationWriter.class);
+  private static final Pattern BARE_DIGEST = Pattern.compile("[0-9a-fA-F]+");
+  private static final int YUM_DOCUMENTS_PER_QUERY = 200;
+  private static final int YUM_REPAIR_ATTEMPTS = 5;
   private static final String CREATED_BY = "nexus-migration";
   private static final ComposerPathParser COMPOSER_PATHS = new ComposerPathParser();
 
@@ -436,6 +450,154 @@ class RepositoryDataMigrationWriter {
     }
   }
 
+  /**
+   * A checksum file that is exactly a hex digest, but not the digest of the maven-metadata.xml on the target.
+   *
+   * @param payload the correct content, or null if one of the two files cannot be read
+   */
+  record OutdatedYumChecksum(AssetRecord document, AssetRecord checksum, byte[] payload) {}
+
+  /** Files are read from storage only if the recorded digests do not prove that they agree. */
+  List<OutdatedYumChecksum> findOutdatedYumChecksums(long repositoryId, Collection<String> paths) {
+    List<String> documents = paths.stream().map(RepositoryDataMigrationPaths::yumMavenMetadataDocument)
+        .filter(Objects::nonNull).distinct().toList();
+    List<OutdatedYumChecksum> outdated = new ArrayList<>();
+    for (int i = 0; i < documents.size(); i += YUM_DOCUMENTS_PER_QUERY) {
+      List<String> group = documents.subList(i, Math.min(i + YUM_DOCUMENTS_PER_QUERY, documents.size()));
+      Map<String, AssetRecord> assets = new HashMap<>(assetDao.findAssetsByPaths(repositoryId, group.stream()
+          .flatMap(document -> Stream.concat(
+              Stream.of(document), Stream.of(HashType.values()).map(type -> document + "." + type.ext())))
+          .toList()));
+      assets.values().removeIf(asset -> asset.assetBlobId() == null);
+      Map<Long, AssetBlobRecord> blobs = assetDao.findBlobsByIds(
+          assets.values().stream().map(AssetRecord::assetBlobId).toList());
+      for (String path : group) {
+        AssetRecord document = assets.get(path);
+        AssetBlobRecord xml = document == null ? null : blobs.get(document.assetBlobId());
+        if (xml == null) continue;
+        for (HashType type : HashType.values()) {
+          AssetRecord checksum = assets.get(path + "." + type.ext());
+          AssetBlobRecord blob = checksum == null ? null : blobs.get(checksum.assetBlobId());
+          MessageDigest digest = digest(type.javaAlgorithm());
+          if (blob == null || blob.size() != digest.getDigestLength() * 2L) continue;
+          String recorded = recordedDigest(xml, type);
+          if (recorded != null && hex(digest("SHA-256").digest(ChecksumPayload.format(recorded))).equals(blob.sha256())) continue;
+          try {
+            String content = new String(readBlob(blob), StandardCharsets.ISO_8859_1);
+            if (!BARE_DIGEST.matcher(content).matches()) continue;
+            byte[] payload = ChecksumPayload.format(
+                recorded != null ? recorded : hex(digest.digest(readBlob(xml))));
+            if (!content.equalsIgnoreCase(new String(payload, StandardCharsets.ISO_8859_1))) {
+              outdated.add(new OutdatedYumChecksum(document, checksum, payload));
+            }
+          } catch (RuntimeException e) {
+            log.warn("Cannot compare {} with its document", checksum.path(), e);
+            outdated.add(new OutdatedYumChecksum(document, checksum, null));
+          }
+        }
+      }
+    }
+    return outdated;
+  }
+
+  /**
+   * Makes the checksum files of a hosted Yum repository agree with their maven-metadata.xml.
+   *
+   * <p>Each job calls this after its last import of a repository. Thus the job that ends last sees the files of all
+   * jobs and replicas. A proxy keeps the source bytes, because it refreshes each file at a different time.
+   *
+   * @param repaired called for each replaced file, in the transaction that replaces it
+   * @return the checksum files that could not be repaired
+   */
+  Map<String, Exception> repairYumChecksums(long repositoryId, Collection<String> paths,
+      BiConsumer<String, WriteResult> repaired) {
+    RepositoryRecord repository = repositoryDao.findById(repositoryId)
+        .orElseThrow(() -> new IllegalArgumentException("target repository not found: " + repositoryId));
+    Map<String, Exception> failures = new LinkedHashMap<>();
+    if (repository.type() != RepositoryType.HOSTED) return failures;
+    Collection<String> remaining = paths;
+    for (int attempt = 0; attempt < YUM_REPAIR_ATTEMPTS && !remaining.isEmpty(); attempt++) {
+      failures.clear();
+      for (OutdatedYumChecksum item : findOutdatedYumChecksums(repositoryId, remaining)) {
+        try {
+          repairYumChecksum(repository, item, repaired);
+        } catch (RuntimeException e) {
+          // Also the result if another import replaced one of the two files. The next attempt reads both again.
+          failures.put(item.checksum().path(), e);
+        }
+      }
+      remaining = List.copyOf(failures.keySet());
+    }
+    return failures;
+  }
+
+  private void repairYumChecksum(RepositoryRecord repository, OutdatedYumChecksum item,
+      BiConsumer<String, WriteResult> repaired) {
+    AssetRecord checksum = item.checksum();
+    if (item.payload() == null) throw new IllegalStateException("Cannot read " + checksum.path() + " or its document");
+    Digests digests = digestsOf(item.payload());
+    BlobStorage storage = blobStorageRegistry.forBlobStoreId(repository.blobStoreId());
+    var upload = new DigestedUpload(storage.put(repository.name(), checksum.path(),
+        new ByteArrayInputStream(item.payload()), digests.size(), digests.sha256()), digests, null, true);
+    try {
+      WriteResult result = transactionRetry.execute("Repair checksum " + repository.name() + "/" + checksum.path(), () -> {
+        // The document cannot change before the new checksum is committed. Both files are locked in the order of
+        // their ids, as in a directory deletion.
+        var locked = assetDao.findAssetsByIdsForUpdate(List.of(item.document().id(), checksum.id()));
+        AssetRecord current = locked.get(checksum.id());
+        if (current == null || !NpmPackumentSnapshot.of(Optional.of(item.document())).equals(NpmPackumentSnapshot.of(
+            Optional.ofNullable(locked.get(item.document().id()))))) {
+          throw new StaleNpmPackumentException();
+        }
+        WriteResult persisted = persist(repository, yumChecksumSource(checksum, digests.size()), upload,
+            checksum.contentType(), current.componentId(), NpmPackumentSnapshot.of(Optional.of(checksum)),
+            assetDao.findReusableBlobsBySha256(repository.blobStoreId(), Map.of(digests.sha256(), digests.size())));
+        repaired.accept(checksum.path(), persisted);
+        return persisted;
+      });
+      cleanupUnusedUploadedBlob(storage, repository.blobStoreId(), upload, result);
+    } catch (RuntimeException e) {
+      cleanupUploadedBlob(storage, repository.blobStoreId(), upload);
+      throw e;
+    }
+  }
+
+  private static RepositoryDataMigrationAssetRecord yumChecksumSource(AssetRecord checksum, long size) {
+    return new RepositoryDataMigrationAssetRecord(null, 0, null, null, checksum.path(), checksum.pathHash(),
+        checksum.format(), null, null, null, checksum.kind(), checksum.contentType(), size, null, null,
+        checksum.lastDownloadedAt(), null, null, CREATED_BY, null, null, 0, null, null, null, null, null, null,
+        Map.of(), null);
+  }
+
+  private static String recordedDigest(AssetBlobRecord blob, HashType type) {
+    String known = switch (type) {
+      case MD5 -> blob.md5();
+      case SHA1 -> blob.sha1();
+      case SHA256 -> blob.sha256();
+      case SHA512 -> blob.attributes() != null && blob.attributes().get("sha512") instanceof String value
+          ? value : null;
+    };
+    return known == null || known.isBlank() ? null : known;
+  }
+
+  private byte[] readBlob(AssetBlobRecord blob) {
+    try (InputStream content = blobStorageRegistry.forBlobStoreId(blob.blobStoreId()).get(BlobReferenceCodec.reference(
+        blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()))
+        .orElseThrow(() -> new IllegalStateException("Blob content is missing: " + blob.objectKey()))) {
+      return content.readAllBytes();
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read blob " + blob.objectKey(), e);
+    }
+  }
+
+  private static Digests digestsOf(byte[] content) {
+    return new Digests(
+        hex(digest(HashType.MD5.javaAlgorithm()).digest(content)),
+        hex(digest(HashType.SHA1.javaAlgorithm()).digest(content)),
+        hex(digest(HashType.SHA256.javaAlgorithm()).digest(content)),
+        hex(digest(HashType.SHA512.javaAlgorithm()).digest(content)), content.length);
+  }
+
   private Map<MavenPath, ChecksumUpload> generatedMavenChecksumUploads(
       RepositoryRecord repository,
       BlobStorage storage,
@@ -452,11 +614,7 @@ class RepositoryDataMigrationWriter {
     Map<String, Long> sizes = new LinkedHashMap<>();
     for (var checksum : generatedMavenChecksums(mainPath, digests)) {
       byte[] bytes = checksum.payload();
-      Digests hashes = new Digests(
-          hex(digest(HashType.MD5.javaAlgorithm()).digest(bytes)),
-          hex(digest(HashType.SHA1.javaAlgorithm()).digest(bytes)),
-          hex(digest(HashType.SHA256.javaAlgorithm()).digest(bytes)),
-          hex(digest(HashType.SHA512.javaAlgorithm()).digest(bytes)), bytes.length);
+      Digests hashes = digestsOf(bytes);
       payloads.put(checksum, hashes);
       sizes.put(hashes.sha256(), hashes.size());
     }
@@ -991,6 +1149,20 @@ class RepositoryDataMigrationWriter {
         lastUpdatedAt, attributes);
   }
 
+  // The checksum files are made to agree with this document. Thus it must be the file that the source recorded,
+  // also if the job does not validate other files.
+  private static void validateYumDocument(RepositoryDataMigrationAssetRecord source, Digests digests) {
+    if (source.format() != RepositoryFormat.YUM
+        || !source.sourcePath().equals(RepositoryDataMigrationPaths.yumMavenMetadataDocument(source.sourcePath()))) {
+      return;
+    }
+    String sha256 = RepositoryDataMigrationWorker.blobSha256(source);
+    if (source.size() != null && source.size() != digests.size()
+        || sha256 != null && !sha256.equalsIgnoreCase(digests.sha256())) {
+      throw new YumDocumentMismatchException(source, digests);
+    }
+  }
+
   private DigestedUpload uploadWithDigests(
       RepositoryRecord repository,
       BlobStorage storage,
@@ -1008,16 +1180,17 @@ class RepositoryDataMigrationWriter {
       try (OutputStream out = Files.newOutputStream(tempFile)) {
         size = streamWithDigests(input, out, md5, sha1, sha256, sha512);
       }
-      if (validateSize && source.size() != null && source.size() != size) {
-        throw new IllegalStateException("Downloaded size mismatch for " + repository.name() + "/"
-            + source.sourcePath() + ": expected " + source.size() + ", actual " + size);
-      }
       Digests digests = new Digests(
           hex(md5.digest()),
           hex(sha1.digest()),
           hex(sha256.digest()),
           hex(sha512.digest()),
           size);
+      validateYumDocument(source, digests);
+      if (validateSize && source.size() != null && source.size() != size) {
+        throw new IllegalStateException("Downloaded size mismatch for " + repository.name() + "/"
+            + source.sourcePath() + ": expected " + source.size() + ", actual " + size);
+      }
       AssetBlobRecord reusable = assetDao.findReusableBlobBySha256(repository.blobStoreId(), digests.sha256(), size)
           .orElse(null);
       if (reusable != null) {
@@ -1516,6 +1689,13 @@ class RepositoryDataMigrationWriter {
   static final class StaleNpmPackumentException extends RuntimeException {
     StaleNpmPackumentException() {
       super("npm packument changed during download; fetch source metadata again");
+    }
+  }
+
+  static final class YumDocumentMismatchException extends IllegalStateException {
+    YumDocumentMismatchException(RepositoryDataMigrationAssetRecord source, Digests actual) {
+      super("Downloaded " + source.sourcePath() + " is not the file that the source recorded: expected "
+          + source.size() + " bytes, actual " + actual.size() + " bytes with SHA-256 " + actual.sha256());
     }
   }
 

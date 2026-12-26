@@ -8565,6 +8565,18 @@ public abstract class PersistenceApiContract {
     assertEquals(8, progress.migratedAssets());
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
+
+    assertFalse(dao.hasOutstandingAssets(repositoryJobId));
+    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "not correct on the target");
+    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "already failed");
+    // The counters change with the asset, before the recount.
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
+    dao.refreshRepositoryProgress(repositoryJobId);
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(1, dao.retryFailedAssets(migrationJobId));
+    assertTrue(dao.hasOutstandingAssets(repositoryJobId));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId));
   }
 
   @Test
@@ -8890,7 +8902,8 @@ public abstract class PersistenceApiContract {
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
     String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
     return new RepositoryDataMigrationAssetRecord(
-          null, repo, "source-asset-" + index, "source-component", path, sha256(path),
+          null, repo, "source-asset-" + index, "source-component", path,
+          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
           RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,

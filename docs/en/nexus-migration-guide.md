@@ -152,6 +152,19 @@ Existing tarballs and other immutable asset paths are detected and skipped. npm 
 exists on the target. This refreshes the version list and dist-tags without copying existing tarballs
 again. Completed items remain completed when resuming the same job.
 
+In a hosted Yum repository, a source that publishes during the migration can leave a `maven-metadata.xml` and its
+MD5, SHA-1, SHA-256 or SHA-512 file from two different versions on the target. They can disagree while the job
+runs. When all downloads of the job are complete, `Sync packages` compares each document that has a file in the job
+with its checksum files, and replaces each file that is only a digest of the correct length, but not the digest of
+the document. Other checksum files keep their source bytes, for example a file with a line break or with an
+uppercase suffix. If jobs on the same repository overlap, the files agree after the last of them finishes. A proxy
+backup always keeps the source bytes. If a checksum file cannot be repaired, the job shows a failed asset, which
+`Retry failed` imports again.
+
+A downloaded Yum `maven-metadata.xml` must have the size and the SHA-256 that the source recorded, if they are known. This
+check also applies if checksum validation is off. If they are different, the worker reads the metadata of the source
+again. It imports a newer document, and rejects a response that does not match the current one.
+
 To repair an npm repository whose Browse tree contains versions missing from its packument, upgrade
 to a version containing the npm migration refresh fix, start a **new** `Sync metadata` job with
 `Metadata since` unset, then run `Sync packages`. There is no need to delete the target repository.
@@ -178,6 +191,11 @@ Migration tasks, repository scan cursors, asset states, and failure information 
 Metadata sync saves the cursor and counters together after each page and reconciles the repository on the final page. Incremental sync can advance through pages with no changes. A late page from another replica cannot overwrite a newer cursor.
 
 Workers renew active downloads every 100 seconds using the database clock. Leases expire five minutes after the last renewal. After a worker stops, click `Sync packages` again after that interval if assets still appear in progress. The next queue scan marks an expired final attempt as failed so you can requeue it with `Retry failed`.
+
+An interrupted job can leave a hosted Yum `maven-metadata.xml` and its checksum files that disagree. To recover, wait
+until the leases expire and click `Sync packages` again on the same job, also if the job shows `finished`. The job imports
+the remaining files and then compares and repairs the checksums. If that job is not available, start a **new**
+`Sync metadata` job with `Metadata since` unset, then run `Sync packages`.
 
 Clicking `Sync packages` again validates the target repositories and resumes work without rewriting an already enabled job. Replicas claim separate assets in the shared database. Each success or final failure updates the repository counters in the same transaction as the asset. The worker reconciles the counters when the queue drains or failed assets are requeued.
 
