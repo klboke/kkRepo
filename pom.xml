@@ -81,6 +81,7 @@
     <module>management/browse</module>
     <module>management/cleanup</module>
     <module>management/security-scan</module>
+    <module>management/kkquality</module>
     <module>management/component-upload</module>
     <module>management/storage</module>
     <module>management/application</module>
@@ -545,6 +546,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-security-scan-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-kkquality-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
