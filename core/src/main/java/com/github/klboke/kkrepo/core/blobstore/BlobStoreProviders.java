@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.core.blobstore;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -20,12 +21,37 @@ public final class BlobStoreProviders {
   private final String fallbackType;
 
   public BlobStoreProviders(Collection<BlobStoreProvider> providers) {
-    this(providers, BlobStoreTypes.S3);
+    this(providers, List.of(), BlobStoreTypes.S3);
   }
 
   public BlobStoreProviders(Collection<BlobStoreProvider> providers, String fallbackType) {
+    this(providers, List.of(), fallbackType);
+  }
+
+  public BlobStoreProviders(
+      Collection<BlobStoreProvider> builtins, Collection<BlobStoreProvider> plugins) {
+    this(builtins, plugins, BlobStoreTypes.S3);
+  }
+
+  public BlobStoreProviders(
+      Collection<BlobStoreProvider> builtins,
+      Collection<BlobStoreProvider> plugins,
+      String fallbackType) {
     this.fallbackType = BlobStoreDescriptor.normalize(fallbackType);
-    this.providers = matchOrder(providers == null ? List.of() : providers, this.fallbackType);
+    // Built-ins are consulted before plugin providers: a row a built-in still claims through its
+    // legacy engine attribute must stay with that built-in even when a plugin registers the row's
+    // canonical type. Otherwise registering an extension for type "archive" would silently re-own
+    // an existing archive/oss row that has always resolved to S3.
+    List<BlobStoreProvider> builtinProviders =
+        matchOrder(builtins == null ? List.of() : builtins, this.fallbackType);
+    List<BlobStoreProvider> pluginProviders = plugins == null ? List.of() : plugins.stream()
+        .sorted(Comparator.comparing(provider -> BlobStoreDescriptor.normalize(provider.type())))
+        .toList();
+    List<BlobStoreProvider> merged =
+        new ArrayList<>(builtinProviders.size() + pluginProviders.size());
+    merged.addAll(builtinProviders);
+    merged.addAll(pluginProviders);
+    this.providers = List.copyOf(merged);
     Map<String, BlobStoreProvider> index = new LinkedHashMap<>();
     for (BlobStoreProvider provider : this.providers) {
       index.putIfAbsent(BlobStoreDescriptor.normalize(provider.type()), provider);

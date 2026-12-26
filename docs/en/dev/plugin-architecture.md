@@ -78,7 +78,12 @@ public interface PluginContext {
   same registry.
 - Startup validation, all-or-nothing: duplicate plugin ids, format ids, transport types, blob store
   types and protocol routes fail startup, whatever the registration order, and so does an API
-  version mismatch. A plugin can add a blob store type but cannot replace a built-in one. A plugin
+  version mismatch. Routes also conflict when their patterns overlap (exact, prefix or wildcard) for
+  the same format, repository kind and method, because the most specific pattern would take the
+  other owner's requests; only the explicit compatibility fallback may be overlapped. A route whose
+  method repository URLs do not serve (GET, HEAD, PUT, DELETE and POST are) fails startup too. A
+  plugin can add a blob store type but cannot replace a built-in one, nor claim rows a built-in
+  provider owns through a legacy type or engine. A plugin
   whose required host services are not all available at registration also fails startup, so a
   missing dependency is never discovered by the first request; tracking the remaining checks is
   implementation work, not an open contract question.
@@ -121,8 +126,10 @@ No generic JSON database or query DSL in v1: plugins do not receive `Persistence
   is resolved by the host from the context and never crosses the plugin boundary.
 - Handlers are stateless and thread-safe; one instance serves concurrent requests.
 - Stream ownership: a handler that declares `streamsRequestBody()` receives the unbuffered client
-  stream and must consume or close it; otherwise the runtime buffers the body. A `StreamingBody`
-  response is written and closed by the runtime.
+  stream and must consume or close it; otherwise the runtime buffers the body. Either way the
+  handler gets the original bytes, including those of a form, and `queryParameters` holds only the
+  URI query string. A `StreamingBody` response is written and closed by the runtime, asynchronously;
+  a buffered response completes on the request thread.
 - Lifecycle: plugins are initialised at startup and released at shutdown. A configuration change
   recreates the instance or requires a restart; there is no hot reload.
 
@@ -150,7 +157,8 @@ locking, scheduling or event system.
   External JARs are loaded at startup only, from `kkrepo.plugins.directory` when
   `kkrepo.plugins.enabled` is set, after signature verification: full PKIX chain against
   `kkrepo.plugins.truststore`, pinned leaf certificate, single trusted signer, child-first
-  classloader with `plugin-api` and `core` parent-provided. No hot loading, online unloading,
+  classloader with `plugin-api` and `core` parent-provided. A manifest `Class-Path` is rejected: the
+  signature check covers the plugin JAR only. No hot loading, online unloading,
   inter-plugin dependencies or automatic replacement of built-in implementations.
 - **Trust model**: a signed JAR is trusted code with full JVM access. Untrusted code belongs out of
   process, following the `scanner-adapter` pattern.

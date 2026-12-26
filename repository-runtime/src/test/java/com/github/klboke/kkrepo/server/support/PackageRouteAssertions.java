@@ -7,7 +7,7 @@ import static com.github.klboke.kkrepo.server.support.ProtocolRequests.servlet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
-import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.LegacyRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.PackageRepository;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import org.springframework.http.HttpHeaders;
@@ -17,7 +17,7 @@ public final class PackageRouteAssertions {
   private PackageRouteAssertions() {}
 
   public static void verifyRanges(
-      RepositoryProtocolHandler handler,
+      LegacyRepositoryProtocolHandler handler,
       PackageRepository service,
       RepositoryRuntime runtime,
       String path,

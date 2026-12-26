@@ -1,6 +1,8 @@
 package com.github.klboke.kkrepo.server;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doReturn;
@@ -9,11 +11,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolDispatcher;
+import java.io.ByteArrayOutputStream;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 class RepositoryProtocolControllerTest {
   @Test
@@ -51,6 +56,36 @@ class RepositoryProtocolControllerTest {
     assertEquals(206, helm.getStatusCode().value());
 
     verify(dispatcher).dispatch("repo", request, HttpMethod.POST, chart);
+  }
+
+  @Test
+  void onlyStreamedWriteResponsesSelectAsyncDelivery() throws Exception {
+    RepositoryProtocolDispatcher dispatcher = mock(RepositoryProtocolDispatcher.class);
+    RepositoryProtocolController controller = new RepositoryProtocolController(dispatcher);
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    MultipartFile chart = mock(MultipartFile.class);
+    byte[] content = {0, (byte) 0xff, 1};
+    StreamingResponseBody stream = output -> output.write(content);
+    ResponseEntity<?> streamed = ResponseEntity.status(202).header("X-Plugin", "yes").body(stream);
+    ResponseEntity<?> buffered = ResponseEntity.ok(content);
+    doReturn(streamed).when(dispatcher).dispatch("repo", request, HttpMethod.PUT, (MultipartFile) null);
+    doReturn(streamed).when(dispatcher).dispatch("repo", request, HttpMethod.DELETE, (MultipartFile) null);
+    doReturn(streamed).when(dispatcher).dispatch("repo", request, HttpMethod.POST, (MultipartFile) null);
+    doReturn(streamed).when(dispatcher).dispatch("repo", request, HttpMethod.POST, chart);
+
+    for (ResponseEntity<?> response : List.of(controller.put("repo", request),
+        controller.delete("repo", request), controller.post("repo", request),
+        controller.pushHelmChart("repo", chart, request))) {
+      assertEquals(202, response.getStatusCode().value());
+      assertEquals("yes", response.getHeaders().getFirst("X-Plugin"));
+      assertSame(stream, response.getBody());
+      ByteArrayOutputStream written = new ByteArrayOutputStream();
+      assertInstanceOf(StreamingResponseBody.class, response).writeTo(written);
+      assertArrayEquals(content, written.toByteArray());
+    }
+
+    doReturn(buffered).when(dispatcher).dispatch("repo", request, HttpMethod.PUT, (MultipartFile) null);
+    assertSame(buffered, controller.put("repo", request));
   }
 
   @Test

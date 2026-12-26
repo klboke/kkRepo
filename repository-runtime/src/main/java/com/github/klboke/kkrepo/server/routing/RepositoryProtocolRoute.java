@@ -22,6 +22,9 @@ public record RepositoryProtocolRoute(
     String pathPattern,
     int order) {
   public static final String ANY_PATH = "**";
+  /** Methods {@code RepositoryProtocolController} maps; a route for any other is unreachable. */
+  static final List<HttpMethod> SERVED_METHODS = List.of(
+      HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.POST);
 
   public RepositoryProtocolRoute {
     Objects.requireNonNull(format, "format");
@@ -34,8 +37,7 @@ public record RepositoryProtocolRoute(
   /** Own all repository endpoints for a format, including its unsupported-method responses. */
   public static List<RepositoryProtocolRoute> forFormat(RepositoryFormat format, int order) {
     return Arrays.stream(RepositoryType.values())
-        .flatMap(type -> List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT,
-                HttpMethod.DELETE, HttpMethod.POST).stream()
+        .flatMap(type -> SERVED_METHODS.stream()
             .map(method -> anyPath(format, type, method, order)))
         .toList();
   }

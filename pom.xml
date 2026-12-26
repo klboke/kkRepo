@@ -14,6 +14,8 @@
 
   <modules>
     <module>core</module>
+    <module>plugin-api</module>
+    <module>plugin-loader</module>
     <module>storage/s3</module>
     <module>storage/file</module>
     <module>storage/azure</module>
@@ -35,6 +37,7 @@
     <module>protocols/r/spec</module>
     <module>protocols/huggingface/spec</module>
     <module>protocols/gitlfs/spec</module>
+    <module>plugin-gitlfs</module>
     <module>protocols/go/spec</module>
     <module>protocols/helm/spec</module>
     <module>protocols/docker/spec</module>
@@ -210,6 +213,21 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-plugin-api</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-plugin-loader</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-plugin-gitlfs</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
