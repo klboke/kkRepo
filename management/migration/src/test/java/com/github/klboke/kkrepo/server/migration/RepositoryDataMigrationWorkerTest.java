@@ -629,6 +629,7 @@ class RepositoryDataMigrationWorkerTest {
   @Test
   void aFinishedYumRepositoryIsActiveAgainBeforeItsNewCheckStarts() throws Exception {
     Fixture fixture = fixture();
+    var started = new java.util.concurrent.CountDownLatch(1);
     var release = new java.util.concurrent.CountDownLatch(1);
     try {
       var yum = new RepositoryDataMigrationRepositoryRecord(8L, 100L, "source", "target", 9L,
@@ -639,6 +640,7 @@ class RepositoryDataMigrationWorkerTest {
       when(fixture.migrationDao.reopenFinishedRepository(8L))
           .thenThrow(new IllegalStateException("database is not available")).thenReturn(true);
       when(fixture.migrationDao.listYumMavenMetadataPaths(8L)).thenAnswer(call -> {
+        started.countDown();
         release.await();
         return List.of();
       });
@@ -648,7 +650,9 @@ class RepositoryDataMigrationWorkerTest {
       verify(fixture.migrationDao, org.mockito.Mockito.times(2)).reopenFinishedRepository(8L);
       verify(fixture.migrationService).refreshJobSummary(100L);
       verify(fixture.migrationDao, never()).endVerification(anyLong(), any(), any(), any());
-      // This click does not open the repository again, but the active task runs one more time.
+      // This click does not open the repository again, but the active task runs one more time. A click before the task
+      // starts does not make it run again, because its first run already finds the work.
+      assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
       fixture.worker.triggerPackages(100L);
       verify(fixture.migrationDao, org.mockito.Mockito.times(2)).reopenFinishedRepository(8L);
       verify(fixture.migrationDao, never()).reopenFinishedRepository(11L);
