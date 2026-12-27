@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -60,10 +61,11 @@ class RepositoryDataMigrationWorker {
   private static final int MAX_CONCURRENCY = 64;
   private static final int DISCOVERY_PAGES_PER_RUN = 100;
   private static final int MAX_ATTEMPTS = 5;
-  private static final int CLAIM_RETRY_SECONDS = 300;
+  static final int CLAIM_RETRY_SECONDS = 300;
   private static final int SOURCE_RECHECK_PAGE_SIZE = 100;
   private static final int YUM_DOCUMENTS_PER_REPAIR = 200;
   private static final int YUM_PATHS_PER_UPDATE = 500;
+  private static final int YUM_UPDATE_ATTEMPTS = 10;
 
   private final ObjectMapper objectMapper;
   private final MigrationJobDao migrationJobDao;
@@ -144,9 +146,9 @@ class RepositoryDataMigrationWorker {
         // repository is examined too: another worker can finish it, or stop, before the files of this one agree.
         try {
           if (!migrationDao.hasOutstandingAssets(repository.id())) {
-            repairYumChecksums(repository);
+            verifyYumRepository(repository, heartbeatNanos);
             // The failure can also be from a download or an earlier check.
-            migrationDao.recordRepositoryError(repository.id(), migrationDao.firstAssetFailure(repository.id()));
+            migrationDao.endVerification(repository.id(), migrationDao.firstAssetFailure(repository.id()));
             migrationDao.refreshRepositoryProgress(repository.id());
           }
         } catch (RuntimeException e) {
@@ -166,7 +168,7 @@ class RepositoryDataMigrationWorker {
   private void recordYumCheckFailure(long repositoryJobId, RuntimeException failure) {
     try {
       migrationDao.reopenFinishedRepository(repositoryJobId);
-      migrationDao.recordRepositoryError(repositoryJobId, errorSummary(failure));
+      migrationDao.endVerification(repositoryJobId, errorSummary(failure));
     } catch (RuntimeException e) {
       log.warn("Cannot record the failure of Yum repository job {}", repositoryJobId, e);
     }
@@ -372,9 +374,32 @@ class RepositoryDataMigrationWorker {
     }
   }
 
+  /** Runs the final check in another thread, so that a slow storage does not delay the renewal of its lease. */
+  private void verifyYumRepository(RepositoryDataMigrationRepositoryRecord job, long heartbeatNanos) {
+    migrationDao.markVerifying(job.id());
+    Future<?> check = executor.submit(() -> repairYumChecksums(job));
+    try {
+      while (true) {
+        try {
+          check.get(heartbeatNanos, TimeUnit.NANOSECONDS);
+          return;
+        } catch (TimeoutException running) {
+          migrationDao.markVerifying(job.id());
+        }
+      }
+    } catch (ExecutionException e) {
+      throw e.getCause() instanceof RuntimeException failure ? failure : new IllegalStateException(e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("The final check was interrupted", e);
+    } finally {
+      check.cancel(true);
+    }
+  }
+
   /** The final check of a hosted Yum repository. A file that cannot be repaired is a failed asset. */
   private void repairYumChecksums(RepositoryDataMigrationRepositoryRecord job) {
-    List<RuntimeException> notExamined = new ArrayList<>();
+    List<RuntimeException> failures = new ArrayList<>();
     List<String> paths = migrationDao.listYumMavenMetadataPaths(job.id());
     List<String> documents = paths.stream().map(RepositoryDataMigrationPaths::yumMavenMetadataDocument)
         .filter(Objects::nonNull).distinct().toList();
@@ -388,20 +413,25 @@ class RepositoryDataMigrationWorker {
       } catch (RuntimeException e) {
         // The files of this group can be correct. Examine the other groups, but do not finish the repository.
         log.warn("Cannot examine {} Yum documents from {} of repo={}", group.size(), group.getFirst(), job.targetRepositoryName(), e);
-        notExamined.add(e);
+        failures.add(e);
       }
     }
     // An overlapping job can replace a file of this job, also after this job repaired it. An update that waited for
     // another replica can write the reference that it read before. Thus the last update must find nothing to change.
+    // If other jobs do not stop, the repository is not finished, and the next run examines it again.
     for (int i = 0; i < paths.size(); i += YUM_PATHS_PER_UPDATE) {
       List<String> group = paths.subList(i, Math.min(i + YUM_PATHS_PER_UPDATE, paths.size()));
-      int changed;
-      do {
+      int changed = 1;
+      for (int attempt = 0; changed > 0 && attempt < YUM_UPDATE_ATTEMPTS; attempt++) {
         changed = transactionRetry.retryTransaction("Update migrated Yum metadata of " + job.targetRepositoryName(),
             () -> migrationDao.retargetYumMavenMetadata(job.id(), group));
-      } while (changed > 0);
+      }
+      if (changed > 0) {
+        failures.add(new IllegalStateException("Another job continues to replace Yum metadata of "
+            + job.targetRepositoryName() + ". When that job is finished, click Sync packages again"));
+      }
     }
-    if (!notExamined.isEmpty()) throw notExamined.getFirst();
+    if (!failures.isEmpty()) throw failures.getFirst();
   }
 
   private void failYumFile(RepositoryDataMigrationRepositoryRecord job, String path, Set<String> files, Exception failure) {

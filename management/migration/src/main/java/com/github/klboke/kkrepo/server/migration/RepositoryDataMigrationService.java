@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -150,6 +151,21 @@ class RepositoryDataMigrationService {
 
   private RepositoryDataMigrationStatus status(
       MigrationJobRecord job, List<RepositoryDataMigrationRepositoryRecord> repositories) {
+    return status(job, repositories, verifyingRepositories(repositories));
+  }
+
+  /** Reads the database again only if a worker started a final check. The database clock decides if it still runs. */
+  private Set<Long> verifyingRepositories(List<RepositoryDataMigrationRepositoryRecord> repositories) {
+    List<Long> claimed = repositories.stream()
+        .filter(repository -> repository.claimedAt() != null
+            && !RepositoryDataMigrationDao.REPOSITORY_DISCOVERING.equals(repository.status()))
+        .map(RepositoryDataMigrationRepositoryRecord::id).toList();
+    return claimed.isEmpty() ? Set.of()
+        : migrationDao.findVerifyingRepositories(claimed, RepositoryDataMigrationWorker.CLAIM_RETRY_SECONDS);
+  }
+
+  private static RepositoryDataMigrationStatus status(MigrationJobRecord job,
+      List<RepositoryDataMigrationRepositoryRecord> repositories, Set<Long> verifying) {
     MigrationJobProgress progress = RepositoryDataMigrationDao.progress(repositories);
     return new RepositoryDataMigrationStatus(
         job.id(),
@@ -165,6 +181,7 @@ class RepositoryDataMigrationService {
         progress.pendingAssets(),
         packageMigrationEnabled(job),
         progress.active(),
+        repositories.stream().anyMatch(repository -> verifying.contains(repository.id())),
         progress.failedRepositories(),
         string(job.options() == null ? null : job.options().get("sourceAdapter")),
         string(job.options() == null ? null : job.options().get("profileHash")),
@@ -180,7 +197,8 @@ class RepositoryDataMigrationService {
     List<MigrationJobRecord> jobs = migrationDao.listRepositoryDataJobs(limit);
     var repositories = migrationDao.listRepositoriesForJobs(jobs.stream().map(MigrationJobRecord::id).toList())
         .stream().collect(java.util.stream.Collectors.groupingBy(RepositoryDataMigrationRepositoryRecord::migrationJobId));
-    return jobs.stream().map(job -> status(job, repositories.getOrDefault(job.id(), List.of()))).toList();
+    var verifying = verifyingRepositories(repositories.values().stream().flatMap(List::stream).toList());
+    return jobs.stream().map(job -> status(job, repositories.getOrDefault(job.id(), List.of()), verifying)).toList();
   }
 
   RepositoryDataMigrationStatus enablePackageMigration(long jobId) {
@@ -497,6 +515,8 @@ class RepositoryDataMigrationService {
       long pendingAssets,
       boolean packageMigrationEnabled,
       boolean active,
+      /** A worker runs the final check of a repository now. False if the check stopped. */
+      boolean verifying,
       boolean failedRepositories,
       String sourceAdapter,
       String profileHash,

@@ -78,11 +78,15 @@ kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行
 1. 填写 `Source URL`、`Source username` 和 `Source password`。
 2. 根据源 Nexus 规模调整 `Page size` 和 `Concurrency`；如果仓库数据量较大，建议把 `Concurrency` 从默认 `8` 调整到 `32`。
 3. 保持 `Metadata since` 为空。
-4. 点击 `Sync metadata`，扫描全部仓库元数据。
-5. 元数据扫描完成后，点击 `Sync packages`，迁移 blob 真实数据。
-6. 如有失败项，处理源端权限、网络或存储问题后点击 `Retry failed`，再继续 `Sync packages`。
+4. 开始前选择是否启用 `Validate asset size`。启用后，worker 会将下载文件的大小与源端记录的大小进行比较；取消勾选会跳过这项通用检查。Nexus 按请求动态生成的元数据不做大小检查，包括 npm 包元数据、Composer 根元数据和 RubyGems 依赖索引。点击 `Sync metadata` 创建任务时会保存该选择，之后再修改复选框，对该任务的 `Sync packages` 和重试都不起作用。Yum 还有始终生效的[额外检查](#yum-元数据校验与恢复)。
+5. 点击 `Sync metadata`，扫描全部仓库元数据。
+6. 元数据扫描完成后，点击 `Sync packages`，迁移 blob 真实数据。
+7. 如有失败项，处理源端权限、网络或存储问题后点击 `Retry failed`。它会将失败资产重新入队并启动 worker。
+8. 等待 **Status** 变为 `finished`。
 
 `Sync metadata` 只发现和记录待迁移资产，不会下载真实 blob。真实包文件由 `Sync packages` 迁移。
+
+`Package progress` 统计已处理的文件，其中包括失败的文件，因此 100% 不代表迁移已成功或已完成。对于 Yum hosted 仓库，最后一个文件处理完后还会执行最终检查：**Status** 保持 `running`，**Phase** 显示 **Verifying**。
 
 ### Docker 仓库端到端验证
 
@@ -141,16 +145,7 @@ job resume/idempotency，以及具备第二目标副本时的跨副本读取。
 重新拉取，即使目标端已存在同一路径，也会刷新版本列表和 dist-tags，而不重复复制已有 tarball。
 续跑同一个任务时，已经完成的条目仍保持完成状态。
 
-对于 Yum hosted 仓库，如果源端在迁移期间发布新版本，目标端的 `maven-metadata.xml` 与其 MD5、SHA-1、SHA-256 或 SHA-512
-文件可能来自两个不同版本，在任务运行期间可能不一致。任务的所有下载完成后，`Sync packages` 会将任务中涉及的每个文档与其校验和文件比对，
-并替换内容仅为长度正确的摘要但与文档不匹配的文件。其他校验和文件保留源端字节，例如带有换行符或后缀为大写的文件。
-如果同一仓库的多个任务重叠，在最后一个任务完成后这些文件会保持一致。proxy 备份始终保留源端字节。
-
-如果某个文件无法修复，任务以 `finished_with_failures` 结束，`Error` 列会显示该文件和原因。点击 `Retry failed`，再点击
-`Sync packages`，即可重新导入。如果源端没有该文件，请在目标端恢复其内容或将其删除。
-
-下载的 Yum `maven-metadata.xml` 必须与源端记录的大小和 SHA-256（如果已知）一致，关闭校验和验证时也会执行此检查。如果不一致，
-worker 会重新读取源端元数据：源端有更新的文档时导入新文档，响应与当前文档不匹配时则拒绝。
+新任务也会刷新 Yum 的 `maven-metadata.xml` 及其校验和文件，详见 [Yum 元数据校验与恢复](#yum-元数据校验与恢复)。
 
 如果 npm 仓库的 Browse 中存在某个版本，但 packument 中缺失该版本，升级到包含 npm 迁移刷新修复的版本后，
 清空 `Metadata since`，通过 `Sync metadata` **新建任务**，然后执行 `Sync packages`。无需删除目标仓库。
@@ -168,8 +163,9 @@ PyPI 包迁移会登记项目和根 Simple 索引的重建任务；待队列处�
 迁移任务、仓库扫描游标、asset 状态和失败信息都存储在共享数据库中。迁移过程中如果 kkrepo 重启、网络中断、源 Nexus 短暂不可用或页面关闭，可以继续执行：
 
 - 仓库元数据扫描中断后，点击 `Continue metadata` 继续扫描。
-- blob 真实数据迁移中断后，重新点击 `Sync packages` 继续迁移未完成部分。
-- 失败资产修复原因后，点击 `Retry failed` 重新入队，再执行 `Sync packages`。
+- blob 真实数据迁移或最终检查中断后，重新点击 `Sync packages` 继续。没有可重试的失败资产时也使用此操作。
+- 解决资产失败的原因后，点击 `Retry failed`。它会将失败资产重新入队并启动 worker，通常无需再点击 `Sync packages`。如果点击时该任务的 worker 已在运行，并且它停止后仍有待处理项，请点击 `Sync packages`。
+- Yum hosted 仓库请参阅 [Yum 元数据校验与恢复](#yum-元数据校验与恢复)。
 
 重复点击 `Sync packages` 会重新校验目标仓库并继续处理，已启用的任务无需重复写入开关。多个副本通过共享数据库分别领取资产。每项资产成功或最终失败时，资产状态和仓库计数在同一事务中更新。仓库队列处理完毕或失败资产重新入队时，系统会重新核对计数。
 
@@ -177,14 +173,37 @@ PyPI 包迁移会登记项目和根 Simple 索引的重建任务；待队列处�
 
 下载中的资产每 100 秒续租一次。租约按数据库时间计算，最后一次续租后 5 分钟到期。实例中断后，若立即继续仍有资产显示处理中，请在租约到期后再点一次 `Sync packages`。若最后一次尝试的租约已到期，下一次扫描队列时会将该资产标记为失败，可通过 `Retry failed` 重新入队。
 
-任务中断后，Yum hosted 仓库的 `maven-metadata.xml` 与其校验和文件可能不一致。恢复时，请等待租约到期，然后在同一任务中再次点击
-`Sync packages`，即使任务显示 `finished` 也适用。任务会显示 `running`，先导入剩余文件，然后比对并修复校验和。
-如果比对中断（例如数据库不可用），任务会保持 `running` 状态。原因见日志；如果数据库能够保存，`Error` 列也会显示；解决后请再次点击 `Sync packages`。
-如果无法再使用该任务，请清空 `Metadata since`，通过 `Sync metadata` **新建任务**，然后执行 `Sync packages`。
-
 迁移设计为可中断、可继续。续跑任务时，已完成的条目保持完成状态；新建任务会按上述规则刷新发现的 npm packument。
 
+### Yum 元数据校验与恢复
+
+**下载。** 只要源端有记录，Yum `maven-metadata.xml` 就必须与源端记录的大小和 SHA-256 一致。此检查适用于 hosted 仓库和
+proxy 备份，取消勾选 `Validate asset size` 时也会执行。如果不一致，worker 会重新读取源端元数据：源端有更新的文档时导入新文档，
+响应与当前文档不匹配时则拒绝。
+
+**最终检查。** 如果源端在迁移期间发布新版本，目标端的 `maven-metadata.xml` 与其 MD5、SHA-1、SHA-256 或 SHA-512 文件可能来自
+两个不同版本，在任务运行期间可能不一致。最后一个文件处理完后，`Sync packages` 会将任务中涉及的每个文档与其校验和文件比对，并替换
+内容仅为长度正确的摘要但与文档不匹配的文件。其他校验和文件保留源端字节，例如带有换行符或后缀为大写的文件。如果同一仓库的多个任务
+重叠，在最后一个任务完成后这些文件会保持一致。Proxy 备份始终保留源端字节，不执行最终检查。
+
+| Status | Phase | 含义与操作 |
+| --- | --- | --- |
+| `running` | **Verifying** | 最终检查正在运行，请等待。 |
+| `running`，进度 100% | **Running** | 如果一直没有变化，说明最终检查已停止。请解决原因后再次点击 `Sync packages`。如果数据库能够保存，`Error` 列会显示原因；日志中也有记录。 |
+| `finished_with_failures` | **Completed with failures** | `Error` 列显示第一个失败的文件及原因。点击 `Retry failed` 重新导入失败的文件。如果错误提示该文件不属于此任务，且重试无法修复，请在目标端恢复其内容或将其删除，然后点击 `Retry failed`。如果任务中的文件在源端已不存在，请先在源端恢复该文件再重试。 |
+| `finished` | **Completed** | 所有文件均已处理，导入和最终检查均无失败。 |
+
+**任务中断。** worker 停止后，这些文件可能不一致。请等待租约到期，即最后一次续租后 5 分钟；在此之前，**Phase** 可能仍显示
+**Verifying**。然后在同一任务中再次点击 `Sync packages`，即使任务显示 `finished` 也适用。任务会导入剩余文件，并重新执行最终检查。
+
+**持续写入。** 如果其他任务不断替换相同的文件，最终检查会在有限次数的尝试后停止，并在 `Error` 列显示原因。其他任务完成后，请再次点击
+`Sync packages`。
+
+如果无法再使用该任务，请清空 `Metadata since`，通过 `Sync metadata` **新建任务**，然后执行 `Sync packages`。
+
 ## 域名切换
+
+切换流量前，请等待 **Status** 变为 `finished` 并处理所有失败项。进度达到 100% 并不足够，因为其中包括失败的文件，而且最终检查可能仍在运行。
 
 全量迁移和最终增量迁移完成后，检查关键仓库的 browse/search、包下载、checksum 和常用客户端拉取行为。
 

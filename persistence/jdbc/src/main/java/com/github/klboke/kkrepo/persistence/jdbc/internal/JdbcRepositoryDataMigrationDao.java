@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -657,6 +658,8 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
           """, ASSET_PENDING, ASSET_FAILED, repositoryJobId);
       if (reset > 0) {
         updated += reset;
+        // The error of the last attempt is not the state of the new one.
+        endVerification(repositoryJobId, null);
         reconcileRepositoryProgress(repositoryJobId);
       }
     }
@@ -695,9 +698,30 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   }
 
   @Override
-  public void recordRepositoryError(long repositoryJobId, String error) {
-    jdbcTemplate.update("UPDATE repository_data_migration_repository SET last_error = ? WHERE id = ? AND status <> ?",
-        truncate(error), repositoryJobId, REPOSITORY_DISCOVERING);
+  public void markVerifying(long repositoryJobId) {
+    // Discovery does not use the claim of a repository that is ready or migrating. The error is from an earlier check.
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET claimed_at = %s, last_error = NULL
+        WHERE id = ? AND status IN (?, ?)
+        """.formatted(migrationDialect.leaseNow()), repositoryJobId, REPOSITORY_READY, REPOSITORY_MIGRATING);
+  }
+
+  @Override
+  public Set<Long> findVerifyingRepositories(Collection<Long> repositoryJobIds, int leaseSeconds) {
+    if (repositoryJobIds.isEmpty()) return Set.of();
+    List<Object> args = new ArrayList<>(repositoryJobIds);
+    Collections.addAll(args, REPOSITORY_READY, REPOSITORY_MIGRATING, leaseSeconds);
+    return Set.copyOf(jdbcTemplate.queryForList("""
+        SELECT id FROM repository_data_migration_repository
+        WHERE id IN (%s) AND status IN (?, ?) AND claimed_at >= %s
+        """.formatted(parameters(repositoryJobIds.size()), migrationDialect.leaseCutoff()), Long.class, args.toArray()));
+  }
+
+  @Override
+  public void endVerification(long repositoryJobId, String error) {
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET last_error = ?, claimed_at = NULL WHERE id = ? AND status <> ?
+        """, truncate(error), repositoryJobId, REPOSITORY_DISCOVERING);
   }
 
   @Override

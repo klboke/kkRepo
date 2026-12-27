@@ -8578,14 +8578,33 @@ public abstract class PersistenceApiContract {
     dao.refreshRepositoryProgress(repositoryJobId);
     assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
     assertFalse(dao.jobProgress(migrationJobId).active());
-    dao.recordRepositoryError(repositoryJobId, "a file cannot be repaired");
+    dao.endVerification(repositoryJobId, "a file cannot be repaired");
     assertEquals("a file cannot be repaired", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertTrue(dao.reopenFinishedRepository(repositoryJobId));
     assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertTrue(dao.jobProgress(migrationJobId).active());
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(), 300));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
+    dao.markVerifying(repositoryJobId);
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(List.of(repositoryJobId, -1L), 300));
+    // The lease uses the database clock. An expired one is a check that stopped.
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), -60));
+    dao.endVerification(repositoryJobId, "the check stopped");
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
+    assertEquals("the check stopped", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+    dao.markVerifying(repositoryJobId);
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    dao.endVerification(repositoryJobId, "a file cannot be repaired");
     dao.refreshRepositoryProgress(repositoryJobId);
     assertFalse(dao.jobProgress(migrationJobId).active());
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
+    // A finished repository does not show a check of another replica.
+    dao.markVerifying(repositoryJobId);
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().claimedAt());
+    assertEquals("a file cannot be repaired", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertEquals(1, dao.retryFailedAssets(migrationJobId));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertTrue(dao.hasOutstandingAssets(repositoryJobId));
     assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of()));
     assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of("a/maven-metadata.xml", "b/maven-metadata.xml")));
@@ -8604,7 +8623,7 @@ public abstract class PersistenceApiContract {
     long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
         RepositoryFormat.MAVEN2, 100, Map.of());
     // A package run must not remove the error of a discovery that is not complete.
-    dao.recordRepositoryError(repo, "an error of a package run");
+    dao.endVerification(repo, "an error of a package run");
     assertNull(dao.findRepositoryJob(repo).orElseThrow().lastError());
     var first = migrationAsset(repo, 1);
     var second = migrationAsset(repo, 2);

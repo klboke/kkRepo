@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public interface RepositoryDataMigrationDao {
   String REPOSITORY_DISCOVERING = "discovering";
@@ -98,8 +99,14 @@ public interface RepositoryDataMigrationDao {
   /** The path and the error of the first failed asset, or null. */
   String firstAssetFailure(long repositoryJobId);
 
-  /** The error that the status of the repository shows, or null. Keeps the error of a discovery that is not complete. */
-  void recordRepositoryError(long repositoryJobId, String error);
+  /** Shows that a worker runs the final check of an active repository. Repeat it before the lease expires. */
+  void markVerifying(long repositoryJobId);
+
+  /** The given repositories whose final check runs, because its lease is not expired. */
+  Set<Long> findVerifyingRepositories(Collection<Long> repositoryJobIds, int leaseSeconds);
+
+  /** Ends the final check with the error that the status shows, or null. Does not change a repository in discovery. */
+  void endVerification(long repositoryJobId, String error);
 
   /** Makes the migrated maven-metadata.xml files and checksums refer to the current blobs of their target assets. */
   int retargetYumMavenMetadata(long repositoryJobId, Collection<String> paths);

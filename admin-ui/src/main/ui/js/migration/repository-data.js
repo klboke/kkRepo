@@ -137,7 +137,8 @@ function repositoryDataMigrationPhase(payload, jobs, totalAssets, completedAsset
   if (totalAssets > 0 && payload.packageMigrationEnabled && completedAssets < totalAssets) {
     return "Syncing packages";
   }
-  // The files are examined again after the last transfer.
+  if (payload.verifying) return "Verifying";
+  // Another format finishes its work, or a final check stopped and needs a new package sync.
   if (totalAssets > 0 && payload.packageMigrationEnabled && payload.active) return "Running";
   if (totalAssets > 0 && completedAssets >= totalAssets && numberOrZero(payload.failedAssets) > 0) {
     return "Completed with failures";

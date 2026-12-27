@@ -396,6 +396,9 @@ class YumMetadataMigrationRuntimeTest {
         assertTrue(target.migrations.jobProgress(migration).active());
         Thread.sleep(2000);
         assertTrue(target.migrations.jobProgress(migration).active(), "The update did not wait");
+        var status = context.getBean(RepositoryDataMigrationService.class).status(migration);
+        assertTrue(status.verifying(), "The final check runs, but the status does not show it");
+        assertEquals(status.totalAssets(), status.migratedAssets());
         connection.commit();
       } finally {
         connection.rollback();

@@ -86,11 +86,15 @@ Steps:
 1. Fill in `Source URL`, `Source username`, and `Source password`.
 2. Tune `Page size` and `Concurrency` based on source Nexus scale. If repository data is large, increase `Concurrency` from the default `8` to `32`.
 3. Leave `Metadata since` empty.
-4. Click `Sync metadata` to scan all repository metadata.
-5. After metadata scanning completes, click `Sync packages` to migrate real blob data.
-6. If failures occur, fix source permission, network, or storage issues, click `Retry failed`, then continue `Sync packages`.
+4. Choose `Validate asset size` before you start. When it is selected, the worker compares the size of downloaded files with the size that the source recorded. Clearing it skips this general check. Metadata that Nexus generates for each request has no size check: npm package metadata, the Composer root metadata and the RubyGems dependency indexes. The job saves the selection when `Sync metadata` creates it. A later change of the checkbox has no effect on `Sync packages` or on retries of that job. Yum has [additional checks](#yum-metadata-verification-and-recovery) that always apply.
+5. Click `Sync metadata` to scan all repository metadata.
+6. After metadata scanning completes, click `Sync packages` to migrate real blob data.
+7. If failures occur, fix source permission, network, or storage issues, then click `Retry failed`. It enqueues the failed assets again and starts the worker.
+8. Wait until **Status** is `finished`.
 
 `Sync metadata` only discovers and records assets to migrate. It does not download real blobs. Real package files are migrated by `Sync packages`.
+
+`Package progress` counts processed files, including failed files. Thus 100% does not mean that the migration is successful or complete. For hosted Yum repositories, a final check follows the last file: **Status** stays `running` and **Phase** shows **Verifying**.
 
 ### Docker End-To-End Validation
 
@@ -152,21 +156,8 @@ Existing tarballs and other immutable asset paths are detected and skipped. npm 
 exists on the target. This refreshes the version list and dist-tags without copying existing tarballs
 again. Completed items remain completed when resuming the same job.
 
-In a hosted Yum repository, a source that publishes during the migration can leave a `maven-metadata.xml` and its
-MD5, SHA-1, SHA-256 or SHA-512 file from two different versions on the target. They can disagree while the job
-runs. When all downloads of the job are complete, `Sync packages` compares each document that has a file in the job
-with its checksum files, and replaces each file that is only a digest of the correct length, but not the digest of
-the document. Other checksum files keep their source bytes, for example a file with a line break or with an
-uppercase suffix. If jobs on the same repository overlap, the files agree after the last of them finishes. A proxy
-backup always keeps the source bytes.
-
-If a file cannot be repaired, the job ends as `finished_with_failures` and the `Error` column shows the file and the
-cause. Click `Retry failed`, then `Sync packages`, to import it again. If the source does not have the file, restore its
-content on the target or remove it.
-
-A downloaded Yum `maven-metadata.xml` must have the size and the SHA-256 that the source recorded, if they are known. This
-check also applies if checksum validation is off. If they are different, the worker reads the metadata of the source
-again. It imports a newer document, and rejects a response that does not match the current one.
+A new job also refreshes Yum `maven-metadata.xml` files and their checksum files. See
+[Yum Metadata Verification And Recovery](#yum-metadata-verification-and-recovery).
 
 To repair an npm repository whose Browse tree contains versions missing from its packument, upgrade
 to a version containing the npm migration refresh fix, start a **new** `Sync metadata` job with
@@ -188,25 +179,52 @@ Simple indexes for rebuilding; verify the project index and `pip install` after 
 Migration tasks, repository scan cursors, asset states, and failure information are stored in the shared database. If kkrepo restarts, the network is interrupted, source Nexus is temporarily unavailable, or the page is closed during migration, continue with:
 
 - If repository metadata scanning is interrupted, click `Continue metadata`.
-- If real blob data migration is interrupted, click `Sync packages` again to continue unfinished items.
-- After fixing failed assets, click `Retry failed` to enqueue them again, then run `Sync packages`.
+- If real blob data migration or a final check is interrupted, click `Sync packages` again to continue. Use it also when there are no failed assets to retry.
+- After fixing the cause of failed assets, click `Retry failed`. It enqueues them again and starts the worker, so a second click on `Sync packages` is normally unnecessary. If the worker of the job was already active when you clicked, and items stay pending after it stops, click `Sync packages`.
+- For hosted Yum repositories, see [Yum Metadata Verification And Recovery](#yum-metadata-verification-and-recovery).
 
 Metadata sync saves the cursor and counters together after each page and reconciles the repository on the final page. Incremental sync can advance through pages with no changes. A late page from another replica cannot overwrite a newer cursor.
 
 Workers renew active downloads every 100 seconds using the database clock. Leases expire five minutes after the last renewal. After a worker stops, click `Sync packages` again after that interval if assets still appear in progress. The next queue scan marks an expired final attempt as failed so you can requeue it with `Retry failed`.
 
-An interrupted job can leave a hosted Yum `maven-metadata.xml` and its checksum files that disagree. To recover, wait
-until the leases expire and click `Sync packages` again on the same job, also if the job shows `finished`. The job shows
-`running` while it imports the remaining files, and then compares and repairs the checksums. If the comparison stops,
-for example because the database is not available, the job stays `running`. The log has the cause, and the `Error`
-column shows it if the database could store it. Click `Sync packages` again after you repair it. If that job is not
-available, start a **new** `Sync metadata` job with `Metadata since` unset, then run `Sync packages`.
-
 Clicking `Sync packages` again validates the target repositories and resumes work without rewriting an already enabled job. Replicas claim separate assets in the shared database. Each success or final failure updates the repository counters in the same transaction as the asset. The worker reconciles the counters when the queue drains or failed assets are requeued.
 
 Migration is designed to be interruptible and resumable. Completed items remain completed when resuming a job; new jobs refresh discovered npm packuments as described above.
 
+### Yum Metadata Verification And Recovery
+
+**Downloads.** A Yum `maven-metadata.xml` must have the size and the SHA-256 that the source recorded, when they are
+available. This check applies to hosted repositories and proxy backups, also when `Validate asset size` is cleared. If
+the file is different, the worker reads the metadata of the source again. It imports a newer document, and rejects a
+response that does not match the current one.
+
+**Final check.** A source that publishes during the migration can leave a `maven-metadata.xml` and its MD5, SHA-1,
+SHA-256 or SHA-512 file from two different versions on the target. They can disagree while the job runs. After the last
+file, `Sync packages` compares each document that has a file in the job with its checksum files. It replaces each file
+that is only a digest of the correct length, but not the digest of the document. Other checksum files keep their source
+bytes, for example a file with a line break or with an uppercase suffix. If jobs on the same repository overlap, the
+files agree after the last of them finishes. Proxy backups always keep the source bytes and have no final check.
+
+| Status | Phase | Meaning and action |
+| --- | --- | --- |
+| `running` | **Verifying** | The final check runs. Wait. |
+| `running`, progress 100% | **Running** | If this does not change, the final check stopped. Repair the cause and click `Sync packages` again. The `Error` column shows the cause if the database could store it. The log also has it. |
+| `finished_with_failures` | **Completed with failures** | The `Error` column shows the first failed file and its cause. Click `Retry failed` to import the failed files again. If the error says that the file is not a file of this job, and a retry does not repair it, restore its content on the target or remove it, then click `Retry failed`. If the source does not have a file of the job any more, restore it on the source before the retry. |
+| `finished` | **Completed** | All files are processed, and no import or final check failed. |
+
+**Interrupted job.** The files can disagree after a worker stops. Wait until the leases expire, five minutes after the
+last renewal. Until then, **Phase** can continue to show **Verifying**. Then click `Sync packages` again on the same job,
+also if it shows `finished`. The job imports the remaining files and runs the final check again.
+
+**Continuous writes.** If other jobs replace the same files all the time, the final check stops after a limited number of
+attempts, and the `Error` column shows it. When the other jobs are finished, click `Sync packages` again.
+
+If the job is not available any more, start a **new** `Sync metadata` job with `Metadata since` unset, then run
+`Sync packages`.
+
 ## Domain Cutover
+
+Before you switch traffic, wait until **Status** is `finished` and resolve all failures. A progress of 100% is not sufficient, because it includes failed files and a final check can still run.
 
 After full migration and the final incremental migration are complete, check browse/search, package downloads, checksums, and common client pull behavior for key repositories.
 
