@@ -116,11 +116,15 @@ class RepositoryDataMigrationWorker {
 
   // The checksums are examined again. Until that is successful, the job must not show that it is finished.
   private void reopenFinishedYumRepositories(long migrationJobId) {
-    boolean reopened = false;
+    boolean hostedYum = false;
     for (var repository : migrationDao.listRepositories(migrationJobId)) {
-      if (isHostedYum(repository)) reopened |= migrationDao.reopenFinishedRepository(repository.id());
+      if (isHostedYum(repository)) {
+        migrationDao.reopenFinishedRepository(repository.id());
+        hostedYum = true;
+      }
     }
-    if (reopened) migrationService.refreshJobSummary(migrationJobId);
+    // An earlier trigger can have opened a repository and then failed before it stored the status of the job.
+    if (hostedYum) migrationService.refreshJobSummary(migrationJobId);
   }
 
   void runPackages(long migrationJobId) {
@@ -158,8 +162,9 @@ class RepositoryDataMigrationWorker {
   }
 
   /**
-   * Runs {@code prepare} before this method returns, but only if the task is not already active. An active task runs one
-   * more time, because it can be past the work that this trigger is for, such as the files of Retry failed.
+   * Runs {@code prepare} before this method returns, but only if the task is not already active. An active task runs
+   * {@code prepare} and itself one more time, because it can be past the work that this trigger is for, such as the
+   * files of Retry failed or a repository that it already finished.
    */
   private void trigger(String key, Runnable prepare, Runnable task) {
     if (runningTriggers.merge(key, false, (active, first) -> true)) {
@@ -172,12 +177,9 @@ class RepositoryDataMigrationWorker {
         boolean ended = false;
         try {
           do {
-            runningTriggers.put(key, false);
-            try {
-              task.run();
-            } catch (RuntimeException e) {
-              log.warn("repository data migration task {} failed", key, e);
-            }
+            // The task also runs if prepare fails. It finishes the work that is open and stores the status of the job.
+            if (runningTriggers.put(key, false)) runAndLogFailure(key, prepare);
+            runAndLogFailure(key, task);
             ended = runningTriggers.remove(key, false);
           } while (!ended && !Thread.currentThread().isInterrupted());
         } finally {
@@ -188,6 +190,14 @@ class RepositoryDataMigrationWorker {
     } catch (RuntimeException e) {
       runningTriggers.remove(key);
       throw e;
+    }
+  }
+
+  private static void runAndLogFailure(String key, Runnable step) {
+    try {
+      step.run();
+    } catch (RuntimeException e) {
+      log.warn("repository data migration task {} failed", key, e);
     }
   }
 

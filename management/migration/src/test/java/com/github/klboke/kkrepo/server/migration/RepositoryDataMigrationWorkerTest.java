@@ -650,16 +650,66 @@ class RepositoryDataMigrationWorkerTest {
       verify(fixture.migrationDao, org.mockito.Mockito.times(2)).reopenFinishedRepository(8L);
       verify(fixture.migrationService).refreshJobSummary(100L);
       verify(fixture.migrationDao, never()).endVerification(anyLong(), any(), any(), any());
-      // This click does not open the repository again, but the active task runs one more time. A click before the task
-      // starts does not make it run again, because its first run already finds the work.
+      // This click opens the repository again only after the active run, which then runs one more time. A click before
+      // the task starts does not make it run again, because its first run already finds the work.
       assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
       fixture.worker.triggerPackages(100L);
       verify(fixture.migrationDao, org.mockito.Mockito.times(2)).reopenFinishedRepository(8L);
       verify(fixture.migrationDao, never()).reopenFinishedRepository(11L);
       release.countDown();
       verify(fixture.migrationDao, timeout(5000).times(2)).endVerification(8L, CLAIMED, Map.of(), null);
+      var ordered = org.mockito.Mockito.inOrder(fixture.migrationDao);
+      for (int run = 0; run < 2; run++) {
+        ordered.verify(fixture.migrationDao).reopenFinishedRepository(8L);
+        ordered.verify(fixture.migrationDao).endVerification(8L, CLAIMED, Map.of(), null);
+      }
     } finally {
       release.countDown();
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void aClickDuringARunStartsAnotherRunAlsoIfItCannotOpenTheRepositories() throws Exception {
+    Fixture fixture = fixture();
+    var started = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    try {
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(yumJob("migrating", "HOSTED")));
+      when(fixture.migrationDao.reopenFinishedRepository(8L)).thenReturn(false)
+          .thenThrow(new IllegalStateException("no database"));
+      when(fixture.migrationDao.listYumMavenMetadataPaths(8L)).thenAnswer(call -> {
+        started.countDown();
+        release.await();
+        return List.of();
+      });
+      fixture.worker.triggerPackages(100L);
+      assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      fixture.worker.triggerPackages(100L);
+      release.countDown();
+      verify(fixture.migrationDao, timeout(5000).times(2)).endVerification(8L, CLAIMED, Map.of(), null);
+      verify(fixture.migrationDao, org.mockito.Mockito.times(2)).reopenFinishedRepository(8L);
+    } finally {
+      release.countDown();
+      fixture.worker.shutdown();
+    }
+  }
+
+  @Test
+  void theNextClickCorrectsTheStatusThatAFailedClickDidNotStore() {
+    Fixture fixture = fixture();
+    try {
+      when(fixture.migrationDao.listRepositories(100L)).thenReturn(List.of(yumJob("finished", "HOSTED")));
+      when(fixture.migrationDao.reopenFinishedRepository(8L)).thenReturn(true, false);
+      org.mockito.Mockito.doThrow(new IllegalStateException("no database")).doNothing()
+          .when(fixture.migrationService).refreshJobSummary(100L);
+      assertThrows(IllegalStateException.class, () -> fixture.worker.triggerPackages(100L));
+      verify(fixture.migrationDao, never()).claimVerification(anyLong(), anyInt());
+      fixture.worker.triggerPackages(100L);
+      var ordered = org.mockito.Mockito.inOrder(fixture.migrationService, fixture.migrationDao);
+      ordered.verify(fixture.migrationService, org.mockito.Mockito.calls(2)).refreshJobSummary(100L);
+      ordered.verify(fixture.migrationDao, timeout(5000)).claimVerification(anyLong(), anyInt());
+    } finally {
       fixture.worker.shutdown();
     }
   }
