@@ -187,10 +187,10 @@ fi
 KKREPO_RUNTIME="${KKREPO_RUNTIME:-jvm}"
 case "$KKREPO_RUNTIME" in
   jvm)
-    DEFAULT_IMAGE_TAG="1.8.1"
+    DEFAULT_IMAGE_TAG="1.9.0"
     ;;
   native)
-    DEFAULT_IMAGE_TAG="1.8.1-native"
+    DEFAULT_IMAGE_TAG="1.9.0-native"
     ;;
   *)
     fail "KKREPO_RUNTIME must be jvm or native, got: $KKREPO_RUNTIME"
