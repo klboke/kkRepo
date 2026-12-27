@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.cache.SharedCache;
+import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
@@ -90,10 +91,19 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   private final SecurityCatalogCache securityCatalogCache;
   private final TransactionTemplate authenticationTransactions;
   private OhpmLoginTokenPolicy ohpmLoginTokens;
+  private boolean customLdapsTrust;
 
   @Autowired
   void configureOhpmLoginTokens(OhpmLoginTokenPolicy policy) {
     this.ohpmLoginTokens = policy;
+  }
+
+  @Autowired(required = false)
+  void configureOutboundTlsTrust(OutboundTlsTrust trust) {
+    customLdapsTrust = trust.configured();
+    if (customLdapsTrust) {
+      LdapsSocketFactory.use(trust.sslContext().getSocketFactory());
+    }
   }
 
   public SecurityAuthenticationService(
@@ -1003,6 +1013,9 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     env.put(Context.PROVIDER_URL, url);
     env.put("com.sun.jndi.ldap.connect.timeout", String.valueOf(timeoutMs));
     env.put("com.sun.jndi.ldap.read.timeout", String.valueOf(timeoutMs));
+    if (customLdapsTrust && isLdapsOnly(url)) {
+      env.put("java.naming.ldap.factory.socket", LdapsSocketFactory.class.getName());
+    }
     if (principal == null || principal.isBlank()) {
       env.put(Context.SECURITY_AUTHENTICATION, "none");
     } else {
@@ -1011,6 +1024,11 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
       env.put(Context.SECURITY_CREDENTIALS, credential == null ? "" : credential);
     }
     return new InitialLdapContext(env, null);
+  }
+
+  private static boolean isLdapsOnly(String url) {
+    return java.util.Arrays.stream(url.trim().split("\\s+"))
+        .allMatch(value -> value.regionMatches(true, 0, "ldaps://", 0, 8));
   }
 
   private Optional<OidcProfile> validateOidcToken(SecurityRealmRecord realm, String token) {
