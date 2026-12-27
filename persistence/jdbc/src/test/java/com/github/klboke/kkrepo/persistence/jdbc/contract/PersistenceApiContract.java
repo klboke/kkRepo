@@ -357,6 +357,40 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void blobStoreBackendIsImmutableEvenForEmptyStoresAndImports() {
+    var dao = stores().blobStores();
+    String name = "immutable-store";
+    long id = dao.insert(new BlobStoreRecord(null, name, "s3", "https://s3.example.org", "us-east-1",
+        "bucket", "", Map.of("engine", "aws-s3")));
+    var before = dao.findById(id).orElseThrow();
+    var file = new BlobStoreRecord(id, name, "file", null, null, null, "",
+        Map.of("engine", "file", "path", "local"));
+    var oss = new BlobStoreRecord(id, name, "s3", "https://oss-cn-hangzhou.aliyuncs.com",
+        "cn-hangzhou", "other", "", Map.of("engine", "oss-native"));
+    for (var change : List.of(file, oss)) {
+      assertThrows(IllegalArgumentException.class, () -> dao.updateById(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.update(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.upsertByName(change));
+      assertEquals(before, dao.findById(id).orElseThrow());
+    }
+    dao.upsertByName(before.withSettings(before.endpoint(), before.region(), before.bucket(), "team", Map.of()));
+    assertEquals("team", dao.findById(id).orElseThrow().prefix());
+    assertEquals("aws-s3", dao.findById(id).orElseThrow().storedEngine());
+  }
+
+  @Test
+  void blobStoreSettingsKeepLegacyRowsWithoutAnEngineEditable() {
+    var dao = stores().blobStores();
+    long id = dao.insert(new BlobStoreRecord(null, "legacy-file", "file", null, null, null, "",
+        Map.of("path", "local")));
+    var store = dao.findById(id).orElseThrow();
+    var edit = store.withSettings(null, null, null, "", Map.of("engine", "file", "path", "data"));
+    dao.updateById(edit);
+    dao.updateById(edit);
+    assertEquals(Map.of("path", "data"), dao.findById(id).orElseThrow().attributes());
+  }
+
+  @Test
   void blobStoreCredentialsRoundTripFromStaticToEmptyAndNull() {
     var dao = stores().blobStores();
     long id = dao.insert(new BlobStoreRecord(null, "s3-credentials-contract", "s3",

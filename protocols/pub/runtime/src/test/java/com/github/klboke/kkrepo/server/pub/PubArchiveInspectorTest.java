@@ -3,12 +3,16 @@ package com.github.klboke.kkrepo.server.pub;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,12 +22,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.dao.CannotAcquireLockException;
 
 class PubArchiveInspectorTest {
   @TempDir
@@ -176,6 +182,22 @@ class PubArchiveInspectorTest {
   }
 
   @Test
+  void failedDirectWriteStillDeletesTheUnreferencedArchive() throws Exception {
+    byte[] archive = archiveBytes(entry("pubspec.yaml", "name: example_package\nversion: 1.0.0\n"));
+    RecordingBlobStorage storage = new RecordingBlobStorage();
+    AssetDao assets = mock(AssetDao.class);
+    when(assets.insertBlobOrFindExisting(any())).thenThrow(new CannotAcquireLockException("lock wait timeout"));
+    PubAssetWriter writer = new PubAssetWriter(assets, null, null, null, null);
+
+    assertThrows(CannotAcquireLockException.class, () -> writer.writeArchive(
+        runtime(), storage, 1L, new ByteArrayInputStream(archive), "example_package", "1.0.0",
+        null, Map.of(), Map.of(), "alice", null, false, false));
+
+    assertEquals(1, storage.puts);
+    assertEquals(storage.reference, storage.deleted);
+  }
+
+  @Test
   void stagedArchiveRejectsRequestedPackageMismatchBeforeUploadingBlob() throws Exception {
     byte[] archive = archiveBytes(entry("pubspec.yaml", "name: example_package\nversion: 1.0.0\n"));
     RecordingBlobStorage storage = new RecordingBlobStorage();
@@ -252,6 +274,7 @@ class PubArchiveInspectorTest {
   private static final class RecordingBlobStorage implements BlobStorage {
     private int puts;
     private BlobReference reference;
+    private BlobReference deleted;
 
     @Override
     public BlobReference put(String repository, String logicalPath, InputStream content, long size, String sha256) {
@@ -277,6 +300,7 @@ class PubArchiveInspectorTest {
 
     @Override
     public void delete(BlobReference reference) {
+      deleted = reference;
     }
   }
 }

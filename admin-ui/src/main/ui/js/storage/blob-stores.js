@@ -525,6 +525,7 @@ function showCreateBlobStoreForm() {
   setSecretFieldMode(true);
   document.getElementById("blobstore-name").disabled = false;
   document.getElementById("blobstore-name").value = "";
+  document.getElementById("blobstore-engine").disabled = false;
   document.getElementById("blobstore-engine").value = "aws-s3";
   document.getElementById("blobstore-credential-source").value = "default";
   document.getElementById("blobstore-access-key").dataset.configured = "false";
@@ -564,6 +565,7 @@ function showEditBlobStoreForm(id) {
   document.getElementById("blobstore-name").disabled = true;
   document.getElementById("blobstore-name").value = store.name || "";
   document.getElementById("blobstore-engine").value = normalizeBlobStoreEngine(store.engine);
+  document.getElementById("blobstore-engine").disabled = true;
   document.getElementById("blobstore-credential-source").value = store.credentialSource || "static";
   document.getElementById("blobstore-access-key").dataset.configured = String(!!store.accessKeyConfigured);
   document.getElementById("blobstore-secret-key").dataset.configured = String(!!store.secretConfigured);
@@ -614,6 +616,7 @@ function hideBlobStoreForm() {
   editingBlobStoreId = null;
   clearBlobStoreFormErrors();
   document.getElementById("blobstore-name").disabled = false;
+  document.getElementById("blobstore-engine").disabled = false;
   setAccessFieldMode(true);
   setSecretFieldMode(true);
   document.getElementById("blobstore-path-style").disabled = false;

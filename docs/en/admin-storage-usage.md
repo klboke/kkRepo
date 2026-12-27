@@ -50,6 +50,14 @@ through groups. No client read or manual database cleanup is required. The defau
 applies its grace period (`kkrepo.blob-gc.deleted-grace-seconds`, one hour by default).
 A later request can repopulate a proxy if the upstream still serves the content.
 
+## Choosing a storage engine
+
+Choose File, Azure Blob Storage, AWS S3 SDK, or OSS Native SDK when creating a
+blob store. The engine stays fixed even if the store is empty. You can still
+rotate credentials or change the authentication method within that engine.
+To use another engine, create a new store and plan the data transfer separately.
+Editing a configuration does not copy objects or rewrite existing blob references.
+
 ## Deleting unused configurations
 
 Use **Delete blob store** in the row's overflow menu to remove an unused

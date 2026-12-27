@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobRangeReader;
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.BlobStorage;
+import com.github.klboke.kkrepo.core.VerifiedBlobReader;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -92,17 +93,18 @@ public final class OssNativeBlobStorage implements BlobStorage {
   @Override
   public BlobReference prepareVerifiedUpload(String repository, String sha256, long size) {
     return new BlobReference(config.bucket(),
-        BlobObjectKeys.immutableObjectKey(config.prefix(), repository, sha256), sha256, size);
+        BlobObjectKeys.verifiedUploadObjectKey(config.prefix(), repository, sha256, size), sha256, size);
   }
 
   @Override
   public com.github.klboke.kkrepo.core.VerifiedBlobDigests uploadVerified(
       BlobReference target, InputStream content, java.util.function.Consumer<String> multipartStarted) {
-    var reader = new com.github.klboke.kkrepo.core.VerifiedBlobReader(target, content);
-    if (target.size() == 0) {
+    var reader = new VerifiedBlobReader(target, content);
+    if (BlobObjectKeys.isSinglePutVerifiedAttempt(target)) {
+      byte[] body = target.size() == 0 ? new byte[0] : reader.nextPart();
       var digests = reader.finish();
       clients.call(c -> c.putObject(PutObjectRequest.newBuilder().bucket(target.bucket()).key(target.objectKey())
-          .metadata(Map.of("sha256", target.sha256())).body(BinaryData.fromBytes(new byte[0])).build()));
+          .metadata(Map.of("sha256", target.sha256())).body(BinaryData.fromBytes(body)).build()));
       return digests;
     }
     String uploadId = clients.call(c -> c.initiateMultipartUpload(InitiateMultipartUploadRequest.newBuilder()
@@ -136,7 +138,7 @@ public final class OssNativeBlobStorage implements BlobStorage {
   public void discardVerifiedUpload(BlobReference target, String multipartId) {
     if (multipartId != null) {
       abortVerifiedMultipart(target, multipartId);
-    } else {
+    } else if (!BlobObjectKeys.isSinglePutVerifiedAttempt(target)) {
       var uploads = clients.call(c -> c.listMultipartUploads(com.aliyun.sdk.service.oss2.models.ListMultipartUploadsRequest.newBuilder()
           .bucket(target.bucket()).prefix(target.objectKey()).maxUploads(10L).build()));
       if (uploads.uploads() != null) {
