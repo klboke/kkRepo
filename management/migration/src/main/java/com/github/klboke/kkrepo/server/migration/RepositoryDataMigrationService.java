@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -47,18 +48,21 @@ class RepositoryDataMigrationService {
   private final RepositoryDataMigrationDao migrationDao;
   private final RepositoryDao repositoryDao;
   private final TransactionTemplate transactionTemplate;
+  private final TransientTransactionRetry transactionRetry;
 
   RepositoryDataMigrationService(
       ObjectMapper objectMapper,
       MigrationJobDao migrationJobDao,
       RepositoryDataMigrationDao migrationDao,
       RepositoryDao repositoryDao,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      TransientTransactionRetry transactionRetry) {
     this.objectMapper = objectMapper;
     this.migrationJobDao = migrationJobDao;
     this.migrationDao = migrationDao;
     this.repositoryDao = repositoryDao;
     this.transactionTemplate = new TransactionTemplate(transactionManager);
+    this.transactionRetry = transactionRetry;
   }
 
   RepositoryDataMigrationStatus start(RepositoryDataMigrationRequest request) throws Exception {
@@ -210,7 +214,8 @@ class RepositoryDataMigrationService {
 
   RepositoryDataMigrationStatus retryFailedPackages(long jobId) {
     boolean enabled = enablePackagesIfNeeded(jobId);
-    int retried = migrationDao.retryFailedAssets(jobId);
+    int retried = transactionRetry.retryTransaction("Retry failed files of migration job " + jobId,
+        () -> migrationDao.retryFailedAssets(jobId));
     if (enabled || retried > 0) {
       refreshJobSummary(jobId);
     }
@@ -226,12 +231,17 @@ class RepositoryDataMigrationService {
     return true;
   }
 
+  /** Reads the repositories under a lock on the job, so that a slow replica cannot store an older status last. */
   void refreshJobSummary(long jobId) {
-    RepositoryDataMigrationStatus status = status(jobId);
-    String jobStatus = status.active()
-        ? "running"
-        : status.failedRepositories() ? "finished_with_failures" : "finished";
-    migrationDao.updateMigrationJobSummary(jobId, jobStatus, status.toSummary(jobStatus));
+    transactionRetry.execute("Update the status of migration job " + jobId, () -> {
+      migrationDao.lockMigrationJob(jobId);
+      RepositoryDataMigrationStatus status = status(jobId);
+      String jobStatus = status.active()
+          ? "running"
+          : status.failedRepositories() ? "finished_with_failures" : "finished";
+      migrationDao.updateMigrationJobSummary(jobId, jobStatus, status.toSummary(jobStatus));
+      return null;
+    });
   }
 
   private List<SourceRepository> sourceRepositories(

@@ -66,6 +66,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.regex.Pattern;
 import java.util.Objects;
@@ -285,6 +286,13 @@ class RepositoryDataMigrationWriter {
 
   WriteResult write(long targetRepositoryId, RepositoryDataMigrationAssetRecord source, InputStream body,
       String responseContentType, boolean validateSize, NpmPackumentSnapshot expectedPackument) {
+    return write(targetRepositoryId, source, body, responseContentType, validateSize, expectedPackument, result -> { });
+  }
+
+  /** @param stored called in the transaction that stores the file. If it throws, the file is not stored */
+  WriteResult write(long targetRepositoryId, RepositoryDataMigrationAssetRecord source, InputStream body,
+      String responseContentType, boolean validateSize, NpmPackumentSnapshot expectedPackument,
+      Consumer<WriteResult> stored) {
     if (RepositoryDataMigrationPaths.requiresRefresh(source.format(), source.sourcePath())
         && expectedPackument == null) {
       throw new IllegalArgumentException("Capture the npm packument before downloading its replacement");
@@ -431,6 +439,7 @@ class RepositoryDataMigrationWriter {
             if (!siblings.isEmpty()) {
               browseNodeDao.upsertSiblingAssets(repository.id(), siblings, persisted.componentId());
             }
+            stored.accept(persisted);
             return persisted;
           });
       cleanupUnusedUploadedBlob(storage, repository.blobStoreId(), upload, result);

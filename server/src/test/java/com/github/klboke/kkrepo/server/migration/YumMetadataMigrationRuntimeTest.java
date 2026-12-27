@@ -75,6 +75,12 @@ class YumMetadataMigrationRuntimeTest {
         aRepairUpdatesTheFilesOfTheJob(target, context);
         aRepairOfAnotherJobUpdatesTheFilesOfTheJobThatEndsLast(target, context);
         aFinishedJobRepairsItsChecksumsAgain(target);
+        anOldCheckCannotChangeAJobThatAnotherWorkerFinished(target, context);
+        anOldCheckCannotEndTheCheckOfAnotherWorker(target, context);
+        onlyOneWorkerStartsTheCheckAndAnotherOneCanRecoverIt(target, context);
+        aRetryDuringTheCheckIsDoneByTheSameRun(target, context);
+        anOldStatusDoesNotReplaceANewOne(target, context);
+        aFileThatArrivesLateIsNotStored(target, context);
         anUpdateThatWaitedForAnotherReplicaDoesNotKeepAnOldReference(target, context);
       }
     }
@@ -352,7 +358,7 @@ class YumMetadataMigrationRuntimeTest {
     assertCurrentFiles(context, last, 2);
   }
 
-  /** The state after a worker stopped between its last import and the repair of a repository that another one finished. */
+  /** A client replaced a checksum after the job finished. */
   private static void aFinishedJobRepairsItsChecksumsAgain(Target target) throws Exception {
     String repository = "finished-job";
     long targetId = target.create(repository);
@@ -362,11 +368,242 @@ class YumMetadataMigrationRuntimeTest {
     var yum = target.yum;
     yum.put(target.runtimes.resolve(repository).orElseThrow(), paths.getLast(),
         new java.io.ByteArrayInputStream(checksum(".sha512", new byte[] {1})), "text/plain", "client", "127.0.0.1");
-    target.worker.runPackages(migration);
+    target.worker.triggerPackages(migration);
+    awaitFinished(target, migration);
     assertServed(target, repository, targetId, paths);
     List<String> unfinished = new ArrayList<>();
     collectUnfinished(target, migration, paths.size(), unfinished);
     assertEquals(List.of(), unfinished);
+  }
+
+  /** Worker B finishes the job after the lease of worker A expired. Then the check of A is interrupted. */
+  private static void anOldCheckCannotChangeAJobThatAnotherWorkerFinished(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    long migration = checkedJob(target, "old-check-after-finish");
+    try (var a = new PausedWorker(context); var b = new PausedWorker(context)) {
+      a.start(migration);
+      expireCheck(context, migration);
+      b.start(migration);
+      b.finish();
+      assertFinished(target, context, migration);
+      a.interrupt();
+      assertFinished(target, context, migration);
+    }
+  }
+
+  /** The check of worker A is interrupted while worker B checks the same job. */
+  private static void anOldCheckCannotEndTheCheckOfAnotherWorker(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    long migration = checkedJob(target, "old-check-during-new-check");
+    try (var a = new PausedWorker(context); var b = new PausedWorker(context)) {
+      a.start(migration);
+      expireCheck(context, migration);
+      b.start(migration);
+      a.interrupt();
+      var status = context.getBean(RepositoryDataMigrationService.class).status(migration);
+      assertTrue(status.verifying(), "The old check removed the lease of the new one");
+      assertNull(target.migrations.listRepositories(migration).getFirst().lastError());
+      b.finish();
+      assertFinished(target, context, migration);
+    }
+  }
+
+  private static void onlyOneWorkerStartsTheCheckAndAnotherOneCanRecoverIt(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    long migration = checkedJob(target, "one-check");
+    try (var a = new PausedWorker(context)) {
+      a.start(migration);
+      // This run ends without a check, and does not finish the job.
+      target.worker.runPackages(migration);
+      var service = context.getBean(RepositoryDataMigrationService.class);
+      assertTrue(service.status(migration).verifying());
+      a.interrupt();
+      assertTrue(target.migrations.jobProgress(migration).active());
+      assertTrue(!service.status(migration).verifying());
+      assertEquals("The final check was interrupted", target.migrations.listRepositories(migration).getFirst().lastError());
+      // The owner ended its lease, so that the next run does not wait.
+      target.worker.runPackages(migration);
+      assertFinished(target, context, migration);
+    }
+  }
+
+  /** The trigger of Retry failed arrives while the worker of this job is active. */
+  private static void aRetryDuringTheCheckIsDoneByTheSameRun(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    long migration = checkedJob(target, "retry-during-check");
+    long repository = target.migrations.listRepositories(migration).getFirst().id();
+    try (var worker = new PausedWorker(context)) {
+      worker.trigger(migration);
+      assertEquals(1, new org.springframework.jdbc.core.JdbcTemplate(context.getBean(javax.sql.DataSource.class)).update(
+          "UPDATE repository_data_migration_asset SET status = 'failed' WHERE repository_job_id = ? AND source_path LIKE '%.md5'",
+          repository));
+      var service = context.getBean(RepositoryDataMigrationService.class);
+      service.retryFailedPackages(migration);
+      worker.trigger(migration);
+      worker.release.countDown();
+      for (int wait = 0; wait < 600 && !"finished".equals(service.status(migration).status()); wait++) Thread.sleep(50);
+      assertFinished(target, context, migration);
+    }
+  }
+
+  /** A replica reads an active repository. Before it stores the status of the job, another one finishes the repository. */
+  private static void anOldStatusDoesNotReplaceANewOne(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    long migration = checkedJob(target, "old-status");
+    long repository = target.migrations.listRepositories(migration).getFirst().id();
+    var service = context.getBean(RepositoryDataMigrationService.class);
+    var transaction = new org.springframework.transaction.support.TransactionTemplate(
+        context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+    var slow = transaction.execute(status -> {
+      target.migrations.lockMigrationJob(migration);
+      var update = CompletableFuture.runAsync(() -> service.refreshJobSummary(migration));
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
+      }
+      CompletableFuture.runAsync(() -> {
+        var claim = target.migrations.claimVerification(repository, 300).orElseThrow();
+        assertTrue(target.migrations.endVerification(repository, claim, Map.of(), null));
+      }).orTimeout(30, TimeUnit.SECONDS).join();
+      return update;
+    });
+    slow.get(30, TimeUnit.SECONDS);
+    assertFinished(target, context, migration);
+  }
+
+  /** The claim of a download expires, another worker finishes the job, and then the first worker gets its old file. */
+  private static void aFileThatArrivesLateIsNotStored(
+      Target target, ConfigurableApplicationContext context) throws Exception {
+    String repository = "late-file";
+    long targetId = target.create(repository);
+    List<String> paths = publish(target, repository, 1, 1);
+    String sha1 = paths.get(2);
+    // The target has the correct file. Thus the other worker does not change it, and the late one cannot see its import.
+    target.worker.runPackages(target.discover(repository, targetId, paths));
+    long migration = target.discover(repository, targetId, paths);
+    target.source.put(repository, sha1, checksum(".sha1", new byte[] {1}));
+    var hold = target.source.hold(repository, sha1);
+    var late = CompletableFuture.runAsync(() -> target.worker.runPackages(migration));
+    try {
+      assertTrue(hold.reached().await(30, TimeUnit.SECONDS), "The checksum was not requested");
+      for (int wait = 0; wait < 600 && target.migrations.jobProgress(migration).migratedAssets() < 4; wait++) Thread.sleep(50);
+      publish(target, repository, 1, 1);
+      // Each lease is expired. The file fails for its new owner, and Retry failed queues it again.
+      var expired = new org.springframework.transaction.support.TransactionTemplate(
+          context.getBean(org.springframework.transaction.PlatformTransactionManager.class))
+          .execute(status -> target.migrations.claimAssetsForMigration(migration, 10, 5, -60));
+      assertEquals(List.of(sha1), expired.stream().map(claim -> claim.asset().sourcePath()).toList());
+      target.migrations.markAssetFailed(expired.getFirst(), 1, "not available");
+      assertEquals(1, target.migrations.retryFailedAssets(migration));
+      target.worker.runPackages(migration);
+      assertFinished(target, context, migration);
+      assertServed(target, repository, targetId, paths);
+    } finally {
+      hold.release().countDown();
+    }
+    late.get(60, TimeUnit.SECONDS);
+    assertFinished(target, context, migration);
+    assertServed(target, repository, targetId, paths);
+  }
+
+  /** A job with one document and four checksum files whose final check must run again. */
+  private static long checkedJob(Target target, String repository) throws Exception {
+    long targetId = target.create(repository);
+    long migration = target.discover(repository, targetId, publish(target, repository, 1, 1));
+    target.worker.runPackages(migration);
+    assertTrue(!target.migrations.jobProgress(migration).active());
+    assertTrue(target.migrations.reopenFinishedRepository(target.migrations.listRepositories(migration).getFirst().id()));
+    return migration;
+  }
+
+  private static void expireCheck(ConfigurableApplicationContext context, long migration) {
+    var past = java.sql.Timestamp.from(java.time.Instant.now().minus(java.time.Duration.ofDays(2)));
+    assertEquals(1, new org.springframework.jdbc.core.JdbcTemplate(context.getBean(javax.sql.DataSource.class)).update(
+        "UPDATE repository_data_migration_repository SET claimed_at = ? WHERE migration_job_id = ? AND claimed_at IS NOT NULL",
+        past, migration));
+  }
+
+  private static void assertFinished(Target target, ConfigurableApplicationContext context, long migration) {
+    var repository = target.migrations.listRepositories(migration).getFirst();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED, repository.status());
+    assertNull(repository.lastError());
+    var status = context.getBean(RepositoryDataMigrationService.class).status(migration);
+    assertTrue(!status.active() && !status.verifying());
+    assertEquals("finished", status.status());
+    assertEquals(5, status.migratedAssets());
+    assertEquals(0, status.failedAssets());
+  }
+
+  private static void awaitFinished(Target target, long migration) throws InterruptedException {
+    for (int wait = 0; wait < 600 && target.migrations.jobProgress(migration).active(); wait++) Thread.sleep(50);
+    assertTrue(!target.migrations.jobProgress(migration).active());
+  }
+
+  /** An independent worker on the same database, as another replica. Its final check waits after it read the paths. */
+  private static final class PausedWorker implements AutoCloseable {
+    private final CountDownLatch reached = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final RepositoryDataMigrationWorker worker;
+    private Thread run;
+
+    private PausedWorker(ConfigurableApplicationContext context) {
+      var dao = context.getBean(RepositoryDataMigrationDao.class);
+      var paused = (RepositoryDataMigrationDao) java.lang.reflect.Proxy.newProxyInstance(
+          getClass().getClassLoader(), new Class<?>[] {RepositoryDataMigrationDao.class}, (proxy, method, arguments) -> {
+            Object result;
+            try {
+              result = method.invoke(dao, arguments);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+              throw e.getCause();
+            }
+            if (method.getName().equals("listYumMavenMetadataPaths")) {
+              reached.countDown();
+              try {
+                release.await(60, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+              }
+            }
+            return result;
+          });
+      worker = new RepositoryDataMigrationWorker(context.getBean(ObjectMapper.class), context.getBean(MigrationJobDao.class),
+          paused, context.getBean(RepositoryDataMigrationService.class), context.getBean(RepositoryDataMigrationWriter.class),
+          context.getBean(org.springframework.transaction.PlatformTransactionManager.class),
+          context.getBean(com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry.class));
+    }
+
+    private void start(long migration) throws InterruptedException {
+      run = new Thread(() -> worker.runPackages(migration));
+      run.start();
+      assertTrue(reached.await(30, TimeUnit.SECONDS), "The final check did not start");
+    }
+
+    private void trigger(long migration) throws InterruptedException {
+      worker.triggerPackages(migration);
+      assertTrue(reached.await(30, TimeUnit.SECONDS), "The final check did not start");
+    }
+
+    private void finish() throws InterruptedException {
+      release.countDown();
+      join();
+    }
+
+    private void interrupt() throws InterruptedException {
+      run.interrupt();
+      join();
+    }
+
+    private void join() throws InterruptedException {
+      run.join(30_000);
+      assertTrue(!run.isAlive(), "The worker did not stop");
+    }
+
+    @Override
+    public void close() {
+      release.countDown();
+      worker.shutdown();
+    }
   }
 
   /** Another replica changes a file and the row of the job, while this one waits for that row. */
@@ -405,8 +642,7 @@ class YumMetadataMigrationRuntimeTest {
         connection.setAutoCommit(true);
       }
     }
-    for (int wait = 0; wait < 600 && target.migrations.jobProgress(migration).active(); wait++) Thread.sleep(50);
-    assertTrue(!target.migrations.jobProgress(migration).active());
+    awaitFinished(target, migration);
     assertEquals(newer, target.assets.findAssetByPath(targetId, paths.get(2)).orElseThrow().assetBlobId());
     assertCurrentFiles(context, migration, paths.size());
   }

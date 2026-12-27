@@ -73,7 +73,8 @@ public interface RepositoryDataMigrationDao {
 
   void renewAssetClaims(Collection<AssetClaim> claims);
 
-  void markAssetMigrated(AssetClaim claim,
+  /** Returns false if the claim has another owner. */
+  boolean markAssetMigrated(AssetClaim claim,
       Long targetComponentId, Long targetAssetId, Long targetAssetBlobId);
 
   /** Repairs staged Conan migration rows to their final manifest-committed asset identities. */
@@ -90,32 +91,32 @@ public interface RepositoryDataMigrationDao {
 
   void refreshRepositoryProgress(long repositoryJobId);
 
-  /** True if an asset of the repository is pending or a worker has it. */
-  boolean hasOutstandingAssets(long repositoryJobId);
-
   /** The discovered paths that contain maven-metadata.xml. Reads all assets of the repository job one time. */
   List<String> listYumMavenMetadataPaths(long repositoryJobId);
 
-  /** The path and the error of the first failed asset, or null. */
-  String firstAssetFailure(long repositoryJobId);
+  /**
+   * Starts the final check of an active repository without open assets, and removes the last error. The result
+   * identifies the owner of the check. Empty if another check has an active lease.
+   */
+  Optional<Instant> claimVerification(long repositoryJobId, int leaseSeconds);
 
-  /** Shows that a worker runs the final check of an active repository. Repeat it before the lease expires. */
-  void markVerifying(long repositoryJobId);
+  /** Extends the lease. The result replaces {@code claimedAt}. Empty if the check has another owner or none. */
+  Optional<Instant> renewVerification(long repositoryJobId, Instant claimedAt);
 
   /** The given repositories whose final check runs, because its lease is not expired. */
   Set<Long> findVerifyingRepositories(Collection<Long> repositoryJobIds, int leaseSeconds);
 
-  /** Ends the final check with the error that the status shows, or null. Does not change a repository in discovery. */
-  void endVerification(long repositoryJobId, String error);
+  /**
+   * Ends the final check and records the files that it could not repair, with their errors. Finishes the repository
+   * if {@code error} is null. Returns false and changes nothing if {@code claimedAt} is not the current owner.
+   */
+  boolean endVerification(long repositoryJobId, Instant claimedAt, Map<String, String> failedFiles, String error);
 
   /** Makes the migrated maven-metadata.xml files and checksums refer to the current blobs of their target assets. */
   int retargetYumMavenMetadata(long repositoryJobId, Collection<String> paths);
 
   /** Shows a finished repository as active again. {@link #refreshRepositoryProgress} finishes it. */
   boolean reopenFinishedRepository(long repositoryJobId);
-
-  /** Reports an asset that was imported, but whose content is not correct on the target. */
-  void failMigratedAsset(long repositoryJobId, String sourcePath, String error);
 
   default MigrationJobProgress jobProgress(long migrationJobId) {
     return progress(listRepositories(migrationJobId));
@@ -142,6 +143,9 @@ public interface RepositoryDataMigrationDao {
     long pending = Math.max(0, total - migrated - failed);
     return new MigrationJobProgress(repositories.size(), discovered, total, migrated, failed, pending, active, failedRepos);
   }
+
+  /** Locks the row of the job until the end of the transaction. */
+  void lockMigrationJob(long migrationJobId);
 
   void updateMigrationJobSummary(long migrationJobId, String status, Map<String, Object> summary);
 

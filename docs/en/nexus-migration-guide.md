@@ -214,7 +214,8 @@ files agree after the last of them finishes. Proxy backups always keep the sourc
 
 **Interrupted job.** The files can disagree after a worker stops. Wait until the leases expire, five minutes after the
 last renewal. Until then, **Phase** can continue to show **Verifying**. Then click `Sync packages` again on the same job,
-also if it shows `finished`. The job imports the remaining files and runs the final check again.
+also if it shows `finished`. The job imports the remaining files and runs the final check again. Within a job,
+only one replica runs the final check of a repository. While its lease is active, `Sync packages` does not start a second one.
 
 **Continuous writes.** If other jobs replace the same files all the time, the final check stops after a limited number of
 attempts, and the `Error` column shows it. When the other jobs are finished, click `Sync packages` again.

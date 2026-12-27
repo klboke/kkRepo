@@ -8566,50 +8566,98 @@ public abstract class PersistenceApiContract {
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
 
-    assertFalse(dao.hasOutstandingAssets(repositoryJobId));
-    assertNull(dao.firstAssetFailure(repositoryJobId));
-    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "not correct on the target");
-    dao.failMigratedAsset(repositoryJobId, claimed.getFirst().asset().sourcePath(), "already failed");
-    assertEquals(claimed.getFirst().asset().sourcePath() + ": not correct on the target",
-        dao.firstAssetFailure(repositoryJobId));
-    // The counters change with the asset, before the recount.
-    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
-    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
-    dao.refreshRepositoryProgress(repositoryJobId);
-    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
-    assertFalse(dao.jobProgress(migrationJobId).active());
-    dao.endVerification(repositoryJobId, "a file cannot be repaired");
-    assertEquals("a file cannot be repaired", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    var ids = List.of(repositoryJobId);
+    String path = claimed.getFirst().asset().sourcePath();
+    // A check starts only on an active repository.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
     assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(), 300));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
+
+    // Only one of the workers that start at the same time gets the check.
+    List<Callable<Optional<Instant>>> starts =
+        java.util.Collections.nCopies(4, () -> inReadCommittedTransaction(
+            () -> dao.claimVerification(repositoryJobId, 300)));
+    var owners = invokeConcurrently(starts, 4).stream().flatMap(Optional::stream).toList();
+    assertEquals(1, owners.size());
+    Instant stopped = owners.getFirst();
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(List.of(repositoryJobId, -1L), 300));
+    // The lease uses the database clock. An expired one is a check that stopped, and another worker can start.
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, -60));
+    pauseForNextClaim();
+    Instant current = dao.claimVerification(repositoryJobId, -60).orElseThrow();
+    assertNotEquals(stopped, current);
+
+    // The old check fails while the new one runs: nothing changes.
+    assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, stopped));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), "The final check was interrupted"));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), null));
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(ids, 300));
     assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertTrue(dao.jobProgress(migrationJobId).active());
-    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(), 300));
-    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
-    dao.markVerifying(repositoryJobId);
-    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(List.of(repositoryJobId, -1L), 300));
-    // The lease uses the database clock. An expired one is a check that stopped.
-    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), -60));
-    dao.endVerification(repositoryJobId, "the check stopped");
-    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
+
+    // The renewal replaces the claim of the owner.
+    pauseForNextClaim();
+    Instant renewed = dao.renewVerification(repositoryJobId, current).orElseThrow();
+    assertNotEquals(current, renewed);
+    assertFalse(dao.endVerification(repositoryJobId, current, Map.of(), null));
+    assertTrue(dao.endVerification(repositoryJobId, renewed, Map.of(), null));
+
+    // The old check fails after the new one finished the repository: nothing changes.
+    for (Instant old : List.of(stopped, current, renewed)) {
+      assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, old));
+      assertFalse(dao.endVerification(repositoryJobId, old, Map.of(path, "old"), "The final check was interrupted"));
+    }
+    var finished = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED, finished.status());
+    assertNull(finished.lastError());
+    assertNull(finished.claimedAt());
+    assertEquals(8, dao.jobProgress(migrationJobId).migratedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+
+    // The owner fails: the repository stays active with the cause, and the next check can start immediately.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    Instant failing = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, failing, Map.of(), "the check stopped"));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
     assertEquals("the check stopped", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
     assertTrue(dao.jobProgress(migrationJobId).active());
-    dao.markVerifying(repositoryJobId);
-    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
-    dao.endVerification(repositoryJobId, "a file cannot be repaired");
-    dao.refreshRepositoryProgress(repositoryJobId);
+
+    // A file that cannot be repaired is a failed asset. The first error is the error of the repository.
+    pauseForNextClaim();
+    Instant last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "not correct on the target"), "one more error"));
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "already failed"), null));
+    var failed = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED_WITH_FAILURES, failed.status());
+    assertEquals(path + ": not correct on the target", failed.lastError());
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
     assertFalse(dao.jobProgress(migrationJobId).active());
-    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(repositoryJobId), 300));
-    // A finished repository does not show a check of another replica.
-    dao.markVerifying(repositoryJobId);
-    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().claimedAt());
-    assertEquals("a file cannot be repaired", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+
+    // A retry ends a check that runs, because the check did not see the new files.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
     assertEquals(1, dao.retryFailedAssets(migrationJobId));
     assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
-    assertTrue(dao.hasOutstandingAssets(repositoryJobId));
+    assertFalse(dao.endVerification(repositoryJobId, last, Map.of(), null));
+    // A check cannot start before all files are imported.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
+    assertTrue(dao.jobProgress(migrationJobId).active());
     assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of()));
     assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of("a/maven-metadata.xml", "b/maven-metadata.xml")));
     // Only a finished repository is opened again.
     assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+  }
+
+  /** A claim has a precision of one millisecond. */
+  private static void pauseForNextClaim() throws InterruptedException {
+    Thread.sleep(5);
   }
 
   @Test
@@ -8622,9 +8670,9 @@ public abstract class PersistenceApiContract {
     assertEquals(repository, targets.get("migration-sparse").id());
     long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
         RepositoryFormat.MAVEN2, 100, Map.of());
-    // A package run must not remove the error of a discovery that is not complete.
-    dao.endVerification(repo, "an error of a package run");
-    assertNull(dao.findRepositoryJob(repo).orElseThrow().lastError());
+    // A package run must not take or change a repository whose discovery is not complete.
+    assertEquals(Optional.empty(), dao.claimVerification(repo, 300));
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_DISCOVERING, dao.findRepositoryJob(repo).orElseThrow().status());
     var first = migrationAsset(repo, 1);
     var second = migrationAsset(repo, 2);
     assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isPresent());
