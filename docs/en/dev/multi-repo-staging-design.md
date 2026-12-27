@@ -1,795 +1,418 @@
-# Multi-Repository Staging Design
+# Multi-repository staging: first release
 
-Status: revised 2026-12-27 after the upstream review of 2026-12-26 (klboke, CHANGES_REQUESTED).
-Implementation is **paused**; this revision scopes a smaller first release instead of describing
-further expansion. The first release covers phases 1-2 only: Raw and Maven hosted sessions,
-isolation, expiry, cancellation before publication, immutable manifests persisted **at freeze**,
-preflight and atomic multi-repository promotion. Splitting group routing and membership,
-post-promotion compensation, approvals and additional formats are explicit follow-ups. Everything
-already on this branch is reusable phase-1/2 material for that first PR (see "First-release scope"
-and "Phased delivery" below).
+Status: proposal. The code of the pull request does not implement it yet. It is the complete contract
+of the first pull request. Anything not described here is out of scope.
 
-Implementation notes:
+## Scope
 
-- The delivered model stores staged rows in dedicated `staging_*` tables instead of adding a
-  `staging_session_id` column to `asset`/`component`. This keeps every existing live query
-  unchanged while preserving the overlay semantics: staged content is never visible to normal
-  clients, and promotion links the already content-addressed blob into the live asset tables.
-- Staged blobs are retained through `blob_reference` with owner type `staging_item`, so the normal
-  blob garbage collector cannot reclaim them while a session is open.
-- Promotion runs in one transaction, locks the session and target repositories in ascending
-  repository-id order, revalidates every item, applies ADD/REPLACE/DELETE through the normal Raw
-  writer, releases the staging blob ownership and records an idempotent report.
-- Session state, item state and promotion reports live only in MySQL/PostgreSQL. No node-local
-  cache participates in staging correctness.
+A session collects files for several hosted repositories, lets CI read them in place, then publishes
+all of them or none.
 
-## First-release scope
+**In the first PR**
 
-Per the 2026-12-26 upstream review, the first PR is deliberately small: phases 1 and 2 of the
-original plan only.
+- Raw hosted repositories, and Maven hosted repositories with the `RELEASE` version policy.
+- Adding and replacing files. Removing a file from an open session.
+- Freeze, preflight, promotion, cancellation before publication, expiry.
+- The existing ownership rule and permissions, with a separate permission to promote.
 
-**In scope for the first release:**
+**In follow-up PRs, one topic each**
 
-- Raw and Maven hosted staging sessions (staged writes, staged reads, staged deletes), content
-  only — no staged group membership changes.
-- Isolation: staged content is invisible to normal clients, and no selector can fall through to
-  live content (header/query/credential binding, CI-session independence, fail-closed on
-  unresolvable selectors).
-- Expiry: the sweeper cancels abandoned sessions and releases their blob references.
-- Cancellation before publication: cancel/rollback before promotion discards staged rows and
-  leaves live content untouched.
-- Immutable manifests persisted **at freeze**: `close` writes the manifest and its hash in the
-  same transaction that flips the session to `FROZEN`; preflight and promotion validate against
-  it and never rebuild it.
-- Preflight and atomic single-transaction multi-repository promotion.
-- Repository deletion coordinated with session membership across replicas (see case 1 below).
+1. Group reads, group writes and membership changes.
+2. Undoing a published release (compensation).
+3. Staged deletion of live files.
+4. Approvals.
+5. Session credentials, Nexus-shaped listings of staged assets, Admin UI, CLI.
+6. Maven snapshots, then other formats, one PR per format with real client tests.
 
-**Explicit follow-ups (not in the first release):**
+## Seven guarantees
 
-1. Split group routing and membership: reuse the normal protocol and group resolution paths with a
-   session-aware view of content and membership as the single code path, and remove the dedicated
-   staged group reader.
-2. Post-promotion compensation, recording actual before/after bindings and ordered membership as
-   described below.
-3. Approvals (approval policy / four-eyes endpoints).
-4. Additional formats beyond Raw and Maven (npm, PyPI, Helm, Open VSX, Arch, and the rest).
+1. **Freeze fixes the release.** After freeze, the release is an immutable manifest. It is published
+   exactly as frozen, or not at all.
+2. **CI sees what promotion will serve.** For every path in the session, a session read returns the
+   bytes that promotion will publish at that URL. If the server cannot promise that, it refuses the
+   request. It never falls back silently to live content.
+3. **Only recorded changes can be undone.** Promotion records what it changed for each path. A path it
+   did not change is never a candidate for a later undo.
+4. **In doubt, nothing is published.** A request meant for a session never writes or reads live content,
+   even if a proxy changes its headers or an older replica receives it.
+5. **A session gives no extra rights.** Every published file is one its author may still publish at
+   promotion time.
+6. **Promotion equals a normal upload.** For the same files, the repository ends in the same state as
+   after normal uploads: components, search, browse, metadata, scan requests and audit.
+7. **Staging does not disturb others.** Staged files appear nowhere outside their session, and normal
+   uploads and downloads keep working during a promotion.
 
-**What the first PR reuses from this branch:** the additive `staging_*` migrations, durable blob
-references (`blob_reference` with owner `staging_item`), the transactional promotion core,
-isolation and selector resolution, expiry and cancellation, newer-live-content protection at
-promotion, CI-session independence, and the repository-deletion guard. The existing regression
-tests remain the base for the acceptance tests named per phase below.
+## States
 
-Status of the current branch: isolation, expiry, cancellation, newer-content protection,
-CI-session independence and the repository-deletion guard are exactly the phase-1/2 material the
-first PR reuses. The dedicated staged group reader, compensation, approvals and the format
-adapters beyond Raw/Maven become follow-ups, not first-release scope.
+```text
+OPEN ----freeze----> FROZEN ----promote----> PROMOTED
+  |                    |
+  +------cancel or expire------> CANCELLED
+```
 
-## The three review failure cases and the design answers
+| State | Session writes | Session reads | Allowed next |
+| --- | --- | --- | --- |
+| `OPEN` | yes | yes | freeze, cancel, expire |
+| `FROZEN` | no | yes | preflight, promote, cancel, expire |
+| `PROMOTED` | no | no, use the normal URL | none |
+| `CANCELLED` | no | no | none |
 
-All three cases were reproduced upstream through the HTTP API on both MySQL 8.0 and PostgreSQL 16.
-For each case this revision states what is frozen, how reads resolve, and which changes force a
-conflict.
+Preflight stores a report and changes no state. `PROMOTING` is not needed, because promotion is one
+transaction. If an implementation keeps `PREFLIGHTED` or `PROMOTING`, every rule for `FROZEN` below
+also applies to them, including the protection against deletion. A failed promotion changes no live content. The session stays `FROZEN` with an error
+report, so a temporary failure can be retried. A frozen session cannot be reopened: after a content
+conflict, cancel it and stage again.
 
-### Case 1: freeze vs. repository deletion
+## What is frozen
 
-Reproduced: pausing repository deletion just after its staging-session check, then creating and
-freezing a two-repository session with one file in each, let deletion resume and return 204. The
-frozen item count fell from two to one, `commit` reported SUCCEEDED, and one blob reference lost
-its owner.
+Freeze writes the manifest in the same transaction as the state change. For each file, sorted by
+repository ID and path, it holds:
 
-Root cause: `StagingServiceImpl.close` changed the session state while the manifest was built
-later during preflight, so the frozen set and the manifest could disagree; repository deletion was
-coordinated only with a session-existence/membership check, not with the freeze manifest.
+- repository ID and name, format, path;
+- action: `ADD` or `REPLACE`;
+- the new content: blob ID, SHA-256, size, content type;
+- the expected live content: `absent`, or SHA-256 and size.
 
-Design answers:
+The expected live content is recorded when the file is staged. Freeze compares it with the live
+repository and answers 409 with the list of paths that changed. The session then stays `OPEN`. Live
+content that is already identical to the staged file is not a conflict, as in the table further down.
 
-- **What is frozen:** the manifest. `close` (freeze) builds and persists the manifest — the full
-  item list with final blob identities and the participating repository set — in the same
-  transaction that sets the session state to `FROZEN` and bumps the session revision. The manifest
-  is immutable afterwards; preflight validates it and promotion replays it. `commit` without a
-  prior `close` performs freeze, manifest persistence and preflight inside one transaction, never
-  "state first, manifest later".
-- **Deletion coordination:** repository deletion observes membership changes across replicas.
-  Deletion re-checks membership under the session coordination lock (or an optimistic revision
-  check covering every session whose `staging_session_repository` rows reference the target): a
-  repository that is a member of an `OPEN` or `FROZEN` session cannot be deleted until the session
-  is cancelled/promoted or the member is removed. The membership check and the manifest write
-  share the same transaction scope, closing the pause-resume race.
-- **Which change forces a conflict:** any drift of the frozen inputs — a target repository deleted
-  or re-parented after freeze, a membership change applied by another session, a live write that
-  landed on a frozen path, or a blob reference that lost its owner — rejects the whole promotion
-  with a drift report. There is no partial promotion of a silently reduced manifest.
+The complete manifest is stored as canonical text in its own table, `staging_manifest`, with its
+SHA-256. It is never updated. The table has no foreign key to `repository` or `staging_item`, so no
+cascade can shorten it. Promotion reads the manifest, not the item rows, and checks that the two still
+agree. If a row is missing, the manifest still names the repository and the path, and the conflict
+report shows them.
 
-Acceptance test (HTTP API, MySQL and PostgreSQL): attempt to delete a member repository of a
-`FROZEN` two-repository session → 409, session items stay 2, both blob references keep their
-owner; if a replica deletes the member anyway, promotion must FAIL (never SUCCEEDED) with a
-drift report naming the deleted repository.
+**Not frozen:** repository settings, and live files that are not in the session. Settings are checked
+again at promotion. A session read of any other path returns current live content, which can change
+between verification and promotion. A build that must not depend on it has to stage those files too.
 
-### Case 2: staged group read traversal divergence
+## How reads resolve
 
-Reproduced: in a Maven group ordered `[A, B]` with both members sharing a POM path, staging a
-replacement in B served B during verification and A after promotion; staging A's removal gave 404
-during verification and 200 from B after promotion. On MySQL, one GET in a ten-member Raw group
-issued 53 staging-related queries per request, including 21 session reads and 21 membership
-checks.
+The client uses a session URL instead of the normal one:
 
-Root cause: the staged group reader (`StagingHttpSupport`) implements separate traversal rules
-instead of reusing the normal group resolution, and per-request session/membership lookups are
-re-issued per member.
+```text
+/repository/<repository>/<path>                      live content
+/staging/<session>/repository/<repository>/<path>    session view
+```
 
-Design answers:
+I recommend this over the current `X-KkRepo-Staging` header because of guarantee 4. If a proxy drops the
+header, or a replica that does not know staging receives the request during a rolling upgrade, a staged
+`PUT` becomes a normal upload and is published at once. A session URL is unknown to an older replica, so
+the request fails. The cost is that CI uses another base URL than clients. The path after the repository
+name is identical. The header is no longer accepted: a repository request that still sends it is refused
+with 400.
 
-- **How reads resolve:** staged group reads reuse the normal protocol and group resolution paths
-  with a session-aware view of content and membership — the same traversal, ordering and
-  resolution rules as live group reads, with `Visibility = LIVE | STAGING(sessionId)` applied to
-  member content and to membership. There is no separate staged-group traversal: the session-aware
-  resolver is the single code path, and it is also the place to batch lookups. In the first
-  release Raw and Maven hosted sessions stay content-only, so this decision is adopted now and the
-  routing/membership split is completed in the follow-up.
-- **Batched lookups:** session state, membership and item visibility resolve once per request (one
-  query each, or a single joined query) and are passed down; per-member content lookups are
-  batched, so a GET over an N-member group stays O(1) staging queries plus the normal group
-  resolution cost, instead of O(N) session reads and membership checks.
-- **Which change forces a conflict:** none for reads — the session view is a filter, not a
-  mutation. Conflicts arise at promotion when the frozen membership differs from the current one
-  (case 1).
+The session is resolved once per request into a `ContentView`, either `LIVE` or `SESSION(id)`. The
+existing Raw and Maven hosted read paths receive that view. Only the lookup of one path changes:
 
-Acceptance test (HTTP API, MySQL and PostgreSQL): in a Maven group `[A, B]` with a shared POM
-path, staging a replacement in B must serve the staged bytes during verification and exactly the
-post-promotion view afterwards; staging removal of A must give the same 404 during verification
-and 200 from B after promotion; and a GET over a ten-member Raw group must issue a bounded, O(1)
-number of staging-related queries (asserted against the MySQL query log).
+1. If the session has the path, return the staged file.
+2. Otherwise return live content.
 
-### Case 3: compensation undoing changes this release did not make
+Parsing, permissions, headers, conditional requests and range handling stay in the normal code. There
+is no separate staged reader.
 
-Reproduced: staging a new Maven POM, then independently publishing identical bytes to the live
-repository before promotion — the report recorded a previous blob with the same SHA-256, yet
-compensation inverted ADD into DELETE and the pre-existing POM went from 200 to 404. Separately,
-removing A and B from `[A, B, C]` and compensating produced `[B, A, C]`.
+| Request through a session URL | Result |
+| --- | --- |
+| Hosted repository in the session | resolved as above |
+| Hosted repository not in the session | 409 |
+| Group or proxy repository, or unsupported format | 409 |
+| Unknown session, or not readable by this user | 404 |
+| Session promoted, cancelled or expired | 409 |
 
-Root cause: compensation inverted the staged action (`ADD` → `DELETE`) instead of undoing only the
-changes the promotion itself made, and it neither recorded nor restored ordered membership.
+The session URL has its own route, which only reaches Raw and Maven hosted handlers. The security filter
+applies the same repository permissions as on the normal URL.
 
-Design answers (compensation is follow-up scope, but the data it needs is specified now):
+**Query budget:** a session read of a hosted path uses at most three staging queries, whatever the
+number of files in the session: session and membership, item, blob.
 
-- **What is recorded:** at promotion time, per item, the actual before/after bindings (previous
-  live blob and path binding and the new one, even when they share a SHA-256 with an
-  independently published asset), and the full ordered membership of every touched group before
-  and after.
-- **Undo rule:** compensation may only revert a binding whose "after" value is still current and
-  that no subsequent promotion or live write has changed; any subsequent change to the path or the
-  membership forces a conflict instead of an undo.
-- Ordered membership is restored verbatim from the recording, not re-derived by inverting the
-  change list.
-- The Raw behaviour observed upstream is the model: when the post-promotion state equals the
-  pre-promotion state, the report says "no change to undo" and compensation is a no-op for that
-  item.
+### Maven metadata
 
-Acceptance test (HTTP API, MySQL and PostgreSQL — delivered with the compensation follow-up):
-publish identical bytes live before promoting a staged ADD → compensation leaves the live POM
-served (200) and reports "no change to undo"; remove A and B from `[A, B, C]` and compensate →
-the group resolves in the original `[A, B, C]` order.
+`mvn deploy` reads `maven-metadata.xml`, adds its version, then uploads the result. Freezing that file
+would make two unrelated releases of the same artifact conflict, or publish an outdated version list.
 
+- An upload of artifact-level `maven-metadata.xml`, or its checksums, is accepted and discarded. It is
+  not part of the manifest, and the report lists it as `generated`.
+- A session read builds it from live and staged versions with the code used by the existing metadata
+  rebuild, extracted so that both callers share it.
+- Promotion adds the existing rebuild marker in its transaction. The artifact files become visible
+  together, and the version list follows when the worker runs, or in the same transaction if
+  `kkrepo.maven.sync-metadata-rebuild` is on.
 
-## Problem
+Guarantee 2 therefore covers this file only after the rebuild, and other releases may add versions to
+it in the meantime. Group-level plugin metadata is refused with 409 in the first release, because the
+server cannot rebuild it.
 
-Large releases often need to publish several related artifacts before any of them becomes visible:
+## Which changes force a conflict
 
-- a Maven library plus its BOM and Gradle plugin;
-- an npm package plus its platform-specific tarballs;
-- an Open VSX extension plus an Arch package that ships the same CLI;
-- several repositories that form one customer-facing group.
+Each file is compared under a row lock during promotion:
 
-Publishing one repository at a time exposes partial releases, creates inconsistent group views, and
-makes rollback manual. A **multi-repository staging session** should let a team stage a coherent set
-of additions, replacements, and group-membership changes across repositories, validate them
-together, and promote them atomically.
-
-## Goals
-
-1. **Isolation** — staged content is never visible to normal repository clients until promotion.
-2. **Cross-format and cross-repository** — one session may contain Maven, npm, Open VSX, Arch,
-   Docker, and other assets.
-3. **Atomic visibility** — after promotion, every replica and every group view exposes the new
-   release together (or the promotion fails without partial visibility).
-4. **Multi-replica correctness** — session state, ownership, and promotion progress live in the
-   shared database; node-local caches are rebuildable and cannot decide correctness.
-5. **Auditability** — every staged write, preflight result, approval, promotion, and rollback is
-   attributable.
-6. **No client URL changes** — promotion does not require clients to change repository URLs.
-7. **Idempotency** — retries after crashes must not double-promote or expose half a release.
-
-## Non-goals
-
-- Replacing normal hosted publication for single-artifact workflows.
-- Cross-region transactional replication of blob storage.
-- A general workflow engine or approval product.
-- Mutating immutable published coordinates. Promotion can add or replace according to the existing
-  write policy; it cannot bypass format immutability.
-
-## Existing building blocks
-
-The current codebase already provides most of the primitives:
-
-- **Content-addressed blobs** in OSS/S3 (`asset_blob` rows with SHA-256/size and reusable blobs).
-- **Generic component/asset rows** with format, namespace, name, version, path hash, and component
-  hash.
-- **Ordered group membership** in `repository_member`.
-- **Fenced leases** (`FencedLeaseManager`) for cross-replica ownership.
-- **Version watermarks** and the catalog cache broadcaster for rebuildable read state.
-- **Outbox-style rebuild queues** (`RepositoryIndexRebuildDao`) and cache invalidation.
-- **Format-specific generated metadata** (R `PACKAGES.gz`, Arch `<repo>.db`, APT/Alpine indexes,
-  Open VSX JSON, npm packuments) derived from durable rows.
-
-Staging should reuse these rather than introduce a parallel artifact store.
-
-## Chosen model: asset overlay with an explicit promotion manifest
-
-Two broad implementations were considered:
-
-| Model | Pros | Cons |
+| Action | Live content at promotion | Result |
 | --- | --- | --- |
-| Shadow repositories cloned per session | Simple isolation; existing protocol code mostly unchanged | Repository-count explosion, group/membership duplication, credentials/settings drift, expensive cleanup |
-| **Asset overlay + session visibility** | One repository configuration, generic across formats, cheap reads, promotion is a row-state change | Every read/write path must be session-aware; generated metadata and caches must include the session key |
+| `ADD` | absent | `added` |
+| `ADD` | same bytes as the staged file | `unchanged`, live row untouched |
+| `ADD` | different bytes | conflict |
+| `REPLACE` | same bytes as expected | `replaced` |
+| `REPLACE` | same bytes as the staged file | `unchanged`, live row untouched |
+| `REPLACE` | absent, or any other bytes | conflict |
 
-The recommended model is an **asset overlay**:
+These also force a conflict:
 
-- Staged rows are ordinary component/asset/blob rows with a nullable `staging_session_id`.
-- Normal reads see only `staging_session_id IS NULL`.
-- Staging reads see the live row plus staged rows for that session, with staged rows taking
-  precedence for the same logical path.
-- Promotion changes visibility atomically instead of moving blobs.
+- a repository in the manifest is missing, offline or uses another blob store;
+- its current write, layout or version policy refuses the file;
+- a staged blob is missing or does not match the manifest;
+- the manifest and the item rows differ;
+- the session has expired;
+- the author of a file no longer has the right to publish it.
 
-This keeps content-addressed blob reuse and lets a staged asset reference an existing blob without
-copying it.
+One conflict rejects the whole promotion. Preflight runs the same checks without changing content.
+Promotion always runs them again, so preflight informs the user but does not protect the release.
+
+## Rights at promotion
+
+Each item records who staged it. Promotion checks again, for each file, that this user still exists, is
+active and may `add` or `edit` that path, including content selectors. The promoter needs the promotion
+permission and must own the session or be a staging administrator, but does not need write access to the
+repositories. The live asset records the author as its uploader, and the audit log records both users.
+
+## Promotion
+
+One database transaction:
+
+1. Lock the session. Check state, owner, permission and expiry.
+2. Lock the repositories in ascending ID order with a shared lock. It blocks deletion and settings
+   changes, but not normal uploads to other paths. The current branch takes an exclusive lock.
+3. Load the manifest and run the checks above, in manifest order.
+4. Bind the existing blobs to the live assets. No object is read, uploaded or hashed here.
+5. Move blob ownership from the session to the live assets.
+6. Add metadata and browse updates to the existing queues, and register cache invalidation.
+7. Write the report and set `PROMOTED`.
+
+An `ADD` must use insert-if-absent, and a `REPLACE` must compare the expected content under the lock.
+The Maven writer needs both. The current branch replays a normal PUT there, which does neither.
+
+### Identical live content
+
+The rule is the same for Raw and Maven. If the live file already has the same SHA-256 and size as the
+staged file, the result is `unchanged`: promotion does not write that row, and its uploader, timestamps
+and blob stay as they are. This is a success, not a conflict.
+
+| Files in the session | Whole transaction |
+| --- | --- |
+| Some `unchanged`, the others `added` or `replaced` | commits, 200, `PROMOTED` |
+| All `unchanged` | commits, 200, `PROMOTED`, no live change |
+| At least one conflict, whatever the others | rolls back, 409, stays `FROZEN`, no live change |
+
+### Size limit
+
+One transaction covers all target repositories, so its size is bounded by `kkrepo.staging.max-items`
+(default 1,000 files for the whole session):
+
+- An upload of a new path above the limit returns 409 and stages nothing. Replacing a path that is
+  already staged is still accepted.
+- Freeze and promotion check the limit again. If it was lowered in the meantime, they return 409 and
+  publish nothing.
+- A larger release needs a higher limit or several sessions. Several sessions are not atomic together.
+  Promotion is never split into one commit per repository.
+
+**Same result as a normal upload.** Promotion and normal uploads share the code that creates components,
+browse entries, metadata requests, scan requests and audit events. Only the source of the bytes differs.
+Timestamps and database IDs may differ. Nothing else may.
+
+**What atomic means here.** The database changes from the old release to the new one in a single commit.
+Each replica then drops its cached entries like after a normal upload, so another replica can serve an
+old file or a cached 404 for a short time. A client that makes several requests during the promotion
+can see both states.
+
+## Locks and repository deletion
+
+Checking for sessions and then deleting leaves a gap when no session refers to the repository yet. The
+target repository row is therefore the common lock. These operations run at `READ COMMITTED` and take it
+before they read or write anything about the membership, through the existing `lockRepositories`:
+
+| Operation | Locks, in this order |
+| --- | --- |
+| Create a session | repositories by ascending ID, then insert session and memberships |
+| Add a repository to a session | session, then repository |
+| Freeze | session, then repositories by ascending ID |
+| Promote | session, then repositories by ascending ID (shared), then assets in manifest order |
+| Cancel, expire | session |
+| Delete a repository | repository, then read the sessions that refer to it, without locking them |
+
+A new session is not visible to others before its commit, so creation cannot form a cycle with the
+operations that lock the session first. Deletion never waits for a session lock.
+
+- **Deletion wins:** registration waits for the repository lock, finds no row, and fails with 404. For a
+  session on several repositories, nothing is created.
+- **Registration wins:** deletion waits, then sees the membership and returns 409.
+
+As a second protection, the foreign keys from the staging tables to `repository` become `RESTRICT`
+instead of `CASCADE`. If some code path misses the lock, the database refuses the deletion.
+
+Deleting a repository used by an unfinished session returns 409 and names the sessions, if the user may
+see them. Promotion, cancellation and expiry release the blobs and remove the item and membership rows
+in their own transaction. The manifest and report remain, so finished sessions keep their history and
+never block a deletion.
+
+## Left to follow-up pull requests
+
+These points are recorded here so that the first release does not block them. Their tests belong to
+their own pull requests.
+
+- **Groups.** The normal group resolver runs over the session view, with members in their effective
+  order. For a Maven group `[A, B]` with the same POM in both, and no other change, replacing the POM in
+  B serves A during verification and after promotion. Removing A serves B with 200 both times. The
+  number of staging queries must not grow with the number of members. Until then, verifying A and B
+  through their own URLs does not prove what a group will serve, and the guide must say so.
+- **Compensation.** The report already records the content before and after each path. Only `added` and
+  `replaced` rows can be undone, and only if the live content is still what the release published.
 
 ## Data model
 
-All tables are additive and live in both MySQL and PostgreSQL migrations.
+One migration, since `V81` and `V82` have not been released:
 
-### `staging_session`
-
-| Column | Meaning |
+| Table | Content |
 | --- | --- |
-| `id` | Surrogate key |
-| `name` | Human-readable unique name |
-| `state` | `OPEN`, `FROZEN`, `PREFLIGHTED`, `PROMOTING`, `PROMOTED`, `FAILED`, `CANCELLED` |
-| `revision` | Monotonic optimistic-lock revision |
-| `owner_source`, `owner_user_id` | Creator identity |
-| `created_at`, `opened_at`, `frozen_at`, `finished_at` | Lifecycle timestamps |
-| `expires_at` | Abandoned-session cleanup deadline |
-| `promotion_id` | Current/last promotion attempt |
-| `attributes_json` | Labels, release ticket, description, approval references |
+| `staging_session` | name, state, owner, expiry, timestamps |
+| `staging_session_repository` | membership of an unfinished session, `RESTRICT` to `repository` |
+| `staging_item` | current files of an unfinished session, `RESTRICT` to `repository` |
+| `staging_manifest` | one immutable row per frozen session: canonical text, SHA-256, item count |
+| `staging_report` | preflight and promotion results, with content before and after |
 
-### `staging_item`
+Staged files exist only in these tables. Live asset and component rows have no staging column and are
+not touched before promotion. There is no group, approval or credential column until the PR that needs it.
 
-| Column | Meaning |
-| --- | --- |
-| `id` | Surrogate key |
-| `session_id` | Owning session |
-| `repository_id` | Target repository |
-| `format` | Denormalized for validation/reporting |
-| `logical_path` | Client-visible path or generated-metadata key |
-| `logical_path_hash` | Unique per `(session_id, repository_id, logical_path)` |
-| `component_id`, `asset_id`, `asset_blob_id` | Staged rows; nullable for group changes |
-| `action` | `ADD`, `REPLACE`, `DELETE`, `GROUP_MEMBER_CHANGE` |
-| `status` | `STAGED`, `VALIDATED`, `CONFLICT`, `PROMOTED`, `FAILED` |
-| `source_path` | Path in the staged write request |
-| `expected_sha256`, `expected_size` | Optional client-declared integrity |
-| `attributes_json` | Format-specific report data |
-
-The unique key `(session_id, repository_id, logical_path_hash)` gives idempotent re-uploads. A
-second write of the same path either replaces the staged row (normal write-policy rules) or fails
-with a conflict.
-
-### `staging_group_change`
-
-| Column | Meaning |
-| --- | --- |
-| `session_id`, `group_repository_id` | Target group |
-| `member_repository_id` | Member being added/removed/reordered |
-| `action` | `ADD`, `REMOVE`, `REORDER` |
-| `position` | New order position |
-| `status` | Validation/promotion state |
-
-### `staging_promotion`
-
-| Column | Meaning |
-| --- | --- |
-| `id` | Surrogate key |
-| `session_id` | Session |
-| `state` | `PREFLIGHT`, `RUNNING`, `SUCCEEDED`, `FAILED`, `ROLLED_BACK` |
-| `fence_token` | Promotion lease fence |
-| `manifest_sha256` | Hash of the frozen manifest |
-| `report_json` | Per-item result, conflict details, timings |
-| `started_at`, `finished_at` | Timestamps |
-
-### Optional `staging_snapshot`
-
-For formats that materialize generated metadata (Arch database, R index, npm group packument), a
-promotion may record the metadata revision it produced. The metadata itself should remain
-rebuildable from durable rows.
-
-## Session credentials
-
-A session can issue a short-lived `StagingToken` API key that inherits the creator's roles:
-
-- `POST /internal/staging/sessions` returns the first token in the
-  `X-KkRepo-Staging-Token` response header;
-- `POST /internal/staging/sessions/{id}/credential` rotates it;
-- the token's scopes bind every repository request to the session, so clients do not need to send
-  `X-KkRepo-Staging` explicitly;
-- the binding is applied at every authentication boundary (repository filter, Git LFS, Docker,
-  Pub), **including cache hits of the API-key auth cache**. An explicit selector that contradicts
-  the bound session is rejected with 403, so a staging token cannot be replayed against another
-  session of the same owner;
-- a staging token is a repository-content credential only: management endpoints (API keys, users,
-  roles, settings) reject it, so `Authorization: Bearer StagingToken.<secret>` can never mint an
-  ordinary API key. Docker's `/service/rest/v1/docker/token` is the only non-content endpoint that
-  accepts it, because it only mints registry tokens for repository actions;
-- when the token scope cannot be interpreted, the request is bound to an invalid session and fails
-  closed (404) instead of falling back to live content;
-- the token expires with the session and is revoked on close, cancel, rollback, or successful
-  promotion;
-- revocation removes the API key from the shared `api_key` table, so every replica observes it.
-  The stored `stagingTokenId` is user-editable through `PATCH /sessions/{id}`, so revocation first
-  verifies that the key is a staging key owned by the same user and scoped to this session;
-- the token does not invent permissions: authorization still evaluates the owner's roles and the
-  repository/action rules.
-
-## Nexus-compatible API surface
-
-The durable staging model is exposed through Nexus-shaped resources:
-
-| Nexus path | Staging adaptation |
-| --- | --- |
-| `GET /service/rest/v1/repositories` | `stagingSession` scopes the list to participating repositories |
-| `GET /service/rest/v1/repositories/{name}` | Same, with a session-scoped 404 when the repository is not a member |
-| `GET /service/rest/v1/assets` | Staged assets when `stagingSession` is present; live assets otherwise |
-| `GET /service/rest/v1/search/assets` | Same, with Nexus `continuationToken` paging |
-| `GET/DELETE /service/rest/v1/assets/{id}` | Opaque staged asset IDs (`sa:...`) or live asset IDs |
-| `GET /service/rest/v1/components` | Staged components grouped by the stored `stagingComponent` projection |
-| `GET /service/rest/v1/components/{id}` | Opaque staged (`sc:...`) or live component IDs |
-| `GET /service/rest/v1/status*` | Nexus-compatible availability/writable probes |
-| `/service/rest/v1/staging/...` | Alias of the staging lifecycle API |
-
-Staged asset download URLs carry `?stagingSession=<id>`, so clients that follow Nexus asset links
-stay in the staged view.
-
-`POST /sessions/{id}/commit` runs preflight and promotion in one call, so it requires
-`nexus:staging:promote` (not the create/upload permission).
-`POST /sessions/{id}/rollback` discards the diff and releases staged blobs.
-`close` remains the explicit freeze stage for clients that want to inspect the preflight report
-before committing.
-
-Session metadata updates (`PATCH /sessions/{id}`) only replace user metadata. Server-owned
-attributes — the session credential identity (`stagingTokenId`, `stagingTokenIssuedAt`) and the
-approval policy/proof (`approvalRequired`, `approvedBySource`, `approvedByUserId`, `approvedAt`) —
-always survive, including an empty replacement map, and a request that names one of them is
-rejected with 400 so a client can neither forge an approval nor drop a four-eyes requirement.
-
-## Request routing
-
-A request participates in a session by one of:
-
-1. `X-KkRepo-Staging: <session>` header (CI/API clients),
-2. a `stagingSession=<session>` query parameter, or
-3. the session bound to a `StagingToken` request credential.
-
-Every protocol handler resolves the selector through one shared resolver before it chooses the
-live publication path, so no selector can silently fall through to live content: a Git LFS object
-PUT, a Docker manifest PUT/DELETE, a Pub publish finalization and every raw/Maven content request
-honour the header, the query parameter and the credential binding identically. A header and query
-parameter that disagree are rejected with 400, and an explicit selector that contradicts the
-credential binding is rejected with 403.
-
-The security filter resolves the session once, validates state and permissions, and stores it in a
-request attribute. From that point on:
-
-- `RepositoryRuntime` is unchanged (same format/settings).
-- Every asset lookup uses a `Visibility` value: `LIVE` or `STAGING(sessionId)`.
-- Caches key by `(repositoryId, visibility, path)`.
-- Generated metadata is built from rows matching the visibility.
-
-Normal clients never send the header/prefix, so behavior and URLs are unchanged.
-
-## Staged write flow
-
-1. Validate session state (`OPEN`), permission (`staging-write` on the repository), and expiry.
-2. Run the normal protocol write path, but persist rows with `staging_session_id = session`.
-3. Reuse content-addressed blobs; increment staging blob references.
-4. Insert or replace the `staging_item` row in the same transaction.
-5. Emit a staging audit event and a rebuild marker with the session key.
-6. Do not enqueue live security scans, live notifications, or live group publication until
-   promotion. A staging-scoped scan may run explicitly through the preflight API.
-
-For formats with immutable coordinates, the staged row can exist while the live coordinate does
-not. Promotion re-checks immutability against the live rows.
-
-## Preflight
-
-Preflight is side-effect-free apart from storing the report:
-
-- session is `OPEN`/`FROZEN`, not expired, and the actor has `staging-promote`;
-- every item's blob exists, size/checksum matches, and the format parser accepts it;
-- target repositories are online and writable;
-- write policy and immutability rules will accept the item set;
-- group members have compatible formats and no cycles;
-- cross-repository dependencies declared in `attributes_json` resolve (optional extension);
-- generated metadata can be rebuilt within configured limits (for example an Arch database with
-  too many packages);
-- scanning policy can classify the resulting assets; policy blocks are reported before promotion;
-- no concurrent promotion holds a conflicting repository lease.
-
-The manifest is built and persisted at **freeze**: `close` writes the manifest rows — deterministic
-order by `(repository, logical_path)`, final blob identities, participating repository set — and
-`staging_promotion.manifest_sha256` in the same transaction that transitions the session to
-`FROZEN`. Preflight validates that frozen manifest against current live state and reports drift; it
-never rebuilds or extends the manifest. A session can only be promoted against the manifest
-recorded at freeze.
-
-## Promotion algorithm
-
-Promotion must be crash-safe, idempotent, and ordered to avoid deadlocks.
-
-1. **Freeze** — transition `OPEN → FROZEN` with an optimistic revision check; reject new writes.
-   The freeze transaction also persists the promotion manifest and its hash, and is coordinated
-   with repository deletion and membership changes across replicas: a repository that is a member
-   of an `OPEN` or `FROZEN` session cannot be deleted until the session leaves that state.
-2. **Preflight** — validate the frozen manifest against current live state; require success,
-   transition to `PREFLIGHTED`.
-3. **Acquire leases** — acquire fenced leases for all target repositories in ascending repository-id
-   order, plus one session lease. If any acquisition fails, release all and fail without changes.
-4. **Revalidate** — inside the transaction, reload the frozen manifest, session revision and live
-   rows. Every item must still match the frozen inputs: same blob identity and owner, same target
-   repository, unchanged membership. Any drift — including a target repository deleted or
-   re-parented after freeze — **rejects the whole promotion** atomically with a drift report; the
-   promotion never proceeds against a reduced or silently rebuilt manifest.
-5. **Promote rows** — for each item in manifest order:
-   - `ADD`/`REPLACE`: set `staging_session_id = NULL`, update component/asset timestamps, bind the
-     final blob, and retire the replaced live binding if the write policy allows replacement;
-   - `DELETE`: remove or tombstone the live row according to the format's normal deletion semantics;
-   - `GROUP_MEMBER_CHANGE`: apply the membership change with the usual same-format/cycle checks.
-6. **Bump watermarks** — increment repository/session version watermarks, enqueue index rebuilds and
-   cache invalidations through the existing outbox/rebuild tables.
-7. **Commit** — mark the session `PROMOTED`, promotion `SUCCEEDED`, write the final report.
-8. **Publish derived views** — asynchronous workers rebuild/materialize metadata (Arch database,
-   R index, npm group packument, etc.) and notify other replicas through the catalog broadcaster.
-9. **Release leases**.
-
-If the transaction fails, nothing becomes live and the session returns to `PREFLIGHTED` or
-`FAILED` with a report. If a replica crashes after commit but before the report/outbox work
-finishes, another replica can resume from the promotion state and the idempotent outbox rows.
-
-### Single-transaction vs per-repository
-
-- Same database and a small manifest: one transaction gives the strongest all-or-nothing guarantee.
-- Very large manifests: use one transaction per repository plus a promotion state machine and a
-  compensating rollback for already-promoted repositories. The manifest must record the actual
-  previous live binding for each item (not a binding derived from the staged action) so
-  compensation can undo only what that release changed — see the compensation follow-up rules
-  under "Rollback and cancellation".
-
-The first release starts with a single transaction and a configurable item limit.
-
-## Rollback and cancellation
-
-- Before promotion commits: `CANCEL` marks staged rows deleted; blob GC reclaims unreferenced
-  blobs after the normal grace period.
-- After promotion commits: there is no true transactional rollback across previously committed
-  live state. **Compensating promotion is a follow-up, not first-release scope.** When it is
-  built, it must undo only what that release changed:
-  - record at promotion time the actual before/after bindings per item (previous live blob and
-    path binding, even when the blob SHA-256 is shared with an independently published asset) and
-    the full ordered membership of every touched group before and after;
-  - undo a binding only if its "after" value is still current and no subsequent promotion or live
-    write has changed it — any subsequent change forces a conflict instead of an undo;
-  - restore recorded ordered membership verbatim rather than inverting the change list;
-  - report "no change to undo" (a no-op) for items whose post-promotion state equals the
-    pre-promotion state, as Raw already does for unchanged content;
-  - record both promotions in the audit trail.
-- A session that fails mid-way remains `FAILED` and cannot be reused; create a new session.
-
-## Group staging
-
-A staged group must not expose live-only or staged-only halves. Group membership changes are
-follow-up scope for the first release (Raw and Maven sessions stay content-only); this section
-specifies the target model that follow-up implements.
-
-- `staging_group_change` describes membership changes.
-- Group reads **reuse the normal protocol and group resolution paths** with a session-aware view of
-  content and membership: the same traversal, ordering and resolution rules as live group reads,
-  with `Visibility` and the membership snapshot taken from the session. No separate staged-group
-  traversal exists — the session-aware resolver is the single code path, and it is also the place
-  to batch lookups: session state and membership resolve once per request, per-member content
-  lookups are batched, so a GET stays O(1) staging queries plus the normal group resolution cost
-  instead of one session read and one membership check per member. A staged member version appears
-  if and only if it belongs to that session's view.
-- Format-specific group metadata (npm packument, Helm index, Arch database, Open VSX metadata) is
-  rebuilt from the staging view.
-- Promotion applies membership changes and bumps the group watermark once. Membership drift
-  between freeze and promotion forces a conflict (case 1).
-
-Optional: a "canary group" can point at the staging view while production points at live content.
-This is a deployment choice, not a protocol change.
-
-## Security model
-
-New permissions (dynamic repository privileges can follow the existing `nx-repository-*` pattern):
-
-- `staging-create` — create/close/cancel sessions and add repositories.
-- `staging-write` — write staged content in a repository.
-- `staging-read` — read the staging view.
-- `staging-promote` — run preflight/promotion and approve.
-- `staging-admin` — inspect/abort any session.
-
-Every state change writes a security audit event with session id, revision, repository, item,
-actor, client address, and outcome. Promotion requires a distinct permission from staging write so a
-CI token cannot self-promote by default.
-
-## Multi-replica and failure semantics
-
-- Session state, revisions, items, and promotion state live only in MySQL/PostgreSQL.
-- Leases use the existing fenced lease manager; a lost lease aborts the transaction.
-- Blob writes happen before the row visibility change and are cleaned by the existing
-  `BlobTransactionCleanup` path if the transaction fails.
-- Staged rows count as blob references, so GC must include `staging_session_id IS NOT NULL` rows.
-- A node-local cache may accelerate staging reads only if its key includes the session id and it is
-  rebuildable from the database.
-- The catalog broadcaster must invalidate both live and staging cache keys on promotion.
-
-## API sketch
+## API
 
 ```text
 POST   /internal/staging/sessions
-GET    /internal/staging/sessions?state=OPEN
+GET    /internal/staging/sessions
 GET    /internal/staging/sessions/{id}
-PATCH  /internal/staging/sessions/{id}          # labels/description/expiry
-POST   /internal/staging/sessions/{id}/close
-POST   /internal/staging/sessions/{id}/cancel
-GET    /internal/staging/sessions/{id}/items
-POST   /internal/staging/sessions/{id}/preflight
-POST   /internal/staging/sessions/{id}/promote
-GET    /internal/staging/sessions/{id}/report
-POST   /internal/staging/sessions/{id}/compensate
-```
-
-Content writes use the normal repository endpoints with `X-KkRepo-Staging: {id}`. This means every
-existing protocol client and the Components API can participate without a new upload format.
-
-## Implemented API and permissions
-
-```text
-POST   /internal/staging/sessions
-GET    /internal/staging/sessions?state=OPEN
-GET    /internal/staging/sessions/{id}
-PATCH  /internal/staging/sessions/{id}
-POST   /internal/staging/sessions/{id}/close
-POST   /internal/staging/sessions/{id}/cancel
-DELETE /internal/staging/sessions/{id}
-POST   /internal/staging/sessions/{id}/credential
-POST   /internal/staging/sessions/{id}/commit
-POST   /internal/staging/sessions/{id}/rollback
 POST   /internal/staging/sessions/{id}/repositories
 DELETE /internal/staging/sessions/{id}/repositories/{repositoryId}
 GET    /internal/staging/sessions/{id}/items
-GET    /internal/staging/sessions/{id}/groups
-POST   /internal/staging/sessions/{id}/groups/{groupId}/members
-DELETE /internal/staging/sessions/{id}/groups/{changeId}
-POST   /internal/staging/sessions/{id}/approve
-POST   /internal/staging/sessions/{id}/compensate
+POST   /internal/staging/sessions/{id}/freeze
+GET    /internal/staging/sessions/{id}/manifest
 POST   /internal/staging/sessions/{id}/preflight
 POST   /internal/staging/sessions/{id}/promote
+POST   /internal/staging/sessions/{id}/cancel
 GET    /internal/staging/sessions/{id}/report
-GET    /internal/staging/metrics
 ```
 
-Content writes and reads use existing Raw repository routes with the `X-KkRepo-Staging` header:
+Files use the session URL. A `DELETE` through that URL removes a staged file. It returns 409 if the session does not hold that path, because staged deletion of live files comes
+later.
 
-```bash
-curl -u ci:token -T dist/app.jar \
-  -H 'X-KkRepo-Staging: release-2026-10' \
-  https://repo.example/repository/raw-release/dist/app.jar
+## Defects confirmed on `a79b418e`
 
-curl -u ci:token \
-  -H 'X-KkRepo-Staging: release-2026-10' \
-  https://repo.example/repository/raw-release/dist/app.jar
+The first tests reproduce the three reviewed cases and four more problems. All were seen on MySQL and
+PostgreSQL, unless noted.
 
-# Arch package on a format branch with an Arch staging adapter
-curl -u ci:token -T dist/demo-1.0.0-1-x86_64.pkg.tar.zst \
-  -H 'X-KkRepo-Staging: release-2026-10' \
-  https://repo.example/repository/arch-release/demo-1.0.0-1-x86_64.pkg.tar.zst
-
-# Open VSX publication on a format branch with an Open VSX staging adapter
-curl -u ci:token -X POST \
-  -H 'X-KkRepo-Staging: release-2026-10' \
-  --data-binary @dist/demo-1.0.0.vsix \
-  https://repo.example/repository/openvsx-release/api/-/publish
-```
-
-Without the header the same URLs serve and write live content, so no client URL changes.
-
-Session endpoints require `nexus:staging:read`, `nexus:staging:create` or
-`nexus:staging:promote`; deleting session repositories requires `nexus:staging:admin`. The built-in
-`nx-admin` role has all of these through `nx-all`. Repository content requests still pass through
-the normal repository permissions (`read`, `edit`, `delete`) before session state is evaluated, so a
-staging session cannot widen repository access. Session operations additionally require the caller
-to own the session unless it holds `nexus:staging:admin`.
-
-Promotion is intentionally a distinct permission from staging writes so a CI token can be allowed
-to upload staged content without being able to publish it.
-
-## Delivered implementation
-
-| Area | Location |
+| Guarantee | Observed |
 | --- | --- |
-| Schema | `V81__multi_repo_staging.sql` and `V82__staging_group_change.sql` (MySQL and PostgreSQL) |
-| Durable state | `StagingDao`, `JdbcStagingDao`, `staging_session`, `staging_session_repository`, `staging_item`, `staging_promotion` |
-| Lifecycle | `server/staging/StagingService.java` |
-| Internal API | `server/staging/StagingController.java` |
-| Permission mapping | `SecurityManagementFilter` (`/internal/staging/**`) |
-| Raw content | `X-KkRepo-Staging` dispatch through `StagingHttpSupport`; staged blob writes through `RawHostedService.storeStagedBlob` |
-| Format adapters | `StagingContentAdapter` SPI; Raw is built in, Arch and Open VSX adapters live on their format branches |
-| Operations | expiry sweeper, operator CLI (`scripts/kkrepo-staging.sh`), admin console (`#admin/repository/staging`), Micrometer gauges |
-| Tests | `StagingServiceTest`, `StagingControllerTest`, per-format adapter tests, `RawStagingBlackBoxCompatibilityTest`, persistence contracts on MySQL and PostgreSQL |
+| 1 | A deletion that overlaps the freeze removes one of two files, and leaves a blob reference without owner |
+| 1 | Maven, PostgreSQL only: the staged and live files are identical, then a new live upload during promotion is overwritten by the staged file |
+| 2 | Maven group: replacement in a lower priority member, and removal of a member, read differently before and after |
+| 3 | Maven: undo deletes a file that was already published. Undo of two removed members restores the wrong order |
+| 5 | A file is published although its author lost the right to publish it |
+| 6 | Maven: two sessions that release different versions of one artifact conflict on `maven-metadata.xml` |
+| 7 | A normal upload to another path of the repository waits until the promotion ends |
 
-Current format coverage:
+Raw passes the tests for guarantees 2 and 3, except for the order of removed members.
 
-| Format | Staging content | Generated metadata | Source |
-| --- | --- | --- | --- |
-| Raw | yes | n/a | built in |
-| Maven 2 | yes | `maven-metadata.xml` | `MavenStagingContentAdapter` |
-| npm | yes | packument | `NpmStagingContentAdapter` |
-| PyPI | yes | simple index | `PypiStagingContentAdapter` |
-| Helm | yes | `index.yaml` | `HelmStagingContentAdapter` |
-| NuGet | yes | registration + flat-container version index | `NugetStagingContentAdapter` |
-| RubyGems | yes | compact index (`versions`, `info/{gem}`) | `RubygemsStagingContentAdapter` |
-| Cargo | yes | sparse index | `CargoStagingContentAdapter` |
-| Swift | yes | release list, release metadata, default `Package.swift` | `SwiftStagingContentAdapter` |
-| Pub | yes | package metadata | `PubStagingContentAdapter` |
-| Composer | yes | `p2/{vendor}/{package}.json` | `ComposerStagingContentAdapter` |
-| Conan | yes | n/a (clients query revisions directly) | `ConanStagingContentAdapter` |
-| Terraform | yes | provider versions, download metadata, SHA256SUMS + signature | `TerraformStagingContentAdapter` |
-| Go | yes | `@v/list` | `GoStagingContentAdapter` |
-| Conda | yes | `repodata.json` (+ bz2/zst) | `CondaStagingContentAdapter` |
-| Ansible | yes | collection version list + detail | `AnsibleStagingContentAdapter` |
-| Git LFS | yes | n/a (batch API resolves objects) | `GitLfsStagingContentAdapter` |
-| Yum | yes | `repomd.xml` + primary/filelists/other | `YumStagingContentAdapter` |
-| APT | yes | `Packages` (+gz/xz/bz2), `Release`, `InRelease`, `Release.gpg` | `AptStagingContentAdapter` |
-| Alpine | yes | signed `APKINDEX.tar.gz` | `AlpineStagingContentAdapter` |
-| R | yes | `PACKAGES.gz` | `RStagingContentAdapter` |
-| Docker / OCI | yes | tag listing merged with staged manifests | `DockerStagingContentAdapter` |
-| Arch Linux | yes | `.db`/`.files` view | `feat/staging-arch` |
-| Open VSX | yes | extension JSON view | `feat/staging-openvsx` |
-| Hugging Face | n/a | n/a | proxy-only format, no hosted writes yet |
+## Acceptance tests
 
-Current limitations:
+The current branch has more than 500 staging tests, but the service tests mock the database layer. The
+only test of a full session over HTTP is skipped unless a server is configured, and CI never configures
+one. The defects found in review are in the parts that these tests replace with mocks.
 
-- Group membership changes are staged explicitly and applied at promotion; cycles, self-membership
-  and cross-format members are rejected during preflight.
-- Every hosted format handled by this branch exposes a staging-aware index, so clients resolve
-  staged content before promotion. Arch `.db`/`.files` and Open VSX extension metadata are
-  delivered in the stacked format PRs.
-- Swift staging serves the package's default `Package.swift`; alternate tools-version manifests
-  (`Package@swift-X.swift`) and their `Link` alternates are advertised after promotion.
-- An expired session is cancelled by the sweeper and its staged blob references are released; the
-  session row stays visible for reporting until an operator deletes it.
-- Concurrent direct live writes are revalidated at promotion; an ADD that loses the race fails
-  atomically instead of overwriting the winner.
+For this PR, each guarantee is therefore proven on the real application:
 
-## Format-specific notes
+- **Where:** `StagingRuntimeTest` in the `server` module starts the application with Testcontainers and
+  sends real HTTP requests, like `ApiKeyRotationRuntimeTest`. It runs in the existing
+  `unit-and-protocol-tests` job on every push, without a label or a configured server.
+- **Databases:** every test runs on MySQL and PostgreSQL. Tests marked (2) start two replicas on the same
+  database.
+- **Races:** tests stop at a fixed point with a database lock or a barrier, never with a delay.
+- **Client:** test 9 also runs with a real `mvn` in the client E2E suite. The runtime test sends the same
+  requests, so every push covers them.
+- **Order:** tests come before the new code. A first set of 17 tests (25 with the Raw and Maven variants)
+  already runs on `a79b418e`, on both databases. They are not pushed yet. The reviewed cases fail there as described.
+- **Mocks:** unit tests with mocks remain for input validation and error messages. They do not count as
+  proof of a guarantee.
 
-| Format | Staging consequence |
-| --- | --- |
-| Maven / npm / PyPI / Raw / Helm | Mostly asset-row visibility; generated indexes/packuments must be rebuilt with the session view |
-| Open VSX | Stage VSIX assets and component rows; metadata JSON is generated per visibility |
-| Arch Linux | Stage package files; the `<repo>.db`/`.files` view is generated from the staging package set |
-| APT / Alpine / R | Stage packages; signed metadata must be regenerated in an isolated staging namespace or with a staging signing key |
-| Docker / OCI | Manifests and blobs use the same overlay; tag/manifest immutability revalidation is mandatory at promotion |
-| Group repositories | Membership changes are staged explicitly; group metadata must never mix live and staging members outside the session view |
+**Freeze**
 
-## Phased delivery (first release and follow-ups)
+1. **Deletion wins.** Pause a repository deletion after it takes the lock. Create a session on two
+   repositories including that one, and add it to an existing session. Both requests wait, then fail
+   with 404, and no session keeps a partial membership. (2)
+2. **Registration wins.** Pause a session creation after it takes the locks, then delete one of its two
+   repositories. The deletion waits, then returns 409. It also returns 409 once the session is frozen
+   and after a preflight. The item count stays at two, and promotion publishes both files. (2)
+3. Delete a repository after its session is promoted, cancelled or expired. It works, the report is
+   still readable and no `staging_item` blob reference remains.
+4. Change live content between staging and freeze. Freeze returns 409 and names the path.
 
-The first PR delivers phases 1 and 2 only, as proposed in the 2026-12-26 upstream review. It keeps
-Raw and Maven hosted sessions, isolation, expiry, cancellation before publication, immutable
-manifests persisted at freeze, preflight and atomic multi-repository promotion, and defers
-everything else to the follow-ups listed at the end.
+**Reads**
 
-### Phase 1 — Foundation (first release)
+5. Stage, freeze and promote files in a Raw and a Maven repository. For every path, the status, bytes
+   and content type read in the session equal those served after promotion.
+6. Use the session URL of a group, a proxy, another format and a repository outside the session. Each
+   returns 409, never live content.
+7. Read the normal URL before promotion. Staged-only paths return 404, and replaced paths return the
+   old bytes.
+8. Count the queries of a session read with 1 and with 1,000 files. The number is the same, with at most
+   three staging queries.
+9. Run `mvn deploy` for a library and its BOM into two repositories, resolve both through the session,
+   promote, then resolve them with an empty local repository.
 
-Additive migrations for MySQL and PostgreSQL (session/item/repository-membership tables),
-permissions, audit events, header/prefix/credential selector resolution, live-vs-staging
-visibility in asset lookups, and a read-only staging view for Raw.
+**Promotion**
 
-- What is frozen: nothing yet — sessions are `OPEN`; only the session's repository membership is
-  durable, and it is what repository deletion coordinates with across replicas.
-- How reads resolve: normal repository read paths with `Visibility = LIVE | STAGING(sessionId)`
-  resolved once per request; a request that cannot be bound to a valid, open session fails closed
-  (404) instead of falling through to live content.
-- Which changes force a conflict: a selector that contradicts the credential binding (403), a
-  write against a non-`OPEN` or expired session (409), an ambiguous selector pair (400), and a
-  repository-deletion request for a repository that is a member of an open session.
+10. Publish identical bytes independently before promotion, for Raw and Maven. The result is
+    `unchanged` and the live row is not modified. Repeat with one more file that is new, then with one
+    that conflicts: the first promotion succeeds, the second returns 409 and publishes nothing.
+11. Publish different bytes in one of the two repositories between preflight and promotion. The whole
+    promotion returns 409, and neither repository changes.
+12. Promote the same session twice at the same time. One request returns 200 and the other 409, and the
+    success report is kept. (2)
+13. Stop the server during promotion. The session is still `FROZEN`, nothing is published, and a retry
+    succeeds.
+14. Release two versions of the same Maven artifact in two sessions. Both are published, and
+    `maven-metadata.xml` lists both after the rebuild.
 
-### Phase 2 — Hosted write + promote (first release)
+**Access and cleanup**
 
-Staged writes for Raw and Maven, freeze with the manifest persisted at freeze, preflight against
-the frozen manifest, single-transaction promotion, outbox invalidations, GC accounting, expiry and
-cancellation before publication.
+15. Use a session as another user, as a user without rights on the repository, and as its owner without
+    the promotion permission. Each request is refused, and the response reveals no staged content.
+16. Let a session expire while it is being promoted. It ends either promoted or cancelled, never partly
+    published. (2)
+17. Run blob garbage collection during an open session, then after promotion and after cancellation.
+    Staged and published blobs are kept, and only cancelled ones are removed.
+18. Change the write policy, take a repository offline, or change its blob store after freeze. Promotion
+    returns 409 and publishes nothing.
+19. Upgrade a database from the latest release, then run a full session.
 
-- What is frozen: at `close`, the manifest (item list, final blob identities, participating
-  repository set) and its hash are persisted in the same transaction that sets `FROZEN`; the
-  manifest is immutable afterwards.
-- How reads resolve: staged Raw/Maven content reads go through the normal protocol resolution with
-  session visibility; group reads reuse the normal group resolution path with a session-aware
-  view and batched lookups (the routing/membership split completes in the follow-up).
-- Which changes force a conflict: any drift of the frozen inputs at promotion — target repository
-  deleted or re-parented, membership changed by another session, a live write that landed on a
-  frozen path (newer-live-content protection), a blob that lost its owner — rejects the whole
-  promotion atomically; writes after freeze are rejected.
+**Fail closed, rights, equivalence and isolation**
 
-### Acceptance tests for the first release (HTTP API, MySQL and PostgreSQL)
-
-- **Freeze-vs-delete race:** pause repository deletion after its session-membership check, create
-  and freeze a two-repository session with one file per repository, resume deletion → deletion is
-  rejected (409) while the session is `FROZEN`; if a replica deletes the member anyway, promotion
-  FAILS (never SUCCEEDED), the frozen item count stays 2, and both blob references keep their
-  owner.
-- **Staged group read resolution:** Maven group `[A, B]` sharing a POM path — staging a
-  replacement in B serves the staged bytes during verification and the promoted view after;
-  staging removal of A gives 404 during verification and 200 from B after promotion; a GET over a
-  ten-member Raw group issues a bounded, O(1) number of staging-related queries on the MySQL query
-  log.
-- **Newer live content:** publish identical bytes to the live repository before promoting a staged
-  ADD → promotion fails atomically with no overwrite and no ADD→DELETE inversion; Raw reports
-  unchanged content as unchanged.
-- **Isolation / expiry / cancellation:** without the selector nothing staged is served (including
-  on cache hits); an expired session is cancelled by the sweeper and its blob references released;
-  cancel before promotion leaves live content untouched. All verified through the HTTP API on both
-  MySQL and PostgreSQL.
-
-### Follow-up phases (post-first-release)
-
-1. **Group routing and membership split** — reuse the normal protocol and group resolution paths
-   with a session-aware view of content and membership as the single code path; remove the
-   dedicated staged group reader; batch session/membership/content lookups per request.
-2. **Generated-metadata formats** — npm, PyPI, Helm, Open VSX, Arch and the rest, with
-   staging-scoped rebuilds and watermarks.
-3. **Post-promotion compensation** — record actual before/after bindings and ordered membership at
-   promotion; check for subsequent changes before undoing anything; conflict instead of undo on
-   drift; "no change to undo" reported for already-equal state.
-4. **Approvals and operations** — approval policy/four-eyes endpoints, admin UI timeline/report,
-   CLI, metrics (`staging_sessions_open`, `staging_promotion_duration`, `staging_items_conflict`),
-   and retention.
+20. Send a `PUT` with the old header to a normal URL. It returns 400 and publishes nothing. Send one to a
+    session URL on the latest release. It fails and publishes nothing.
+21. Stage a file, then remove the author's write permission, or disable the author. Promotion returns 409
+    and publishes nothing. Repeat with a content selector that excludes one of two files.
+22. Upload the same files normally to one repository and through a session to another. After the background
+    workers finish, compare downloads, headers, components, search, browse and `maven-metadata.xml`.
+    Only names, IDs and timestamps differ. Later formats must pass the same test.
+23. Before promotion, look for staged files in search, browse, asset and component listings,
+    `maven-metadata.xml` and a group that contains the repository. None shows them.
+24. Hold a promotion open after it takes its locks. A normal upload to another path of the same repository
+    finishes, and a deletion of the repository waits. (2)
+25. Set the limit to three files. The fourth upload returns 409, replacing a staged file still works, and
+    promotion of the three files succeeds. Lower the limit after freeze: promotion returns 409.
 
 ## Open questions
 
-- Should promotion be allowed to change group membership and repository settings, or only content?
-- Is a single-transaction limit acceptable for the largest expected release, or should
-  per-repository compensation be the default?
-- How should signed metadata (APT/Alpine/R) be handled when the staging key differs from the live
-  key? Likely a staging-specific key id surfaced in the report.
-- Approvals: a second-user (four-eyes) approval is deferred to a follow-up; the first release uses
-  only the distinct `staging-promote` permission.
-- What is the retention window for failed/cancelled staged blobs before GC?
-
-## CLI
-
-`scripts/kkrepo-staging.sh` wraps the internal staging API for operators and CI bootstrap:
-
-```bash
-export KKREPO_URL=https://repo.example
-export KKREPO_USER=admin
-export KKREPO_PASSWORD=...
-
-scripts/kkrepo-staging.sh create release-2026-10 raw-release maven-release --approval-required
-scripts/kkrepo-staging.sh items 1
-scripts/kkrepo-staging.sh add-group 1 10 11 ADD
-scripts/kkrepo-staging.sh preflight 1
-scripts/kkrepo-staging.sh approve 1
-scripts/kkrepo-staging.sh promote 1
-scripts/kkrepo-staging.sh compensate 1
-scripts/kkrepo-staging.sh metrics
-```
-
-The CLI uses only `curl`; responses are returned as JSON and can be piped to `jq`.
+1. **Maven snapshots:** can they wait? They need metadata per build, and they are normally replaced
+   continuously rather than released together.
+2. **Staged deletion of live files:** I moved it to a follow-up, because a release normally adds files.
+   Is it needed in the first version?
+3. **Session credentials:** I propose normal user credentials first. This removes the staging changes
+   from the authentication code. Is that acceptable for CI?
+4. **Session URL:** can it replace the header, so that a misrouted request fails instead of publishing?
