@@ -28,8 +28,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -37,6 +39,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.util.UriUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -165,9 +168,8 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
       return respond(context, HttpStatus.OK, wrapper(manifestJson(replaced)), new HttpHeaders());
     }
     if (method == HttpMethod.DELETE) {
-      service.delete(context.runtime(), packageIdentifier,
-          query(context.servletRequest(), "PackageVersion"),
-          query(context.servletRequest(), "Channel"));
+      DeleteSelector selector = deleteSelector(context.servletRequest());
+      service.delete(context.runtime(), packageIdentifier, selector.version(), selector.channel());
       return ResponseEntity.noContent()
           .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
     }
@@ -267,7 +269,73 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
         .contentType(MediaType.APPLICATION_JSON)
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
         .headers(headers)
-        .body(body);
+        .body(jsonBodyFor(context, body));
+  }
+
+  /**
+   * GET responses must stream, because {@code RepositoryProtocolController.get} declares
+   * {@code ResponseEntity<StreamingResponseBody>}: Spring MVC fails to serialize any other body
+   * type there (it does convert JSON bodies for the POST/PUT/DELETE entry points). The OHPM
+   * handler uses the same pattern.
+   */
+  private Object jsonBodyFor(RepositoryProtocolRequest context, JsonNode body) {
+    if (context.method() != HttpMethod.GET) {
+      return body;
+    }
+    return (StreamingResponseBody) output -> mapper.writeValue(output, body);
+  }
+
+  /**
+   * The DELETE selector must unambiguously name what is removed: a version filter may be spelled
+   * {@code Version} (what GET uses, and what a client that just read a manifest would echo) or
+   * {@code PackageVersion} (the guide's DELETE extension). Anything empty, conflicting or
+   * unrecognized is rejected before any row changes, and whole-package removal stays reserved for
+   * a request with no version selector at all.
+   */
+  record DeleteSelector(String version, String channel) {}
+
+  private DeleteSelector deleteSelector(HttpServletRequest request) {
+    String version = null;
+    String channel = null;
+    List<String> unknown = new ArrayList<>();
+    for (Map.Entry<String, String[]> parameter : request.getParameterMap().entrySet()) {
+      String name = parameter.getKey();
+      String[] values = parameter.getValue();
+      switch (name) {
+        case "Version", "PackageVersion" -> {
+          if (values.length != 1 || values[0] == null || values[0].isBlank()) {
+            throw WingetException.badRequest(
+                "The " + name + " selector must carry exactly one non-empty value");
+          }
+          String value = values[0].trim();
+          if (version != null && !version.equalsIgnoreCase(value)) {
+            throw WingetException.badRequest(
+                "Conflicting version selectors: '" + version + "' and '" + value + "'");
+          }
+          version = value;
+        }
+        case "Channel" -> {
+          if (values.length != 1 || values[0] == null || values[0].isBlank()) {
+            throw WingetException.badRequest(
+                "The Channel selector must carry exactly one non-empty value");
+          }
+          if (channel != null) {
+            throw WingetException.badRequest("Conflicting Channel selectors");
+          }
+          channel = values[0].trim();
+        }
+        default -> unknown.add(name);
+      }
+    }
+    if (!unknown.isEmpty()) {
+      throw WingetException.badRequest(
+          "Unknown DELETE selector: " + String.join(", ", unknown));
+    }
+    if (channel != null && version == null) {
+      throw WingetException.badRequest(
+          "A Channel selector requires a version selector; omit both to delete the whole package");
+    }
+    return new DeleteSelector(version, channel);
   }
 
   private static Set<HttpMethod> allowed(WingetPath.Kind kind) {
@@ -289,7 +357,7 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
     if (context.method() == HttpMethod.HEAD) {
       return ResponseEntity.status(status).headers(all).build();
     }
-    return ResponseEntity.status(status).headers(all).body(body);
+    return ResponseEntity.status(status).headers(all).body(jsonBodyFor(context, body));
   }
 
   private static String header(HttpServletRequest request, String name) {

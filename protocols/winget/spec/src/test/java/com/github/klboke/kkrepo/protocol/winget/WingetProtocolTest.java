@@ -158,6 +158,8 @@ class WingetProtocolTest {
           "Installers": [
             {
               "InstallerType": "msi",
+              "Architecture": "x64",
+              "InstallerUrl": "https://contoso.example/setup.msi",
               "PackageFamilyName": "Contoso.Tool_8wekyb3d8bbwe",
               "ProductCode": "{PRODUCT-CODE}",
               "AppsAndFeaturesEntries": [

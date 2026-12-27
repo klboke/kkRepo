@@ -2,19 +2,35 @@ package com.github.klboke.kkrepo.server.winget;
 
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.winget.WingetException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 
 /**
  * Position of the next search page. Hosted repositories continue at an identifier offset, proxies
  * at the opaque token of the next upstream page. The cursor travels in {@code ContinuationToken},
- * so any replica can serve the next page.
+ * so any replica can serve the next page. Groups carry a self-contained state payload: the member
+ * position to resume at, that member's own cursor and the identifiers already returned, so a
+ * different replica can serve the continuation without repeating results.
  */
-public record WingetSearchCursor(int offset, String upstreamToken) {
+public record WingetSearchCursor(int offset, String upstreamToken, String groupState) {
   public static final WingetSearchCursor START = new WingetSearchCursor(0, null);
   private static final int MAX_OFFSET = 1_000_000;
   private static final String OFFSET_PREFIX = "o:";
   private static final String UPSTREAM_PREFIX = "u:";
+  private static final String GROUP_PREFIX = "g:";
+  /** Bounds the token: identifiers seen further back are no longer deduplicated. */
+  static final int GROUP_SEEN_LIMIT = 128;
+  private static final ObjectMapper JSON = new ObjectMapper();
+
+  public WingetSearchCursor(int offset, String upstreamToken) {
+    this(offset, upstreamToken, null);
+  }
 
   static WingetSearchCursor offset(int offset) {
     return new WingetSearchCursor(offset, null);
@@ -24,19 +40,38 @@ public record WingetSearchCursor(int offset, String upstreamToken) {
     return new WingetSearchCursor(0, token);
   }
 
+  public static WingetSearchCursor group(String encodedState) {
+    return new WingetSearchCursor(0, null, encodedState);
+  }
+
+  /** True when a group cursor exists in a stored (decoded) form that cannot be re-encoded. */
+  boolean hasGroupState() {
+    return groupState != null;
+  }
+
   public String encode() {
     String value = upstreamToken == null ? OFFSET_PREFIX + offset : UPSTREAM_PREFIX + upstreamToken;
+    if (groupState != null) {
+      value = GROUP_PREFIX + groupState;
+    }
     return Base64.getUrlEncoder().withoutPadding()
         .encodeToString(value.getBytes(StandardCharsets.UTF_8));
   }
 
-  /** Decodes a client token. Groups never issue one, so they always start from the first page. */
+  /** Decodes a client token. Groups only accept tokens they issued themselves. */
   public static WingetSearchCursor decode(String token, RepositoryType type) {
-    if (token == null || type == RepositoryType.GROUP) {
+    if (token == null) {
       return START;
     }
     try {
       String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
+      if (type == RepositoryType.GROUP) {
+        if (decoded.startsWith(GROUP_PREFIX)) {
+          return new WingetSearchCursor(0, null,
+              decoded.substring(GROUP_PREFIX.length()));
+        }
+        throw WingetException.badRequest("ContinuationToken is not valid");
+      }
       if (type == RepositoryType.HOSTED && decoded.startsWith(OFFSET_PREFIX)) {
         int offset = Integer.parseInt(decoded.substring(OFFSET_PREFIX.length()));
         return offset(Math.max(0, Math.min(MAX_OFFSET, offset)));
@@ -52,5 +87,52 @@ public record WingetSearchCursor(int offset, String upstreamToken) {
       // Reported below with the other malformed tokens.
     }
     throw WingetException.badRequest("ContinuationToken is not valid");
+  }
+
+  /** Mutable state of one in-flight group traversal, encoded into the continuation token. */
+  static final class GroupState {
+    int memberIndex;
+    /** Encoded cursor of the member to resume, or null to start the member from its first page. */
+    String memberCursor;
+    /** Identifiers already returned, for first-member precedence across pages. */
+    final List<String> seen = new ArrayList<>();
+
+    String encode() {
+      ObjectNode root = JSON.createObjectNode();
+      root.put("m", memberIndex);
+      if (memberCursor != null) {
+        root.put("c", memberCursor);
+      }
+      ArrayNode ids = root.putArray("s");
+      seen.stream().limit(GROUP_SEEN_LIMIT).forEach(ids::add);
+      return Base64.getUrlEncoder().withoutPadding()
+          .encodeToString(root.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static GroupState decode(String stored) {
+      try {
+        String json = new String(Base64.getUrlDecoder().decode(stored), StandardCharsets.UTF_8);
+        JsonNode root = JSON.readTree(json);
+        if (!root.isObject() || !root.path("m").isInt()) {
+          throw WingetException.badRequest("ContinuationToken is not valid");
+        }
+        GroupState state = new GroupState();
+        state.memberIndex = Math.max(0, root.path("m").asInt());
+        String cursor = root.path("c").asText(null);
+        state.memberCursor = cursor == null || cursor.isBlank() ? null : cursor;
+        if (root.path("s").isArray()) {
+          for (JsonNode id : root.path("s")) {
+            if (id.isTextual() && state.seen.size() < GROUP_SEEN_LIMIT) {
+              state.seen.add(id.asText());
+            }
+          }
+        }
+        return state;
+      } catch (IllegalArgumentException invalid) {
+        throw WingetException.badRequest("ContinuationToken is not valid");
+      } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        throw WingetException.badRequest("ContinuationToken is not valid");
+      }
+    }
   }
 }

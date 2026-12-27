@@ -63,9 +63,11 @@ class WingetManifestParserTest {
     String body = """
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0","Channel":"beta",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"}},
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]},
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0","Channel":"Beta",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"}}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
         """;
 
     WingetException error = assertThrows(WingetException.class,
@@ -92,7 +94,8 @@ class WingetManifestParserTest {
     WingetManifest manifest = parser.parse(mapper.readTree("""
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageVersion":"1.0.0",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"}}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
         """));
 
     assertEquals("Contoso.Tool", manifest.versions().getFirst().manifest().path("PackageIdentifier").asText());
@@ -137,7 +140,9 @@ class WingetManifestParserTest {
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
              "Moniker":"contoso","Tags":["cli","dev"],"Commands":["Contoso.exe","contoso.exe"]},
            "Installers":[
-             {"InstallerType":"msi","PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe",
+             {"InstallerType":"msi","Architecture":"x64",
+              "InstallerUrl":"https://contoso.example/setup.msi",
+              "PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe",
               "ProductCode":"{PRODUCT-CODE}",
               "AppsAndFeaturesEntries":[{"UpgradeCode":"{UPGRADE}","DisplayVersion":"1.0.0"}]}],
            "AppsAndFeaturesEntries":[{"ProductCode":"{OTHER-CODE}"}]}]}
@@ -163,6 +168,60 @@ class WingetManifestParserTest {
   void readIndexRejectsUnreadablePersistedSummaries() {
     assertThrows(IllegalStateException.class,
         () -> WingetManifestParser.readIndex(mapper.readTree("\"not-an-index\""), mapper));
+  }
+
+  @Test
+  void rejectsVersionsWithoutUsableInstallers() throws Exception {
+    String noInstallers = """
+        {"PackageIdentifier":"Contoso.Tool","Versions":[
+          {"PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"}}]}
+        """;
+    String emptyInstallers = noInstallers.replace(
+        "\"PackageName\":\"Tool\"}}", "\"PackageName\":\"Tool\",\"Installers\":[]}}");
+
+    assertEquals(400, assertThrows(WingetException.class,
+        () -> parser.parse(mapper.readTree(noInstallers))).status());
+    assertEquals(400, assertThrows(WingetException.class,
+        () -> parser.parse(mapper.readTree(emptyInstallers))).status());
+  }
+
+  @Test
+  void rejectsInstallerEntriesMissingRequiredFields() throws Exception {
+    for (String bad : new String[] {
+        "{\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}",
+        "{\"InstallerType\":\"msi\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}",
+        "{\"InstallerType\":\"msi\",\"Architecture\":\"x64\"}",
+        "{\"InstallerType\":\"nosuchtype\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}",
+        "{\"InstallerType\":\"portable\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/tool.exe\"}"}) {
+      String body = """
+          {"PackageIdentifier":"Contoso.Tool","Versions":[
+            {"PackageVersion":"1.0.0",
+             "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+             "Installers":[%s]}]}
+          """.formatted(bad);
+      assertEquals(400, assertThrows(WingetException.class,
+          () -> parser.parse(mapper.readTree(body))).status(), bad);
+    }
+  }
+
+  @Test
+  void collectsCommandsAcrossInstallerEntries() throws Exception {
+    WingetManifest manifest = parser.parse(mapper.readTree("""
+        {"PackageIdentifier":"Contoso.Tool","Versions":[
+          {"PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "Installers":[
+             {"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+              "Commands":["cliword","cliword"]},
+             {"InstallerType":"exe","Architecture":"arm64","InstallerUrl":"https://contoso.example/tool.exe",
+              "Commands":["cliexe"]}]}]}
+        """));
+
+    WingetIndex index = manifest.versions().getFirst().index();
+    assertEquals(java.util.List.of("cliword", "cliexe"), index.commands());
+    assertTrue(index.searchText().contains("cliword"));
+    assertTrue(index.searchText().contains("cliexe"));
   }
 
   private com.fasterxml.jackson.databind.JsonNode compact(String versionBody) throws Exception {

@@ -8,13 +8,20 @@ combined package manifest over HTTP.
 
 | Purpose | Recipe | Recommended configuration |
 | --- | --- | --- |
-| Private manifests | `winget-hosted` | Blob store is not used; manifests are metadata rows |
+| Private manifests | `winget-hosted` | Manifests are metadata rows; creation still requires a configured blob store |
 | Upstream mirror | `winget-proxy` | Remote URL of another WinGet REST source |
 | Unified source | `winget-group` | Hosted first, then proxy members |
 
-A proxy remote URL is the base URL of the upstream REST source. WinGet appends `/information`,
-`/manifestSearch`, and `/packageManifests` to the source argument; kkRepo accepts those paths at the
-repository root and also under an `/api/` prefix for compatibility with reference REST sources.
+Creating any of these repositories requires an existing `blobStoreName`, even though WinGet manifests
+are stored as SQL metadata and the blob store itself never holds them — repository creation always
+needs a store configured.
+
+A proxy remote is a `Microsoft.Rest` WinGet source (the REST source API, not a pre-indexed community
+package catalog). The remote URL is the base URL of the upstream REST source. WinGet appends
+`/information`, `/manifestSearch`, and `/packageManifests` to the source argument; kkRepo accepts
+those paths at the repository root and also under an `/api/` prefix for compatibility with reference
+REST sources. kkRepo caches manifests only: installers are downloaded by the client from each
+manifest's `InstallerUrl`, so manifest caching does not provide an offline installer mirror.
 
 ## Configure The Client
 
@@ -72,6 +79,13 @@ repository, `PUT` requires edit because it replaces existing versions, and `DELE
   inclusions, filters, maximum results, and continuation tokens.
 - `GET /api/packageManifests/{PackageIdentifier}` returns the combined manifest, optionally filtered
   by the `Version` and `Channel` query parameters.
+- `DELETE /api/packageManifests/{id}` removes the whole package when no version selector is sent;
+  with a selector, both `?Version=` (the GET spelling) and `?PackageVersion=` select one version,
+  optionally with `?Channel=`. Empty, conflicting, unrecognized selectors, and a channel without a
+  version are rejected with `400` before anything is deleted.
+- Match types follow the 1.10 REST schema: `Wildcard` is a case-insensitive glob (`*` and `?`);
+  `Fuzzy` and `FuzzySubstring` are accepted and forwarded to upstreams that support them, but
+  hosted evaluation treats them as case-insensitive substring matches (no edit-distance scoring).
 - Unknown package match fields, malformed JSON, mismatched identifiers, and duplicate versions are
   rejected with a JSON problem body.
 - Proxy and group repositories are read-only. Proxy manifests are cached in the shared metadata
@@ -80,12 +94,13 @@ repository, `PUT` requires edit because it replaces existing versions, and `DELE
 ## Operations And Troubleshooting
 
 - WinGet stores manifests as metadata, not blobs. Cleanup policies, artifact scanning, and Browse
-  asset views are intentionally not applicable to this format.
+  asset views are intentionally not applicable to this format. (Browse does show winget packages in
+  the welcome-page catalog with a package count and icon; it has no manifest details view.)
 - Hosted search returns a `ContinuationToken` while more results remain. Proxy search combines up to
   ten upstream pages per response, or fewer when the client's `MaximumResults` is satisfied, and
   returns a `ContinuationToken` when the upstream still has more. Send the token back in the
-  `ContinuationToken` request header, as the WinGet client does. Group search follows each member's
-  cursor and returns one merged page without a token.
+  `ContinuationToken` request header, as the WinGet client does. Group search returns one bounded
+  page per request and a resumable `ContinuationToken` while members still have results.
 - When the upstream fails, a proxy search is answered from the cached manifests. A request that
   continues an earlier search is not: it returns `502` instead of restarting from the first result.
 - Proxy repositories treat the configured remote URL as the WinGet source URL: protocol endpoints

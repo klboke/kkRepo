@@ -129,10 +129,22 @@ public final class WingetManifestParser {
     List<String> packageFamilyNames = new ArrayList<>();
     List<String> productCodes = new ArrayList<>();
     List<String> installerTypes = new ArrayList<>();
-    for (JsonNode installer : array(versionNode, "Installers")) {
+    JsonNode installers = versionNode.get("Installers");
+    if (installers == null || !installers.isArray() || installers.isEmpty()) {
+      // Microsoft's client rejects an absent or empty installer array, and a version without a
+      // usable installer cannot be installed, so it must not be written or cached.
+      throw WingetException.badRequest(
+          "Installers must be a non-empty array with at least one usable installer");
+    }
+    for (JsonNode installer : installers) {
+      validateInstaller(installer);
       addText(packageFamilyNames, installer.get("PackageFamilyName"));
       addText(productCodes, installer.get("ProductCode"));
       addText(installerTypes, installer.get("InstallerType"));
+    }
+    // The REST schema places Commands on each installer; collect them for command search.
+    for (JsonNode installer : installers) {
+      addAll(commands, installer.get("Commands"));
     }
     List<String> upgradeCodes = new ArrayList<>();
     List<String> appsAndFeaturesVersions = new ArrayList<>();
@@ -166,6 +178,48 @@ public final class WingetManifestParser {
     } catch (JsonProcessingException invalid) {
       throw new IllegalStateException("Persisted WinGet index is not readable", invalid);
     }
+  }
+
+  /**
+   * One installer must describe something the WinGet client can actually use, mirroring the
+   * reference deserializer: an object with a non-empty {@code InstallerType} and {@code
+   * Architecture}, and a hash where the installer type requires one.
+   */
+  private static void validateInstaller(JsonNode installer) {
+    if (installer == null || !installer.isObject()) {
+      throw WingetException.badRequest("Each entry of Installers must be a JSON object");
+    }
+    String installerType = requiredText(installer, "InstallerType", "Installer");
+    if (resolveInstallerType(installerType) == null) {
+      throw WingetException.badRequest(
+          "Installer.InstallerType '" + installerType + "' is not a supported installer type");
+    }
+    requiredText(installer, "Architecture", "Installer");
+    String installerUrl = requiredText(installer, "InstallerUrl", "Installer");
+    if (installerUrl.length() > MAX_TEXT_LENGTH) {
+      throw WingetException.badRequest("Installer.InstallerUrl is too long");
+    }
+    JsonNode sha = installer.get("InstallerSha256");
+    if (sha != null && !sha.isNull()) {
+      if (!sha.isTextual() || !sha.asText().trim().matches("[0-9a-fA-F]{64}")) {
+        throw WingetException.badRequest(
+            "Installer.InstallerSha256 must be a hexadecimal SHA-256 digest");
+      }
+    } else if ("portable".equalsIgnoreCase(installerType.trim())) {
+      // The reference client refuses a portable package without the installer hash.
+      throw WingetException.badRequest(
+          "A portable installer requires InstallerSha256");
+    }
+  }
+
+  /** Returns the normalized installer type, or null when the value is not a known type. */
+  private static String resolveInstallerType(String value) {
+    String normalized = value.trim().toLowerCase(Locale.ROOT).replace(" ", "");
+    return switch (normalized) {
+      case "exe", "zip", "inno", "wix", "nullsoft", "appinstaller", "burn", "msi",
+           "appx", "appxbundle", "msix", "msixbundle", "portable", "web" -> normalized;
+      default -> null;
+    };
   }
 
   private static void addAppsAndFeatures(JsonNode entries, List<String> productCodes,

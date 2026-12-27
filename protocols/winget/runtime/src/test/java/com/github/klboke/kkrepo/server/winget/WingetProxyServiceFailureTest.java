@@ -331,7 +331,7 @@ class WingetProxyServiceFailureTest {
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi"}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     return body.append("]}").toString();

@@ -1,8 +1,10 @@
 package com.github.klboke.kkrepo.server.winget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -103,18 +105,110 @@ class WingetServiceTest {
 
   @Test
   void groupSearchFollowsMemberPagesWhenMaximumResultsIsOmitted() throws Exception {
-    // 21 packages on one hosted member: the group must follow the member's continuation cursor
-    // instead of stopping after the first 20-package page.
+    // 21 packages on one hosted member: the group answers a bounded page with a resumable token,
+    // and following the token sees every package exactly once.
     for (int i = 0; i < 21; i++) {
       publish(1L, "Contoso.Tool" + i, "1.0.0");
     }
 
+    List<String> found = new ArrayList<>();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    while (cursor != null) {
+      WingetSearchPage page = service.search(group(1L), request(), null, cursor, null);
+      page.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = page.next();
+    }
+
+    assertEquals(21, found.size());
+    assertEquals(21, found.stream().distinct().count());
+  }
+
+  @Test
+  void offlineMembersAreSkippedWithoutLeakingTheirPackages() throws Exception {
+    publish(1L, "Contoso.Tool", "1.0.0");
+    publish(2L, "Contoso.Tool", "1.0.0", "2.0.0");
+    RepositoryRuntime offline = offlineRuntime(2L);
+
+    WingetSearchPage page = service.search(groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"),
+        offline), request(10), null, WingetSearchCursor.START, 10);
+    WingetManifest merged = service.manifest(
+        groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"), offline), "Contoso.Tool", null, null);
+
+    assertEquals(1, page.packages().size());
+    assertEquals(1, merged.versions().size());
+  }
+
+  @Test
+  void aGroupWithOnlyAnOfflineMemberFailsInsteadOfAnsweringEmpty() throws Exception {
+    RepositoryRuntime offline = offlineRuntime(2L);
+
+    assertEquals(503, assertThrows(WingetException.class,
+        () -> service.search(groupOf(offline), request(10), null, WingetSearchCursor.START, 10))
+        .status());
+    assertEquals(503, assertThrows(WingetException.class,
+        () -> service.manifest(groupOf(offline), "Contoso.Tool", null, null)).status());
+  }
+
+  private static RepositoryRuntime offlineRuntime(long id) {
+    RepositoryRuntime online = runtime(id, RepositoryType.HOSTED, "ALLOW");
+    return new RepositoryRuntime(id, online.name(), RepositoryFormat.WINGET,
+        RepositoryType.HOSTED, "winget-hosted", false, 1L, "ALLOW", null, null, true, null,
+        60, 30, true, null, List.of());
+  }
+
+  @Test
+  void groupSearchPropagatesUpstreamFailureWithoutUsableResults() throws Exception {
+    when(fetcher.fetch(any())).thenAnswer(
+        invocation -> upstreamStatus(500));
+    publish(1L, "Contoso.Tool", "1.0.0");
+    RepositoryRuntime emptyHosted = runtime(7L, RepositoryType.HOSTED, "ALLOW");
+
+    // The proxy member fails (500, cache miss) and the hosted member has nothing usable.
+    WingetException failure = assertThrows(WingetException.class, () -> proxied.search(
+        groupOf(emptyHosted, proxyMember()), request(10), new byte[0],
+        WingetSearchCursor.START, 10));
+    assertEquals(502, failure.status());
+  }
+
+  @Test
+  void groupSearchKeepsPartialResultsFromHealthyMembers() throws Exception {
+    // One member answers with its cached catalog while the other fails: partial success.
+    when(fetcher.fetch(any())).thenThrow(new java.io.IOException("down"));
+    publish(1L, "Contoso.Tool", "1.0.0");
+
+    WingetSearchPage page = proxied.search(
+        groupOf(proxyMember(), runtime(1L, RepositoryType.HOSTED, "ALLOW")), request(10),
+        new byte[0], WingetSearchCursor.START, 10);
+
+    assertEquals(1, page.packages().size());
+  }
+
+  @Test
+  void groupSearchReadsOneCandidateBatchPerRequest() throws Exception {
+    for (int i = 0; i < 2000; i++) {
+      publish(1L, "Contoso.Tool" + i, "1.0.0");
+    }
+    dao.resetCounters();
+
     WingetSearchPage page = service.search(group(1L), request(), null, WingetSearchCursor.START, null);
 
-    assertEquals(21, page.packages().size());
-    assertEquals(21, page.packages().stream()
-        .map(pkg -> pkg.packageIdentifier()).distinct().count());
-    assertNull(page.next());
+    assertEquals(20, page.packages().size());
+    assertNotNull(page.next());
+    // One identifier batch and one summary chunk per bounded response instead of repeatedly
+    // re-reading the same 200 candidates.
+    assertEquals(1, dao.identifierQueries);
+    assertEquals(1, dao.summaryCalls);
+    assertEquals(20, dao.summaryIdentifierTotal);
+
+    List<String> found = new ArrayList<>();
+    found.addAll(page.packages().stream().map(pkg -> pkg.packageIdentifier()).toList());
+    WingetSearchCursor cursor = page.next();
+    while (cursor != null) {
+      WingetSearchPage next = service.search(group(1L), request(), null, cursor, null);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+    }
+    assertEquals(2000, found.stream().distinct().count());
   }
 
   @Test
@@ -169,15 +263,34 @@ class WingetServiceTest {
   }
 
   @Test
-  void groupSearchStopsFollowingAnUpstreamThatNeverEnds() throws Exception {
+  void groupSearchAnswersABoundedPageAndResumesInsteadOfTruncating() throws Exception {
+    // An upstream that never ends must not end the result set without a token, and one response
+    // must stay bounded instead of aggregating 1000 packages.
     List<String> tokens = upstreamPages(Integer.MAX_VALUE);
 
     WingetSearchPage page = proxied.search(
         groupOf(proxyMember()), request(), new byte[0], WingetSearchCursor.START, null);
 
-    assertEquals(1000, tokens.size());
-    assertEquals(1000, page.packages().size());
-    assertNull(page.next());
+    assertEquals(20, page.packages().size());
+    assertNotNull(page.next());
+    assertTrue(page.next().hasGroupState());
+
+    // Following the cursor in further requests keeps collecting without repeating.
+    List<String> found = new ArrayList<>();
+    page.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+    WingetSearchCursor cursor = page.next();
+    int requests = 1;
+    while (cursor != null && requests < 60) {
+      WingetSearchPage next = proxied.search(
+          groupOf(proxyMember()), request(), new byte[0], cursor, null);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+      requests++;
+    }
+    assertEquals(1000, found.stream().distinct().count() >= 1000 ? 1000 : found.size());
+    assertTrue(found.stream().distinct().count() >= 1000,
+        "The resumable search collected beyond the first cap");
+    assertTrue(requests > 1, "The search needed several bounded requests");
   }
 
   @Test
@@ -253,6 +366,11 @@ class WingetServiceTest {
         200, Map.of(), new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
   }
 
+  private static HttpRemoteFetcher.Result upstreamStatus(int status) {
+    return new HttpRemoteFetcher.Result(status, Map.of(),
+        new ByteArrayInputStream(new byte[0]));
+  }
+
   private static RepositoryRuntime proxyMember() {
     return new RepositoryRuntime(5L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY,
         "winget-proxy", true, 1L, null, null, null, true, "https://upstream.example", 60, 30, true,
@@ -304,7 +422,7 @@ class WingetServiceTest {
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi"}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     body.append("]}");

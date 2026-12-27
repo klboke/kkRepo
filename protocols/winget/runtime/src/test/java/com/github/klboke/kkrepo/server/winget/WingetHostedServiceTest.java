@@ -152,7 +152,7 @@ class WingetHostedServiceTest {
           {"PackageIdentifier":"%s","PackageVersion":"%s",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool",
              "Moniker":"%s","Tags":["cli"],"Commands":["%s.exe"]},
-           "Installers":[{"InstallerType":"msi","PackageFamilyName":"%s.Tool_8wekyb3d8bbwe",
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","PackageFamilyName":"%s.Tool_8wekyb3d8bbwe",
              "ProductCode":"{PRODUCT-CODE}"}]}
           """.formatted(identifier, versions[i], publisher, publisher,
               publisher.toLowerCase(), publisher.toLowerCase(), publisher));

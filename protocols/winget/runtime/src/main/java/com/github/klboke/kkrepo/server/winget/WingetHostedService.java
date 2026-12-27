@@ -51,6 +51,9 @@ public class WingetHostedService {
   @Transactional
   public WingetManifest publish(RepositoryRuntime runtime, WingetManifest manifest) {
     enforceCreate(runtime);
+    // Serialize competing writers for the same package before any row is read or written,
+    // including when the package has no rows yet.
+    dao.lockPackage(runtime.id(), manifest.packageIdentifier());
     for (WingetVersion version : manifest.versions()) {
       if (dao.find(runtime.id(), manifest.packageIdentifier(), version.packageVersion(),
           version.channel()).isPresent()) {
@@ -68,6 +71,9 @@ public class WingetHostedService {
   @Transactional
   public WingetManifest replace(RepositoryRuntime runtime, WingetManifest manifest) {
     enforceUpdate(runtime);
+    // The delete-then-insert replacement is only safe when competing writers for the same
+    // package are serialized by the database, so one full submitted set wins.
+    dao.lockPackage(runtime.id(), manifest.packageIdentifier());
     dao.deletePackage(runtime.id(), manifest.packageIdentifier());
     for (WingetVersion version : manifest.versions()) {
       dao.insert(record(runtime.id(), version));
@@ -78,6 +84,7 @@ public class WingetHostedService {
   /** Replaces the cached rows for one proxy package after a successful upstream read. */
   @Transactional
   public void cache(RepositoryRuntime runtime, WingetManifest manifest) {
+    dao.lockPackage(runtime.id(), manifest.packageIdentifier());
     dao.deletePackage(runtime.id(), manifest.packageIdentifier());
     for (WingetVersion version : manifest.versions()) {
       dao.insert(record(runtime.id(), version));
@@ -88,6 +95,7 @@ public class WingetHostedService {
   public int delete(
       RepositoryRuntime runtime, String packageIdentifier, String packageVersion, String channel) {
     enforceDelete(runtime);
+    dao.lockPackage(runtime.id(), packageIdentifier);
     if (packageVersion == null || packageVersion.isBlank()) {
       return dao.deletePackage(runtime.id(), packageIdentifier);
     }
@@ -113,37 +121,58 @@ public class WingetHostedService {
         exhausted = true;
         break;
       }
-      Map<String, List<WingetDao.ManifestRecord>> rowsByIdentifier = new HashMap<>();
-      for (WingetDao.ManifestRecord row : dao.listSummaries(runtime.id(), identifiers)) {
-        rowsByIdentifier.computeIfAbsent(key(row.packageIdentifier()), ignored -> new ArrayList<>())
-            .add(row);
-      }
-      List<WingetIndex> indexes = new ArrayList<>();
-      for (String identifier : identifiers) {
-        for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(key(identifier), List.of())) {
-          indexes.add(index(row));
+      int consumed = 0;
+      while (results.size() < limit && consumed < identifiers.size()) {
+        // Summaries are the expensive rows: fetch only as many identifiers as the page can
+        // still consume (with a lookahead for non-matching candidates) instead of the whole
+        // SQL batch, and keep the cursor exactly behind what was returned.
+        int chunk = Math.min(Math.max(limit - results.size(), 1),
+            identifiers.size() - consumed);
+        List<String> slice = identifiers.subList(consumed, consumed + chunk);
+        List<WingetIndex> indexes = new ArrayList<>();
+        Map<String, List<WingetDao.ManifestRecord>> rowsByIdentifier = new HashMap<>();
+        for (WingetDao.ManifestRecord row : dao.listSummaries(runtime.id(), slice)) {
+          rowsByIdentifier.computeIfAbsent(key(row.packageIdentifier()), ignored -> new ArrayList<>())
+              .add(row);
         }
+        for (String identifier : slice) {
+          for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(key(identifier), List.of())) {
+            indexes.add(index(row));
+          }
+        }
+        WingetSearch.Page page = WingetSearch.searchPage(indexes, request, limit - results.size());
+        merge(results, page.packages());
+        if (results.size() >= limit) {
+          cursor += consumed + consumedInSlice(slice, page.packages());
+          break;
+        }
+        consumed += chunk;
       }
-      WingetSearch.Page page = WingetSearch.searchPage(indexes, request, limit - results.size());
-      merge(results, page.packages());
       if (results.size() < limit) {
         cursor += identifiers.size();
         if (identifiers.size() < SQL_PAGE_SIZE) {
           exhausted = true;
           break;
         }
-        continue;
       }
-      int lastIndex = page.packages().isEmpty()
-          ? -1
-          : identifiers.stream().map(WingetHostedService::key).toList()
-              .indexOf(key(page.packages().getLast().packageIdentifier()));
-      cursor += lastIndex >= 0 ? lastIndex + 1 : page.consumedIdentifiers();
-      break;
     }
     WingetSearchCursor next = !exhausted && results.size() >= limit
         ? WingetSearchCursor.offset(cursor) : null;
     return new WingetSearchPage(results, next);
+  }
+
+  /** Position right after the last consumed identifier of one evaluated slice. */
+  private static int consumedInSlice(List<String> slice, List<WingetPackage> returned) {
+    if (returned.isEmpty()) {
+      return 0;
+    }
+    String last = key(returned.getLast().packageIdentifier());
+    for (int i = slice.size() - 1; i >= 0; i--) {
+      if (key(slice.get(i)).equals(last)) {
+        return i + 1;
+      }
+    }
+    return slice.size();
   }
 
   /** Search limited to what is already stored, used as a proxy fallback when upstream is down. */

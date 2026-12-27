@@ -59,6 +59,12 @@ public class WingetProxyService {
         cache(runtime, fetched);
       }
       return WingetManifests.filter(fetched, packageVersion, channel);
+    } catch (WingetUpstreamAbsent absent) {
+      // The upstream explicitly reported the package absent: never fall back to stale cache.
+      // Invalidate the cache state the answer covers; a version-filtered miss must not discard
+      // unrelated versions.
+      invalidateAbsent(runtime, packageIdentifier, packageVersion, channel, filtered);
+      throw WingetException.notFound("Package manifest not found: " + packageIdentifier);
     } catch (IOException | RuntimeException failure) {
       if (!cached.isEmpty()) {
         log.warn("Serving stale WinGet proxy cache for {} after upstream failure: {}",
@@ -69,6 +75,25 @@ public class WingetProxyService {
       }
       if (failure instanceof WingetException winget) throw winget;
       throw WingetException.upstream("WinGet upstream is unavailable");
+    }
+  }
+
+  private void invalidateAbsent(
+      RepositoryRuntime runtime, String packageIdentifier, String packageVersion,
+      String channel, boolean filtered) {
+    try {
+      if (filtered) {
+        if (packageVersion != null && !packageVersion.isBlank()) {
+          dao.deleteVersion(runtime.id(), packageIdentifier, packageVersion, channel);
+        }
+        // A channel-only absence does not exist as a cache state worth clearing: rows of other
+        // channels stay untouched.
+      } else {
+        dao.deletePackage(runtime.id(), packageIdentifier);
+      }
+    } catch (RuntimeException failure) {
+      log.warn("WinGet proxy could not invalidate cache state for {}: {}",
+          packageIdentifier, failure.toString());
     }
   }
 
@@ -126,6 +151,9 @@ public class WingetProxyService {
             if (pages == 0) {
               return WingetSearchPage.empty();
             }
+            // The upstream answered this page definitively: no further results exist, so no
+            // cursor may leak from an earlier page.
+            upstreamToken = null;
             break;
           }
           if (result.status() < 200 || result.status() >= 300) {
@@ -137,6 +165,7 @@ public class WingetProxyService {
             if (pages == 0) {
               return WingetSearchPage.empty();
             }
+            upstreamToken = null;
             break;
           }
           byte[] body = upstreamBody(result);
@@ -160,7 +189,10 @@ public class WingetProxyService {
           return new WingetSearchPage(packages, WingetSearchCursor.upstream(upstreamToken));
         }
       }
-      return new WingetSearchPage(limited(packages, limit), null);
+      // MaximumResults bounds one response, not the whole search: while the upstream still has a
+      // page, the response carries its token so the client can continue.
+      return new WingetSearchPage(limited(packages, limit),
+          upstreamToken != null ? WingetSearchCursor.upstream(upstreamToken) : null);
     } catch (IOException | RuntimeException failure) {
       log.warn("WinGet proxy search failed; trying cached manifests: {}", failure.toString());
       // Pages fetched before the failure are fresh results: serve them rather than falling back
@@ -229,7 +261,7 @@ public class WingetProxyService {
     try (HttpRemoteFetcher.Result result = fetcher.fetch(remote)) {
       // WinGet clients read 204 like 404: the source has no manifest for this identifier.
       if (result.status() == 404 || result.status() == 204) {
-        throw WingetException.notFound("Package manifest not found: " + packageIdentifier);
+        throw new WingetUpstreamAbsent();
       }
       if (result.status() < 200 || result.status() >= 300) {
         throw WingetException.upstream("WinGet upstream returned HTTP " + result.status());

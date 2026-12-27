@@ -9,4 +9,9 @@ class WingetDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
   void manifestLifecycleAndSearch() {
     WingetDaoContract.verify(jdbc(), stores());
   }
+
+  @Test
+  void concurrentReplacementsSerializePerPackage() throws Exception {
+    WingetDaoContract.verifyConcurrentPackageReplacement(stores(), transactions());
+  }
 }

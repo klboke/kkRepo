@@ -7,13 +7,18 @@ WinGet 客户端可以通过 HTTP 搜索包、解析精确版本并读取合并�
 
 | 用途 | Recipe | 建议配置 |
 | --- | --- | --- |
-| 私有清单 | `winget-hosted` | 不使用 Blob 存储；清单保存在元数据表中 |
+| 私有清单 | `winget-hosted` | 清单保存在元数据表中；创建时仍需已配置的 blob store |
 | 上游镜像 | `winget-proxy` | Remote URL 指向另一个 WinGet REST source |
 | 统一入口 | `winget-group` | Hosted 在前，Proxy 在后 |
 
-Proxy 的 Remote URL 是上游 REST source 的根地址。WinGet 会在 source 地址后追加
+创建这几种仓库时必须提供已存在的 `blobStoreName`：清单本身保存为 SQL 元数据、不会写入 blob
+store，但仓库创建总是要求配置一个存储。
+
+Proxy 的 remote 是 `Microsoft.Rest` 类型的 WinGet source（REST source API，而不是预索引的社区包
+目录）。Remote URL 是上游 REST source 的根地址。WinGet 会在 source 地址后追加
 `/information`、`/manifestSearch` 和 `/packageManifests`；kkRepo 同时接受仓库根路径和参考实现使用的
-`/api/` 前缀形式。
+`/api/` 前缀形式。kkRepo 只缓存清单：安装程序由客户端按清单中的 `InstallerUrl` 下载，缓存清单
+并不等于离线安装包镜像。
 
 ## 配置客户端
 
@@ -74,11 +79,12 @@ curl --fail-with-body \
 
 ## 运维与排查
 
-- WinGet 清单是元数据而不是 Blob；Cleanup、制品扫描和 Browse 资产视图不适用于该格式。
+- WinGet 清单是元数据而不是 Blob；Cleanup、制品扫描和 Browse 资产视图不适用于该格式。（Browse
+  的欢迎页目录会显示 winget 包及数量与图标；没有清单详情视图。）
 - Hosted 搜索在还有剩余结果时返回 `ContinuationToken`。Proxy 搜索每次响应最多合并十个上游页，
   满足客户端的 `MaximumResults` 时会提前停止；上游仍有结果时返回 `ContinuationToken`。
-  与 WinGet 客户端一样，在 `ContinuationToken` 请求 header 中回传该 token 即可继续。
-  Group 搜索跟随各成员的翻页游标，返回一个不含 token 的合并页。
+  与 WinGet 客户端一样，在 `ContinuationToken` 请求 header 中回传该 token 即可继续。Group 搜索
+  每次请求返回一个有界页面，成员仍有结果时返回可续传的 `ContinuationToken`。
 - 上游故障时，Proxy 搜索使用缓存清单应答。继续先前搜索的请求除外：此时返回 `502`，
   而不会从第一条结果重新开始。
 - Proxy 仓库把配置的 Remote URL 视为 WinGet source 地址：协议端点

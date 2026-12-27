@@ -31,7 +31,10 @@ public static final int DEFAULT_MAXIMUM_RESULTS = 20;
     CASE_INSENSITIVE,
     STARTS_WITH,
     SUBSTRING,
-    SUBSTRING_IGNORE_CASE;
+    SUBSTRING_IGNORE_CASE,
+    WILDCARD,
+    FUZZY,
+    FUZZY_SUBSTRING;
 
     static MatchType parse(String value) {
       if (value == null || value.isBlank()) {

@@ -189,6 +189,25 @@ public final class WingetSearch {
     return matchesAny(values, filter.requestMatch());
   }
 
+  /** Case-insensitive glob with '*' and '?'; every other character matches literally. */
+  private static boolean wildcardMatches(String value, String keyword) {
+    StringBuilder pattern = new StringBuilder();
+    for (char character : keyword.toLowerCase(Locale.ROOT).toCharArray()) {
+      switch (character) {
+        case '*' -> pattern.append(".*");
+        case '?' -> pattern.append('.');
+        default -> {
+          if ("\\[](){}.+^$|".indexOf(character) >= 0) {
+            pattern.append('\\');
+          }
+          pattern.append(character);
+        }
+      }
+    }
+    // String.matches anchors on the whole value.
+    return value.toLowerCase(Locale.ROOT).matches(pattern.toString());
+  }
+
   private static boolean matchesAny(List<String> values, WingetSearchRequest.SearchMatch match) {
     String keyword = match.keyWord();
     if (keyword == null || keyword.isBlank()) {
@@ -218,6 +237,20 @@ public final class WingetSearch {
           }
         }
         case SUBSTRING_IGNORE_CASE -> {
+          if (value.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))) {
+            return true;
+          }
+        }
+        case WILDCARD -> {
+          // The 1.10 REST schema's glob: '*' and '?' on top of a case-insensitive match.
+          if (wildcardMatches(value, keyword)) {
+            return true;
+          }
+        }
+        case FUZZY, FUZZY_SUBSTRING -> {
+          // Documented limitation: evaluated as a case-insensitive substring match because the
+          // server does not implement edit-distance scoring; the schema types stay accepted so a
+          // proxy forwards them to upstreams that support them.
           if (value.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))) {
             return true;
           }

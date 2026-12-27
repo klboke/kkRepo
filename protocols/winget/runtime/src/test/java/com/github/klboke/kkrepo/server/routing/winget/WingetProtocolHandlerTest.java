@@ -47,7 +47,7 @@ class WingetProtocolHandlerTest {
     var response = handler.handle(request("api/information", HttpMethod.GET, null, null));
 
     assertEquals(HttpStatus.OK, response.getStatusCode());
-    JsonNode body = mapper.valueToTree(response.getBody());
+    JsonNode body = jsonBody(response);
     assertEquals("kkrepo-winget", body.path("Data").path("SourceIdentifier").asText());
     assertTrue(body.path("Data").path("ServerSupportedVersions").isArray());
     assertTrue(body.path("Data").path("ServerSupportedVersions").toString().contains("1.10.0"));
@@ -103,7 +103,7 @@ class WingetProtocolHandlerTest {
         runtime(), "winget", "api/packageManifests/Contoso.Tool", HttpMethod.GET, servlet, null, null));
 
     assertEquals(HttpStatus.OK, response.getStatusCode());
-    JsonNode body = mapper.valueToTree(response.getBody());
+    JsonNode body = jsonBody(response);
     assertEquals("Contoso.Tool", body.path("Data").path("PackageIdentifier").asText());
     assertEquals(1, body.path("Data").path("Versions").size());
   }
@@ -252,11 +252,61 @@ class WingetProtocolHandlerTest {
   }
 
   @Test
-  void groupsIgnoreContinuationTokensBecauseTheyAnswerInOnePage() {
+  void groupsRejectTokensTheyNeverIssued() {
+    assertEquals(HttpStatus.BAD_REQUEST, search(RepositoryType.GROUP, token("o:40")).getStatusCode());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void groupsAcceptTheirOwnResumableContinuationTokens() {
+    WingetSearchCursor issued = WingetSearchCursor.group("encoded-state");
     when(service.search(any(), any(), any(), any(), any())).thenReturn(WingetSearchPage.empty());
 
-    assertEquals(HttpStatus.OK, search(RepositoryType.GROUP, "anything").getStatusCode());
-    verify(service).search(any(), any(), any(), eq(WingetSearchCursor.START), eq(10));
+    assertEquals(HttpStatus.OK, search(RepositoryType.GROUP, issued.encode()).getStatusCode());
+
+    var cursor = org.mockito.ArgumentCaptor.forClass(WingetSearchCursor.class);
+    verify(service).search(any(), any(), any(), cursor.capture(), eq(10));
+    assertEquals("encoded-state", cursor.getValue().groupState());
+  }
+
+  @Test
+  void deletesRejectAmbiguousOrUnrecognizedSelectorsBeforeMutating() {
+    assertEquals(HttpStatus.BAD_REQUEST,
+        delete("Contoso.Tool", "Version", "1.0", "PackageVersion", "2.0").getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST,
+        delete("Contoso.Tool", "Version", "", null, null).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST,
+        delete("Contoso.Tool", "Locale", "en-US", null, null).getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST,
+        delete("Contoso.Tool", "Channel", "beta", null, null).getStatusCode());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void deletesAcceptEitherVersionSpellingAndWholePackageWithoutASelector() {
+    assertEquals(HttpStatus.NO_CONTENT,
+        delete("Contoso.Tool", "Version", "1.0", null, null).getStatusCode());
+    assertEquals(HttpStatus.NO_CONTENT,
+        delete("Contoso.Tool", "PackageVersion", "1.0", "Channel", "beta").getStatusCode());
+    assertEquals(HttpStatus.NO_CONTENT, delete("Contoso.Tool", null, null, null, null).getStatusCode());
+
+    verify(service).delete(any(), eq("Contoso.Tool"), eq("1.0"), isNull());
+    verify(service).delete(any(), eq("Contoso.Tool"), eq("1.0"), eq("beta"));
+    verify(service).delete(any(), eq("Contoso.Tool"), isNull(), isNull());
+  }
+
+  private org.springframework.http.ResponseEntity<?> delete(
+      String identifier, String first, String firstValue, String second, String secondValue) {
+    MockHttpServletRequest servlet = new MockHttpServletRequest(
+        HttpMethod.DELETE.name(), "/api/packageManifests/" + identifier);
+    if (first != null) {
+      servlet.addParameter(first, firstValue);
+    }
+    if (second != null) {
+      servlet.addParameter(second, secondValue);
+    }
+    return handler.handle(new RepositoryProtocolRequest(runtime(), "winget",
+        "api/packageManifests/" + identifier, HttpMethod.DELETE, servlet, null, null));
   }
 
   @ParameterizedTest
@@ -265,7 +315,7 @@ class WingetProtocolHandlerTest {
     var response = handler.handle(request(path, HttpMethod.GET, null, null));
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-    JsonNode body = mapper.valueToTree(response.getBody());
+    JsonNode body = jsonBody(response);
     assertEquals("InvalidRequest", body.path("code").asText());
   }
 
@@ -328,7 +378,7 @@ class WingetProtocolHandlerTest {
         runtime(RepositoryType.HOSTED, "r".repeat(200)), "r", "api/information", HttpMethod.GET,
         new MockHttpServletRequest("GET", "/api/information"), null, null));
 
-    JsonNode body = mapper.valueToTree(response.getBody());
+    JsonNode body = jsonBody(response);
     assertEquals("kkrepo-" + "r".repeat(121), body.path("Data").path("SourceIdentifier").asText());
   }
 
@@ -338,6 +388,20 @@ class WingetProtocolHandlerTest {
 
     assertEquals(15, routes.size());
     assertEquals(15, Set.copyOf(routes).size());
+  }
+
+  private JsonNode jsonBody(org.springframework.http.ResponseEntity<?> response) {
+    Object body = response.getBody();
+    if (body instanceof org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody stream) {
+      try {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        stream.writeTo(output);
+        return mapper.readTree(output.toByteArray());
+      } catch (java.io.IOException failure) {
+        throw new IllegalStateException(failure);
+      }
+    }
+    return mapper.valueToTree(body);
   }
 
   private Set<HttpMethod> rejectedMethod(String path, HttpMethod method) {
@@ -394,7 +458,7 @@ class WingetProtocolHandlerTest {
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.2.3",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool",
              "Moniker":"contoso"},
-           "Installers":[{"InstallerType":"msi","PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe"}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe"}]}
         ]}
         """;
   }

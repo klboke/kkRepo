@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Runs the WinGet metadata contract against both real backends. */
 public final class WingetDaoContract {
@@ -100,6 +101,55 @@ public final class WingetDaoContract {
     assertEquals(1, dao.countVersions(repository));
     assertEquals(1, dao.deleteByRepository(repository));
     assertEquals(0, dao.countVersions(repository));
+  }
+
+  /**
+   * Two concurrent writers replacing the same package must serialize on the database lock, so the
+   * committed state is exactly one complete submitted set — even when the package has no rows
+   * yet. Each transaction runs on its own connection through {@code tx}.
+   */
+  public static void verifyConcurrentPackageReplacement(
+      PersistenceStores stores, TransactionTemplate tx) throws Exception {
+    long store = stores.blobStores().insert(new BlobStoreRecord(
+        null, "winget-concurrency", "s3", null, null, "bucket", "", Map.of()));
+    long repository = stores.repositories().insert(new RepositoryRecord(
+        null, "winget-concurrency", RepositoryFormat.WINGET, RepositoryType.HOSTED,
+        "winget-hosted", true, store, null, null, null, null, "ALLOW", false, Map.of()));
+    WingetDao dao = stores.winget();
+
+    Runnable writerA = () -> tx.executeWithoutResult(status -> {
+      dao.lockPackage(repository, "Contoso.Temp");
+      dao.deletePackage(repository, "Contoso.Temp");
+      for (int i = 0; i < 8; i++) {
+        dao.insert(row(repository, "Contoso.Temp", "1." + i + ".0", "Temp Tool"));
+      }
+      // Hold the lock so the competing writer must really wait for this commit.
+      try {
+        Thread.sleep(300);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    Runnable writerB = () -> tx.executeWithoutResult(status -> {
+      dao.lockPackage(repository, "Contoso.Temp");
+      dao.deletePackage(repository, "Contoso.Temp");
+      for (int i = 0; i < 8; i++) {
+        dao.insert(row(repository, "Contoso.Temp", "2." + i + ".0", "Temp Tool"));
+      }
+    });
+
+    Thread threadA = new Thread(writerA, "winget-writer-a");
+    Thread threadB = new Thread(writerB, "winget-writer-b");
+    threadA.start();
+    threadB.start();
+    threadA.join(30_000);
+    threadB.join(30_000);
+    assertTrue(!threadA.isAlive() && !threadB.isAlive(), "Both writers must finish");
+
+    List<WingetDao.ManifestRecord> committed = dao.listByPackage(repository, "Contoso.Temp");
+    assertEquals(8, committed.size(), "A replacement leaves one complete submitted set");
+    assertEquals(1, committed.stream().map(record -> record.packageVersion().substring(0, 1))
+        .distinct().count(), "The committed versions all belong to one submission");
   }
 
   private static WingetDao.ManifestRecord row(

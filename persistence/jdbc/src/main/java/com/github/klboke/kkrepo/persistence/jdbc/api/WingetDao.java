@@ -27,6 +27,14 @@ public interface WingetDao {
 
   void insert(ManifestRecord record);
 
+  /**
+   * Takes a database-coordinated write lock for one package, keyed by repository and the
+   * case-normalized identifier, including when the package has no rows yet. Competing mutations
+   * (publish, replace, delete and proxy cache replacement) serialize on it until their
+   * transaction commits.
+   */
+  void lockPackage(long repositoryId, String packageIdentifier);
+
   int deleteVersion(
       long repositoryId, String packageIdentifier, String packageVersion, String channel);
 

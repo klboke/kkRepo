@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.protocol.winget.WingetException;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifestParser;
@@ -269,6 +272,81 @@ class WingetProxyServiceTest {
     assertEquals(500, identifiers.size());
   }
 
+  @Test
+  void aWarmCacheDoesNotHideAnUpstreamThatNowReportsThePackageAbsent() throws Exception {
+    // TTL zero forces every read upstream, as in the review reproduction.
+    RepositoryRuntime noCache = new RepositoryRuntime(
+        2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
+        true, 1L, null, null, null, true, UPSTREAM, 0, 30, true, null, List.of());
+    serveManifestHonouringFilters("Contoso.Tool", "1.0.0", "2.0.0");
+    assertEquals(2, versions(proxy.manifest(noCache, "Contoso.Tool", null, null)).size());
+
+    doAnswer(invocation -> {
+      upstreamUrls.add(invocation.getArgument(0, HttpRemoteFetcher.Request.class).url());
+      return new HttpRemoteFetcher.Result(404, Map.of(),
+          new ByteArrayInputStream(new byte[0]));
+    }).when(fetcher).fetch(any());
+
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", null, null)).status());
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", null, null)).status());
+    // The absent package was invalidated instead of being served stale.
+    assertTrue(dao.listByPackage(noCache.id(), "Contoso.Tool").isEmpty());
+  }
+
+  @Test
+  void aVersionFilteredAbsenceKeepsUnrelatedCachedVersions() throws Exception {
+    RepositoryRuntime noCache = new RepositoryRuntime(
+        2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
+        true, 1L, null, null, null, true, UPSTREAM, 0, 30, true, null, List.of());
+    serveManifestHonouringFilters("Contoso.Tool", "1.0.0", "2.0.0");
+    assertEquals(2, versions(proxy.manifest(noCache, "Contoso.Tool", null, null)).size());
+
+    doAnswer(invocation ->
+        new HttpRemoteFetcher.Result(404, Map.of(), new ByteArrayInputStream(new byte[0])))
+        .when(fetcher).fetch(any());
+
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", "1.0.0", null)).status());
+    // The miss removed only the requested version; unrelated versions stay cached.
+    assertEquals(List.of("2.0.0"),
+        dao.listByPackage(noCache.id(), "Contoso.Tool").stream()
+            .map(WingetDao.ManifestRecord::packageVersion).sorted().toList());
+  }
+
+  @Test
+  void aTransientUpstreamFailureStillServesTheStaleCache() throws Exception {
+    RepositoryRuntime noCache = new RepositoryRuntime(
+        2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
+        true, 1L, null, null, null, true, UPSTREAM, 0, 30, true, null, List.of());
+    serveManifestHonouringFilters("Contoso.Tool", "1.0.0", "2.0.0");
+    assertEquals(2, versions(proxy.manifest(noCache, "Contoso.Tool", null, null)).size());
+
+    doThrow(new IOException("timed out")).when(fetcher).fetch(any());
+
+    assertEquals(List.of("1.0.0", "2.0.0"),
+        versions(proxy.manifest(noCache, "Contoso.Tool", null, null)));
+  }
+
+  @Test
+  void invalidUpstreamContentIsRejectedBeforeItReachesTheCache() throws Exception {
+    RepositoryRuntime noCache = new RepositoryRuntime(
+        2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
+        true, 1L, null, null, null, true, UPSTREAM, 0, 30, true, null, List.of());
+    String unusable = """
+        {"Data":{"PackageIdentifier":"Contoso.Tool","Versions":[
+          {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool"}}]}}
+        """;
+    when(fetcher.fetch(any())).thenAnswer(invocation -> new HttpRemoteFetcher.Result(
+        200, Map.of(), new ByteArrayInputStream(unusable.getBytes(StandardCharsets.UTF_8))));
+
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", null, null)).status());
+    assertTrue(dao.listByPackage(noCache.id(), "Contoso.Tool").isEmpty());
+  }
+
   private void serveManifestHonouringFilters(String identifier, String... versions)
       throws IOException {
     when(fetcher.fetch(any())).thenAnswer(invocation -> {
@@ -338,7 +416,7 @@ class WingetProxyServiceTest {
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi"}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     return body.append("]}").toString();

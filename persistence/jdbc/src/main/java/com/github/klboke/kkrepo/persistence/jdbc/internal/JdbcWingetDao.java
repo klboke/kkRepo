@@ -7,7 +7,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -130,6 +132,29 @@ public class JdbcWingetDao implements WingetDao {
       }
     }
     return groups;
+  }
+
+  /**
+   * Serializes package mutations on a per-package row of {@code winget_package_lock}: a writer
+   * that has no row yet inserts one and therefore holds the primary-key lock until it commits,
+   * a writer that finds the row already present waits on that row with {@code FOR UPDATE}. The
+   * rows are kept after the transaction so the same key can be locked again.
+   */
+  @Override
+  public void lockPackage(long repositoryId, String packageIdentifier) {
+    String key = packageIdentifier == null ? "" : packageIdentifier.toLowerCase(Locale.ROOT);
+    try {
+      jdbc.update(
+          "INSERT INTO winget_package_lock(repository_id, package_key) VALUES (?, ?)",
+          repositoryId, key);
+    } catch (DataIntegrityViolationException alreadyLocked) {
+      // Either the row already exists or the insert failed for another integrity reason:
+      // taking the row lock is harmless in both cases.
+      jdbc.queryForList(
+          "SELECT package_key FROM winget_package_lock"
+              + " WHERE repository_id = ? AND package_key = ? FOR UPDATE",
+          String.class, repositoryId, key);
+    }
   }
 
   @Override

@@ -64,6 +64,40 @@ class WingetSearchRequestTest {
         WingetSearchRequest.MatchType.parse("substring-ignore-case"));
     assertEquals(WingetSearchRequest.MatchType.STARTS_WITH,
         WingetSearchRequest.MatchType.parse("StartsWith"));
+    // The 1.10 REST schema advertises these types; parsing must accept them so a proxy can
+    // forward the raw request to an upstream that implements them.
+    assertEquals(WingetSearchRequest.MatchType.WILDCARD,
+        WingetSearchRequest.MatchType.parse("Wildcard"));
+    assertEquals(WingetSearchRequest.MatchType.FUZZY,
+        WingetSearchRequest.MatchType.parse("Fuzzy"));
+    assertEquals(WingetSearchRequest.MatchType.FUZZY_SUBSTRING,
+        WingetSearchRequest.MatchType.parse("FuzzySubstring"));
+  }
+
+  @Test
+  void wildcardMatchesCaseInsensitivelyOverGlobs() throws Exception {
+    WingetIndex index = index("Contoso.Tool", "1.0.0", "Contoso Tool", "Contoso", List.of("cli"));
+
+    assertTrue(WingetSearch.matches(index, parse(
+        "{\"Query\":{\"KeyWord\":\"Contoso.*\",\"MatchType\":\"Wildcard\"}}")));
+    assertTrue(WingetSearch.matches(index, parse(
+        "{\"Query\":{\"KeyWord\":\"contoso.?ool\",\"MatchType\":\"Wildcard\"}}")));
+    assertFalse(WingetSearch.matches(index, parse(
+        "{\"Query\":{\"KeyWord\":\"Fabrikam.*\",\"MatchType\":\"Wildcard\"}}")));
+    // Regex metacharacters stay literals.
+    assertFalse(WingetSearch.matches(index, parse(
+        "{\"Query\":{\"KeyWord\":\"Contoso.(.*)\",\"MatchType\":\"Wildcard\"}}")));
+  }
+
+  @Test
+  void fuzzyMatchTypesStayAcceptedForForwarding() throws Exception {
+    WingetIndex index = index("Contoso.Tool", "1.0.0", "Contoso Tool", "Contoso", List.of());
+    assertTrue(WingetSearch.matches(index, parse(
+        "{\"Query\":{\"KeyWord\":\"ntoso.too\",\"MatchType\":\"FuzzySubstring\"}}")));
+  }
+
+  @Test
+  void exactMatchTypeKeepsItsReferenceSpelling() {
     assertEquals(WingetSearchRequest.MatchType.EXACT,
         WingetSearchRequest.MatchType.parse("EXACT"));
   }
@@ -93,5 +127,15 @@ class WingetSearchRequestTest {
     } catch (java.io.IOException invalid) {
       throw new IllegalStateException(invalid);
     }
+  }
+
+  private WingetIndex index(
+      String identifier, String version, String name, String publisher, List<String> tags) {
+    return new WingetIndex(identifier, version, "", name, publisher, "", "en-US", tags,
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+        WingetIndex.normalizeNameAndPublisher(name, publisher),
+        WingetIndex.buildSearchText(new WingetIndex(identifier, version, "", name, publisher, "",
+            "en-US", tags, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+            List.of(), WingetIndex.normalizeNameAndPublisher(name, publisher), "")));
   }
 }

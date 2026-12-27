@@ -14,6 +14,15 @@ import org.springframework.dao.DuplicateKeyException;
 final class FakeWingetDao implements WingetDao {
   final List<ManifestRecord> rows = new ArrayList<>();
   private long nextId = 1;
+  int identifierQueries;
+  int summaryCalls;
+  int summaryIdentifierTotal;
+
+  void resetCounters() {
+    identifierQueries = 0;
+    summaryCalls = 0;
+    summaryIdentifierTotal = 0;
+  }
 
   @Override
   public Optional<ManifestRecord> find(
@@ -32,6 +41,8 @@ final class FakeWingetDao implements WingetDao {
 
   @Override
   public List<ManifestRecord> listSummaries(long repositoryId, List<String> packageIdentifiers) {
+    summaryCalls++;
+    summaryIdentifierTotal += packageIdentifiers.size();
     Set<String> ids = new HashSet<>();
     for (String identifier : packageIdentifiers) {
       ids.add(identifier.toLowerCase(java.util.Locale.ROOT));
@@ -43,6 +54,7 @@ final class FakeWingetDao implements WingetDao {
   @Override
   public List<String> searchPackageIdentifiers(
       long repositoryId, List<List<String>> termGroups, int limit, int offset) {
+    identifierQueries++;
     List<ManifestRecord> matching = rows.stream()
         .filter(row -> row.repositoryId() == repositoryId)
         .filter(row -> termGroups.isEmpty() || termGroups.stream().anyMatch(terms ->
@@ -67,6 +79,11 @@ final class FakeWingetDao implements WingetDao {
         record.packageVersion(), record.channel(), record.defaultLocale(), record.packageName(),
         record.publisher(), record.moniker(), record.searchText(), record.summaryJson(),
         record.manifestJson(), record.manifestSha256(), Instant.now()));
+  }
+
+  @Override
+  public void lockPackage(long repositoryId, String packageIdentifier) {
+    // The fake runs single-threaded inside one JVM: nothing to serialize.
   }
 
   @Override

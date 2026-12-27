@@ -112,7 +112,7 @@ class WingetJsonTest {
         {"Data":{"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
-           "Installers":[{"InstallerType":"msi"}]}]}}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}}
         """), mapper);
 
     assertEquals("Contoso.Tool", manifest.packageIdentifier());

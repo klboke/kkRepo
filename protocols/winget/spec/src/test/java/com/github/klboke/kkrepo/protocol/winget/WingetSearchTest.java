@@ -242,7 +242,7 @@ class WingetSearchTest {
           {"PackageIdentifier":"%s","PackageVersion":"%s",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s","Moniker":"%s"},
            "Tags":%s,
-           "Installers":[{"InstallerType":"msi"}]}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
         """.formatted(identifier, identifier, version, publisher, name,
         name.toLowerCase(), tags.stream().map(tag -> "\"" + tag + "\"").toList())));
     return manifest.versions().getFirst().index();
