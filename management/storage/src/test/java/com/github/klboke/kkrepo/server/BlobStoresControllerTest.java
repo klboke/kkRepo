@@ -335,6 +335,64 @@ class BlobStoresControllerTest {
   }
 
   @Test
+  void rejectsEveryBackendChangeBeforeValidatingSettingsEvenOnEmptyStores() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var mvc = MockMvcBuilders.standaloneSetup(azureController(dao)).build();
+    var engines = Map.of("file", "file", "azure", "azure", "aws-s3", "s3", "oss-native", "s3");
+    for (var from : engines.entrySet()) {
+      long id = dao.insert(new BlobStoreRecord(null, from.getKey(), from.getValue(), null, null,
+          null, "", Map.of("engine", from.getKey())));
+      var original = dao.findById(id).orElseThrow();
+      for (var to : engines.entrySet()) {
+        if (from.equals(to)) continue;
+        mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"type":"%s","engine":"%s"}
+                """.formatted(to.getValue(), to.getKey())))
+            .andExpect(status().isConflict())
+            .andExpect(jsonField("message",
+                "Blob store type and engine cannot be changed after creation. Create a new blob store instead."));
+        assertEquals(original, dao.findById(id).orElseThrow());
+      }
+    }
+  }
+
+  @Test
+  void validatesBothSelectorsAndKeepsTheStoredEngineForSettingsOnlyEdits() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var admin = mock(S3BlobStoreAdmin.class);
+    var controller = s3Controller(dao, new S3StorageProperties(), admin);
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    long id = dao.insert(new BlobStoreRecord(null, "oss", "s3", "https://oss.example.org", "cn-hangzhou",
+        "bucket", "", Map.of("engine", "oss", "accessKey", "ak", "secretKey", "sk")));
+    String path = "/internal/blob-stores/" + id;
+    for (String change : List.of(
+        "{\"type\":\"file\"}",
+        "{\"engine\":\"aws-s3\"}",
+        "{\"type\":\"s3\",\"engine\":\"azure\"}",
+        "{\"type\":\"azure\",\"engine\":\"oss-native\"}")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(change))
+          .andExpect(status().isConflict());
+    }
+    mvc.perform(put("/service/rest/v1/blobstores/file/oss").contentType(MediaType.APPLICATION_JSON)
+        .content("{\"path\":\"other\"}")).andExpect(status().isNotFound());
+    long awsId = dao.insert(new BlobStoreRecord(null, "aws", "s3", null, null, null, "",
+        Map.of("engine", "aws-s3")));
+    mvc.perform(put("/internal/blob-stores/" + awsId).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"engine\":\"unknown\"}")).andExpect(status().isConflict());
+    org.mockito.Mockito.verifyNoInteractions(admin);
+    for (String selector : List.of("", "\"engine\":\"oss-native\",")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("""
+          {%s"endpoint":"https://oss.example.org","region":"cn-hangzhou","bucket":"bucket","prefix":"updated"}
+          """.formatted(selector))).andExpect(status().isOk()).andExpect(jsonField("engine", "oss-native"));
+      var saved = dao.findById(id).orElseThrow();
+      assertEquals("oss", saved.storedEngine());
+      assertEquals("sk", saved.attributes().get("secretKey"));
+      assertEquals("updated", saved.prefix());
+    }
+  }
+
+  @Test
   void awsCreateAcceptsAbsentEmptyAndBlankCredentialsAndRejectsPartialPairs() throws Exception {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, new S3StorageProperties(), null)).build();

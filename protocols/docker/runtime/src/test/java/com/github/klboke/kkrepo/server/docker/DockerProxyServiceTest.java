@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -10,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -311,6 +313,56 @@ class DockerProxyServiceTest {
     assertEquals(DockerErrorCode.BLOB_UNKNOWN, second.code());
     verify(remoteClient).get(eq(runtime), eq("library/alpine/blobs/" + digest.value()), eq("application/octet-stream"));
     verify(manifestStore, never()).beforeBlobRead(any(), any(), any());
+  }
+
+  @Test
+  void remoteBlobGetOpensStoredBlobRecordInsteadOfRuntimeStorage() throws Exception {
+    DockerBlobStore blobStore = mock(DockerBlobStore.class);
+    DockerManifestStore manifestStore = mock(DockerManifestStore.class);
+    DockerRemoteRegistryClient remoteClient = mock(DockerRemoteRegistryClient.class);
+    DockerProxyService service = new DockerProxyService(blobStore, manifestStore, remoteClient);
+    RepositoryRuntime runtime = proxyRuntime(1);
+    byte[] payload = "layer-bytes".getBytes(StandardCharsets.UTF_8);
+    DockerDigest digest = DockerDigest.sha256(payload);
+    DockerBlobStore.StoredBlob stored = storedBlob(runtime, digest, payload.length, "application/octet-stream");
+    AssetBlobRecord relocated = new AssetBlobRecord(
+        stored.blob().id(),
+        99L,
+        "blob://other-store/object-key",
+        stored.blob().blobRefHash(),
+        stored.blob().objectKey(),
+        stored.blob().objectKeyHash(),
+        stored.blob().sha1(),
+        stored.blob().sha256(),
+        stored.blob().md5(),
+        stored.blob().size(),
+        stored.blob().contentType(),
+        stored.blob().createdBy(),
+        stored.blob().createdByIp(),
+        stored.blob().blobCreatedAt(),
+        stored.blob().blobUpdatedAt(),
+        stored.blob().attributes());
+    DockerBlobStore.StoredBlob relocatedStored = new DockerBlobStore.StoredBlob(stored.asset(), relocated);
+
+    when(blobStore.getBlob(runtime, digest, false))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, digest.value()));
+    when(remoteClient.get(eq(runtime), eq("library/alpine/blobs/" + digest.value()), eq("application/octet-stream")))
+        .thenReturn(new HttpRemoteFetcher.Result(
+            200, Map.of("Content-Type", "application/octet-stream"), new ByteArrayInputStream(payload)));
+    when(blobStore.putBlob(eq(runtime), eq(digest), any(), eq((long) payload.length),
+        eq("application/octet-stream"), eq("proxy"), isNull()))
+        .thenReturn(relocatedStored);
+    when(blobStore.openBlob(relocated)).thenReturn(new ByteArrayInputStream(payload));
+
+    DockerResponse response = service.getBlob(runtime, "alpine", digest, false);
+
+    assertEquals(200, response.status());
+    clearInvocations(blobStore);
+    try (InputStream body = response.body()) {
+      assertArrayEquals(payload, body.readAllBytes());
+    }
+    verify(blobStore).openBlob(relocated);
+    verify(blobStore, never()).storage(any());
   }
 
   @Test

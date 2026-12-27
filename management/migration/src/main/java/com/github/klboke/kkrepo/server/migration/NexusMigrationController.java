@@ -330,7 +330,8 @@ public class NexusMigrationController {
         migrationJobDao,
         new SecurityDaoMigrationWriter(securityDao),
         terraformRegistry,
-        transactionManager, routingRules);
+        transactionManager, routingRules,
+        blobStorageRegistry == null ? BlobStoreRecord::hasSameBackend : blobStorageRegistry::sameBackend);
   }
 
   private NexusMigrationRequest toRequest(NexusMigrationCommand command, boolean dryRun) {

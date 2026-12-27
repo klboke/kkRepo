@@ -16,7 +16,7 @@ function form() {
   const context = {
     document: { getElementById: element, querySelectorAll: () => [] },
     updateRequiredMarker() {}, setFieldRequired: (input, required) => { input.required = required; },
-    showToast() {}, openFormModal() {}, isFileBlobStore: store => store.engine === 'file',
+    showToast() {}, openFormModal() {}, closeFormModal() {}, isFileBlobStore: store => store.engine === 'file',
     isAzureBlobStore: store => (store.engine || '').startsWith('azure'),
     lowerOrEmpty: value => (value || '').toLowerCase(),
   };
@@ -35,13 +35,31 @@ function form() {
       "setSecretFieldMode", "setAccessFieldMode", "blobStoreFormModeControls",
       "bindBlobStoreFormModeControls", "refreshBlobStoreEngineControls",
       "refreshBlobStoreEndpointDefault", "setBlobStoreFieldLabel", "showCreateBlobStoreForm",
-      "showEditBlobStoreForm", "blobStoreInitialFocusField", "normalizeBlobStoreEngine",
+      "showEditBlobStoreForm", "hideBlobStoreForm", "blobStoreInitialFocusField", "normalizeBlobStoreEngine",
     ), context);
   context.showCreateBlobStoreForm();
   element('blobstore-name').value = 'test';
   element('blobstore-bucket').value = 'bucket';
   return { context, element, run: script => vm.runInContext(script, context) };
 }
+
+test('engine selection is available only when creating a blob store', () => {
+  const { context, element, run } = form();
+  const picker = element('blobstore-engine');
+  assert.equal(picker.disabled, false);
+  for (const engine of ['file', 'azure', 'aws-s3', 'oss-native']) {
+    run(`blobStores = [{ id: 1, name: 'empty', engine: '${engine}' }]`);
+    context.showEditBlobStoreForm(1);
+    context.refreshBlobStoreEngineControls();
+    assert.equal(picker.disabled, true);
+    assert.equal(context.blobStoreFormPayload().engine, engine);
+    context.hideBlobStoreForm();
+    assert.equal(picker.disabled, false);
+    context.showCreateBlobStoreForm();
+    assert.equal(picker.disabled, false);
+    assert.equal(picker.value, 'aws-s3');
+  }
+});
 
 test('AWS default credentials allow blank keys and discard hidden stale inputs from payload', () => {
   const { context, element } = form();

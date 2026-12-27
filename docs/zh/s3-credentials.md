@@ -57,7 +57,7 @@
 
 ## S3 权限
 
-为角色授予已有 bucket 的访问权限，将下面的 `my-artifact-bucket` 替换为实际名称。管理界面的健康检查使用 `ListBucket`，对象权限用于上传、下载、删除及失败分片上传的清理。
+为角色授予已有 bucket 的访问权限，将下面的 `my-artifact-bucket` 替换为实际名称。管理界面的健康检查使用 `ListBucket`，分片上传崩溃恢复使用 `ListBucketMultipartUploads`，对象权限用于上传、下载、删除及失败分片上传的清理。
 
 ```json
 {
@@ -65,7 +65,7 @@
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": "s3:ListBucket",
+      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
       "Resource": "arn:aws:s3:::my-artifact-bucket"
     },
     {

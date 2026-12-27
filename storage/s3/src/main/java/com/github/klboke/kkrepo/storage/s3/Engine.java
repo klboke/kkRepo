@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.storage.s3;
 
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Object-storage access engine for an S3-type blob store. Each engine maps to a distinct
@@ -30,13 +31,18 @@ public enum Engine {
   }
 
   public static Engine fromValue(String value) {
+    return parse(value).orElse(AWS_S3);
+  }
+
+  /** Resolve known aliases without implicitly choosing AWS for an unknown selector. */
+  public static Optional<Engine> parse(String value) {
     if (value == null || value.isBlank()) {
-      return AWS_S3;
+      return Optional.empty();
     }
     return switch (value.trim().toLowerCase(Locale.ROOT)) {
-      case "oss", "oss-native", "oss-sdk", "oss-v2" -> OSS_NATIVE;
-      case "s3", "aws", "aws-s3" -> AWS_S3;
-      default -> AWS_S3;
+      case "oss", "oss-native", "oss-sdk", "oss-v2" -> Optional.of(OSS_NATIVE);
+      case "s3", "aws", "aws-s3" -> Optional.of(AWS_S3);
+      default -> Optional.empty();
     };
   }
 }

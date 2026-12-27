@@ -98,33 +98,34 @@ public class JdbcBlobStoreDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   public void update(BlobStoreRecord record) {
-    jdbcTemplate.update("""
-        UPDATE blob_store
-        SET type = ?, endpoint = ?, region = ?, bucket = ?, prefix = ?, attributes_json = ?
-        WHERE name = ?
-        """,
-        record.type(),
-        record.endpoint(),
-        record.region(),
-        record.bucket(),
-        record.prefix(),
-        jsonColumns.parameter(storageAttributes(record.attributes())),
-        record.name());
+    updateSettings(record, "name", record.name());
   }
 
   public void updateById(BlobStoreRecord record) {
-    jdbcTemplate.update("""
+    updateSettings(record, "id", record.id());
+  }
+
+  private void updateSettings(BlobStoreRecord record, String column, Object key) {
+    // Match both discriminators in the write itself. This also covers name-based imports
+    // and a concurrent replacement of a store on another replica.
+    int changed = jdbcTemplate.update("""
         UPDATE blob_store
-        SET type = ?, endpoint = ?, region = ?, bucket = ?, prefix = ?, attributes_json = ?
-        WHERE id = ?
-        """,
-        record.type(),
+        SET endpoint = ?, region = ?, bucket = ?, prefix = ?, attributes_json = ?
+        WHERE %s = ? AND type = ? AND COALESCE(NULLIF(%s, 'null'), '') = ?
+        """.formatted(column, jsonColumns.extractText("attributes_json", "engine")),
         record.endpoint(),
         record.region(),
         record.bucket(),
         record.prefix(),
         jsonColumns.parameter(storageAttributes(record.attributes())),
-        record.id());
+        key, record.type(), record.storedEngine());
+    if (changed == 0) {
+      // MySQL with useAffectedRows=true also reports zero for an idempotent update.
+      var current = "id".equals(column) ? findById(record.id()) : findByName(record.name());
+      if (current.filter(record::hasSameBackend).isPresent()) return;
+      throw new IllegalArgumentException("Blob store '" + record.name()
+          + "' no longer exists or has a different type or engine. Create a new blob store instead.");
+    }
   }
 
   public BlobStoreRecord upsertByName(BlobStoreRecord record) {
