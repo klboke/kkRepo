@@ -639,14 +639,18 @@ To check repeat Yum imports, use disposable endpoints with admin credentials, a 
 blob store, and scripting enabled on the Nexus reference. Set `YUM_MIGRATION_SOURCE_URL`
 if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The test creates
 temporary permissive Yum repositories on a reference that exports blob sizes and SHA-256.
-It imports two same-length versions of `maven-metadata.xml`, repeats the unchanged import,
-then replaces one target checksum. It expects 5, 5, 0 and 1 pending transfers respectively
-and verifies all four downloaded checksums against the XML after each import.
+The first test runs seven imports of a `maven-metadata.xml` and its four checksum files, and expects
+5, 5, 0, 1, 1, 0 and 1 pending transfers: a first version, a version of the same length, no change,
+an outdated checksum on the target, a longer XML that the source publishes during the import, the end
+of that publish, and an outdated checksum on both servers. After each import, the checksums on the
+target must agree with its XML. The two imports with 0 transfers check only the discovery, which already
+finishes the job. The second test makes sure that files which are not only a digest keep
+their bytes, and that a checksum file that only the target has is repaired.
 
 ```bash
 COMPAT_WRITE_ENABLED=true COMPAT_EXTENDED_SETUP_ENABLED=true COMPAT_YUM_MIGRATION_ENABLED=true \
 mvn -pl compat-test -am -Dsurefire.failIfNoSpecifiedTests=false \
-  -Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#repeatedYumMigrationRefreshesMavenMetadataChecksums test
+  '-Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#*umMigration*' test
 ```
 
 ## Hosted Write Compatibility

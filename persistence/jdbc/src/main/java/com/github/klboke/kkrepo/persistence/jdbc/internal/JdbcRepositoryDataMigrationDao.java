@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -583,7 +584,7 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   // A claim carries the pre-increment attempt count. Only the owner of that attempt
   // may finish it, and the counter update must commit with the asset transition.
   @Transactional
-  public void markAssetMigrated(AssetClaim claim,
+  public boolean markAssetMigrated(AssetClaim claim,
       Long targetComponentId, Long targetAssetId, Long targetAssetBlobId) {
     var asset = claim.asset();
     int changed = jdbcTemplate.update("""
@@ -595,6 +596,7 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
         """, targetComponentId, targetAssetId, targetAssetBlobId,
         asset.id(), asset.repositoryJobId(), asset.attempts() + 1, nullableTimestamp(claim.claimedAt()));
     if (changed == 1) recordCompletion(asset.repositoryJobId(), false);
+    return changed == 1;
   }
 
   @Override
@@ -657,6 +659,9 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
           """, ASSET_PENDING, ASSET_FAILED, repositoryJobId);
       if (reset > 0) {
         updated += reset;
+        // The error of the last attempt is not the state of the new one. The new counters also end a check that runs,
+        // because it did not see these files.
+        jdbcTemplate.update("UPDATE repository_data_migration_repository SET last_error = NULL WHERE id = ?", repositoryJobId);
         reconcileRepositoryProgress(repositoryJobId);
       }
     }
@@ -667,19 +672,137 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   public void refreshRepositoryProgress(long repositoryJobId) {
     // Completed assets already updated the counters. Check for outstanding work
     // with the (repository_job_id, status, id) index instead of counting every row.
-    if (!hasAssets(repositoryJobId, ASSET_PENDING) && !hasAssets(repositoryJobId, ASSET_MIGRATING)) {
+    if (!hasOutstandingAssets(repositoryJobId)) {
       reconcileRepositoryProgress(repositoryJobId);
     }
   }
 
-  private boolean hasAssets(long repositoryJobId, String status) {
+  private boolean hasOutstandingAssets(long repositoryJobId) {
     // Use the same bounded index range as candidateIds. A two-status IN filter
     // can walk all completed rows in this repository before finding the first hit.
-    return !jdbcTemplate.queryForList("""
-        SELECT id FROM repository_data_migration_asset
-        WHERE repository_job_id = ? AND status BETWEEN ? AND ?
-        ORDER BY status, id LIMIT 1
-        """, Long.class, repositoryJobId, status, status).isEmpty();
+    // One statement sees one snapshot: an asset can change from migrating to pending between two of them.
+    String range = """
+        (SELECT id FROM repository_data_migration_asset
+         WHERE repository_job_id = ? AND status BETWEEN ? AND ?
+         ORDER BY status, id LIMIT 1)
+        """;
+    return !jdbcTemplate.queryForList(range + " UNION ALL " + range, Long.class,
+        repositoryJobId, ASSET_PENDING, ASSET_PENDING, repositoryJobId, ASSET_MIGRATING, ASSET_MIGRATING).isEmpty();
+  }
+
+  @Override
+  public List<String> listYumMavenMetadataPaths(long repositoryJobId) {
+    return jdbcTemplate.queryForList("""
+        SELECT source_path FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND source_path LIKE '%maven-metadata.xml%'
+        """, String.class, repositoryJobId);
+  }
+
+  private String firstAssetFailure(long repositoryJobId) {
+    return jdbcTemplate.query("""
+        SELECT source_path, last_error FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND status = ? ORDER BY id LIMIT 1
+        """, (rs, rowNum) -> rs.getString("source_path") + ": " + rs.getString("last_error"),
+        repositoryJobId, ASSET_FAILED).stream().findFirst().orElse(null);
+  }
+
+  @Override
+  @Transactional
+  public Optional<Instant> claimVerification(long repositoryJobId, int leaseSeconds) {
+    // Discovery does not use the claim of a repository that is ready or migrating. Look for open assets under the
+    // lock: a retry takes the lock after it opens its assets, and then ends this check.
+    boolean available = !jdbcTemplate.queryForList("""
+        SELECT id FROM repository_data_migration_repository
+        WHERE id = ? AND status IN (?, ?) AND (claimed_at IS NULL OR claimed_at < %s)
+        FOR UPDATE
+        """.formatted(migrationDialect.leaseCutoff()), Long.class,
+        repositoryJobId, REPOSITORY_READY, REPOSITORY_MIGRATING, leaseSeconds).isEmpty();
+    if (!available || hasOutstandingAssets(repositoryJobId)) return Optional.empty();
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET claimed_at = %s, last_error = NULL WHERE id = ?
+        """.formatted(migrationDialect.leaseNow()), repositoryJobId);
+    return verificationClaim(repositoryJobId);
+  }
+
+  @Override
+  @Transactional
+  public Optional<Instant> renewVerification(long repositoryJobId, Instant claimedAt) {
+    int renewed = jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET claimed_at = %s WHERE id = ? AND claimed_at = ?
+        """.formatted(migrationDialect.leaseNow()), repositoryJobId, nullableTimestamp(claimedAt));
+    return renewed == 1 ? verificationClaim(repositoryJobId) : Optional.empty();
+  }
+
+  /** Reads the claim that this transaction wrote. Its row is locked. */
+  private Optional<Instant> verificationClaim(long repositoryJobId) {
+    return jdbcTemplate.query("SELECT claimed_at FROM repository_data_migration_repository WHERE id = ?",
+        (rs, rowNum) -> nullableInstant(rs, "claimed_at"), repositoryJobId).stream().findFirst();
+  }
+
+  @Override
+  public Set<Long> findVerifyingRepositories(Collection<Long> repositoryJobIds, int leaseSeconds) {
+    if (repositoryJobIds.isEmpty()) return Set.of();
+    List<Object> args = new ArrayList<>(repositoryJobIds);
+    Collections.addAll(args, REPOSITORY_READY, REPOSITORY_MIGRATING, leaseSeconds);
+    return Set.copyOf(jdbcTemplate.queryForList("""
+        SELECT id FROM repository_data_migration_repository
+        WHERE id IN (%s) AND status IN (?, ?) AND claimed_at >= %s
+        """.formatted(parameters(repositoryJobIds.size()), migrationDialect.leaseCutoff()), Long.class, args.toArray()));
+  }
+
+  @Override
+  @Transactional
+  public boolean endVerification(
+      long repositoryJobId, Instant claimedAt, Map<String, String> failedFiles, String error) {
+    int ended = jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET last_error = ?, claimed_at = NULL WHERE id = ? AND claimed_at = ?
+        """, truncate(error), repositoryJobId, nullableTimestamp(claimedAt));
+    if (ended == 0) return false;
+    failedFiles.forEach((path, failure) -> failMigratedAsset(repositoryJobId, path, failure));
+    if (error == null) {
+      // The failure can also be from a download or an earlier check.
+      jdbcTemplate.update("UPDATE repository_data_migration_repository SET last_error = ? WHERE id = ?",
+          truncate(firstAssetFailure(repositoryJobId)), repositoryJobId);
+      refreshRepositoryProgress(repositoryJobId);
+    }
+    return true;
+  }
+
+  @Override
+  public int retargetYumMavenMetadata(long repositoryJobId, Collection<String> paths) {
+    if (paths.isEmpty()) return 0;
+    List<Object> args = new ArrayList<>();
+    args.add(repositoryJobId);
+    paths.forEach(path -> args.add(HashColumns.pathHash(path)));
+    return jdbcTemplate.update("""
+        UPDATE repository_data_migration_asset
+        SET target_asset_blob_id = (SELECT a.asset_blob_id FROM asset a WHERE a.id = target_asset_id)
+        WHERE repository_job_id = ? AND status = 'migrated' AND source_path_hash IN (%s)
+          AND EXISTS (SELECT 1 FROM asset a WHERE a.id = target_asset_id AND a.asset_blob_id IS NOT NULL
+            AND (target_asset_blob_id IS NULL OR a.asset_blob_id <> target_asset_blob_id))
+        """.formatted(parameters(paths.size())), args.toArray());
+  }
+
+  @Override
+  public boolean reopenFinishedRepository(long repositoryJobId) {
+    return jdbcTemplate.update("""
+        UPDATE repository_data_migration_repository SET status = ?, finished_at = NULL, last_error = NULL
+        WHERE id = ? AND status IN (?, ?)
+        """, REPOSITORY_MIGRATING, repositoryJobId, REPOSITORY_FINISHED, REPOSITORY_FINISHED_WITH_FAILURES) == 1;
+  }
+
+  private void failMigratedAsset(long repositoryJobId, String sourcePath, String error) {
+    int changed = jdbcTemplate.update("""
+        UPDATE repository_data_migration_asset SET status = 'failed', last_error = ?
+        WHERE repository_job_id = ? AND source_path_hash = ? AND status = 'migrated'
+        """, truncate(error), repositoryJobId, HashColumns.pathHash(sourcePath));
+    if (changed == 1) {
+      jdbcTemplate.update("""
+          UPDATE repository_data_migration_repository
+          SET migrated_assets = migrated_assets - 1, failed_assets = failed_assets + 1
+          WHERE id = ? AND migrated_assets > 0
+          """, repositoryJobId);
+    }
   }
 
   private void reconcileRepositoryProgress(long repositoryJobId) {
@@ -718,6 +841,12 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
         REPOSITORY_MIGRATING,
         REPOSITORY_FINISHED_WITH_FAILURES,
         REPOSITORY_FINISHED);
+  }
+
+  @Override
+  public void lockMigrationJob(long migrationJobId) {
+    // On PostgreSQL, FOR UPDATE also blocks the foreign key checks of the repositories of this job. An update does not.
+    jdbcTemplate.update("UPDATE migration_job SET status = status WHERE id = ?", migrationJobId);
   }
 
   public void updateMigrationJobSummary(long migrationJobId, String status, Map<String, Object> summary) {
