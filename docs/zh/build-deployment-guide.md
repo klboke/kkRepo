@@ -371,6 +371,7 @@ bin/start.sh
 使用包含 `bin\start.cmd` 的 JVM 发行包 `kkrepo-<版本>.zip`。Windows 脚本需要 JDK 25 和可访问的 MySQL 或 PostgreSQL。解压到当前用户可写的本地目录，保留 `bin`、`lib` 和 `conf` 的相对位置。脚本优先使用 `JAVA_HOME`，未设置时从 `PATH` 查找 `java.exe`。
 
 1. 在解压目录打开 PowerShell 或 CMD。运行 `notepad .\conf\application.properties`，按上文设置数据库连接、两个独立的加密密钥和端口。
+   如果 `JAVA_OPTS` 中包含带空格的路径，请用双引号包住路径。PowerShell 示例为 `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`。
 2. 运行以下命令启动并检查状态。
 
 ```powershell

@@ -371,6 +371,7 @@ bin/start.sh
 Use a JVM ZIP archive (`kkrepo-<version>.zip`) that includes `bin\start.cmd`. Install JDK 25 and prepare a MySQL or PostgreSQL database. Extract the ZIP into a writable local folder, keeping `bin`, `lib` and `conf` together. The scripts use `JAVA_HOME` when set and otherwise look up `java.exe` on `PATH`.
 
 1. Open PowerShell or Command Prompt in the extracted directory. Run `notepad .\conf\application.properties` and set the database connection, two independent encryption secrets and ports as described above.
+   Double-quote paths with spaces in `JAVA_OPTS`. For example, in PowerShell use `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`.
 2. Start the server and check its status.
 
 ```powershell

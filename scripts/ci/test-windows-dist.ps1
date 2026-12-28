@@ -11,7 +11,8 @@ Expand-Archive -LiteralPath $Archive -DestinationPath $work
 $root = (Get-ChildItem -LiteralPath $work -Directory).FullName
 $pidFile = Join-Path $root 'logs/kkrepo.pid'
 $console = Join-Path $root 'logs/console.log'
-$env:JAVA_OPTS = '-Xms128m -Xmx768m -XX:ActiveProcessorCount=3'
+$applicationLog = Join-Path $work 'kkRepo application.log'
+$env:JAVA_OPTS = '-Xms128m -Dlogging.file.name="' + $applicationLog + '" -Xmx768m -XX:ActiveProcessorCount=3'
 $env:SPRING_DATASOURCE_PASSWORD = $env:PGPASSWORD
 Add-Content -LiteralPath (Join-Path $root 'conf/application.properties') -Value @"
 
@@ -72,6 +73,11 @@ try {
     Invoke-Launcher start | Out-Null
     if ($first -ne (Get-Content $pidFile)) { throw 'Duplicate start replaced a running process' }
     Wait-ForServer
+    if (!(Test-Path -LiteralPath $applicationLog)) { throw 'Quoted JAVA_OPTS log path was lost' }
+    $savedOptions = $env:JAVA_OPTS
+    $env:JAVA_OPTS = '-Dlogging.file.name="unterminated'
+    Invoke-Launcher restart 1 | Out-Null
+    $env:JAVA_OPTS = $savedOptions
     $env:KKREPO_JAR_FILE = Join-Path $root 'missing.jar'
     Invoke-Launcher restart 1 | Out-Null
     Remove-Item Env:KKREPO_JAR_FILE

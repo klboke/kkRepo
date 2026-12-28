@@ -69,14 +69,14 @@ public final class KkRepoLauncher {
           health();
         }
         case "start" -> {
-          if (running == null) start();
+          if (running == null) start(validateStart());
           else System.out.println("[start] already running, pid=" + running.pid());
         }
         case "stop" -> stop(running);
         case "restart" -> {
-          validate();
+          List<String> options = validateStart();
           stop(running);
-          start();
+          start(options);
         }
         default -> throw new IllegalArgumentException("Expected start, status, stop or restart");
       }
@@ -96,7 +96,7 @@ public final class KkRepoLauncher {
     return process;
   }
 
-  private void validate() throws IOException {
+  private List<String> validateStart() throws IOException {
     String runtime = System.getenv().getOrDefault("KKREPO_RUNTIME", "auto");
     if (!"auto".equals(runtime) && !"jvm".equals(runtime)) {
       throw new IOException("Windows launchers require KKREPO_RUNTIME=auto or jvm");
@@ -104,10 +104,35 @@ public final class KkRepoLauncher {
     for (Path file : List.of(jar, conf.resolve("application.properties"))) {
       if (!Files.isRegularFile(file)) throw new IOException("Missing file " + file);
     }
+    return javaOptions(System.getenv().getOrDefault("JAVA_OPTS", ""));
   }
 
-  private void start() throws Exception {
-    validate();
+  // ProcessBuilder expects individual arguments. Group quoted spans but keep Windows
+  // path separators literal, including in -Dkey="C:\Program Files\..." values.
+  private static List<String> javaOptions(String value) {
+    List<String> options = new ArrayList<>();
+    StringBuilder argument = new StringBuilder();
+    char quote = 0;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (quote != 0) {
+        if (c == quote) quote = 0;
+        else argument.append(c);
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (!Character.isWhitespace(c)) {
+        argument.append(c);
+      } else if (!argument.isEmpty()) {
+        options.add(argument.toString());
+        argument.setLength(0);
+      }
+    }
+    if (quote != 0) throw new IllegalArgumentException("Unclosed quote in JAVA_OPTS");
+    if (!argument.isEmpty()) options.add(argument.toString());
+    return options;
+  }
+
+  private void start(List<String> options) throws Exception {
     Files.createDirectories(home.resolve("data"));
     Files.createDirectories(logs);
     Path console = path("KKREPO_CONSOLE_LOG", logs.resolve("console.log"));
@@ -119,8 +144,7 @@ public final class KkRepoLauncher {
     if (!Files.isRegularFile(java)) java = javaBin.resolve("java.exe");
     var command = new ArrayList<String>();
     command.add(java.toString());
-    String options = System.getenv("JAVA_OPTS");
-    if (options != null && !options.isBlank()) command.addAll(List.of(options.trim().split("\\s+")));
+    command.addAll(options);
     command.addAll(List.of("-cp", launcher + File.pathSeparator + jar, "KkRepoLauncher", "serve"));
     var builder = new ProcessBuilder(command).directory(home.toFile())
         .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(console.toFile()));
