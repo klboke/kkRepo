@@ -139,6 +139,14 @@ public class NexusMigrationController {
     this.groupMemberAssetCache = groupMemberAssetCache;
   }
 
+  @GetMapping("/target-blob-store")
+  public Map<String, Object> targetBlobStoreStatus(HttpServletRequest request) {
+    requireAdmin(request);
+    return Map.of(
+        "name", REQUIRED_TARGET_BLOB_STORE,
+        "exists", blobStoreDao.findByName(REQUIRED_TARGET_BLOB_STORE).isPresent());
+  }
+
   @PostMapping("/preflight")
   public NexusMigrationPreflight preflight(
       @RequestBody NexusMigrationCommand command,
@@ -348,7 +356,8 @@ public class NexusMigrationController {
   NexusMigrationTargetBlobStore targetBlobStore() {
     BlobStoreRecord record = blobStoreDao.findByName(REQUIRED_TARGET_BLOB_STORE)
         .orElseThrow(() -> new IllegalArgumentException(
-            "target blob store 'default' must exist before Nexus migration"));
+            "Create a blob store named 'default' in Repository > Blob Stores before migrating. "
+                + "kkRepo uses its settings for every blob store migrated from Nexus."));
     LinkedHashMap<String, Object> attributes = new LinkedHashMap<>(
         record.attributes() == null ? Map.of() : record.attributes());
     attributes.put("source", "existing-target-default");

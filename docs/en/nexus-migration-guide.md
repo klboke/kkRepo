@@ -53,14 +53,16 @@ Migration runs in this order:
 ## Before Migration
 
 - Confirm kkrepo is deployed and connected to production MySQL or PostgreSQL.
-- Create a blob store named `default` in kkrepo first. OSS/S3 blob store is recommended for production.
+- kkRepo uses the target blob store named `default` as a configuration template when creating stores with the same names as the source Nexus stores. OSS/S3 is recommended for production.
 - Confirm the source Nexus account has migration permissions. The source Nexus admin account is recommended.
 - Enable script capability on the source Nexus, as described in "Source Script Capability Configuration" below.
 - Keep source Nexus accessible during the migration window so multiple incremental sync rounds and follow-up checks can be performed.
 
 ## Metadata Migration
 
-Open the `Nexus Metadata` page in the kkrepo `/admin/` console and fill in source Nexus URL, username, and password.
+Open `Nexus Metadata` in the kkRepo `/admin/` console. If the target lacks `default`, click `Create blob store` and complete the dialog. The name is preset and the page keeps any source details you have entered. If you created the store elsewhere, click `Refresh` to check again.
+
+`Configured` confirms that `default` exists. You can check read and write access under `Repository > Blob Stores`. Enter the source Nexus URL, username, and password to run preflight.
 
 1. Click `Run preflight` to check script capability, account permissions, repository/blob store/security configuration, and unsupported items.
 2. Resolve blocking issues based on preflight results, such as disabled script capability, insufficient account permissions, or local user password hashes that cannot be compensated.
