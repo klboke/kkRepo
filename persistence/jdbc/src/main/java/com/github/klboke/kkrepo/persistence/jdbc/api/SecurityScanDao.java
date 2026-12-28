@@ -108,6 +108,8 @@ public interface SecurityScanDao {
    * <p>The recent window gives rolling-upgrade writes from an older binary a fast path even after
    * the cyclic primary-key cursor passed their assets. The bounded cyclic page is the
    * correctness backstop for long transactions, null timestamps, and any other missed event.
+   *
+   * <p>Also requeues npm scans that replicas with a different subject identity cancelled.
    */
   ReconciliationPage reconcileArtifactChanges(
       long afterAssetId, Instant recentSince, int maxRecentItems, int maxPageItems);

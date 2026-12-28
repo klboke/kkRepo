@@ -32,6 +32,7 @@ class PostgreSqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
       "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
       "securityScanningPausesExhaustedRematchesForOneHour",
+      "securityScanningRequeuesNpmScansCancelledForAnOldIdentity",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
       "securityScanningUsesIdlePolicyTurnsForNewUploads",
       "securityScanningPrioritizesContentEventsDuringRecentBackfill",

@@ -80,7 +80,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -93,6 +95,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.Test;
@@ -5744,6 +5747,81 @@ public abstract class PersistenceApiContract {
           task.id(), task.leaseToken(), "BROKEN", "broken", expected.getKey()));
       assertEquals(expected.getValue(), scheduled.get());
     }
+  }
+
+  @Test
+  void securityScanningRequeuesNpmScansCancelledForAnOldIdentity() {
+    SecurityScanDao scans = stores().securityScanning();
+    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "identity-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    Map<Long, SecurityScanDao.RepositoryScanConfig> configs = new HashMap<>();
+    Map<String, Long> assets = new LinkedHashMap<>();
+    for (String name : List.of("legacy", "operator", "maven")) {
+      var format = name.equals("maven") ? RepositoryFormat.MAVEN2 : RepositoryFormat.NPM;
+      long repo = createRepository("identity-" + name, format);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      long blob = stores().assets().insertBlob(blob(store, "identity/" + name, name));
+      long asset = stores().assets().insertAsset(new AssetRecord(
+          null, repo, null, blob, format, name, PersistenceHashes.pathHash(name), name,
+          "tarball", "application/gzip", 42L, null, now, Map.of()));
+      configs.put(asset, scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+          repo, true, profile.id(), true, true, EnforcementMode.ENFORCE, PolicyAction.BLOCK,
+          PolicyAction.BLOCK, PolicyAction.ALLOW, null, null, 1, now, now)));
+      assertEquals(1, scans.recordArtifactContentChange(asset));
+      assets.put(name, asset);
+    }
+    Function<String, List<Long>> enqueue = key -> inTransaction(() -> {
+      List<Long> ids = new ArrayList<>();
+      for (var candidate : scans.claimCandidates(10)) {
+        var config = configs.get(candidate.assetId());
+        ids.add(scans.enqueueCandidateTask(new SecurityScanDao.TaskDraft(
+            config.repositoryId(), candidate.assetId(), SubjectKind.ASSET_BLOB, key,
+            candidate.contentGeneration(), profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+            RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "system",
+            UUID.randomUUID().toString(), null, now), config));
+        assertTrue(scans.markCandidateEnqueued(
+            candidate.assetId(), candidate.contentGeneration()));
+      }
+      return ids;
+    });
+    Supplier<Integer> reconcile = () -> inTransaction(
+        () -> scans.reconcileArtifactChanges(0, now.minusSeconds(60), 10, 10)).markedAssets();
+
+    long operatorTask = enqueue.apply("sha256:old").stream()
+        .filter(id -> scans.findTask(id).orElseThrow().assetId().equals(assets.get("operator")))
+        .findFirst().orElseThrow();
+    assertTrue(scans.cancelTask(operatorTask, now));
+    assertEquals(0, reconcile.get(), "live tasks and operator cancellations stay as they are");
+    var claimed = inTransaction(() -> scans.claimTasks("upgraded", now, now.plusSeconds(60), 10));
+    assertEquals(2, claimed.size());
+    assertEquals(0, reconcile.get());
+    claimed.forEach(task ->
+        assertTrue(scans.cancelClaimedTask(task.id(), task.leaseToken(), now)));
+
+    assertEquals(1, reconcile.get());
+    assertEquals(0, reconcile.get());
+    long legacy = assets.get("legacy");
+    assertEquals(PolicyDecision.BLOCK_PENDING,
+        scans.findAssetState(legacy, profile.id()).orElseThrow().policyDecision());
+    long replacement = enqueue.apply("npm-package-v2:sha256:old").getFirst();
+    assertEquals(0, reconcile.get());
+    assertTrue(enqueue.apply("npm-package-v2:sha256:old").isEmpty());
+    var runnable = inTransaction(
+        () -> scans.claimTasks("upgraded", now, now.plusSeconds(60), 10));
+    assertEquals(List.of(replacement), runnable.stream().map(SecurityScanDao.ScanTask::id).toList());
+    assertEquals(legacy, runnable.getFirst().assetId());
+    assertEquals(1, runnable.getFirst().contentGeneration());
+
+    // An older replica can still cancel the replacement. If the asset then left the scan scope,
+    // the recovery must not repeat on every pass.
+    assertTrue(scans.cancelClaimedTask(
+        replacement, runnable.getFirst().leaseToken(), now));
+    assertEquals(1, reconcile.get());
+    assertTrue(scans.markCandidateEnqueued(legacy, 1));
+    assertEquals(0, reconcile.get());
   }
 
   private long seedRematchResult(

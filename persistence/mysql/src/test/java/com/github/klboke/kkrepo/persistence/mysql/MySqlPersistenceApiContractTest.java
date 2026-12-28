@@ -29,6 +29,7 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
       "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
       "securityScanningPausesExhaustedRematchesForOneHour",
+      "securityScanningRequeuesNpmScansCancelledForAnOldIdentity",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
       "securityScanningUsesIdlePolicyTurnsForNewUploads",
       "securityScanningPrioritizesContentEventsDuringRecentBackfill",
