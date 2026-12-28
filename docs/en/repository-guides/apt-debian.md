@@ -84,6 +84,12 @@ and published metadata unchanged. A new signing key queues the affected distribu
 background publication after commit. Check the active key and each suite's signing revision
 at `GET /internal/repositories/{name}/apt/status` before retiring the previous key.
 
+For a non-flat proxy, sending `aptSigning` to `POST /service/rest/v1/repositories/apt/proxy`
+or its named `PUT` endpoint enables `RESIGN`. Clients must trust the local signing key.
+The first request can take longer because it validates the upstream indexes and packages
+before publishing the local archive. See [Proxy Modes](#proxy-modes) for size limits.
+A proxy created without this block defaults to `PASSTHROUGH`. Flat proxies reject signing.
+
 ## Configure APT Clients
 
 Create the scoped keyring directory, download the repository key, and make it readable by APT:

@@ -75,6 +75,11 @@ kkrepo credential secret 加密落库，API 永不回显；恢复后必须使用
 重新签发受影响的发行版元数据。停用旧密钥前，可通过 `GET /internal/repositories/{name}/apt/status`
 确认当前密钥及各发行版的签名版本。
 
+非扁平 Proxy 仓库在 `POST /service/rest/v1/repositories/apt/proxy` 或对应的具名 `PUT` 请求中
+提交 `aptSigning` 后会启用 `RESIGN`，客户端需要信任本地签名公钥。首次请求发布本地元数据前
+需要校验上游索引和软件包，可能耗时较长，容量限制见下文代理模式说明。
+创建 Proxy 时省略该字段默认使用 `PASSTHROUGH`。扁平仓库仅支持透传，提交签名配置会被拒绝。
+
 ## 配置 APT 客户端
 
 创建独立 keyring 目录，下载仓库公钥，并设置 APT 可读权限：

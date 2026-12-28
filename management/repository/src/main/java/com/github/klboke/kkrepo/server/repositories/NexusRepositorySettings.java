@@ -13,13 +13,13 @@ import java.util.Map;
 import java.util.Objects;
 
 /** The list, summary and edit forms are distinct Nexus representations. */
-record NexusRepositorySettings(RepositoryView view, NexusFields options, List<String> policies) {
+record NexusRepositorySettings(RepositoryView view, NexusFields options, List<String> policies, boolean yumSigning) {
   boolean oci() {
     return options.flag("oci", false);
   }
 
   NexusRepositorySettings withPolicies(List<String> names) {
-    return new NexusRepositorySettings(view, options, names);
+    return new NexusRepositorySettings(view, options, names, yumSigning);
   }
 
   static NexusRepositorySettings from(RepositoryView view, RepositoryRecord record) {
@@ -31,7 +31,8 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
       if (record.layoutPolicy() != null) maven.put("layoutPolicy", record.layoutPolicy());
       options = maven;
     }
-    return new NexusRepositorySettings(view, new NexusFields(options), List.of());
+    return new NexusRepositorySettings(view, new NexusFields(options), List.of(),
+        record.attributes() != null && Boolean.TRUE.equals(record.attributes().get("yumSigningConfigured")));
   }
 
   Map<String, Object> summary(String origin) {
@@ -114,6 +115,10 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
     row.put("httpClient", http);
   }
 
+  private static Map<String, String> maskedSigning() {
+    return Map.of("keypair", NexusRepositoryRequest.Signing.MASK);
+  }
+
   private void addFormat(Map<String, Object> row) {
     if (view.format() == RepositoryFormat.MAVEN2 && view.type() != RepositoryType.GROUP) {
       row.put("maven", Map.of(
@@ -126,12 +131,16 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
     if (view.apt() != null) {
       if (view.type() == RepositoryType.HOSTED) {
         row.put("apt", Map.of("distribution", view.apt().distribution()));
-        row.put("aptSigning", Map.of("keypair", NexusRepositoryRequest.AptSigning.MASK));
       } else {
         row.put("apt", Map.of("distribution", view.apt().distribution(), "flat", view.apt().flat(),
             "enforceDistribution", view.apt().enforceDistribution()));
       }
+      if ("RESIGN".equals(view.apt().metadataMode())) row.put("aptSigning", maskedSigning());
     }
+    if (view.alpine() != null && "RESIGN".equals(view.alpine().metadataMode())) {
+      row.put("alpineSigning", maskedSigning());
+    }
+    if (view.format() == RepositoryFormat.YUM && yumSigning) row.put("yumSigning", maskedSigning());
     if (view.pypi() != null) row.put("pypi", Map.of("suffix", view.pypi().indexPath(), "removeQuarantinedVersions", false));
     if (view.yum() != null) {
       row.put("yum", Map.of("repodataDepth", view.yum().repodataDepth(), "deployPolicy", view.yum().deployPolicy()));

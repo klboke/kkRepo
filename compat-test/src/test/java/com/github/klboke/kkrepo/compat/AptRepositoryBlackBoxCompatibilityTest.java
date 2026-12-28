@@ -490,7 +490,7 @@ class AptRepositoryBlackBoxCompatibilityTest {
               && checksum.path().endsWith("/" + filename)),
           () -> "Release must contain SHA256 for " + filename);
     }
-    assertTrue(verifyDetached(
+    assertTrue(AptCompatibilityFixtures.verifyDetached(
         snapshot.releaseBytes(), snapshot.releaseSignature(), snapshot.publicKey()),
         repository + " Release.gpg must verify with gpg.key");
     assertTrue(verifyInRelease(snapshot.inRelease(), snapshot.publicKey()),
@@ -700,25 +700,6 @@ class AptRepositoryBlackBoxCompatibilityTest {
         // Best-effort cleanup for opt-in live fixtures.
       }
     }
-  }
-
-  private static boolean verifyDetached(byte[] content, byte[] signature, String publicArmor)
-      throws Exception {
-    PGPPublicKeyRingCollection keys = new PGPPublicKeyRingCollection(
-        PGPUtil.getDecoderStream(new ByteArrayInputStream(
-            publicArmor.getBytes(StandardCharsets.UTF_8))),
-        new JcaKeyFingerprintCalculator());
-    PGPObjectFactory objects = new PGPObjectFactory(
-        PGPUtil.getDecoderStream(new ByteArrayInputStream(signature)),
-        new JcaKeyFingerprintCalculator());
-    Object value = objects.nextObject();
-    assertTrue(value instanceof PGPSignatureList, "detached signature packet expected");
-    PGPSignature signed = ((PGPSignatureList) value).get(0);
-    PGPPublicKey key = keys.getPublicKey(signed.getKeyID());
-    assertNotNull(key, "signature key must exist in gpg.key");
-    signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider("BC"), key);
-    signed.update(content);
-    return signed.verify();
   }
 
   private static boolean verifyInRelease(String inRelease, String publicArmor) throws Exception {

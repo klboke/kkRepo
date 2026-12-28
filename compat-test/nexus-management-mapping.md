@@ -67,8 +67,16 @@ to an empty value in the lab to compare only explicitly assigned roles.
   Typed reads return `apt.distribution` and a masked `aptSigning.keypair`. The proxy-only fields
   `flat` and `enforceDistribution` break strict decoding of hosted settings.
   `AptRepositoryBlackBoxCompatibilityTest` checks both servers with the same signing fixture,
-  including upload and verification against the supplied public key. Signing imports through
-  these settings remain unsupported for APT proxy, Yum and Alpine.
+  including upload and verification against the supplied public key.
+- APT proxy accepts `aptSigning` on non-flat archives and switches to verified local publication.
+  Alpine hosted, proxy and group accept `alpineSigning` with an RSA PKCS#8 key. An online re-signing
+  proxy must also have trusted upstream keys configured through kkRepo. `AlpineRepositoryBlackBoxCompatibilityTest`
+  compares key filenames, signed indexes and package downloads.
+- Yum proxy and group accept `yumSigning` for detached signatures of `repodata/repomd.xml`.
+  `NugetRubygemsYumRepositoryBlackBoxCompatibilityTest` verifies signed group metadata in release
+  subdirectories. Hosted RPM uploads and package signatures are unchanged. For all signing blocks,
+  typed settings reads mask the key and omit the passphrase. A masked or omitted key preserves the
+  active key on update.
 - File, S3 and Azure configurations use the existing storage backends. Secrets are write-only.
   Quotas report usage and do not block uploads. Remaining-space quotas require a file store.
   Check bucket connectivity separately from a configuration refresh.

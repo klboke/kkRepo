@@ -12,7 +12,10 @@ import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValu
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringOrNull;
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringValue;
 
+import com.github.klboke.kkrepo.server.alpine.AlpineIndexArchive;
+import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
 import com.github.klboke.kkrepo.server.apt.AptSigningService;
+import com.github.klboke.kkrepo.server.yum.YumSigningService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
@@ -137,6 +140,8 @@ public class RepositoryService implements RepositoryQueries {
   private ConanRegistryDao conanRegistry;
   private AptRegistryDao aptRegistry;
   private AptSigningService aptSigning;
+  private AlpineSigningService alpineSigning;
+  private YumSigningService yumSigning;
   private AlpineRegistryDao alpineRegistry;
   private RRegistryDao rRegistry;
   private HuggingFaceRegistryDao huggingFaceRegistry;
@@ -235,8 +240,11 @@ public class RepositoryService implements RepositoryQueries {
   }
 
   @Autowired
-  void setAptSigning(AptSigningService aptSigning) {
+  void setSigningServices(AptSigningService aptSigning, AlpineSigningService alpineSigning,
+      YumSigningService yumSigning) {
     this.aptSigning = aptSigning;
+    this.alpineSigning = alpineSigning;
+    this.yumSigning = yumSigning;
   }
 
   @Autowired(required = false)
@@ -384,12 +392,22 @@ public class RepositoryService implements RepositoryQueries {
     return create(input.command(), input);
   }
 
-  private boolean applyAptSigning(long repositoryId, NexusRepositoryRequest.AptSigning signing) {
-    if (signing == null) return false;
+  private boolean importSigningKey(long id, RepositoryRecord repository, NexusRepositoryRequest input) {
+    if (input == null || input.signing() == null) return false;
+    var key = input.signing();
     try {
-      return aptSigning.importIfChanged(repositoryId, signing.keypair(), signing.passphrase());
+      return switch (repository.format()) {
+        case APT -> aptSigning.importIfChanged(id, key.keypair(), key.passphrase());
+        case ALPINE -> alpineSigning.importIfChanged(id, key.keypair(), key.passphrase(),
+            readAlpineAttributes(repository).signatureType());
+        case YUM -> {
+          yumSigning.importKey(id, key.keypair(), key.passphrase());
+          yield true;
+        }
+        default -> throw new RepositoryValidationException("Unsupported signing key import");
+      };
     } catch (IllegalArgumentException invalidKey) {
-      throw new RepositoryValidationException("Invalid APT signing key or passphrase");
+      throw new RepositoryValidationException("Invalid " + repository.format().name() + " signing key or passphrase");
     }
   }
 
@@ -410,6 +428,9 @@ public class RepositoryService implements RepositoryQueries {
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
     if (!options.isEmpty()) attributes.put("nexus", options);
+    if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
+      attributes.put("yumSigningConfigured", true);
+    }
     attributes.put("recipe", recipe.name());
     applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
@@ -432,7 +453,7 @@ public class RepositoryService implements RepositoryQueries {
     AlpineSettings alpine = null;
     if (recipe.format() == RepositoryFormat.ALPINE) {
       alpine = normalizeAlpine(command.alpine(), recipe.type(), name);
-      validateAlpineOperationalSettings(alpine, recipe.type(), online);
+      validateAlpineOperationalSettings(alpine, recipe.type(), online, input != null);
       attributes.put("alpine", alpineAttributes(alpine));
     }
     PypiSettings pypi = null;
@@ -478,7 +499,7 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl, versionPolicy, layoutPolicy, writePolicy,
         strict, attributes);
     long id = repositoryDao.insert(toInsert);
-    if (input != null) applyAptSigning(id, input.aptSigning());
+    importSigningKey(id, toInsert, input);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
         && apt != null && hasConcreteAptDistribution(apt.distribution())) {
@@ -564,6 +585,9 @@ public class RepositoryService implements RepositoryQueries {
       if (options.isEmpty()) attributes.remove("nexus");
       else attributes.put("nexus", options);
     }
+    if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
+      attributes.put("yumSigningConfigured", true);
+    }
     attributes.put("recipe", recipe.name());
     applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
@@ -598,7 +622,7 @@ public class RepositoryService implements RepositoryQueries {
       AlpineSettings current = readAlpineAttributes(existing);
       AlpineSettings merged = mergeAlpine(
           current, command.alpine(), existing.type(), existing.name());
-      validateAlpineOperationalSettings(merged, existing.type(), online);
+      validateAlpineOperationalSettings(merged, existing.type(), online, input != null);
       attributes.put("alpine", alpineAttributes(merged));
     }
     if (recipe.format() == RepositoryFormat.PYPI && existing.type() == RepositoryType.PROXY) {
@@ -664,6 +688,7 @@ public class RepositoryService implements RepositoryQueries {
             : routingRules.binding(recipe.type(), command.routingRuleName(), existing.routingRuleId()), proxyRemoteUrl,
         versionPolicy, layoutPolicy, writePolicy, strict, attributes);
     repositoryDao.update(toUpdate);
+    boolean rotated = importSigningKey(existing.id(), toUpdate, input);
     if (policies != null) cleanupBindings.replacePolicies(existing.id(), recipe.format(), policies);
     if (rebuildYumMetadata && indexRebuildDao != null) {
       // First initialization repairs legacy repositories; later saves rebuild only on depth changes.
@@ -671,12 +696,18 @@ public class RepositoryService implements RepositoryQueries {
       indexRebuildDao.enqueue(existing.id(), RepositoryIndexRebuildDao.YUM_METADATA);
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
-      updateAptSuites(existing, toUpdate, input);
+      updateAptSuites(existing, toUpdate, input != null, rotated);
     }
+    boolean alpineChanged = false;
     if (recipe.format() == RepositoryFormat.ALPINE && alpineRegistry != null) {
       AlpineSettings settings = readAlpineAttributes(toUpdate);
-      ensureConfiguredAlpineNamespaces(existing.id(), settings);
-      markAlpineSuitesDirty(existing.id());
+      alpineChanged = input == null || rotated || existing.online() != online
+          || !settings.equals(readAlpineAttributes(existing))
+          || !java.util.Objects.equals(existing.proxyRemoteUrl(), proxyRemoteUrl);
+      if (alpineChanged) ensureConfiguredAlpineNamespaces(existing.id(), settings);
+      if (existing.type() == RepositoryType.GROUP && command.group() == null && alpineChanged) {
+        markAlpineSuitesDirty(existing.id());
+      }
     }
     if (recipe.format() == RepositoryFormat.R && rRegistry != null) {
       rRegistry.ensureSuite(existing.id(), "src/contrib", java.time.Instant.now());
@@ -689,6 +720,9 @@ public class RepositoryService implements RepositoryQueries {
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
       List<Long> memberIds = resolveMemberIds(name, recipe.format(), command.group());
+      if (recipe.format() == RepositoryFormat.ALPINE && !alpineChanged) {
+        alpineChanged = !memberNames(existing).equals(command.group().memberNames());
+      }
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -698,7 +732,7 @@ public class RepositoryService implements RepositoryQueries {
       invalidateAnsibleGroupBindings(existing.format(), existing.id());
       invalidateCondaGroupBindings(existing.format(), existing.id());
       invalidateConanGroupBindings(existing.format(), existing.id());
-      invalidateAlpineGroupSnapshots(existing.format(), existing.id());
+      if (alpineChanged) invalidateAlpineGroupSnapshots(existing.format(), existing.id());
       invalidateRGroupSnapshots(existing.format(), existing.id());
     } else if (recipe.type() == RepositoryType.GROUP
         && existing.format() == RepositoryFormat.HELM
@@ -715,8 +749,11 @@ public class RepositoryService implements RepositoryQueries {
       invalidateAnsibleContainingGroupBindings(existing.format(), existing.id(), new HashSet<>());
       invalidateCondaMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
       invalidateConanMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
-      invalidateAlpineMemberAndContainingGroups(
-          existing.format(), existing.id(), new HashSet<>());
+      if (alpineChanged) {
+        // Unpublished proxy namespaces are built lazily after upstream verification.
+        markAlpineSuitesDirty(existing.id(), existing.type() == RepositoryType.PROXY);
+        invalidateAlpineContainingGroups(existing.format(), existing.id(), new HashSet<>());
+      }
       invalidateRMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
     }
 
@@ -727,11 +764,16 @@ public class RepositoryService implements RepositoryQueries {
     return get(name);
   }
 
-  private void updateAptSuites(RepositoryRecord existing, RepositoryRecord updated, NexusRepositoryRequest input) {
+  private void updateAptSuites(RepositoryRecord existing, RepositoryRecord updated, boolean nexus, boolean rotated) {
     AptSettings settings = readAptAttributes(updated);
     String distribution = settings.distribution();
     long id = existing.id();
-    if (input != null && applyAptSigning(id, input.aptSigning())) {
+    if (rotated) {
+      // When enabling proxy re-signing, the first metadata request must verify and materialize
+      // the upstream projection before the worker can sign it.
+      if (existing.type() == RepositoryType.PROXY && !"RESIGN".equals(readAptAttributes(existing).metadataMode())) {
+        return;
+      }
       // The shared publisher sees the new key and all dirty suites together after commit.
       Set<String> suites = new LinkedHashSet<>(aptRegistry.listDistributions(id));
       if (hasConcreteAptDistribution(distribution)) suites.add(distribution);
@@ -740,7 +782,8 @@ public class RepositoryService implements RepositoryQueries {
     }
     if (!hasConcreteAptDistribution(distribution)) return;
     boolean hosted = existing.type() == RepositoryType.HOSTED;
-    if (input != null && hosted && settings.equals(readAptAttributes(existing))) return;
+    if (nexus && settings.equals(readAptAttributes(existing))
+        && java.util.Objects.equals(existing.proxyRemoteUrl(), updated.proxyRemoteUrl())) return;
     aptRegistry.ensureSuite(id, distribution, java.time.Instant.now());
     if (hosted || "RESIGN".equals(settings.metadataMode())) {
       aptRegistry.markSuiteDirty(id, distribution, java.time.Instant.now());
@@ -1166,9 +1209,14 @@ public class RepositoryService implements RepositoryQueries {
   }
 
   private void markAlpineSuitesDirty(long repositoryId) {
+    markAlpineSuitesDirty(repositoryId, false);
+  }
+
+  private void markAlpineSuitesDirty(long repositoryId, boolean publishedOnly) {
     if (alpineRegistry == null) return;
     java.time.Instant now = java.time.Instant.now();
     for (AlpineRegistryDao.SuiteState state : alpineRegistry.listSuites(repositoryId)) {
+      if (publishedOnly && state.publishedRevision() == 0) continue;
       alpineRegistry.markSuiteDirty(repositoryId, state.distribution(), now);
     }
   }
@@ -1178,13 +1226,6 @@ public class RepositoryService implements RepositoryQueries {
     if (format != RepositoryFormat.ALPINE || alpineRegistry == null) return;
     markAlpineSuitesDirty(groupRepositoryId);
     invalidateAlpineContainingGroups(format, groupRepositoryId, new HashSet<>());
-  }
-
-  private void invalidateAlpineMemberAndContainingGroups(
-      RepositoryFormat format, long repositoryId, Set<Long> visited) {
-    if (format != RepositoryFormat.ALPINE || alpineRegistry == null) return;
-    markAlpineSuitesDirty(repositoryId);
-    invalidateAlpineContainingGroups(format, repositoryId, visited);
   }
 
   private void invalidateAlpineContainingGroups(
@@ -1907,7 +1948,14 @@ public class RepositoryService implements RepositoryQueries {
   }
 
   private static void validateAlpineOperationalSettings(
-      AlpineSettings settings, RepositoryType type, boolean online) {
+      AlpineSettings settings, RepositoryType type, boolean online, boolean nexus) {
+    if (nexus && !settings.upstreamPublicKeys().isEmpty()) {
+      try {
+        AlpineIndexArchive.validateTrustedKeys(settings.upstreamPublicKeys());
+      } catch (IllegalArgumentException invalid) {
+        throw new RepositoryValidationException(invalid.getMessage());
+      }
+    }
     if (online && type == RepositoryType.PROXY && "RESIGN".equals(settings.metadataMode())
         && (!settings.verifyUpstreamSignatures() || settings.upstreamPublicKeys().isEmpty())) {
       throw new RepositoryValidationException(

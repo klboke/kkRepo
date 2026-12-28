@@ -796,11 +796,18 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
       saveKkRepoRepository(config, repository, """
           {"name":"%s","recipe":"yum-hosted","online":true,"blobStoreName":"default","hosted":{"writePolicy":"ALLOW"},"yum":{"repodataDepth":1}}
           """.formatted(repository));
-      saveNexusRepository(config, "/service/rest/v1/repositories/yum/group", groupRepository, """
-          {"name":"%s","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true},"group":{"memberNames":["%s"]}}
-          """.formatted(groupRepository, repository));
-      saveKkRepoGroup(config, groupRepository, "yum-group", List.of(repository));
+      var signing = AptCompatibilityFixtures.signingKey("Yum metadata fixture <yum@example.invalid>");
+      var group = MAPPER.createObjectNode().put("name", groupRepository).put("online", true);
+      group.putObject("storage").put("blobStoreName", "default").put("strictContentTypeValidation", true);
+      group.putObject("group").putArray("memberNames").add(repository);
+      group.putObject("yumSigning").put("keypair", signing.privateArmor());
       for (Endpoint endpoint : List.of(config.nexus, config.nexusPlus)) {
+        String path = "/service/rest/v1/repositories/yum/group";
+        byte[] body = MAPPER.writeValueAsBytes(group);
+        assertEquals(201, send(endpoint.raw(path).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body))).status());
+        assertEquals(204, send(endpoint.raw(path + "/" + groupRepository).header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofByteArray(body))).status());
         assertEquals(400, put(endpoint.repository(repository, filename), rpm,
             "application/x-rpm").status(), endpoint.name() + " rejects shallow RPM paths");
         // Two independent release roots, with a deeper RPM path in the second one.
@@ -819,6 +826,11 @@ class NugetRubygemsYumRepositoryBlackBoxCompatibilityTest {
               Thread.sleep(1000);
             }
             assertEquals(200, repomd.status(), endpoint.name() + " " + release + "repomd");
+            if (readRepository.equals(groupRepository)) {
+              Exchange signature = get(endpoint.repository(readRepository, release + "repodata/repomd.xml.asc"));
+              assertEquals(200, signature.status(), endpoint.name() + " " + release + "detached signature");
+              assertTrue(AptCompatibilityFixtures.verifyDetached(repomd.body(), signature.body(), signing.publicArmor()));
+            }
             var metadata = javax.xml.parsers.DocumentBuilderFactory.newInstance()
                 .newDocumentBuilder().parse(new ByteArrayInputStream(repomd.body()));
             var entries = metadata.getElementsByTagName("data");

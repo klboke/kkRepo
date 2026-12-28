@@ -10,6 +10,9 @@ import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryRecipes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
+import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
+import com.github.klboke.kkrepo.server.yum.YumSigningService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
 import com.github.klboke.kkrepo.server.apt.AptSigningService;
@@ -72,7 +75,7 @@ class NexusRepositoryControllerTest {
     var registry = mock(AptRegistryDao.class);
     var signing = mock(AptSigningService.class);
     service.setAptRegistry(registry);
-    service.setAptSigning(signing);
+    service.setSigningServices(signing, null, null);
     var body = config("debs");
     body.put("apt", Map.of("distribution", "stable"));
     body.put("aptSigning", Map.of("keypair", "fixture-armor", "passphrase", "fixture-pass"));
@@ -122,14 +125,126 @@ class NexusRepositoryControllerTest {
       body.remove(key);
     }
     var signing = mock(AptSigningService.class);
-    service.setAptSigning(signing);
+    service.setSigningServices(signing, null, null);
     body.put("aptSigning", Map.of("keypair", "private-fixture"));
-    assertThrows(ResponseStatusException.class, () -> controller.create("apt", "proxy", body, request));
+    assertThrows(ResponseStatusException.class, () -> controller.create("yum", "hosted", body, request));
     when(signing.importIfChanged(anyLong(), eq("private-fixture"), isNull()))
         .thenThrow(new IllegalArgumentException("private-fixture"));
     var failure = assertThrows(RepositoryValidationException.class,
         () -> controller.create("apt", "hosted", body, request));
     assertEquals("Invalid APT signing key or passphrase", failure.getMessage());
+  }
+
+  @Test
+  void proxyAptSigningEnablesResignAndDoesNotRebuildOnReplay() {
+    var registry = mock(AptRegistryDao.class);
+    var signing = mock(AptSigningService.class);
+    service.setAptRegistry(registry);
+    service.setSigningServices(signing, null, null);
+    var input = proxy();
+    input.put("apt", Map.of("distribution", "stable", "flat", false));
+    input.put("aptSigning", Map.of("keypair", "fixture", "passphrase", "pass"));
+    controller.create("apt", "proxy", input, request);
+    var repo = service.get("remote");
+    assertEquals("RESIGN", repo.apt().metadataMode());
+    verify(signing).importIfChanged(repo.id(), "fixture", "pass");
+    var settings = controller.getSettings("apt", "proxy", "remote", request);
+    assertEquals(Map.of("keypair", "****"), settings.get("aptSigning"));
+    controller.update("apt", "proxy", "remote", settings, request);
+    controller.update("apt", "proxy", "remote", input, request);
+    verify(registry, never()).markSuiteDirty(anyLong(), anyString(), any());
+    input.put("apt", Map.of("distribution", "stable", "flat", true));
+    assertThrows(RepositoryValidationException.class,
+        () -> controller.update("apt", "proxy", "remote", input, request));
+  }
+
+  @Test
+  void enablingAptProxySigningWaitsForTheFirstVerifiedProjection() {
+    var registry = mock(AptRegistryDao.class);
+    var signing = mock(AptSigningService.class);
+    service.setAptRegistry(registry);
+    service.setSigningServices(signing, null, null);
+    var input = proxy();
+    input.put("apt", Map.of("distribution", "stable", "flat", false));
+    controller.create("apt", "proxy", input, request);
+    var repo = service.get("remote");
+    assertEquals("PASSTHROUGH", repo.apt().metadataMode());
+    when(signing.importIfChanged(repo.id(), "fixture", null)).thenReturn(true);
+    input.put("aptSigning", Map.of("keypair", "fixture"));
+    controller.update("apt", "proxy", "remote", input, request);
+    assertEquals("RESIGN", service.get("remote").apt().metadataMode());
+    verify(registry, never()).markSuiteDirty(anyLong(), anyString(), any());
+  }
+
+  @Test
+  void yumSigningIsWriteOnlyOnProxyAndGroupAndPreservedByUnrelatedUpdates() {
+    var signing = mock(YumSigningService.class);
+    service.setSigningServices(null, null, signing);
+    var remote = proxy();
+    var group = config("group");
+    group.put("group", Map.of("memberNames", List.of("remote")));
+    for (var input : List.of(remote, group)) {
+      String type = input == remote ? "proxy" : "group";
+      String name = (String) input.get("name");
+      input.put("yumSigning", Map.of("keypair", "fixture", "passphrase", "pass"));
+      controller.create("yum", type, input, request);
+      long id = service.get(name).id();
+      verify(signing).importKey(id, "fixture", "pass");
+      var detail = controller.getSettings("yum", type, name, request);
+      assertEquals(Map.of("keypair", "****"), detail.get("yumSigning"));
+      controller.update("yum", type, name, detail, request);
+      input.put("yumSigning", Map.of("keypair", "rotated"));
+      controller.update("yum", type, name, input, request);
+      verify(signing).importKey(id, "rotated", null);
+      input.remove("yumSigning");
+      controller.update("yum", type, name, input, request);
+      assertEquals(detail.get("yumSigning"), controller.getSettings("yum", type, name, request).get("yumSigning"));
+    }
+    verifyNoMoreInteractions(signing);
+    var hosted = config("hosted");
+    hosted.put("yumSigning", Map.of("keypair", "fixture"));
+    assertThrows(ResponseStatusException.class, () -> controller.create("yum", "hosted", hosted, request));
+    assertFalse(controller.settings(request).toString().contains("fixture"));
+  }
+
+  @Test
+  void alpineProxyKeepsUpstreamTrustSeparateFromTheLocalSigner() throws Exception {
+    var registry = mock(AlpineRegistryDao.class);
+    var signing = mock(AlpineSigningService.class);
+    service.setAlpineRegistry(registry);
+    service.setSigningServices(null, signing, null);
+    var input = proxy();
+    input.put("alpineSigning", Map.of("keypair", "invalid"));
+    assertThrows(ResponseStatusException.class, () -> controller.create("alpine", "proxy", input, request));
+    String pem = "-----BEGIN PRIVATE KEY-----\nZml4dHVyZQ==\n-----END PRIVATE KEY-----";
+    input.put("alpineSigning", Map.of("keypair", pem));
+    assertThrows(RepositoryValidationException.class, () -> controller.create("alpine", "proxy", input, request));
+    input.put("online", false);
+    controller.create("alpine", "proxy", input, request);
+    var repository = service.get("remote");
+    assertEquals("RESIGN", repository.alpine().metadataMode());
+    assertTrue(repository.alpine().verifyUpstreamSignatures());
+    verify(signing).importIfChanged(repository.id(), pem, null, "RSA");
+    var detail = controller.getSettings("alpine", "proxy", "remote", request);
+    assertEquals(Map.of("keypair", "****"), detail.get("alpineSigning"));
+    controller.update("alpine", "proxy", "remote", detail, request);
+    verifyNoMoreInteractions(signing);
+    verify(registry, never()).listSuites(anyLong());
+    input.put("online", true);
+    input.put("alpine", Map.of("upstreamPublicKeys", List.of("public fixture")));
+    assertThrows(RepositoryValidationException.class, () -> controller.update("alpine", "proxy", "remote", input, request));
+    var generator = java.security.KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    String publicKey = "filename=fixture.rsa.pub\n-----BEGIN PUBLIC KEY-----\n"
+        + java.util.Base64.getEncoder().encodeToString(generator.generateKeyPair().getPublic().getEncoded())
+        + "\n-----END PUBLIC KEY-----";
+    input.put("alpine", Map.of("upstreamPublicKeys", List.of(publicKey)));
+    when(registry.listSuites(repository.id())).thenReturn(List.of(
+        new AlpineRegistryDao.SuiteState(repository.id(), "v3.23/main/x86_64", 0, null, 0, 0, null, null, null, null)));
+    controller.update("alpine", "proxy", "remote", input, request);
+    assertTrue(service.get("remote").online());
+    verify(registry).listSuites(repository.id());
+    verify(registry, never()).markSuiteDirty(anyLong(), anyString(), any());
   }
 
   @Test

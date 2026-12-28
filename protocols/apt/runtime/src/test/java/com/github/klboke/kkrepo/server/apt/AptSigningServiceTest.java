@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.core.security.OpenPgpKeyIds;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.signing.RepositoryCryptoProvider;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -177,7 +178,7 @@ class AptSigningServiceTest {
     PGPSignature signature = ((PGPSignatureList) objects.nextObject()).get(0);
     PGPPublicKey publicKey = publicKeys(publicArmor).getPublicKey(signature.getKeyID());
     signature.init(new JcaPGPContentVerifierBuilderProvider()
-        .setProvider(AptCryptoProvider.current()), publicKey);
+        .setProvider(RepositoryCryptoProvider.current()), publicKey);
     signature.update(contents);
     assertTrue(signature.verify());
   }
