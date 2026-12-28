@@ -19,7 +19,7 @@ kkrepo.tls.ca-certificates=/etc/kkrepo/internal-ca.pem
 
 证书会在内存中追加到当前 Java 信任库，默认公共 CA 保持受信任。如果显式配置了 `javax.net.ssl.trustStore`，则以该信任库作为已有证书来源。原信任库文件与 Java 全局 SSL 设置不会被修改，证书链、有效期和主机名校验保持启用。
 
-对于 LDAP 认证域，仅当所有配置的 URL 都使用 `ldaps://` 时才应用该证书包；证书必须与 URL 中的主机名匹配。
+对于 LDAP 认证域，仅当所有配置的 URL 都使用 `ldaps://` 时才应用该证书包；证书必须与 URL 中的主机名匹配。通过 `javax.net.ssl.keyStore` 配置的客户端证书仍会提供给 LDAP 服务器。
 
 每个副本在启动时加载一次证书包。请向所有副本部署相同文件，证书变更后重启所有副本。Kubernetes 可将同一个 ConfigMap 或 Secret 挂载到指定路径，更新后滚动部署。证书内容不会写入数据库或 Blob Store。
 

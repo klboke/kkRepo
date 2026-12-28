@@ -19,7 +19,7 @@ The file must contain one or more PEM `CERTIFICATE` blocks separated by whitespa
 
 Certificates are added to the active Java truststore in memory. Default public CA roots remain trusted. If `javax.net.ssl.trustStore` is explicitly configured, that store supplies the existing roots. The original truststore and global Java SSL settings are not modified. Certificate chain, validity, and hostname verification remain enabled.
 
-For LDAP realms, the bundle applies when every configured URL uses `ldaps://`; the certificate must match the host name in the URL.
+For LDAP realms, the bundle applies when every configured URL uses `ldaps://`; the certificate must match the host name in the URL. A client certificate configured with `javax.net.ssl.keyStore` is still offered to the LDAP server.
 
 Every replica loads its bundle once at startup. Deploy the same file to all replicas and restart them after certificate changes. On Kubernetes, mount the same ConfigMap or Secret at the configured path and roll out the deployment after updates. No certificate data is saved in the database or blob store.
 
