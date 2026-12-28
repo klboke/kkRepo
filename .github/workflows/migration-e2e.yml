@@ -313,6 +313,20 @@ jobs:
       - name: Start Nexus ${{ matrix.nexus-version }} and candidate kkrepo
         run: docker compose -f "$COMPOSE_FILE" up -d nexus ${{ matrix.candidate-service || 'kkrepo' }}
 
+      - name: Configure the Nexus hosted Galaxy upstream for proxy-cache migration
+        if: matrix.ansible-migration-enabled
+        run: |
+          set -euo pipefail
+          gateway="$(docker network inspect "${COMPOSE_PROJECT_NAME}_default" --format '{{(index .IPAM.Config 0).Gateway}}')"
+          test -n "$gateway"
+          {
+            echo "ANSIBLE_COMPAT_UPSTREAM_REPOSITORY=ansible-ci-upstream"
+            echo "ANSIBLE_COMPAT_UPSTREAM_URL=http://$gateway:$NEXUS_COMPAT_PORT/repository/ansible-ci-upstream/"
+            echo "ANSIBLE_COMPAT_PROXY_NAMESPACE=kkrepo_ci"
+            echo "ANSIBLE_COMPAT_PROXY_COLLECTION=upstream"
+            echo "ANSIBLE_COMPAT_PROXY_VERSION=1.0.0"
+          } >> "$GITHUB_ENV"
+
       - name: Prepare migration fixtures
         run: scripts/ci/live-compat-setup.sh
 

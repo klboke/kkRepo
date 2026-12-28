@@ -11,6 +11,14 @@ public interface MigrationPersistenceDialect {
     return false;
   }
 
+  /** Serialize publishers of a missing directory until the migration transaction ends. */
+  default void guardBrowseDirectory(JdbcOperations jdbc, long repositoryId, byte[] pathHash) {}
+
+  /** Matches the indexed candidate set. The worker checks the exact filename and checksum suffix. */
+  default String yumMetadataJobPredicate() {
+    return "repository_job_id = ? AND format = 'yum' AND source_path LIKE '%maven-metadata.xml%'";
+  }
+
   /** Shared clock for unzoned MySQL lease columns and PostgreSQL timestamptz. */
   default String leaseNow() {
     return "CURRENT_TIMESTAMP(3)";

@@ -147,7 +147,7 @@ For package/signature files: try members in order and return the first successfu
 - `protocols/arch/spec` module (path/identity/version/desc).
 - `protocols/arch/runtime` (`ArchService`, `ArchAssetSupport`, `ArchPackageInspector`, `ArchDatabase`).
 - `server.routing.arch.ArchProtocolHandler`.
-- `arch_signing_key` table and `ArchSigningKeyDao` (MySQL/PostgreSQL migration `V83__arch_signing_key.sql`).
+- `arch_signing_key` table and `ArchSigningKeyDao` (MySQL/PostgreSQL migration `V85__arch_signing_key.sql`).
 - `server.arch.ArchSigningService` and admin endpoints for import/generate/status/public key.
 - Security filter: PUT ADD/EDIT and delete support.
 - Upload definition and Components API upload.
