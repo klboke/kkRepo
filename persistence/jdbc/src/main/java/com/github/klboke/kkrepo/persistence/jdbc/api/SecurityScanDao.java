@@ -462,7 +462,9 @@ public interface SecurityScanDao {
 
   /**
    * Pages through snapshot mismatches and first-scan observation failures. Already scheduled
-   * rows count towards the page limit so the cursor can advance through a large backlog.
+   * rows count towards the page limit so the cursor can advance through a large backlog. A rematch
+   * that exhausted its attempts also counts as scheduled for one hour, so a permanently broken
+   * artifact cannot occupy the scanner while a transient outage still recovers.
    */
   List<SnapshotRematchCandidate> listSnapshotRematchCandidates(
       long profileId, long profileRevision, long scannerSnapshotId, long afterAssetId, int maxItems);

@@ -5707,6 +5707,45 @@ public abstract class PersistenceApiContract {
         "another asset sharing this blob still needs its own rematch");
   }
 
+  @Test
+  void securityScanningPausesExhaustedRematchesForOneHour() {
+    SecurityScanDao scans = stores().securityScanning();
+    long repo = createRepository("rematch-pause", RepositoryFormat.MAVEN2);
+    long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    long blob = stores().assets().insertBlob(blob(store, "scan/pause.jar", "pause"));
+    long asset = insertPendingScanAsset(repo, blob, "pause.jar", now);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "pause-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    var snapshot = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "new", now.minusSeconds(10),
+        "1".repeat(64), "2".repeat(64), now, true, Map.of()));
+    long run = seedRematchResult(repo, store, profile.id(), now, asset);
+    var rematch = new SecurityScanDao.SnapshotRematch(new SecurityScanDao.TaskDraft(
+        repo, asset, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+        1, profile.id(), 1, snapshot.id(), ScanStage.MATCH_ONLY,
+        RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        3, "worker", "pause", "snapshot:pause", now), blob, run);
+    Supplier<Boolean> scheduled = () -> scans.listSnapshotRematchCandidates(
+        profile.id(), 1, snapshot.id(), 0, 1).getFirst().alreadyScheduled();
+
+    for (var expected : Map.of(now, true, now.minusSeconds(7200), false).entrySet()) {
+      inReadCommittedTransaction(() -> scans.enqueueSnapshotRematches(List.of(rematch), snapshot));
+      var task = inTransaction(() -> scans.claimTasks("replica", now, now.plusSeconds(60), 1))
+          .getFirst();
+      var state = scans.findAssetState(asset, profile.id()).orElseThrow();
+      scans.upsertAssetStateIfCurrent(new SecurityScanDao.AssetSecurityState(
+          asset, profile.id(), 1, state.subjectIdentityHash(), run, ScanState.FAILED,
+          ScanCompleteness.COMPLETE, false, Severity.UNKNOWN, Map.of(), null, null,
+          PolicyDecision.ALLOW, "BROKEN", null, now, state.version()));
+      assertTrue(scans.failTask(
+          task.id(), task.leaseToken(), "BROKEN", "broken", expected.getKey()));
+      assertEquals(expected.getValue(), scheduled.get());
+    }
+  }
+
   private long seedRematchResult(
       long repositoryId, long blobStoreId, long profileId, Instant now, long... assets) {
     var scans = stores().securityScanning();

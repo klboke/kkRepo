@@ -32,6 +32,7 @@ import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -94,6 +95,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
       List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
           ScanTaskPriorities.POLICY);
+  private static final Duration FAILED_REMATCH_COOLDOWN = Duration.ofHours(1);
   private static final int PREFERRED_AUTOMATIC_SORT_PRIORITY =
       ScanTaskPriorities.VULNERABILITY_DATABASE + 1;
   private static final Comparator<ClaimCandidate> CLAIM_TIME_ORDER =
@@ -3800,7 +3802,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     // (asset_id, profile_id, content_generation).
     return jdbc.query("""
         SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
-               s.scan_state = 'STALE' AND (
+               s.scan_state IN ('STALE', 'FAILED') AND (
                  SELECT 1 FROM security_scan_task task
                  WHERE task.asset_id = s.asset_id
                    AND task.profile_id = s.profile_id
@@ -3809,7 +3811,12 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
                    AND COALESCE(task.requested_scanner_snapshot_id = ?, FALSE)
                    AND task.stage = 'MATCH_ONLY'
                    AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
-                   AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
+                   AND (
+                     (s.scan_state = 'STALE'
+                       AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT'))
+                     OR (s.scan_state = 'FAILED'
+                       AND task.status = 'FAILED' AND task.finished_at > ?)
+                   )
                  LIMIT 1
                ) IS NOT NULL AS already_scheduled
         FROM asset_security_state s
@@ -3853,7 +3860,9 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, (rs, rowNum) -> new SnapshotRematchCandidate(
             rs.getLong("asset_id"), rs.getLong("content_generation"),
             nullableLong(rs, "latest_scan_run_id"), rs.getBoolean("already_scheduled")),
-        profileRevision, scannerSnapshotId, profileId, Math.max(0, afterAssetId),
+        profileRevision, scannerSnapshotId,
+        nullableTimestamp(Instant.now().minus(FAILED_REMATCH_COOLDOWN)),
+        profileId, Math.max(0, afterAssetId),
         scannerSnapshotId, SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
   }
 
