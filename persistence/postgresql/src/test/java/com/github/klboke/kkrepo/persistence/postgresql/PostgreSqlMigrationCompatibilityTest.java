@@ -18,6 +18,24 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
       Integer.toString(MIGRATION_VERSIONS.get(MIGRATION_VERSIONS.size() - 1));
 
   @Test
+  void yumMetadataIndexCanReplaceAnInterruptedConcurrentBuild() throws Exception {
+    String path = "db/migration/postgresql/V81__yum_migration_metadata_index.sql";
+    try (InputStream stream = getClass().getResourceAsStream("/" + path + ".conf")) {
+      assertNotNull(stream);
+      assertEquals("executeInTransaction=false", new String(stream.readAllBytes(), StandardCharsets.UTF_8).trim());
+    }
+    jdbc().execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+      org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+          new org.springframework.core.io.ClassPathResource(path));
+      return null;
+    });
+    assertEquals(1, jdbc().queryForObject("""
+        SELECT COUNT(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname = 'idx_migration_yum_metadata' AND i.indisvalid AND i.indpred IS NOT NULL
+        """, Integer.class));
+  }
+
+  @Test
   void contentEventIndexesCanResumeAnInterruptedConcurrentBuild() throws Exception {
     String path = "db/migration/postgresql/V78__scan_content_event_priority.sql";
     try (InputStream stream = getClass().getResourceAsStream("/" + path + ".conf")) {

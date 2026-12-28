@@ -65,6 +65,11 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
   }
 
   @Override
+  protected Set<String> backendSpecificTables() {
+    return Set.of("migration_browse_guard");
+  }
+
+  @Override
   protected Set<String> databaseTables() {
     return backend.databaseTablesForContract();
   }

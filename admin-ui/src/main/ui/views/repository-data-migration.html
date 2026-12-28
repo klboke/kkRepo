@@ -17,10 +17,14 @@
                   <input id="repository-data-migration-metadata-since" type="text" autocomplete="off" placeholder="YYYY-MM-DD HH:mm">
                 </div>
               </div>
-              <label class="checkbox-field">
-                <input id="repository-data-migration-checksum-validation" type="checkbox" checked>
-                <span>Validate size</span>
-              </label>
+              <div class="checkbox-with-help">
+                <label class="checkbox-field"><input id="repository-data-migration-checksum-validation" type="checkbox" checked><span>Validate asset size</span></label>
+                <span class="field-help" tabindex="0" role="note"
+                  aria-label="Compare downloaded file sizes with the sizes recorded by the source. Yum maven-metadata.xml is always checked against the recorded size and SHA-256 when available. Hosted Yum repositories also check and repair bare checksum files. Proxy backups keep the source bytes."
+                  data-tooltip="Compare downloaded file sizes with the sizes recorded by the source. Yum maven-metadata.xml is always checked against the recorded size and SHA-256 when available. Hosted Yum repositories also check and repair bare checksum files. Proxy backups keep the source bytes.">
+                  <span class="lucide-icon icon-info" aria-hidden="true"></span>
+                </span>
+              </div>
               <label class="full-width"><span>Optional proxy repositories</span><textarea id="repository-data-migration-backup-proxies" rows="2" spellcheck="false" placeholder="maven-proxy-backup"></textarea></label>
             </div>
             <div class="form-actions">

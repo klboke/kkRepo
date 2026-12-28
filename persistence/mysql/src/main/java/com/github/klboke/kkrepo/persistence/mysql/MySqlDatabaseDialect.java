@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.RPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -889,6 +890,19 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     @Override
     public boolean requiresBrowseRootGuard() {
       return true;
+    }
+
+    @Override
+    public void guardBrowseDirectory(JdbcOperations jdbc, long repositoryId, byte[] pathHash) {
+      // One of 4096 reused primary keys. A collision only queues unrelated creators.
+      // An upsert takes the exclusive record lock directly, without a lock upgrade.
+      long slot = (ByteBuffer.wrap(pathHash).getShort() ^ repositoryId) & 4095;
+      jdbc.update("INSERT INTO migration_browse_guard (slot) VALUES (?) ON DUPLICATE KEY UPDATE slot = slot", slot);
+    }
+
+    @Override
+    public String yumMetadataJobPredicate() {
+      return "yum_metadata_job_id = ?";
     }
 
     @Override
