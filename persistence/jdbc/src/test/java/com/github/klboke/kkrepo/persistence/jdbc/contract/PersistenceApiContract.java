@@ -632,9 +632,13 @@ public abstract class PersistenceApiContract {
     assertTrue(states.blockedRepositoryIds(now).contains(unchanged));
   }
 
+  protected Set<String> backendSpecificTables() {
+    return Set.of();
+  }
+
   @Test
   void baselineContainsTheCompleteSharedLogicalSchema() {
-    assertEquals(Set.of(
+    var expected = new HashSet<>(Set.of(
         "gitlfs_object",
         "gitlfs_upload",
         "ohpm_import_job",
@@ -808,7 +812,9 @@ public abstract class PersistenceApiContract {
         "terraform_source_binding",
         "ui_settings",
         "outbound_proxy_settings",
-        "download_offload_settings"), databaseTables());
+        "download_offload_settings"));
+    expected.addAll(backendSpecificTables());
+    assertEquals(expected, databaseTables());
   }
 
   @Test
@@ -8762,27 +8768,32 @@ public abstract class PersistenceApiContract {
   @Test
   void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
     long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
+    publishMigratedSiblings(repo, "common/parent");
+    publishMigratedSiblings(repo, "common/parent/new/nested");
+  }
+
+  private void publishMigratedSiblings(long repo, String directory) throws Exception {
     var nodes = stores().browseNodes();
     var barrier = new CyclicBarrier(6);
     List<Callable<Long>> publishers = new ArrayList<>();
     for (int i = 0; i < 6; i++) {
-      String path = "common/parent/file-" + i;
+      String path = directory + "/file-" + i;
       publishers.add(() -> {
         barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
         return inReadCommittedTransaction(() -> {
           nodes.guardRootCreation(repo, path);
           long asset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
               path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
-          nodes.upsertPathAncestors(repo, path, asset, null);
+          nodes.upsertMigratedPath(repo, path, asset, null);
           return asset;
         });
       });
     }
     var ids = invokeConcurrently(publishers, 6);
-    assertEquals(6, nodes.listChildren(repo, "common/parent").size());
+    assertEquals(6, nodes.listChildren(repo, directory).size());
     var siblings = new java.util.LinkedHashMap<String, Long>();
     for (int i = 0; i < ids.size(); i++) {
-      String path = "common/parent/file-" + i;
+      String path = directory + "/file-" + i;
       assertEquals(ids.get(i), nodes.findNode(repo, path).orElseThrow().assetId());
       siblings.put(path, ids.get(i));
     }
@@ -8790,7 +8801,28 @@ public abstract class PersistenceApiContract {
       nodes.upsertSiblingAssets(repo, siblings, null);
       return null;
     });
-    assertEquals(6, nodes.listChildPaths(repo, "common/parent").size());
+    assertEquals(6, nodes.listChildPaths(repo, directory).size());
+  }
+
+  @Test
+  void repositoryMigrationFindsYumDocumentsAndStandaloneChecksumsOnlyInTheRequestedJob() {
+    long target = createRepository("yum-index", RepositoryFormat.YUM);
+    var dao = stores().repositoryDataMigrations();
+    long job = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    long other = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    String document = "maven-metadata.xml";
+    String checksum = "org/acme/maven-metadata.xml.sha512";
+    var page = List.of(migrationAsset(job, 1, RepositoryFormat.YUM, document),
+        migrationAsset(job, 2, RepositoryFormat.YUM, document + ".md5"),
+        migrationAsset(job, 3, RepositoryFormat.YUM, "packages/acme-1.0.rpm"));
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(other, List.of(migrationAsset(other, 4, RepositoryFormat.YUM, checksum)), Map.of());
+
+    assertEquals(List.of(document, document + ".md5"), dao.listYumMavenMetadataPaths(job).stream().sorted().toList());
+    assertEquals(List.of(checksum), dao.listYumMavenMetadataPaths(other));
   }
 
   @Test
@@ -8984,11 +9016,15 @@ public abstract class PersistenceApiContract {
   }
 
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
-    String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
+    return migrationAsset(repo, index, RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0-" + index + ".jar");
+  }
+
+  private static RepositoryDataMigrationAssetRecord migrationAsset(
+      long repo, int index, RepositoryFormat format, String path) {
     return new RepositoryDataMigrationAssetRecord(
           null, repo, "source-asset-" + index, "source-component", path,
           com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
-          RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
+          format, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,
           Instant.parse("2026-07-13T08:00:00Z"), Instant.parse("2026-07-13T08:00:00Z"),
