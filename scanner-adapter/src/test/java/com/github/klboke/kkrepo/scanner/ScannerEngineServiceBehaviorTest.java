@@ -309,7 +309,7 @@ class ScannerEngineServiceBehaviorTest {
   }
 
   @Test
-  void catalogsNpmManifestsAndRejectsAnEmptyInventory() throws Exception {
+  void catalogsNpmManifestsAndRejectsAnInventoryWithoutThem() throws Exception {
     Fixture fixture = new Fixture(temporaryDirectory);
     when(fixture.archiveGuard.inspect(any(), any(), any(), any()))
         .thenReturn(new ArchiveGuard.Inspection(2, 8, 0));
@@ -328,6 +328,19 @@ class ScannerEngineServiceBehaviorTest {
     verify(fixture.processes).run(command.capture(), any(), any(), any(), any());
     assertTrue(command.getValue().contains(
         "+javascript-package-cataloger,-javascript-lock-cataloger"));
+
+    Component lodash = new Component(
+        "npm-ref", "pkg:npm/lodash@4.17.11", "library", null, "lodash", "4.17.11", "UNKNOWN",
+        List.of("package/package.json"), List.of(), Map.of("syft:package:type", "npm"));
+    CatalogResponse inventory = new CatalogResponse(
+        "adapter", "1", "syft", "1.2", "cap", SHA256,
+        ScanCompleteness.COMPLETE, "CycloneDX", "1.5", 1, 0,
+        "{}".getBytes(), List.of(lodash), Map.of());
+    when(fixture.documents.catalog(any(), anyString(), anyString(), anyString(), any()))
+        .thenReturn(inventory);
+    assertEquals(inventory, fixture.engine.catalog(
+        new ByteArrayInputStream("artifact".getBytes()), SHA256, 8,
+        ScannerArtifactType.NPM, limits()));
   }
 
   @Test
