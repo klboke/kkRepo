@@ -1,9 +1,12 @@
 package com.github.klboke.kkrepo.persistence.jdbc.contract;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
@@ -12,10 +15,12 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Runs the WinGet metadata contract against both real backends. */
@@ -106,7 +111,9 @@ public final class WingetDaoContract {
   /**
    * Two concurrent writers replacing the same package must serialize on the database lock, so the
    * committed state is exactly one complete submitted set — even when the package has no rows
-   * yet. Each transaction runs on its own connection through {@code tx}.
+   * yet. Each transaction runs on its own connection through {@code tx}. Both writer outcomes are
+   * collected with timed {@code Future.get()} calls so a failed writer fails the test instead of
+   * dying silently on its thread.
    */
   public static void verifyConcurrentPackageReplacement(
       PersistenceStores stores, TransactionTemplate tx) throws Exception {
@@ -138,18 +145,136 @@ public final class WingetDaoContract {
       }
     });
 
-    Thread threadA = new Thread(writerA, "winget-writer-a");
-    Thread threadB = new Thread(writerB, "winget-writer-b");
-    threadA.start();
-    threadB.start();
-    threadA.join(30_000);
-    threadB.join(30_000);
-    assertTrue(!threadA.isAlive() && !threadB.isAlive(), "Both writers must finish");
+    java.util.concurrent.ExecutorService writers =
+        java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      // A rejected transaction surfaces here: get() rethrows the writer's exception.
+      java.util.concurrent.Future<?> outcomeA = writers.submit(writerA);
+      java.util.concurrent.Future<?> outcomeB = writers.submit(writerB);
+      outcomeA.get(60, java.util.concurrent.TimeUnit.SECONDS);
+      outcomeB.get(60, java.util.concurrent.TimeUnit.SECONDS);
+    } finally {
+      writers.shutdownNow();
+    }
 
     List<WingetDao.ManifestRecord> committed = dao.listByPackage(repository, "Contoso.Temp");
     assertEquals(8, committed.size(), "A replacement leaves one complete submitted set");
     assertEquals(1, committed.stream().map(record -> record.packageVersion().substring(0, 1))
         .distinct().count(), "The committed versions all belong to one submission");
+
+    // The lock row survives the commits above, so a later write to the same package still
+    // serializes instead of failing on the existing row (the PostgreSQL 25P02 case).
+    tx.executeWithoutResult(status -> {
+      dao.lockPackage(repository, "Contoso.Temp");
+      dao.deletePackage(repository, "Contoso.Temp");
+      dao.insert(row(repository, "Contoso.Temp", "3.0.0", "Temp Tool"));
+    });
+    committed = dao.listByPackage(repository, "Contoso.Temp");
+    assertEquals(List.of("3.0.0"), committed.stream()
+        .map(WingetDao.ManifestRecord::packageVersion).toList());
+  }
+
+  /**
+   * Explains the exact identifier lookups and a deep search page against migrated databases with
+   * representative data. Exact lookups must use one of the winget identifier indexes on both
+   * backends (PostgreSQL's expression indexes, MySQL 8.0.13+'s functional key part) instead of a
+   * full scan. Deep pages cannot avoid re-aggregating earlier pages without a keyset cursor, so
+   * they are checked functionally: repeated reads of the same page agree, pages do not overlap
+   * and their union is lossless.
+   */
+  public static void verifyQueryPlans(JdbcTemplate jdbc, PersistenceStores stores, boolean postgres)
+      throws Exception {
+    long store = stores.blobStores().insert(new BlobStoreRecord(
+        null, "winget-plans", "s3", null, null, "bucket", "", Map.of()));
+    long repository = stores.repositories().insert(new RepositoryRecord(
+        null, "winget-plans", RepositoryFormat.WINGET, RepositoryType.HOSTED,
+        "winget-hosted", true, store, null, null, null, null, "ALLOW", false, Map.of()));
+    // Enough representative rows for the planners to prefer an index for selective lookups.
+    int packages = 2500;
+    List<Object[]> batch = new ArrayList<>(500);
+    for (int i = 0; i < packages; i++) {
+      batch.add(new Object[]{repository, "Plan.Tool%04d".formatted(i), "1.0.0", "",
+          "en-US", "Plan Tool", "Plan", "",
+          ("plan.tool%04d plan tool plan").formatted(i).toLowerCase(), "{}", "{}", "a".repeat(64)});
+      if (batch.size() == 500) {
+        jdbc.batchUpdate("""
+            INSERT INTO winget_manifest(repository_id, package_identifier, package_version,
+              channel, default_locale, package_name, publisher, moniker, search_text,
+              summary_json, manifest_json, manifest_sha256)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, batch);
+        batch.clear();
+      }
+    }
+    jdbc.execute(postgres ? "ANALYZE winget_manifest" : "ANALYZE TABLE winget_manifest");
+
+    RecordingJdbcTemplate recording = new RecordingJdbcTemplate(jdbc);
+    WingetDao dao = new com.github.klboke.kkrepo.persistence.jdbc.internal.JdbcWingetDao(recording);
+
+    // Exact lookups with representative spellings must be index-assisted on both engines.
+    List<Runnable> lookups = new ArrayList<>();
+    lookups.add(() -> dao.find(repository, "PLAN.TOOL0007", "1.0.0", ""));
+    lookups.add(() -> dao.listByPackage(repository, "plan.TOOL0008"));
+    lookups.add(() -> dao.listSummaries(repository, List.of("PLAN.TOOL0009", "plan.TOOL0010")));
+    for (Runnable lookup : lookups) {
+      recording.queries.clear();
+      lookup.run();
+      assertFalse(recording.queries.isEmpty(), "The lookup must reach the database");
+      for (Query query : recording.queries) {
+        String plan = jdbc.queryForObject(
+            (postgres ? "EXPLAIN (FORMAT JSON) " : "EXPLAIN FORMAT=JSON ") + query.sql(),
+            String.class, query.args());
+        var tree = new ObjectMapper().readTree(plan);
+        assertTrue(tree.findValues(postgres ? "Index Name" : "key").stream()
+                .map(JsonNode::asText).anyMatch(name ->
+                    name.startsWith("idx_winget_manifest_package")
+                        || name.startsWith("uk_winget_manifest_version")),
+            query.sql() + "\n" + plan);
+      }
+    }
+
+    // Deep pages stay lossless and stable: repeated reads agree and pages do not overlap. The
+    // deep-page plan itself is explained (and must stay parseable by both engines) but no single
+    // index choice is asserted for the aggregate; the DAO caps one identifier query at 1000 rows,
+    // so the cap is asserted instead of the full 2500-package catalog.
+    String deepPlan = jdbc.queryForObject(
+        (postgres ? "EXPLAIN (FORMAT JSON) " : "EXPLAIN FORMAT=JSON ")
+            + "SELECT MIN(package_identifier) FROM winget_manifest WHERE repository_id = ?"
+            + " AND LOWER(search_text) LIKE ?"
+            + " GROUP BY LOWER(package_identifier)"
+            + " ORDER BY MAX(updated_at) DESC, LOWER(package_identifier) ASC LIMIT ? OFFSET ?",
+        String.class, repository, "%plan-tool%", 200, 200);
+    var deepPlanTree = new ObjectMapper().readTree(deepPlan);
+    assertTrue(deepPlanTree.size() > 0, "The deep-page plan must be explainable: " + deepPlan);
+    List<String> firstPage =
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 0);
+    List<String> deepPage =
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 200);
+    assertEquals(200, firstPage.size());
+    assertEquals(200, deepPage.size());
+    assertTrue(java.util.Collections.disjoint(firstPage, deepPage), "Pages must not overlap");
+    List<String> repeated =
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 200);
+    assertEquals(deepPage, repeated, "A repeated deep page must be stable");
+    // One query is capped at 1000 identifiers; paging beyond the cap stays lossless.
+    assertEquals(1000, dao.searchPackageIdentifiers(
+        repository, List.of(List.of("plan-tool")), 3000, 0).size());
+  }
+
+  private record Query(String sql, Object[] args) {}
+
+  private static final class RecordingJdbcTemplate extends JdbcTemplate {
+    private final List<Query> queries = new ArrayList<>();
+
+    private RecordingJdbcTemplate(JdbcTemplate jdbc) {
+      super(jdbc.getDataSource());
+    }
+
+    @Override
+    public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
+      queries.add(new Query(sql, args.clone()));
+      return super.query(sql, mapper, args);
+    }
   }
 
   private static WingetDao.ManifestRecord row(

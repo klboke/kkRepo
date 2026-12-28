@@ -22,8 +22,8 @@ import org.springframework.stereotype.Service;
 public class WingetService {
   private static final Logger log = LoggerFactory.getLogger(WingetService.class);
 
-  /** Sanity cap on the cursors followed for one proxy member, each covering several pages. */
-  private static final int MAX_PROXY_MEMBER_CURSORS = 100;
+  /** Sanity cap on the cursors followed for one proxy member per response, each covering pages. */
+  static final int MAX_PROXY_MEMBER_CURSORS = 5;
   /**
    * Wall-clock budget for one group search request: bound the remote work spent on upstream pages
    * and continue in a follow-up request instead of running unbounded inside one response.
@@ -75,8 +75,8 @@ public class WingetService {
       WingetSearchCursor cursor, Integer limit) {
     return switch (runtime.type()) {
       case HOSTED -> hosted.search(runtime, request, cursor.offset(),
-          limit == null ? WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS : limit);
-      case PROXY -> proxy.search(runtime, request, rawBody, cursor.upstreamToken(), limit);
+          limit == null ? WingetHostedService.SEARCH_PAGE_SIZE : limit);
+      case PROXY -> proxy.search(runtime, request, rawBody, cursor, limit);
       case GROUP -> groupSearch(runtime, request, rawBody, cursor, limit);
     };
   }
@@ -135,7 +135,9 @@ public class WingetService {
   private WingetSearchPage groupSearch(
       RepositoryRuntime group, WingetSearchRequest request, byte[] rawBody,
       WingetSearchCursor cursor, Integer limit) {
-    int pageSize = limit == null ? WingetSearchRequest.DEFAULT_MAXIMUM_RESULTS : limit;
+    // An omitted MaximumResults keeps the public page at the member read's internal batch, so a
+    // full internal batch is consumed per response instead of re-reading candidates page by page.
+    int pageSize = limit == null ? WingetHostedService.SEARCH_PAGE_SIZE : limit;
     WingetSearchCursor.GroupState state = cursor.hasGroupState()
         ? WingetSearchCursor.GroupState.decode(cursor.groupState())
         : new WingetSearchCursor.GroupState();

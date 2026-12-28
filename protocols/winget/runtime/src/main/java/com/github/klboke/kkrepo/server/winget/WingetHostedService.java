@@ -37,7 +37,8 @@ import org.springframework.transaction.annotation.Transactional;
 // Jackson's treeToValue, so the record needs native reflection metadata.
 @RegisterReflectionForBinding(WingetIndex.class)
 public class WingetHostedService {
-  private static final int SQL_PAGE_SIZE = 200;
+  /** One internal identifier batch: also the page size of an unbounded client search. */
+  public static final int SEARCH_PAGE_SIZE = 200;
 
   private final WingetDao dao;
   private final ObjectMapper mapper;
@@ -115,64 +116,41 @@ public class WingetHostedService {
     int cursor = Math.max(0, offset);
     boolean exhausted = false;
     while (results.size() < limit) {
+      // Each SQL batch is sized to the response's remaining need. A bounded page therefore
+      // neither drags the whole 200-identifier batch nor re-reads the same identifiers on the
+      // next request: the cursor advances past every identifier this batch returned, matched
+      // or not, so one response never reloads what the previous one already evaluated.
+      int batch = Math.min(limit - results.size(), SEARCH_PAGE_SIZE);
       List<String> identifiers =
-          dao.searchPackageIdentifiers(runtime.id(), termGroups, SQL_PAGE_SIZE, cursor);
+          dao.searchPackageIdentifiers(runtime.id(), termGroups, batch, cursor);
       if (identifiers.isEmpty()) {
         exhausted = true;
         break;
       }
-      int consumed = 0;
-      while (results.size() < limit && consumed < identifiers.size()) {
-        // Summaries are the expensive rows: fetch only as many identifiers as the page can
-        // still consume (with a lookahead for non-matching candidates) instead of the whole
-        // SQL batch, and keep the cursor exactly behind what was returned.
-        int chunk = Math.min(Math.max(limit - results.size(), 1),
-            identifiers.size() - consumed);
-        List<String> slice = identifiers.subList(consumed, consumed + chunk);
-        List<WingetIndex> indexes = new ArrayList<>();
-        Map<String, List<WingetDao.ManifestRecord>> rowsByIdentifier = new HashMap<>();
-        for (WingetDao.ManifestRecord row : dao.listSummaries(runtime.id(), slice)) {
-          rowsByIdentifier.computeIfAbsent(key(row.packageIdentifier()), ignored -> new ArrayList<>())
-              .add(row);
-        }
-        for (String identifier : slice) {
-          for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(key(identifier), List.of())) {
-            indexes.add(index(row));
-          }
-        }
-        WingetSearch.Page page = WingetSearch.searchPage(indexes, request, limit - results.size());
-        merge(results, page.packages());
-        if (results.size() >= limit) {
-          cursor += consumed + consumedInSlice(slice, page.packages());
-          break;
-        }
-        consumed += chunk;
+      // Summaries are the expensive rows: exactly this batch's identifiers are fetched, and one
+      // package is built per identifier so the page can never hold more than the batch.
+      List<WingetIndex> indexes = new ArrayList<>();
+      Map<String, List<WingetDao.ManifestRecord>> rowsByIdentifier = new HashMap<>();
+      for (WingetDao.ManifestRecord row : dao.listSummaries(runtime.id(), identifiers)) {
+        rowsByIdentifier.computeIfAbsent(key(row.packageIdentifier()), ignored -> new ArrayList<>())
+            .add(row);
       }
-      if (results.size() < limit) {
-        cursor += identifiers.size();
-        if (identifiers.size() < SQL_PAGE_SIZE) {
-          exhausted = true;
-          break;
+      for (String identifier : identifiers) {
+        for (WingetDao.ManifestRecord row : rowsByIdentifier.getOrDefault(key(identifier), List.of())) {
+          indexes.add(index(row));
         }
+      }
+      WingetSearch.Page page = WingetSearch.searchPage(indexes, request, limit - results.size());
+      results.addAll(page.packages());
+      cursor += identifiers.size();
+      if (identifiers.size() < batch) {
+        exhausted = true;
+        break;
       }
     }
     WingetSearchCursor next = !exhausted && results.size() >= limit
         ? WingetSearchCursor.offset(cursor) : null;
     return new WingetSearchPage(results, next);
-  }
-
-  /** Position right after the last consumed identifier of one evaluated slice. */
-  private static int consumedInSlice(List<String> slice, List<WingetPackage> returned) {
-    if (returned.isEmpty()) {
-      return 0;
-    }
-    String last = key(returned.getLast().packageIdentifier());
-    for (int i = slice.size() - 1; i >= 0; i--) {
-      if (key(slice.get(i)).equals(last)) {
-        return i + 1;
-      }
-    }
-    return slice.size();
   }
 
   /** Search limited to what is already stored, used as a proxy fallback when upstream is down. */
@@ -258,15 +236,6 @@ public class WingetHostedService {
     return (packageVersion == null || packageVersion.isBlank()
         || row.packageVersion().equalsIgnoreCase(packageVersion))
         && (channel == null || channel.isBlank() || row.channel().equalsIgnoreCase(channel));
-  }
-
-  private static void merge(List<WingetPackage> target, List<WingetPackage> page) {
-    for (WingetPackage candidate : page) {
-      if (target.stream().noneMatch(existing ->
-          existing.packageIdentifier().equalsIgnoreCase(candidate.packageIdentifier()))) {
-        target.add(candidate);
-      }
-    }
   }
 
   /** Package identifiers are case-insensitive, so versions may carry different spellings. */

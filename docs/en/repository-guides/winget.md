@@ -96,11 +96,16 @@ repository, `PUT` requires edit because it replaces existing versions, and `DELE
 - WinGet stores manifests as metadata, not blobs. Cleanup policies, artifact scanning, and Browse
   asset views are intentionally not applicable to this format. (Browse does show winget packages in
   the welcome-page catalog with a package count and icon; it has no manifest details view.)
-- Hosted search returns a `ContinuationToken` while more results remain. Proxy search combines up to
-  ten upstream pages per response, or fewer when the client's `MaximumResults` is satisfied, and
-  returns a `ContinuationToken` when the upstream still has more. Send the token back in the
-  `ContinuationToken` request header, as the WinGet client does. Group search returns one bounded
-  page per request and a resumable `ContinuationToken` while members still have results.
+- Hosted search returns a `ContinuationToken` while more results remain. A client that omits
+  `MaximumResults` is answered in pages of the internal candidate batch (200 packages), so one
+  response consumes a full batch instead of re-reading the same candidates page by page. Proxy
+  search combines up to ten upstream pages per response, or fewer when the client's
+  `MaximumResults` is satisfied; when the limit cuts the response short inside an upstream page
+  the token resumes inside that page, so its unconsumed remainder — including the final upstream
+  page — is never dropped. Send the token back in the `ContinuationToken` request header, as the
+  WinGet client does. Group search returns one bounded page per request and a resumable
+  `ContinuationToken` while members still have results; the token is self-contained, so another
+  replica can serve the continuation.
 - When the upstream fails, a proxy search is answered from the cached manifests. A request that
   continues an earlier search is not: it returns `502` instead of restarting from the first result.
 - Proxy repositories treat the configured remote URL as the WinGet source URL: protocol endpoints

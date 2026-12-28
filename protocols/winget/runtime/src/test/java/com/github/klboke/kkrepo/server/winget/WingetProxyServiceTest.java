@@ -1,6 +1,8 @@
 package com.github.klboke.kkrepo.server.winget;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +44,26 @@ class WingetProxyServiceTest {
   private final WingetProxyService proxy = new WingetProxyService(dao, hosted, fetcher, mapper);
   private final RepositoryRuntime runtime = proxyRuntime();
   private final List<String> upstreamUrls = new ArrayList<>();
+  private final List<HttpRemoteFetcher.Request> sent = new ArrayList<>();
+
+  /** Serves one single upstream page with {@code count} packages and no continuation. */
+  private void upstreamSinglePage(int count) throws Exception {
+    StringBuilder data = new StringBuilder("{\"Data\":[");
+    for (int i = 0; i < count; i++) {
+      if (i > 0) {
+        data.append(',');
+      }
+      data.append("""
+          {"PackageIdentifier":"Upstream.Tool%d","PackageName":"Tool %d","Publisher":"Upstream",
+           "Versions":[{"PackageVersion":"1.0.0"}]}""".formatted(i, i));
+    }
+    data.append("]}");
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      sent.add(invocation.getArgument(0, HttpRemoteFetcher.Request.class));
+      return new HttpRemoteFetcher.Result(200, Map.of(), new ByteArrayInputStream(
+          data.toString().getBytes(StandardCharsets.UTF_8)));
+    });
+  }
 
   @Test
   void versionFilteredFetchDoesNotHideOtherUpstreamVersions() throws Exception {
@@ -86,7 +108,7 @@ class WingetProxyServiceTest {
               .getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], WingetSearchCursor.START, 10);
 
     // The package on the second upstream page is returned instead of being truncated.
     assertEquals(2, page.packages().size());
@@ -110,7 +132,7 @@ class WingetProxyServiceTest {
           new ByteArrayInputStream(singlePage.getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertEquals(1, page.packages().size());
     assertNull(page.next());
@@ -148,7 +170,7 @@ class WingetProxyServiceTest {
     // A cached package must not leak into the result: pages fetched before the failure are fresh.
     hosted.cache(runtime, manifest("Cached.Tool", "9.9.9"));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], WingetSearchCursor.START, 10);
 
     // The page-two repeat of Contoso.Tool is dropped, and the fresh Fabrikam.Tool survives the
     // page-three failure instead of being replaced by the stale cache.
@@ -164,7 +186,7 @@ class WingetProxyServiceTest {
     }
     when(fetcher.fetch(any())).thenThrow(new IOException("upstream down"));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertEquals(10, page.packages().size());
     // A hosted offset token would be resolved to offset 0 for a proxy repository, looping the client.
@@ -189,7 +211,7 @@ class WingetProxyServiceTest {
               .getBytes(StandardCharsets.UTF_8)));
     });
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null, null);
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], WingetSearchCursor.START, null);
 
     // Every match is retrieved exactly once through the proxy repository type.
     assertEquals(21, page.packages().size());
@@ -208,7 +230,7 @@ class WingetProxyServiceTest {
         new HttpRemoteFetcher.Result(204, Map.of(),
             new ByteArrayInputStream(new byte[0])));
 
-    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], null, null);
+    WingetSearchPage page = proxy.search(runtime, searchAll(), new byte[0], WingetSearchCursor.START, null);
 
     assertTrue(page.packages().isEmpty());
     assertNull(page.next());
@@ -229,12 +251,12 @@ class WingetProxyServiceTest {
     assertEquals("https://example.test/catalog/packageManifests/Contoso.Tool", upstreamUrls.get(0));
 
     upstreamUrls.clear();
-    proxy.search(runtime("https://example.test/catalog"), searchAll(), new byte[0], null, null);
+    proxy.search(runtime("https://example.test/catalog"), searchAll(), new byte[0], WingetSearchCursor.START, null);
     assertEquals("https://example.test/catalog/manifestSearch", upstreamUrls.get(0));
 
     // Sources that already end in /api keep their layout.
     upstreamUrls.clear();
-    proxy.search(runtime("https://example.test/api"), searchAll(), new byte[0], null, null);
+    proxy.search(runtime("https://example.test/api"), searchAll(), new byte[0], WingetSearchCursor.START, null);
     assertEquals("https://example.test/api/manifestSearch", upstreamUrls.get(0));
 
     upstreamUrls.clear();
@@ -261,7 +283,7 @@ class WingetProxyServiceTest {
     WingetSearchCursor cursor = WingetSearchCursor.START;
     while (cursor != null) {
       WingetSearchPage page =
-          proxy.search(runtime, searchAll(), new byte[0], cursor.upstreamToken(), null);
+          proxy.search(runtime, searchAll(), new byte[0], cursor, null);
       page.packages().forEach(pkg -> identifiers.add(pkg.packageIdentifier()));
       sizes.add(page.packages().size());
       cursor = page.next();
@@ -270,6 +292,44 @@ class WingetProxyServiceTest {
     assertEquals(List.of(200, 200, 100), sizes);
     assertEquals(500, identifiers.stream().distinct().count());
     assertEquals(500, identifiers.size());
+  }
+
+  @Test
+  void aWildcardRequestIsForwardedVerbatimToTheUpstream() throws Exception {
+    // Schema match types this server parses (1.10 adds Wildcard/Fuzzy/FuzzySubstring) must not
+    // be rejected before dispatch: a proxy forwards the raw request to a capable upstream.
+    upstreamSinglePage(1);
+    String body = "{\"Query\":{\"KeyWord\":\"Contoso.*\",\"MatchType\":\"Wildcard\"}}";
+
+    proxy.search(runtime, parse(body), body.getBytes(StandardCharsets.UTF_8),
+        WingetSearchCursor.START, 20);
+
+    assertArrayEquals(body.getBytes(StandardCharsets.UTF_8), sent.get(0).requestBody());
+  }
+
+  @Test
+  void aBoundedClientKeepsAResumablePositionInsideAnUpstreamPage() throws Exception {
+    // The review case: a 37-package upstream page, MaximumResults=20. The response carries a
+    // resume position inside the page so the remaining 17 stay retrievable.
+    upstreamSinglePage(37);
+
+    WingetSearchPage first = proxy.search(runtime, searchAll(20), new byte[0],
+        WingetSearchCursor.START, 20);
+    assertEquals(20, first.packages().size());
+    assertNotNull(first.next());
+    assertTrue(first.next().pageSkip() > 0, "The cursor resumes inside the upstream page");
+
+    List<String> found = new ArrayList<>();
+    first.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+    WingetSearchCursor cursor = first.next();
+    while (cursor != null) {
+      WingetSearchPage next = proxy.search(runtime, searchAll(20), new byte[0], cursor, 20);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+    }
+    assertEquals(37, found.size());
+    assertEquals(37, found.stream().distinct().count());
+    assertEquals(2, sent.size());
   }
 
   @Test
@@ -375,6 +435,10 @@ class WingetProxyServiceTest {
   private WingetSearchRequest searchAll(int maximumResults) throws Exception {
     return WingetSearchRequest.parse(
         mapper.readTree("{\"MaximumResults\":" + maximumResults + "}"));
+  }
+
+  private WingetSearchRequest parse(String body) throws Exception {
+    return WingetSearchRequest.parse(mapper.readTree(body));
   }
 
   /** A search request with no MaximumResults: the whole match set must stay retrievable. */

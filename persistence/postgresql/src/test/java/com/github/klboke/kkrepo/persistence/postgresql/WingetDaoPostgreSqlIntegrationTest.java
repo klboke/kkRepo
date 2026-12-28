@@ -14,4 +14,9 @@ class WingetDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTestSuppor
   void concurrentReplacementsSerializePerPackage() throws Exception {
     WingetDaoContract.verifyConcurrentPackageReplacement(stores(), transactions());
   }
+
+  @Test
+  void exactLookupsAndDeepPagesUseThePlannedIndexes() throws Exception {
+    WingetDaoContract.verifyQueryPlans(jdbc(), stores(), true);
+  }
 }

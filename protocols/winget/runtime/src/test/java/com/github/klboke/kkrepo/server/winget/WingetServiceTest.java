@@ -105,8 +105,8 @@ class WingetServiceTest {
 
   @Test
   void groupSearchFollowsMemberPagesWhenMaximumResultsIsOmitted() throws Exception {
-    // 21 packages on one hosted member: the group answers a bounded page with a resumable token,
-    // and following the token sees every package exactly once.
+    // 21 packages on one hosted member: an omitted MaximumResults pages at the internal batch
+    // size, so one response carries every package and no continuation is needed.
     for (int i = 0; i < 21; i++) {
       publish(1L, "Contoso.Tool" + i, "1.0.0");
     }
@@ -121,6 +121,85 @@ class WingetServiceTest {
 
     assertEquals(21, found.size());
     assertEquals(21, found.stream().distinct().count());
+  }
+
+  @Test
+  void groupSearchPreservesTheUnconsumedRemainderOfAnUpstreamPage() throws Exception {
+    // The review case: one upstream page of 37 packages, a group response bounded at 20. The
+    // response keeps a resumable position inside that page instead of dropping the tail.
+    upstreamSinglePage(37);
+
+    WingetSearchPage first = proxied.search(
+        groupOf(proxyMember()), request(20), new byte[0], WingetSearchCursor.START, 20);
+    assertEquals(20, first.packages().size());
+    assertNotNull(first.next());
+
+    List<String> found = new ArrayList<>();
+    first.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+    WingetSearchCursor cursor = first.next();
+    while (cursor != null) {
+      WingetSearchPage next = proxied.search(
+          groupOf(proxyMember()), request(20), new byte[0], cursor, 20);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+    }
+    assertEquals(37, found.size());
+    assertEquals(37, found.stream().distinct().count(), "No package may repeat or go missing");
+  }
+
+  @Test
+  void groupSearchKeepsHostedMatchesAheadOfAnUnconsumedProxyPage() throws Exception {
+    // The review case: three hosted matches followed by a 20-package proxy page, a response
+    // bounded at 20. The proxy tail (3 packages) survives as the continuation.
+    publish(1L, "Hosted.Tool0", "1.0.0");
+    publish(1L, "Hosted.Tool1", "1.0.0");
+    publish(1L, "Hosted.Tool2", "1.0.0");
+    upstreamSinglePage(20);
+
+    WingetSearchPage first = proxied.search(
+        groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"), proxyMember()),
+        request(20), new byte[0], WingetSearchCursor.START, 20);
+    assertEquals(20, first.packages().size());
+    assertTrue(first.packages().getFirst().packageIdentifier().startsWith("Hosted.Tool"),
+        "First-member precedence: the hosted matches come before the proxy page");
+    assertNotNull(first.next(), "The unconsumed proxy tail must come with a continuation token");
+
+    List<String> found = new ArrayList<>();
+    first.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+    WingetSearchCursor cursor = first.next();
+    while (cursor != null) {
+      WingetSearchPage next = proxied.search(
+          groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"), proxyMember()),
+          request(20), new byte[0], cursor, 20);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+    }
+    assertEquals(23, found.size());
+    assertEquals(23, found.stream().distinct().count());
+  }
+
+  @Test
+  void aFreshServiceInstanceServesTheGroupContinuation() throws Exception {
+    // The continuation token must be self-contained: another replica holding the same database
+    // but no in-memory state serves the next page.
+    upstreamSinglePage(37);
+    proxied.search(groupOf(proxyMember()), request(20), new byte[0], WingetSearchCursor.START, 20);
+
+    WingetService replica = new WingetService(
+        new WingetHostedService(dao, mapper),
+        new WingetProxyService(dao, hosted, fetcher, mapper));
+    List<String> found = new ArrayList<>();
+    WingetSearchPage first = replica.search(
+        groupOf(proxyMember()), request(20), new byte[0], WingetSearchCursor.START, 20);
+    found.addAll(first.packages().stream().map(pkg -> pkg.packageIdentifier()).toList());
+    WingetSearchCursor cursor = first.next();
+    while (cursor != null) {
+      WingetSearchPage next = replica.search(
+          groupOf(proxyMember()), request(20), new byte[0], cursor, 20);
+      next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = next.next();
+    }
+    assertEquals(37, found.stream().distinct().count());
   }
 
   @Test
@@ -192,13 +271,13 @@ class WingetServiceTest {
 
     WingetSearchPage page = service.search(group(1L), request(), null, WingetSearchCursor.START, null);
 
-    assertEquals(20, page.packages().size());
+    // An omitted MaximumResults pages at the internal batch size, so one response consumes a
+    // full candidate batch instead of re-reading the same identifiers every 20 results.
+    assertEquals(WingetHostedService.SEARCH_PAGE_SIZE, page.packages().size());
     assertNotNull(page.next());
-    // One identifier batch and one summary chunk per bounded response instead of repeatedly
-    // re-reading the same 200 candidates.
     assertEquals(1, dao.identifierQueries);
     assertEquals(1, dao.summaryCalls);
-    assertEquals(20, dao.summaryIdentifierTotal);
+    assertEquals(WingetHostedService.SEARCH_PAGE_SIZE, dao.summaryIdentifierTotal);
 
     List<String> found = new ArrayList<>();
     found.addAll(page.packages().stream().map(pkg -> pkg.packageIdentifier()).toList());
@@ -208,7 +287,12 @@ class WingetServiceTest {
       next.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
       cursor = next.next();
     }
+    // The whole 2,000-package traversal: 2000/200 full batches plus the final empty probe, with
+    // one summary read per batch — not one identifier re-read per response.
     assertEquals(2000, found.stream().distinct().count());
+    assertEquals(11, dao.identifierQueries);
+    assertEquals(10, dao.summaryCalls);
+    assertEquals(2000, dao.summaryIdentifierTotal);
   }
 
   @Test
@@ -265,13 +349,15 @@ class WingetServiceTest {
   @Test
   void groupSearchAnswersABoundedPageAndResumesInsteadOfTruncating() throws Exception {
     // An upstream that never ends must not end the result set without a token, and one response
-    // must stay bounded instead of aggregating 1000 packages.
+    // must stay bounded: each proxy cursor aggregates at most MAX_UPSTREAM_PAGES upstream pages
+    // and the group follows at most MAX_PROXY_MEMBER_CURSORS cursors per member per response.
     List<String> tokens = upstreamPages(Integer.MAX_VALUE);
 
     WingetSearchPage page = proxied.search(
         groupOf(proxyMember()), request(), new byte[0], WingetSearchCursor.START, null);
 
-    assertEquals(20, page.packages().size());
+    assertEquals(WingetService.MAX_PROXY_MEMBER_CURSORS * WingetProxyService.MAX_UPSTREAM_PAGES,
+        page.packages().size());
     assertNotNull(page.next());
     assertTrue(page.next().hasGroupState());
 
@@ -287,7 +373,6 @@ class WingetServiceTest {
       cursor = next.next();
       requests++;
     }
-    assertEquals(1000, found.stream().distinct().count() >= 1000 ? 1000 : found.size());
     assertTrue(found.stream().distinct().count() >= 1000,
         "The resumable search collected beyond the first cap");
     assertTrue(requests > 1, "The search needed several bounded requests");
@@ -359,6 +444,22 @@ class WingetServiceTest {
           """.formatted(number, number == count ? "" : ",\"ContinuationToken\":\"" + (number + 1) + "\""));
     });
     return tokens;
+  }
+
+  /** Serves one single upstream page with {@code count} packages and no continuation. */
+  private void upstreamSinglePage(int count) throws Exception {
+    StringBuilder data = new StringBuilder("{\"Data\":[");
+    for (int i = 0; i < count; i++) {
+      if (i > 0) {
+        data.append(',');
+      }
+      data.append("""
+          {"PackageIdentifier":"Upstream.Tool%d","PackageName":"Tool %d","Publisher":"Upstream",
+           "Versions":[{"PackageVersion":"1.0.0"}]}""".formatted(i, i));
+    }
+    data.append("]}");
+    when(fetcher.fetch(any())).thenAnswer(
+        invocation -> upstream(data.toString()));
   }
 
   private static HttpRemoteFetcher.Result upstream(String body) {

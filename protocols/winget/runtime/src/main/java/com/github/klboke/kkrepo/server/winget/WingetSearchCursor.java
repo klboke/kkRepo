@@ -13,35 +13,45 @@ import java.util.List;
 
 /**
  * Position of the next search page. Hosted repositories continue at an identifier offset, proxies
- * at the opaque token of the next upstream page. The cursor travels in {@code ContinuationToken},
- * so any replica can serve the next page. Groups carry a self-contained state payload: the member
- * position to resume at, that member's own cursor and the identifiers already returned, so a
- * different replica can serve the continuation without repeating results.
+ * at the opaque token of the next upstream page — or, after a response was cut short inside an
+ * upstream page, at that page plus the number of its leading packages already emitted, so the
+ * unconsumed remainder of the page (including the final upstream page) stays retrievable. The
+ * cursor travels in {@code ContinuationToken}, so any replica can serve the next page. Groups
+ * carry a self-contained state payload: the member position to resume at, that member's own
+ * cursor and the identifiers already returned, so a different replica can serve the continuation
+ * without repeating results.
  */
-public record WingetSearchCursor(int offset, String upstreamToken, String groupState) {
-  public static final WingetSearchCursor START = new WingetSearchCursor(0, null);
+public record WingetSearchCursor(int offset, String upstreamToken, int pageSkip, String groupState) {
+  public static final WingetSearchCursor START = new WingetSearchCursor(0, null, 0, null);
   private static final int MAX_OFFSET = 1_000_000;
+  private static final int MAX_PAGE_SKIP = 100_000;
   private static final String OFFSET_PREFIX = "o:";
   private static final String UPSTREAM_PREFIX = "u:";
+  private static final String SKIP_PREFIX = "k:";
   private static final String GROUP_PREFIX = "g:";
   /** Bounds the token: identifiers seen further back are no longer deduplicated. */
   static final int GROUP_SEEN_LIMIT = 128;
   private static final ObjectMapper JSON = new ObjectMapper();
 
   public WingetSearchCursor(int offset, String upstreamToken) {
-    this(offset, upstreamToken, null);
+    this(offset, upstreamToken, 0, null);
   }
 
   static WingetSearchCursor offset(int offset) {
-    return new WingetSearchCursor(offset, null);
+    return new WingetSearchCursor(offset, null, 0, null);
   }
 
   static WingetSearchCursor upstream(String token) {
-    return new WingetSearchCursor(0, token);
+    return new WingetSearchCursor(0, token, 0, null);
+  }
+
+  /** Continues {@code skip} packages into the page addressed by {@code token} (null = first). */
+  static WingetSearchCursor upstreamSkip(int skip, String token) {
+    return new WingetSearchCursor(0, token, Math.max(0, skip), null);
   }
 
   public static WingetSearchCursor group(String encodedState) {
-    return new WingetSearchCursor(0, null, encodedState);
+    return new WingetSearchCursor(0, null, 0, encodedState);
   }
 
   /** True when a group cursor exists in a stored (decoded) form that cannot be re-encoded. */
@@ -50,9 +60,16 @@ public record WingetSearchCursor(int offset, String upstreamToken, String groupS
   }
 
   public String encode() {
-    String value = upstreamToken == null ? OFFSET_PREFIX + offset : UPSTREAM_PREFIX + upstreamToken;
+    String value;
     if (groupState != null) {
       value = GROUP_PREFIX + groupState;
+    } else if (pageSkip > 0) {
+      value = SKIP_PREFIX + Math.min(pageSkip, MAX_PAGE_SKIP) + ":"
+          + (upstreamToken == null ? "" : upstreamToken);
+    } else if (upstreamToken != null) {
+      value = UPSTREAM_PREFIX + upstreamToken;
+    } else {
+      value = OFFSET_PREFIX + offset;
     }
     return Base64.getUrlEncoder().withoutPadding()
         .encodeToString(value.getBytes(StandardCharsets.UTF_8));
@@ -67,7 +84,7 @@ public record WingetSearchCursor(int offset, String upstreamToken, String groupS
       String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
       if (type == RepositoryType.GROUP) {
         if (decoded.startsWith(GROUP_PREFIX)) {
-          return new WingetSearchCursor(0, null,
+          return new WingetSearchCursor(0, null, 0,
               decoded.substring(GROUP_PREFIX.length()));
         }
         throw WingetException.badRequest("ContinuationToken is not valid");
@@ -75,6 +92,14 @@ public record WingetSearchCursor(int offset, String upstreamToken, String groupS
       if (type == RepositoryType.HOSTED && decoded.startsWith(OFFSET_PREFIX)) {
         int offset = Integer.parseInt(decoded.substring(OFFSET_PREFIX.length()));
         return offset(Math.max(0, Math.min(MAX_OFFSET, offset)));
+      }
+      if (type == RepositoryType.PROXY && decoded.startsWith(SKIP_PREFIX)) {
+        int colon = decoded.indexOf(':', SKIP_PREFIX.length());
+        int skip = Integer.parseInt(decoded.substring(SKIP_PREFIX.length(), colon));
+        String upstream = decoded.substring(colon + 1);
+        if (skip >= 0 && upstream.chars().noneMatch(Character::isISOControl)) {
+          return upstreamSkip(Math.min(skip, MAX_PAGE_SKIP), upstream.isEmpty() ? null : upstream);
+        }
       }
       if (type == RepositoryType.PROXY && decoded.startsWith(UPSTREAM_PREFIX)) {
         String upstream = decoded.substring(UPSTREAM_PREFIX.length());

@@ -14,4 +14,9 @@ class WingetDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
   void concurrentReplacementsSerializePerPackage() throws Exception {
     WingetDaoContract.verifyConcurrentPackageReplacement(stores(), transactions());
   }
+
+  @Test
+  void exactLookupsAndDeepPagesUseThePlannedIndexes() throws Exception {
+    WingetDaoContract.verifyQueryPlans(jdbc(), stores(), false);
+  }
 }

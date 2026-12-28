@@ -809,7 +809,8 @@ public abstract class PersistenceApiContract {
         "ui_settings",
         "outbound_proxy_settings",
         "download_offload_settings",
-        "winget_manifest"), databaseTables());
+        "winget_manifest",
+        "winget_package_lock"), databaseTables());
   }
 
   @Test

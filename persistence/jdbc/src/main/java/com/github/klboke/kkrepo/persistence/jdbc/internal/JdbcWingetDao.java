@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.persistence.jdbc.internal;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -9,7 +10,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -138,18 +138,23 @@ public class JdbcWingetDao implements WingetDao {
    * Serializes package mutations on a per-package row of {@code winget_package_lock}: a writer
    * that has no row yet inserts one and therefore holds the primary-key lock until it commits,
    * a writer that finds the row already present waits on that row with {@code FOR UPDATE}. The
-   * rows are kept after the transaction so the same key can be locked again.
+   * rows are kept after the transaction so the same key can be locked again. The duplicate-key
+   * recovery is wrapped in a savepoint ({@link JdbcInserts#tryUpdate}): PostgreSQL aborts the
+   * whole transaction on a plain duplicate error, which would fail the follow-up locking query
+   * with SQLSTATE 25P02. Other integrity errors still propagate.
    */
   @Override
   public void lockPackage(long repositoryId, String packageIdentifier) {
     String key = packageIdentifier == null ? "" : packageIdentifier.toLowerCase(Locale.ROOT);
-    try {
-      jdbc.update(
-          "INSERT INTO winget_package_lock(repository_id, package_key) VALUES (?, ?)",
-          repositoryId, key);
-    } catch (DataIntegrityViolationException alreadyLocked) {
-      // Either the row already exists or the insert failed for another integrity reason:
-      // taking the row lock is harmless in both cases.
+    boolean inserted = JdbcInserts.tryUpdate(jdbc,
+        "INSERT INTO winget_package_lock(repository_id, package_key) VALUES (?, ?)",
+        statement -> {
+          statement.setLong(1, repositoryId);
+          statement.setString(2, key);
+        });
+    if (!inserted) {
+      // The row already exists (or a concurrent writer created it first): taking its row lock
+      // serializes this writer behind the winner of the insert.
       jdbc.queryForList(
           "SELECT package_key FROM winget_package_lock"
               + " WHERE repository_id = ? AND package_key = ? FOR UPDATE",

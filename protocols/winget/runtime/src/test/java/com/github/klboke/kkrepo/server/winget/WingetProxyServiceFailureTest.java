@@ -101,7 +101,7 @@ class WingetProxyServiceFailureTest {
   void searchReturnsAnEmptyPageWhenUpstreamHasNoPackage() throws Exception {
     when(fetcher.fetch(any())).thenReturn(result(404, "{}"));
 
-    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertTrue(page.packages().isEmpty());
   }
@@ -111,7 +111,7 @@ class WingetProxyServiceFailureTest {
     when(fetcher.fetch(any())).thenReturn(result(503, "{}"));
 
     assertEquals(502, assertThrows(WingetException.class,
-        () -> proxy.search(runtime(60), request(10), new byte[0], null, 10)).status());
+        () -> proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 10)).status());
   }
 
   @Test
@@ -123,7 +123,7 @@ class WingetProxyServiceFailureTest {
           {"PackageIdentifier":"C.Three","PackageName":"Three","Publisher":"C","Versions":[{"PackageVersion":"1.0.0"}]}]}
         """));
 
-    WingetSearchPage truncated = proxy.search(runtime(60), request(10), new byte[0], null, 2);
+    WingetSearchPage truncated = proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 2);
 
     assertEquals(2, truncated.packages().size());
   }
@@ -141,7 +141,7 @@ class WingetProxyServiceFailureTest {
       throw new IOException("page two down");
     });
 
-    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertEquals(1, page.packages().size());
     assertEquals("Contoso.Tool", page.packages().getFirst().packageIdentifier());
@@ -205,7 +205,7 @@ class WingetProxyServiceFailureTest {
     assertEquals(502, assertThrows(WingetException.class,
         () -> proxy.manifest(runtime(60), "Contoso.Tool", null, null)).status());
     assertEquals(502, assertThrows(WingetException.class,
-        () -> proxy.search(runtime(60), request(10), new byte[0], null, 10)).status());
+        () -> proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 10)).status());
   }
 
   @Test
@@ -222,7 +222,7 @@ class WingetProxyServiceFailureTest {
       assertEquals(503, assertThrows(WingetException.class,
           () -> proxy.manifest(runtime(60, url), "Contoso.Tool", null, null)).status());
       assertEquals(503, assertThrows(WingetException.class,
-          () -> proxy.search(runtime(60, url), request(10), new byte[0], null, 10)).status());
+          () -> proxy.search(runtime(60, url), request(10), new byte[0], WingetSearchCursor.START, 10)).status());
     }
   }
 
@@ -235,7 +235,7 @@ class WingetProxyServiceFailureTest {
     when(fetcher.fetch(any())).thenReturn(result(200, "{\"Data\":{}}"));
 
     WingetSearchPage page = proxy.search(runtime(60),
-        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], null, null);
+        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], WingetSearchCursor.START, null);
 
     assertEquals(1005, page.packages().stream()
         .map(pkg -> pkg.packageIdentifier()).distinct().count());
@@ -250,7 +250,7 @@ class WingetProxyServiceFailureTest {
         invocation.getArgument(0, HttpRemoteFetcher.Request.class).extraHeaders().isEmpty()
             ? result(200, searchPage("Contoso.Tool", "next")) : result(status, ""));
 
-    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], null, 10);
+    WingetSearchPage page = proxy.search(runtime(60), request(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertEquals(List.of("Contoso.Tool"), identifiers(page));
     assertNull(page.next());
@@ -266,7 +266,7 @@ class WingetProxyServiceFailureTest {
     });
 
     WingetSearchPage page = proxy.search(runtime(60),
-        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], null, null);
+        WingetSearchRequest.parse(mapper.readTree("{}")), new byte[0], WingetSearchCursor.START, null);
 
     assertEquals(List.of("null", "a", "b"), upstreamUrls);
     assertEquals(3, page.packages().size());
@@ -279,7 +279,8 @@ class WingetProxyServiceFailureTest {
     when(fetcher.fetch(any())).thenThrow(new IOException("down"));
 
     assertEquals(502, assertThrows(WingetException.class,
-        () -> proxy.search(runtime(60), request(10), new byte[0], "page-11", 10)).status());
+        () -> proxy.search(runtime(60), request(10), new byte[0],
+            WingetSearchCursor.upstream("page-11"), 10)).status());
   }
 
   private static String searchPage(String identifier, String token) {

@@ -122,16 +122,33 @@ final class WingetSmokeChecks {
 
   private static RepositoryProtocolRequest request(
       RepositoryRuntime runtime, String path, HttpMethod method, String body, String contentType) {
-    String uri = "/repository/" + runtime.name() + path;
+    // Split the query string off: the protocol path is routed by name, and version filters travel
+    // as real servlet parameters (GET /api/packageManifests/{id}?Version=1.0.0).
+    String protocolPath = path.startsWith("/") ? path.substring(1) : path;
+    String query = null;
+    int marker = protocolPath.indexOf('?');
+    if (marker >= 0) {
+      query = protocolPath.substring(marker + 1);
+      protocolPath = protocolPath.substring(0, marker);
+    }
+    String uri = "/repository/" + runtime.name() + "/" + protocolPath
+        + (query == null ? "" : "?" + query);
     MockHttpServletRequest servlet = new MockHttpServletRequest(method.name(), uri);
     servlet.setRequestURI(uri);
+    if (query != null) {
+      servlet.setQueryString(query);
+      for (String pair : query.split("&")) {
+        int equals = pair.indexOf('=');
+        servlet.addParameter(equals < 0 ? pair : pair.substring(0, equals),
+            equals < 0 ? "" : pair.substring(equals + 1));
+      }
+    }
     if (body != null) {
       servlet.setContent(body.getBytes(StandardCharsets.UTF_8));
     }
     if (contentType != null) {
       servlet.setContentType(contentType);
     }
-    String protocolPath = path.startsWith("/") ? path.substring(1) : path;
     return new RepositoryProtocolRequest(
         runtime, runtime.name(), protocolPath, method, servlet, contentType, null);
   }

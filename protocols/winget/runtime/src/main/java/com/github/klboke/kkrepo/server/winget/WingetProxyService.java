@@ -27,7 +27,7 @@ public class WingetProxyService {
   private static final Logger log = LoggerFactory.getLogger(WingetProxyService.class);
 
   /** Upstream search pages consumed for one client request before returning a cursor. */
-  private static final int MAX_UPSTREAM_PAGES = 10;
+  static final int MAX_UPSTREAM_PAGES = 10;
 
   private final WingetDao dao;
   private final WingetHostedService hosted;
@@ -112,7 +112,7 @@ public class WingetProxyService {
 
   /**
    * Aggregates the upstream pages needed to satisfy the client's {@code MaximumResults} into one
-   * page, starting at {@code startToken} when the client continues an earlier search. The upstream
+   * page, resuming at {@code start} when the client continues an earlier search. The upstream
    * reference pages its search
    * results with a JSON {@code ContinuationToken} property that Microsoft's client echoes back as
    * a request header; the proxy forwards that opaque token on each next upstream request, so
@@ -120,35 +120,40 @@ public class WingetProxyService {
    *
    * <p>{@code limit} is the client-supplied total limit: {@code null} means the client omitted
    * {@code MaximumResults}, and the proxy then follows every upstream page instead of stopping at
-   * the default page size. After {@link #MAX_UPSTREAM_PAGES} pages the response carries a cursor
-   * holding the next upstream token, so a large catalog is never truncated. An upstream 204 is
-   * the WinGet REST contract's "success, no matches" and returns an empty page before any cache
-   * fallback.
+   * the default page size. When the limit cuts a response short inside an upstream page, the
+   * cursor keeps the unconsumed remainder of that page (the page's own token plus the number of
+   * its leading packages already emitted), so the tail of a page — including the final upstream
+   * page — is never dropped. After {@link #MAX_UPSTREAM_PAGES} pages the response carries a
+   * cursor holding the next upstream token, so a large catalog is never truncated. An upstream
+   * 204 is the WinGet REST contract's "success, no matches" and returns an empty page before any
+   * cache fallback.
    */
   public WingetSearchPage search(
       RepositoryRuntime runtime, WingetSearchRequest request, byte[] requestBody,
-      String startToken, Integer limit) {
+      WingetSearchCursor start, Integer limit) {
     String url = base(runtime) + "/" + WingetProtocol.UPSTREAM_MANIFEST_SEARCH_PATH;
     List<WingetPackage> packages = new ArrayList<>();
     java.util.Set<String> identifiers = new java.util.LinkedHashSet<>();
-    String upstreamToken = startToken;
+    String upstreamToken = start.upstreamToken();
+    int skip = start.pageSkip();
     java.util.Set<String> usedTokens = new java.util.HashSet<>();
     int pages = 0;
     try {
       while (true) {
+        String pageToken = upstreamToken;
         HttpRemoteFetcher.Request remote = new HttpRemoteFetcher.Request(
             url, null, null, null, HttpRemoteFetcher.TimeoutProfile.METADATA, false,
             runtime.name(), "WINGET")
             .withRepositoryForContent(runtime)
             .withAccept(WingetProtocol.MEDIA_TYPE)
             .withBody(WingetProtocol.MEDIA_TYPE, requestBody);
-        if (upstreamToken != null) {
-          usedTokens.add(upstreamToken);
-          remote = remote.withExtraHeaders(java.util.Map.of("ContinuationToken", upstreamToken));
+        if (pageToken != null) {
+          usedTokens.add(pageToken);
+          remote = remote.withExtraHeaders(java.util.Map.of("ContinuationToken", pageToken));
         }
         try (HttpRemoteFetcher.Result result = fetcher.fetch(remote)) {
           if (result.status() == 404) {
-            if (pages == 0) {
+            if (pages == 0 && skip == 0) {
               return WingetSearchPage.empty();
             }
             // The upstream answered this page definitively: no further results exist, so no
@@ -162,7 +167,7 @@ public class WingetProxyService {
           // 204 is a successful search with no matches: return before parsing an empty body and
           // before treating it as an upstream failure that would trigger the stale-cache fallback.
           if (result.status() == 204) {
-            if (pages == 0) {
+            if (pages == 0 && skip == 0) {
               return WingetSearchPage.empty();
             }
             upstreamToken = null;
@@ -172,7 +177,29 @@ public class WingetProxyService {
           JsonNode root = mapper.readTree(body);
           // Unstable upstream pagination can repeat a package across pages; the client contract
           // expects distinct identifiers.
-          for (WingetPackage pkg : WingetJson.packages(root)) {
+          List<WingetPackage> pagePackages = WingetJson.packages(root);
+          // Positions of this page already emitted by an earlier response (the incoming cursor's
+          // skip) stay consumed: the remainder is resumed positionally, duplicates included.
+          int appliedSkip = skip;
+          if (skip > 0) {
+            // Resume position inside the page addressed by the cursor: drop the packages the
+            // earlier response already emitted, then continue normally from this page's tail.
+            if (skip >= pagePackages.size()) {
+              skip -= pagePackages.size();
+              pagePackages = List.of();
+            } else {
+              pagePackages = pagePackages.subList(skip, pagePackages.size());
+              skip = 0;
+            }
+          }
+          int unconsumed = 0;
+          int consumed = 0;
+          for (WingetPackage pkg : pagePackages) {
+            if (limit != null && packages.size() >= limit) {
+              unconsumed++;
+              continue;
+            }
+            consumed++;
             if (identifiers.add(pkg.packageIdentifier().toLowerCase(java.util.Locale.ROOT))) {
               packages.add(pkg);
             }
@@ -180,6 +207,14 @@ public class WingetProxyService {
           String next = root.path("ContinuationToken").asText(null);
           upstreamToken = next == null || next.isBlank() || usedTokens.contains(next)
               ? null : next;
+          if (limit != null && packages.size() >= limit && unconsumed > 0) {
+            // The response is full but this page still holds candidates: keep a resumable
+            // position inside the page instead of dropping its remainder. The position counts
+            // every evaluated package of the page, duplicates included, so a repeated page is
+            // skipped exactly up to the first package this response did not emit.
+            return new WingetSearchPage(limited(packages, limit),
+                WingetSearchCursor.upstreamSkip(appliedSkip + consumed, pageToken));
+          }
         }
         pages++;
         if (upstreamToken == null || (limit != null && packages.size() >= limit)) {
@@ -201,7 +236,7 @@ public class WingetProxyService {
         return new WingetSearchPage(limited(packages, limit), null);
       }
       // The cache restarts from the first match, so it cannot continue an upstream cursor.
-      if (startToken == null) {
+      if (start.upstreamToken() == null && start.pageSkip() == 0) {
         WingetSearchPage cached = searchCache(runtime, request, limit);
         if (!cached.packages().isEmpty()) {
           return cached;
