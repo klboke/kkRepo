@@ -265,10 +265,9 @@ public class NexusMigrationController {
       @PathVariable("jobId") long jobId,
       HttpServletRequest request) {
     requireAdmin(request);
-    RepositoryDataMigrationService.RepositoryDataMigrationStatus status =
-        repositoryDataMigrationService.enablePackageMigration(jobId);
+    repositoryDataMigrationService.enablePackageMigration(jobId);
     repositoryDataMigrationWorker.triggerPackages(jobId);
-    return status;
+    return repositoryDataMigrationService.status(jobId);
   }
 
   @PostMapping("/repository-data/jobs/{jobId}/packages/retry-failed")
@@ -276,10 +275,9 @@ public class NexusMigrationController {
       @PathVariable("jobId") long jobId,
       HttpServletRequest request) {
     requireAdmin(request);
-    RepositoryDataMigrationService.RepositoryDataMigrationStatus status =
-        repositoryDataMigrationService.retryFailedPackages(jobId);
+    repositoryDataMigrationService.retryFailedPackages(jobId);
     repositoryDataMigrationWorker.triggerPackages(jobId);
-    return status;
+    return repositoryDataMigrationService.status(jobId);
   }
 
   @GetMapping("/repository-data/jobs/{jobId}")

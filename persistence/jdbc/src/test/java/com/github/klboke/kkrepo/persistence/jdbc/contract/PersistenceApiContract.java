@@ -632,9 +632,13 @@ public abstract class PersistenceApiContract {
     assertTrue(states.blockedRepositoryIds(now).contains(unchanged));
   }
 
+  protected Set<String> backendSpecificTables() {
+    return Set.of();
+  }
+
   @Test
   void baselineContainsTheCompleteSharedLogicalSchema() {
-    assertEquals(Set.of(
+    var expected = new HashSet<>(Set.of(
         "gitlfs_object",
         "gitlfs_upload",
         "ohpm_import_job",
@@ -810,7 +814,9 @@ public abstract class PersistenceApiContract {
         "outbound_proxy_settings",
         "download_offload_settings",
         "winget_manifest",
-        "winget_package_lock"), databaseTables());
+        "winget_package_lock"));
+    expected.addAll(backendSpecificTables());
+    assertEquals(expected, databaseTables());
   }
 
   @Test
@@ -8567,6 +8573,99 @@ public abstract class PersistenceApiContract {
     assertEquals(8, progress.migratedAssets());
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
+
+    var ids = List.of(repositoryJobId);
+    String path = claimed.getFirst().asset().sourcePath();
+    // A check starts only on an active repository.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(), 300));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
+
+    // Only one of the workers that start at the same time gets the check.
+    List<Callable<Optional<Instant>>> starts =
+        java.util.Collections.nCopies(4, () -> inReadCommittedTransaction(
+            () -> dao.claimVerification(repositoryJobId, 300)));
+    var owners = invokeConcurrently(starts, 4).stream().flatMap(Optional::stream).toList();
+    assertEquals(1, owners.size());
+    Instant stopped = owners.getFirst();
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(List.of(repositoryJobId, -1L), 300));
+    // The lease uses the database clock. An expired one is a check that stopped, and another worker can start.
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, -60));
+    pauseForNextClaim();
+    Instant current = dao.claimVerification(repositoryJobId, -60).orElseThrow();
+    assertNotEquals(stopped, current);
+
+    // The old check fails while the new one runs: nothing changes.
+    assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, stopped));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), "The final check was interrupted"));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), null));
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(ids, 300));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+
+    // The renewal replaces the claim of the owner.
+    pauseForNextClaim();
+    Instant renewed = dao.renewVerification(repositoryJobId, current).orElseThrow();
+    assertNotEquals(current, renewed);
+    assertFalse(dao.endVerification(repositoryJobId, current, Map.of(), null));
+    assertTrue(dao.endVerification(repositoryJobId, renewed, Map.of(), null));
+
+    // The old check fails after the new one finished the repository: nothing changes.
+    for (Instant old : List.of(stopped, current, renewed)) {
+      assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, old));
+      assertFalse(dao.endVerification(repositoryJobId, old, Map.of(path, "old"), "The final check was interrupted"));
+    }
+    var finished = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED, finished.status());
+    assertNull(finished.lastError());
+    assertNull(finished.claimedAt());
+    assertEquals(8, dao.jobProgress(migrationJobId).migratedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+
+    // The owner fails: the repository stays active with the cause, and the next check can start immediately.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    Instant failing = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, failing, Map.of(), "the check stopped"));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
+    assertEquals("the check stopped", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+
+    // A file that cannot be repaired is a failed asset. The first error is the error of the repository.
+    pauseForNextClaim();
+    Instant last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "not correct on the target"), "one more error"));
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "already failed"), null));
+    var failed = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED_WITH_FAILURES, failed.status());
+    assertEquals(path + ": not correct on the target", failed.lastError());
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+
+    // A retry ends a check that runs, because the check did not see the new files.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertEquals(1, dao.retryFailedAssets(migrationJobId));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertFalse(dao.endVerification(repositoryJobId, last, Map.of(), null));
+    // A check cannot start before all files are imported.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
+    assertTrue(dao.jobProgress(migrationJobId).active());
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of()));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of("a/maven-metadata.xml", "b/maven-metadata.xml")));
+    // Only a finished repository is opened again.
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+  }
+
+  /** A claim has a precision of one millisecond. */
+  private static void pauseForNextClaim() throws InterruptedException {
+    Thread.sleep(5);
   }
 
   @Test
@@ -8579,6 +8678,9 @@ public abstract class PersistenceApiContract {
     assertEquals(repository, targets.get("migration-sparse").id());
     long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
         RepositoryFormat.MAVEN2, 100, Map.of());
+    // A package run must not take or change a repository whose discovery is not complete.
+    assertEquals(Optional.empty(), dao.claimVerification(repo, 300));
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_DISCOVERING, dao.findRepositoryJob(repo).orElseThrow().status());
     var first = migrationAsset(repo, 1);
     var second = migrationAsset(repo, 2);
     assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isPresent());
@@ -8668,27 +8770,32 @@ public abstract class PersistenceApiContract {
   @Test
   void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
     long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
+    publishMigratedSiblings(repo, "common/parent");
+    publishMigratedSiblings(repo, "common/parent/new/nested");
+  }
+
+  private void publishMigratedSiblings(long repo, String directory) throws Exception {
     var nodes = stores().browseNodes();
     var barrier = new CyclicBarrier(6);
     List<Callable<Long>> publishers = new ArrayList<>();
     for (int i = 0; i < 6; i++) {
-      String path = "common/parent/file-" + i;
+      String path = directory + "/file-" + i;
       publishers.add(() -> {
         barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
         return inReadCommittedTransaction(() -> {
           nodes.guardRootCreation(repo, path);
           long asset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
               path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
-          nodes.upsertPathAncestors(repo, path, asset, null);
+          nodes.upsertMigratedPath(repo, path, asset, null);
           return asset;
         });
       });
     }
     var ids = invokeConcurrently(publishers, 6);
-    assertEquals(6, nodes.listChildren(repo, "common/parent").size());
+    assertEquals(6, nodes.listChildren(repo, directory).size());
     var siblings = new java.util.LinkedHashMap<String, Long>();
     for (int i = 0; i < ids.size(); i++) {
-      String path = "common/parent/file-" + i;
+      String path = directory + "/file-" + i;
       assertEquals(ids.get(i), nodes.findNode(repo, path).orElseThrow().assetId());
       siblings.put(path, ids.get(i));
     }
@@ -8696,7 +8803,28 @@ public abstract class PersistenceApiContract {
       nodes.upsertSiblingAssets(repo, siblings, null);
       return null;
     });
-    assertEquals(6, nodes.listChildPaths(repo, "common/parent").size());
+    assertEquals(6, nodes.listChildPaths(repo, directory).size());
+  }
+
+  @Test
+  void repositoryMigrationFindsYumDocumentsAndStandaloneChecksumsOnlyInTheRequestedJob() {
+    long target = createRepository("yum-index", RepositoryFormat.YUM);
+    var dao = stores().repositoryDataMigrations();
+    long job = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    long other = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    String document = "maven-metadata.xml";
+    String checksum = "org/acme/maven-metadata.xml.sha512";
+    var page = List.of(migrationAsset(job, 1, RepositoryFormat.YUM, document),
+        migrationAsset(job, 2, RepositoryFormat.YUM, document + ".md5"),
+        migrationAsset(job, 3, RepositoryFormat.YUM, "packages/acme-1.0.rpm"));
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(other, List.of(migrationAsset(other, 4, RepositoryFormat.YUM, checksum)), Map.of());
+
+    assertEquals(List.of(document, document + ".md5"), dao.listYumMavenMetadataPaths(job).stream().sorted().toList());
+    assertEquals(List.of(checksum), dao.listYumMavenMetadataPaths(other));
   }
 
   @Test
@@ -8890,10 +9018,15 @@ public abstract class PersistenceApiContract {
   }
 
   private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
-    String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
+    return migrationAsset(repo, index, RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0-" + index + ".jar");
+  }
+
+  private static RepositoryDataMigrationAssetRecord migrationAsset(
+      long repo, int index, RepositoryFormat format, String path) {
     return new RepositoryDataMigrationAssetRecord(
-          null, repo, "source-asset-" + index, "source-component", path, sha256(path),
-          RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
+          null, repo, "source-asset-" + index, "source-component", path,
+          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
+          format, "com.acme", "app", "1.0", "ARTIFACT",
           "application/java-archive", 1024L, "default@abc-" + index,
           Instant.parse("2026-07-13T08:00:00Z"), null,
           Instant.parse("2026-07-13T08:00:00Z"), Instant.parse("2026-07-13T08:00:00Z"),
