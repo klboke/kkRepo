@@ -811,6 +811,7 @@ public abstract class PersistenceApiContract {
         "terraform_signing_key",
         "terraform_source_binding",
         "ui_settings",
+        "yum_signing_key",
         "outbound_proxy_settings",
         "download_offload_settings"));
     expected.addAll(backendSpecificTables());
