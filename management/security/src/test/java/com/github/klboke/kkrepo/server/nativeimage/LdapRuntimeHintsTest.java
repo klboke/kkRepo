@@ -24,5 +24,9 @@ class LdapRuntimeHintsTest {
         .onMethodInvocation(org.springframework.util.ReflectionUtils.findMethod(
             javax.net.ssl.SSLSocketFactory.class, "getDefault")).test(hints),
         "Missing ldaps SSLSocketFactory.getDefault() hint");
+    assertTrue(RuntimeHintsPredicates.reflection()
+        .onMethodInvocation(org.springframework.util.ReflectionUtils.findMethod(
+            com.github.klboke.kkrepo.server.security.LdapsSocketFactory.class, "getDefault")).test(hints),
+        "Missing custom CA LdapsSocketFactory.getDefault() hint");
   }
 }

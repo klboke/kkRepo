@@ -4,6 +4,38 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.9.0 - 2026-12-27
+
+### Added
+
+- List repository assets with pagination using `GET /service/rest/v1/assets?repository=...`. Delete individual assets by ID in hosted Maven, npm and Yum repositories. Group listings use the group's name and URLs. (#734)
+- Use an ECS RAM role or an ACK OIDC role (RRSA) with the OSS Native SDK instead of storing static access keys. (#751)
+- Resume interrupted Yum RPM downloads with HTTP byte ranges. (#733, #743)
+- Set `KKREPO_COMPATIBILITY_BASIC_REALM` to reuse credentials tied to a Nexus Basic realm. The default remains `kkrepo`. (#735)
+- Disable GitHub version checks with `KKREPO_VERSION_UPDATE_ENABLED=false`. Quickstart honors this setting, and Admin and Browse stop polling when checks are disabled. (#739, #748)
+
+### Fixed
+
+- Compute Maven group metadata checksums and ETags from the merged document. Refresh Maven and Yum indexes and associated Maven metadata checksums on repeat Nexus imports. (#731, #752, #740, #749)
+- Keep migrated APT hosted repositories with a wildcard distribution visible and editable. Choose a named distribution before importing packages, uploading or rebuilding metadata. (#746)
+- Enforce the Yum hosted layout policy on uploads and preserve it across management and migration. In permissive repositories, Maven can update metadata and checksums under Disable redeploy without replacing RPMs or POMs. (#732, #742)
+- Avoid blocking an entire proxy when an upstream refuses a single path. Back off refused Maven and npm paths separately from repository failures. (#737, #745)
+- Guard Browse deletions against concurrent changes, restore the npm `latest` tag after deletion, and invalidate cached Raw metadata when attributes change. (#754, #761)
+- Finalize Pub uploads against the original blob store and keep staged archives available after a failed attempt. (#759, #763)
+- Open proxied Docker blobs through the configured store and avoid reopening them after progressive cache writes. (#760, #762)
+
+### Changed
+
+- Use a single PutObject for small verified S3 and OSS uploads, avoid redundant Raw metadata writes, and skip request details when logging is disabled. (#757, #764, #753)
+- Resolve inherited proxy settings once per group. Builds now use Maven Central by default. (#747, #741)
+
+### Upgrade Notes
+
+- MySQL and PostgreSQL remain at Flyway V80. Back up the database before upgrading.
+- **npm audit:** kkRepo has no advisory source. Audit endpoints now return HTTP 400 instead of reporting zero vulnerabilities. Standalone `npm audit` fails; `npm install` and `npm ci` still work. Check any CI step that expects an audit report. (#736)
+- **Blob stores:** the storage engine cannot be changed after creation, even on an empty store. Credentials and supported authentication methods can still be changed. (#756)
+- **Proxy routing:** new repositories created through the Nexus-compatible proxy API inherit an enabled system proxy. Existing routes are preserved. The internal API still defaults to direct access when no route or proxy is specified. (#738, #747)
+
 ## 1.8.1 - 2026-12-25
 
 ### Added

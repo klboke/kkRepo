@@ -8,6 +8,11 @@ import java.util.Optional;
 public interface BrowseNodeDao {
   void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId);
 
+  /** Link a migrated asset, coordinating creation of shared subdirectories across replicas. */
+  default void upsertMigratedPath(long repositoryId, String fullPath, long assetId, Long componentId) {
+    upsertPathAncestors(repositoryId, fullPath, assetId, componentId);
+  }
+
   /** Coordinate the first inserts under a new root before taking asset foreign-key locks. */
   default void guardRootCreation(long repositoryId, String fullPath) {}
 
