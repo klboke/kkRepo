@@ -692,10 +692,9 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
 
   @Override
   public List<String> listYumMavenMetadataPaths(long repositoryJobId) {
-    return jdbcTemplate.queryForList("""
-        SELECT source_path FROM repository_data_migration_asset
-        WHERE repository_job_id = ? AND source_path LIKE '%maven-metadata.xml%'
-        """, String.class, repositoryJobId);
+    return jdbcTemplate.queryForList(
+        "SELECT source_path FROM repository_data_migration_asset WHERE " + migrationDialect.yumMetadataJobPredicate(),
+        String.class, repositoryJobId);
   }
 
   private String firstAssetFailure(long repositoryJobId) {

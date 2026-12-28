@@ -214,8 +214,12 @@ files agree after the last of them finishes. Proxy backups always keep the sourc
 
 **Interrupted job.** The files can disagree after a worker stops. Wait until the leases expire, five minutes after the
 last renewal. Until then, **Phase** can continue to show **Verifying**. Then click `Sync packages` again on the same job,
-also if it shows `finished`. The job imports the remaining files and runs the final check again. Within a job,
-only one replica runs the final check of a repository. While its lease is active, `Sync packages` does not start a second one.
+also if it shows `finished`. The job imports the remaining files and runs the final check again.
+
+**Repeated clicks.** Only one replica at a time can verify a given hosted Yum repository within a job. If you click
+`Sync packages` during verification and the request reaches the replica running the job, it combines all such requests
+during that pass into one more run. That run checks completed hosted Yum repositories again. Other replicas skip checks
+with active leases. The extra run is queued only on that replica. If it stops, click again after the lease expires.
 
 **Continuous writes.** If other jobs replace the same files all the time, the final check stops after a limited number of
 attempts, and the `Error` column shows it. When the other jobs are finished, click `Sync packages` again.

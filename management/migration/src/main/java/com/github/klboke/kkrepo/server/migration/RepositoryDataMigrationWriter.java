@@ -972,7 +972,7 @@ class RepositoryDataMigrationWriter {
       assetDao.markBlobDeletedIfUnreferenced(previousBlobId, "asset replaced by repository data migration");
     }
     if (checksumBlobs == null) {
-      browseNodeDao.upsertPathAncestors(repository.id(), browsePath, persistedAsset.id(), componentId);
+      browseNodeDao.upsertMigratedPath(repository.id(), browsePath, persistedAsset.id(), componentId);
     }
     enqueueDerivedIndex(repository, source);
     if (assetMetadataCache != null) {
