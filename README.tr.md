@@ -25,6 +25,8 @@ Docker, Docker Compose ve curl kurulu iken, kkRepo'yu JVM ve MySQL üzerinde ba�
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | bash
 ```
 
+Windows 11 üzerinde [JVM ZIP arşivindeki CMD betiklerini](docs/en/build-deployment-guide.md#windows-11) de kullanabilirsiniz.
+
 ### İlk yapıtınızı yükleyin
 
 1. [Yönetici konsolunu](http://127.0.0.1:19090/admin/) açın ve ilk yerel yönetici `admin` için bir parola belirleyin.
