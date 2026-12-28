@@ -6,6 +6,7 @@ import * as routingRules from "../routing-rules.js";
 import * as contentSelectors from "../content-selectors.js";
 import { loadAuditLogs } from "../audit/log.js";
 import { loadCleanupPolicies, selectCleanupTab } from "../cleanup/policies.js";
+import { loadNexusMigrationTarget } from "../migration/nexus.js";
 import { enterRepositoryDataMigration, leaveRepositoryDataMigration } from "../migration/repository-data.js";
 import { loadDockerOperations } from "../repositories/docker.js";
 import { loadRepositories } from "../repositories/list.js";
@@ -166,6 +167,7 @@ const adminViews = {
   "nexus-migration": {
     hash: "#admin/migration/nexus",
     aliases: ["#admin/migration"],
+    enter: () => loadNexusMigrationTarget(),
   },
   "repository-data-migration": {
     hash: "#admin/migration/repository-data",
