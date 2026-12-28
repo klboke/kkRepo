@@ -55,33 +55,33 @@ curl --fail --user admin "$url"
 
 | 格式 | Hosted | Proxy | Group | [Nexus 迁移](docs/zh/nexus-migration-guide.md) |
 | :--- | :---: | :---: | :---: | :---: |
-| [Maven](docs/zh/repository-guides/maven.md) | ✓ | ✓ | ✓ | ✓ |
-| [npm](docs/zh/repository-guides/npm.md) | ✓ | ✓ | ✓ | ✓ |
-| [OHPM / HarmonyOS](docs/zh/repository-guides/ohpm.md) | ✓ | ✓ | ✓ | ✗ |
-| [PyPI](docs/zh/repository-guides/pypi.md) | ✓ | ✓ | ✓ | ✓ |
-| [Go](docs/zh/repository-guides/go.md) | ✓ | ✓ | ✓ | ✓ |
-| [Helm](docs/zh/repository-guides/helm.md) | ✓ | ✓ | ✓ | ✓ |
-| [Cargo / Rust](docs/zh/repository-guides/cargo-rust.md) | ✓ | ✓ | ✓ | ✓ |
-| [Dart / Pub](docs/zh/repository-guides/dart-pub.md) | ✓ | ✓ | ✓ | ✓ |
-| [Composer / PHP](docs/zh/repository-guides/composer-php.md) | ✓ | ✓ | ✓ | ✓ |
-| [Terraform Provider / Module Registry](docs/zh/repository-guides/terraform.md) | ✓ | ✓ | ✓ | ✓ |
-| [Swift Package Registry](docs/zh/repository-guides/swift-package-registry.md) | ✓ | ✓ | ✓ | ✓ |
-| [Ansible Galaxy](docs/zh/repository-guides/ansible-galaxy.md) | ✓ | ✓ | ✓ | ✓ |
-| [Conda](docs/zh/repository-guides/conda.md) | ✓ | ✓ | ✓ | ✓ |
-| [APT / Debian](docs/zh/repository-guides/apt-debian.md) | ✓ | ✓ | ✗ | ✓ |
-| [Conan 2](docs/zh/repository-guides/conan-2.md) | ✓ | ✓ | ✓ | ✓ |
-| [Alpine / APK](docs/zh/repository-guides/alpine-apk.md) | ✓ | ✓ | ✓ | ✓ |
-| [R / CRAN](docs/zh/repository-guides/r-cran.md) | ✓ | ✓ | ✓ | ✓ |
-| [Hugging Face Models](docs/zh/repository-guides/hugging-face-models.md) | ✗ | ✓ | ✗ | ✓ |
-| [Docker / OCI](docs/zh/repository-guides/docker-oci.md) | ✓ | ✓ | ✓ | ✓ |
-| [NuGet](docs/zh/repository-guides/nuget.md) | ✓ | ✓ | ✓ | ✓ |
-| [RubyGems](docs/zh/repository-guides/rubygems.md) | ✓ | ✓ | ✓ | ✓ |
-| [Yum](docs/zh/repository-guides/yum.md) | ✓ | ✓ | ✓ | ✓ |
-| [Open VSX](docs/zh/repository-guides/openvsx.md) | ✓ | ✓ | ✓ | ✗ |
-| [Git LFS](docs/zh/repository-guides/git-lfs.md) | ✓ | ✗ | ✗ | ✓ |
-| [Raw](docs/zh/repository-guides/raw.md) | ✓ | ✓ | ✓ | ✓ |
+| [Maven](docs/zh/repository-guides/maven.md) | ✅ | ✅ | ✅ | ✅ |
+| [npm](docs/zh/repository-guides/npm.md) | ✅ | ✅ | ✅ | ✅ |
+| [OHPM / HarmonyOS](docs/zh/repository-guides/ohpm.md) | ✅ | ✅ | ✅ | ❌ |
+| [PyPI](docs/zh/repository-guides/pypi.md) | ✅ | ✅ | ✅ | ✅ |
+| [Go](docs/zh/repository-guides/go.md) | ✅ | ✅ | ✅ | ✅ |
+| [Helm](docs/zh/repository-guides/helm.md) | ✅ | ✅ | ✅ | ✅ |
+| [Cargo / Rust](docs/zh/repository-guides/cargo-rust.md) | ✅ | ✅ | ✅ | ✅ |
+| [Dart / Pub](docs/zh/repository-guides/dart-pub.md) | ✅ | ✅ | ✅ | ✅ |
+| [Composer / PHP](docs/zh/repository-guides/composer-php.md) | ✅ | ✅ | ✅ | ✅ |
+| [Terraform Provider / Module Registry](docs/zh/repository-guides/terraform.md) | ✅ | ✅ | ✅ | ✅ |
+| [Swift Package Registry](docs/zh/repository-guides/swift-package-registry.md) | ✅ | ✅ | ✅ | ✅ |
+| [Ansible Galaxy](docs/zh/repository-guides/ansible-galaxy.md) | ✅ | ✅ | ✅ | ✅ |
+| [Conda](docs/zh/repository-guides/conda.md) | ✅ | ✅ | ✅ | ✅ |
+| [APT / Debian](docs/zh/repository-guides/apt-debian.md) | ✅ | ✅ | ❌ | ✅ |
+| [Conan 2](docs/zh/repository-guides/conan-2.md) | ✅ | ✅ | ✅ | ✅ |
+| [Alpine / APK](docs/zh/repository-guides/alpine-apk.md) | ✅ | ✅ | ✅ | ✅ |
+| [R / CRAN](docs/zh/repository-guides/r-cran.md) | ✅ | ✅ | ✅ | ✅ |
+| [Hugging Face Models](docs/zh/repository-guides/hugging-face-models.md) | ❌ | ✅ | ❌ | ✅ |
+| [Docker / OCI](docs/zh/repository-guides/docker-oci.md) | ✅ | ✅ | ✅ | ✅ |
+| [NuGet](docs/zh/repository-guides/nuget.md) | ✅ | ✅ | ✅ | ✅ |
+| [RubyGems](docs/zh/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
+| [Yum](docs/zh/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
+| [Open VSX](docs/zh/repository-guides/openvsx.md) | ✅ | ✅ | ✅ | ❌ |
+| [Git LFS](docs/zh/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [Raw](docs/zh/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
-Nexus 迁移列的 ✓ 表示该格式有受支持的迁移路径。适用的仓库类型、数据范围和 Nexus 版本见迁移指南。
+Nexus 迁移列的 ✅ 表示该格式有受支持的迁移路径。适用的仓库类型、数据范围和 Nexus 版本见迁移指南。
 
 ## 核心特性
 

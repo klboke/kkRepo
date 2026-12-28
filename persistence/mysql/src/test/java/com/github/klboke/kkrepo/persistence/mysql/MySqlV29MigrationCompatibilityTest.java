@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.mysql.support.MySqlIntegrationTestSupport;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.flywaydb.core.Flyway;
@@ -22,7 +25,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /** Guards the frozen V1-V29 chain and validates repeat startup after newer migrations. */
 class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 82;
+  private static final int LATEST_MIGRATION = 84;
   private static final Map<String, String> V29_SHA256 = checksums();
 
   /**
@@ -45,6 +48,39 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  @Test
+  void yumIndexCoversExistingJobsAndResumesAfterAddingTheVirtualColumn() {
+    Flyway throughV80 = migration("80");
+    throughV80.clean();
+    assertEquals(80, throughV80.migrate().migrationsExecuted);
+    long repo = insertRepository("yum-upgrade", "yum");
+    long job = stores().migrationJobs().create("3.70.1", "/nexus-data", Map.of());
+    var dao = stores().repositoryDataMigrations();
+    long id = dao.createRepositoryJob(job, "yum", "yum-upgrade", repo,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    String path = "org/acme/maven-metadata.xml.sha1";
+    jdbc().update("""
+        INSERT INTO repository_data_migration_asset
+          (repository_job_id, source_path, source_path_hash, format, status, metadata_json)
+        VALUES (?, ?, ?, 'yum', 'migrated', JSON_OBJECT())
+        """, id, path, PersistenceHashes.pathHash(path));
+    Flyway resumed = migration(null);
+    resumed.migrate();
+    assertEquals(List.of(path), dao.listYumMavenMetadataPaths(id));
+    jdbc().execute("ALTER TABLE repository_data_migration_asset DROP INDEX idx_migration_yum_metadata");
+    jdbc().execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+      org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+          new org.springframework.core.io.ClassPathResource("db/migration/mysql/V81__yum_migration_metadata_index.sql"));
+      return null;
+    });
+    assertEquals("yum_metadata_job_id", jdbc().queryForObject("""
+        SELECT column_name FROM information_schema.statistics
+        WHERE table_schema = DATABASE() AND table_name = 'repository_data_migration_asset'
+          AND index_name = 'idx_migration_yum_metadata'
+        """, String.class));
+    assertEquals(List.of(path), dao.listYumMavenMetadataPaths(id));
   }
 
   @org.junit.jupiter.params.ParameterizedTest

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.cache.SharedCache;
+import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
@@ -18,10 +19,12 @@ import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory.ProxiedResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
 import java.io.Serializable;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.AlgorithmParameters;
+import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -54,6 +57,7 @@ import javax.naming.directory.Attributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
 import javax.naming.ldap.InitialLdapContext;
+import javax.net.SocketFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,10 +99,18 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   private final SecurityCatalogCache securityCatalogCache;
   private final TransactionTemplate authenticationTransactions;
   private OhpmLoginTokenPolicy ohpmLoginTokens;
+  private OutboundTlsTrust ldapsTrust;
+  private volatile SocketFactory ldapsSocketFactory;
 
   @Autowired
   void configureOhpmLoginTokens(OhpmLoginTokenPolicy policy) {
     this.ohpmLoginTokens = policy;
+  }
+
+  @Autowired(required = false)
+  void configureOutboundTlsTrust(OutboundTlsTrust trust) {
+    ldapsTrust = trust.configured() ? trust : null;
+    ldapsSocketFactory = null;
   }
 
   public SecurityAuthenticationService(
@@ -1026,6 +1038,9 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     InitialLdapContext lookupContext = null;
     InitialLdapContext userContext = null;
     try {
+      if (usesLdapsTrust(url)) {
+        LdapsSocketFactory.use(ldapsSocketFactory());
+      }
       lookupContext = lookupContext(url, config, timeoutMs);
       LdapProfile profile = resolveLdapProfile(lookupContext, config, login.userId());
       userContext = ldapContext(url, profile.dn(), password, timeoutMs);
@@ -1047,7 +1062,25 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     } finally {
       closeQuietly(userContext);
       closeQuietly(lookupContext);
+      LdapsSocketFactory.clear();
     }
+  }
+
+  private SocketFactory ldapsSocketFactory() {
+    SocketFactory factory = ldapsSocketFactory;
+    if (factory == null) {
+      try {
+        factory = LdapsSocketFactory.create(ldapsTrust);
+      } catch (GeneralSecurityException | IOException e) {
+        throw new SecurityValidationException("Cannot load the javax.net.ssl.keyStore client certificate for LDAPS", e);
+      }
+      ldapsSocketFactory = factory;
+    }
+    return factory;
+  }
+
+  private boolean usesLdapsTrust(String url) {
+    return ldapsTrust != null && isLdapsOnly(url);
   }
 
   private LdapProfile resolveLdapProfile(
@@ -1152,6 +1185,9 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     env.put(Context.PROVIDER_URL, url);
     env.put("com.sun.jndi.ldap.connect.timeout", String.valueOf(timeoutMs));
     env.put("com.sun.jndi.ldap.read.timeout", String.valueOf(timeoutMs));
+    if (usesLdapsTrust(url)) {
+      env.put("java.naming.ldap.factory.socket", LdapsSocketFactory.class.getName());
+    }
     if (principal == null || principal.isBlank()) {
       env.put(Context.SECURITY_AUTHENTICATION, "none");
     } else {
@@ -1160,6 +1196,11 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
       env.put(Context.SECURITY_CREDENTIALS, credential == null ? "" : credential);
     }
     return new InitialLdapContext(env, null);
+  }
+
+  private static boolean isLdapsOnly(String url) {
+    return java.util.Arrays.stream(url.trim().split("\\s+"))
+        .allMatch(value -> value.regionMatches(true, 0, "ldaps://", 0, 8));
   }
 
   private Optional<OidcProfile> validateOidcToken(SecurityRealmRecord realm, String token) {

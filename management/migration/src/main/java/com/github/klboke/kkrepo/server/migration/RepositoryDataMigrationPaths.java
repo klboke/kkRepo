@@ -39,8 +39,17 @@ final class RepositoryDataMigrationPaths {
     };
   }
 
-  // Permissive Yum repositories store the source checksum files verbatim.
-  // Only MAVEN2 regenerates them when the XML is imported.
+  /** The maven-metadata.xml that a Yum path is, or that it is a checksum file of. Null for all other paths. */
+  static String yumMavenMetadataDocument(String path) {
+    String document = path;
+    for (String suffix : MAVEN_CHECKSUM_SUFFIXES) {
+      if (path.endsWith(suffix)) document = path.substring(0, path.length() - suffix.length());
+    }
+    return document.substring(document.lastIndexOf('/') + 1).equals(METADATA_FILENAME) ? document : null;
+  }
+
+  // Permissive Yum repositories store the source checksum files verbatim. The source can publish between two
+  // downloads, thus RepositoryDataMigrationWriter.repairYumChecksums examines them after the last download.
   private static boolean isYumMavenMetadata(String path) {
     int nameStart = path.lastIndexOf('/') + 1;
     if (!path.startsWith(METADATA_FILENAME, nameStart)) {

@@ -113,9 +113,10 @@ ANSIBLE_NAMESPACE="${ANSIBLE_MIGRATION_NAMESPACE:-kkrepo}"
 ANSIBLE_COLLECTION="${ANSIBLE_MIGRATION_COLLECTION:-migration_${TAG_SAFE_LC}}"
 ANSIBLE_COLLECTION="${ANSIBLE_COLLECTION:0:64}"
 ANSIBLE_VERSION="${ANSIBLE_MIGRATION_VERSION:-1.2.3}"
-ANSIBLE_PROXY_NAMESPACE="${ANSIBLE_PROXY_MIGRATION_NAMESPACE:-community}"
-ANSIBLE_PROXY_COLLECTION="${ANSIBLE_PROXY_MIGRATION_COLLECTION:-general}"
-ANSIBLE_PROXY_VERSION="${ANSIBLE_PROXY_MIGRATION_VERSION:-10.4.0}"
+ANSIBLE_PROXY_UPSTREAM="${ANSIBLE_COMPAT_UPSTREAM_URL:-https://galaxy.ansible.com/}"
+ANSIBLE_PROXY_NAMESPACE="${ANSIBLE_PROXY_MIGRATION_NAMESPACE:-${ANSIBLE_COMPAT_PROXY_NAMESPACE:-community}}"
+ANSIBLE_PROXY_COLLECTION="${ANSIBLE_PROXY_MIGRATION_COLLECTION:-${ANSIBLE_COMPAT_PROXY_COLLECTION:-general}}"
+ANSIBLE_PROXY_VERSION="${ANSIBLE_PROXY_MIGRATION_VERSION:-${ANSIBLE_COMPAT_PROXY_VERSION:-10.4.0}}"
 ANSIBLE_SECRET_PROXY_USERNAME="${ANSIBLE_SECRET_PROXY_MIGRATION_USERNAME:-ansible-migration-user}"
 ANSIBLE_SECRET_PROXY_SECRET="${ANSIBLE_SECRET_PROXY_MIGRATION_SECRET:-ansible-migration-password-not-for-production}"
 ANSIBLE_FIXTURE_WORKDIR=""
@@ -4149,7 +4150,7 @@ verify_ansible_repository_definitions() {
   python3 - \
     "$hosted" "$proxy" "$group" "$secret_proxy" \
     "$ANSIBLE_KKREPO_REPOSITORY" "$ANSIBLE_PROXY_KKREPO_REPOSITORY" \
-    "$ANSIBLE_SECRET_PROXY_USERNAME" "$ANSIBLE_SECRET_PROXY_SECRET" <<'PY'
+    "$ANSIBLE_SECRET_PROXY_USERNAME" "$ANSIBLE_SECRET_PROXY_SECRET" "$ANSIBLE_PROXY_UPSTREAM" <<'PY'
 import json
 import pathlib
 import sys
@@ -4163,7 +4164,8 @@ import sys
     expected_proxy,
     expected_secret_username,
     forbidden_secret,
-) = sys.argv[1:9]
+    expected_proxy_upstream,
+) = sys.argv[1:10]
 hosted = json.loads(pathlib.Path(hosted_path).read_text(encoding="utf-8"))
 proxy = json.loads(pathlib.Path(proxy_path).read_text(encoding="utf-8"))
 group = json.loads(pathlib.Path(group_path).read_text(encoding="utf-8"))
@@ -4178,7 +4180,7 @@ if proxy.get("recipe") != "ansiblegalaxy-proxy" or proxy.get("type") != "PROXY":
 if proxy.get("online") is not True:
     raise SystemExit(f"migrated unauthenticated Ansible proxy is offline: {proxy}")
 proxy_settings = proxy.get("proxy") or {}
-if proxy_settings.get("remoteUrl") != "https://galaxy.ansible.com/":
+if proxy_settings.get("remoteUrl") != expected_proxy_upstream:
     raise SystemExit(f"migrated Ansible proxy remote changed: {proxy_settings}")
 if group.get("recipe") != "ansiblegalaxy-group" or group.get("type") != "GROUP":
     raise SystemExit(f"migrated Ansible group definition is invalid: {group}")
@@ -4420,7 +4422,7 @@ PY
     --token "$token" \
     --collections-path "$workdir/proxy" --force --no-deps >/dev/null
   test -f "$workdir/proxy/ansible_collections/$ANSIBLE_PROXY_NAMESPACE/$ANSIBLE_PROXY_COLLECTION/MANIFEST.json"
-  set_ansible_proxy_remote "https://galaxy.ansible.com/"
+  set_ansible_proxy_remote "$ANSIBLE_PROXY_UPSTREAM"
   rm -rf "$workdir"
   log "ansible-galaxy installed migrated hosted and explicit proxy-cache collections without proxy upstream access"
 }

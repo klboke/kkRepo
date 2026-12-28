@@ -55,33 +55,33 @@ The default runtime and database are JVM and MySQL. For PostgreSQL, replace `| b
 
 | Format | Hosted | Proxy | Group | [Nexus migration](docs/en/nexus-migration-guide.md) |
 | :--- | :---: | :---: | :---: | :---: |
-| [Maven](docs/en/repository-guides/maven.md) | ✓ | ✓ | ✓ | ✓ |
-| [npm](docs/en/repository-guides/npm.md) | ✓ | ✓ | ✓ | ✓ |
-| [OHPM / HarmonyOS](docs/en/repository-guides/ohpm.md) | ✓ | ✓ | ✓ | ✗ |
-| [PyPI](docs/en/repository-guides/pypi.md) | ✓ | ✓ | ✓ | ✓ |
-| [Go](docs/en/repository-guides/go.md) | ✓ | ✓ | ✓ | ✓ |
-| [Helm](docs/en/repository-guides/helm.md) | ✓ | ✓ | ✓ | ✓ |
-| [Cargo / Rust](docs/en/repository-guides/cargo-rust.md) | ✓ | ✓ | ✓ | ✓ |
-| [Dart / Pub](docs/en/repository-guides/dart-pub.md) | ✓ | ✓ | ✓ | ✓ |
-| [Composer / PHP](docs/en/repository-guides/composer-php.md) | ✓ | ✓ | ✓ | ✓ |
-| [Terraform Provider / Module Registry](docs/en/repository-guides/terraform.md) | ✓ | ✓ | ✓ | ✓ |
-| [Swift Package Registry](docs/en/repository-guides/swift-package-registry.md) | ✓ | ✓ | ✓ | ✓ |
-| [Ansible Galaxy](docs/en/repository-guides/ansible-galaxy.md) | ✓ | ✓ | ✓ | ✓ |
-| [Conda](docs/en/repository-guides/conda.md) | ✓ | ✓ | ✓ | ✓ |
-| [APT / Debian](docs/en/repository-guides/apt-debian.md) | ✓ | ✓ | ✗ | ✓ |
-| [Conan 2](docs/en/repository-guides/conan-2.md) | ✓ | ✓ | ✓ | ✓ |
-| [Alpine / APK](docs/en/repository-guides/alpine-apk.md) | ✓ | ✓ | ✓ | ✓ |
-| [R / CRAN](docs/en/repository-guides/r-cran.md) | ✓ | ✓ | ✓ | ✓ |
-| [Hugging Face Models](docs/en/repository-guides/hugging-face-models.md) | ✗ | ✓ | ✗ | ✓ |
-| [Docker / OCI](docs/en/repository-guides/docker-oci.md) | ✓ | ✓ | ✓ | ✓ |
-| [NuGet](docs/en/repository-guides/nuget.md) | ✓ | ✓ | ✓ | ✓ |
-| [RubyGems](docs/en/repository-guides/rubygems.md) | ✓ | ✓ | ✓ | ✓ |
-| [Yum](docs/en/repository-guides/yum.md) | ✓ | ✓ | ✓ | ✓ |
-| [Open VSX](docs/en/repository-guides/openvsx.md) | ✓ | ✓ | ✓ | ✗ |
-| [Git LFS](docs/en/repository-guides/git-lfs.md) | ✓ | ✗ | ✗ | ✓ |
-| [Raw](docs/en/repository-guides/raw.md) | ✓ | ✓ | ✓ | ✓ |
+| [Maven](docs/en/repository-guides/maven.md) | ✅ | ✅ | ✅ | ✅ |
+| [npm](docs/en/repository-guides/npm.md) | ✅ | ✅ | ✅ | ✅ |
+| [OHPM / HarmonyOS](docs/en/repository-guides/ohpm.md) | ✅ | ✅ | ✅ | ❌ |
+| [PyPI](docs/en/repository-guides/pypi.md) | ✅ | ✅ | ✅ | ✅ |
+| [Go](docs/en/repository-guides/go.md) | ✅ | ✅ | ✅ | ✅ |
+| [Helm](docs/en/repository-guides/helm.md) | ✅ | ✅ | ✅ | ✅ |
+| [Cargo / Rust](docs/en/repository-guides/cargo-rust.md) | ✅ | ✅ | ✅ | ✅ |
+| [Dart / Pub](docs/en/repository-guides/dart-pub.md) | ✅ | ✅ | ✅ | ✅ |
+| [Composer / PHP](docs/en/repository-guides/composer-php.md) | ✅ | ✅ | ✅ | ✅ |
+| [Terraform Provider / Module Registry](docs/en/repository-guides/terraform.md) | ✅ | ✅ | ✅ | ✅ |
+| [Swift Package Registry](docs/en/repository-guides/swift-package-registry.md) | ✅ | ✅ | ✅ | ✅ |
+| [Ansible Galaxy](docs/en/repository-guides/ansible-galaxy.md) | ✅ | ✅ | ✅ | ✅ |
+| [Conda](docs/en/repository-guides/conda.md) | ✅ | ✅ | ✅ | ✅ |
+| [APT / Debian](docs/en/repository-guides/apt-debian.md) | ✅ | ✅ | ❌ | ✅ |
+| [Conan 2](docs/en/repository-guides/conan-2.md) | ✅ | ✅ | ✅ | ✅ |
+| [Alpine / APK](docs/en/repository-guides/alpine-apk.md) | ✅ | ✅ | ✅ | ✅ |
+| [R / CRAN](docs/en/repository-guides/r-cran.md) | ✅ | ✅ | ✅ | ✅ |
+| [Hugging Face Models](docs/en/repository-guides/hugging-face-models.md) | ❌ | ✅ | ❌ | ✅ |
+| [Docker / OCI](docs/en/repository-guides/docker-oci.md) | ✅ | ✅ | ✅ | ✅ |
+| [NuGet](docs/en/repository-guides/nuget.md) | ✅ | ✅ | ✅ | ✅ |
+| [RubyGems](docs/en/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
+| [Yum](docs/en/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
+| [Open VSX](docs/en/repository-guides/openvsx.md) | ✅ | ✅ | ✅ | ❌ |
+| [Git LFS](docs/en/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [Raw](docs/en/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
-A ✓ under Nexus migration means the format has a supported migration path. The migration guide lists the repository types, data, and Nexus versions covered.
+A ✅ under Nexus migration means the format has a supported migration path. The migration guide lists the repository types, data, and Nexus versions covered.
 
 ## Core Features
 
