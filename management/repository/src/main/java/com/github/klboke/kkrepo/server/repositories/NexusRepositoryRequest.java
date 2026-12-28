@@ -23,7 +23,18 @@ import java.util.Map;
 import java.util.Set;
 
 /** Translate Nexus write models into the same commands used by the admin UI. */
-record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options, List<String> policies) {
+record NexusRepositoryRequest(
+    CreateCommand command, Map<String, Object> options, List<String> policies, AptSigning aptSigning) {
+  // Never put the write-only signing material in the persisted Nexus options or repository view.
+  record AptSigning(String keypair, String passphrase) {
+    static final String MASK = "****";
+
+    @Override
+    public String toString() {
+      return "AptSigning[redacted]";
+    }
+  }
+
   static NexusRepositoryRequest parse(RepositoryRecipe recipe, String pathName, Map<String, Object> body) {
     return parse(recipe, pathName, body, false);
   }
@@ -47,10 +58,7 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
     NexusFields cleanup = root.section("cleanup");
     List<String> policies = cleanup.has("policyNames") ? cleanup.strings("policyNames") : null;
     if (policies != null && (group || policies.stream().anyMatch(String::isBlank))) throw invalid("cleanup.policyNames");
-    if (root.has("aptSigning") || root.has("yumSigning") || root.has("alpineSigning")
-        || root.has("aptSigningRepositories") || root.has("yumSigningRepositories")) {
-      throw invalid("signing key import");
-    }
+    AptSigning signing = signing(root, recipe, pathName != null);
     Map<String, Object> options = new LinkedHashMap<>();
     NexusFields maven = root.section("maven");
     boolean maven2 = format == RepositoryFormat.MAVEN2 && !group;
@@ -128,7 +136,25 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
         format == RepositoryFormat.PYPI && proxy ? new PypiSettings(root.section("pypi").text("suffix")) : null,
         format == RepositoryFormat.YUM && hosted ? yumSettings(root.section("yum")) : null,
         null, proxy ? root.text("routingRule", root.text("routingRuleName", "")) : null);
-    return new NexusRepositoryRequest(command, Map.copyOf(options), policies);
+    return new NexusRepositoryRequest(command, Map.copyOf(options), policies, signing);
+  }
+
+  private static AptSigning signing(NexusFields root, RepositoryRecipe recipe, boolean update) {
+    if (root.has("yumSigning") || root.has("alpineSigning")
+        || root.has("aptSigningRepositories") || root.has("yumSigningRepositories")) {
+      throw invalid("signing key import");
+    }
+    if (!root.has("aptSigning")) return null;
+    if (recipe.format() != RepositoryFormat.APT || recipe.type() != RepositoryType.HOSTED) {
+      throw invalid("signing key import");
+    }
+    NexusFields fields = root.section("aptSigning");
+    String keypair = fields.required("keypair");
+    String passphrase = fields.text("passphrase");
+    if (!AptSigning.MASK.equals(keypair)) return new AptSigning(keypair, passphrase);
+    // A GET representation can be sent back unchanged, but cannot supply a new passphrase.
+    if (!update || (passphrase != null && !passphrase.isEmpty())) throw invalid("aptSigning.keypair");
+    return null;
   }
 
   private static Integer port(NexusFields docker, String key) {

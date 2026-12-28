@@ -58,10 +58,17 @@ to an empty value in the lab to compare only explicitly assigned roles.
   repository administration grants. A refresh with insufficient access can look like a
   missing resource. Check grants before acting on a proposed replacement.
 - Common repository settings use kkRepo recipes. The standard remote fetcher accepts a per-repository timeout.
-  Unsupported options such as custom trust stores, signing key import, firewall scanning
-  and preemptive replication are rejected. Docker auth/path/index flags, Maven disposition
+  Unsupported options such as custom trust stores, firewall scanning and preemptive
+  replication are rejected. Docker auth/path/index flags, Maven disposition
   and NuGet query settings are retained for configuration round trips. Protocol behavior
   still follows kkRepo's existing handlers.
+- APT hosted `POST /service/rest/v1/repositories/apt/hosted` and `PUT` on the named resource
+  accept `aptSigning.keypair` and an optional `aptSigning.passphrase` in the repository transaction.
+  Typed reads return `apt.distribution` and a masked `aptSigning.keypair`. The proxy-only fields
+  `flat` and `enforceDistribution` break strict decoding of hosted settings.
+  `AptRepositoryBlackBoxCompatibilityTest` checks both servers with the same signing fixture,
+  including upload and verification against the supplied public key. Signing imports through
+  these settings remain unsupported for APT proxy, Yum and Alpine.
 - File, S3 and Azure configurations use the existing storage backends. Secrets are write-only.
   Quotas report usage and do not block uploads. Remaining-space quotas require a file store.
   Check bucket connectivity separately from a configuration refresh.

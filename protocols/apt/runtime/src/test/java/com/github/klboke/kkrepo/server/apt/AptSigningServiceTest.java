@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.apt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,6 +113,32 @@ class AptSigningServiceTest {
     IllegalStateException failure = assertThrows(IllegalStateException.class,
         () -> service.sign(release, malformed, Instant.now()));
     assertTrue(failure.getMessage().contains("Failed to sign APT Release metadata"));
+  }
+
+  @Test
+  void validatesRepeatedImportsAndOnlyAdvancesTheRevisionForANewKey() throws Exception {
+    var stored = new AtomicReference<AptRegistryDao.SigningKey>();
+    AptRegistryDao registry = registry(stored);
+    when(registry.lockActiveSigningKey(7L)).thenAnswer(ignored -> Optional.ofNullable(stored.get()));
+    var service = new AptSigningService(registry, new AptLeaseManager(registry));
+    LegacyKey first = legacyKey("secret");
+
+    assertTrue(service.importIfChanged(7L, first.privateArmor(), "secret"));
+    assertFalse(stored.get().encryptedPrivateKey().contains("PRIVATE KEY BLOCK"));
+    assertFalse(service.importIfChanged(7L, first.privateArmor(), "secret"));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.importIfChanged(7L, first.privateArmor(), "wrong"));
+    assertEquals(1, stored.get().revision());
+
+    LegacyKey next = legacyKey("next");
+    assertTrue(service.importIfChanged(7L, next.privateArmor(), "next"));
+    assertEquals(2, stored.get().revision());
+    assertEquals(next.privateArmor(), service.active(runtime()).privateArmor());
+    when(registry.tryAcquireLease(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+    var busy = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.importIfChanged(7L, first.privateArmor(), "secret"));
+    assertEquals(409, busy.getStatusCode().value());
+    assertEquals(2, stored.get().revision());
   }
 
   private static AptRegistryDao registry(AtomicReference<AptRegistryDao.SigningKey> stored) {

@@ -41,11 +41,13 @@ import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair;
 import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyDecryptorBuilder;
 import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyEncryptorBuilder;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 /** Repository-scoped OpenPGP key lifecycle and APT clear/detached signatures. */
 @Service
-final class AptSigningService {
+public final class AptSigningService {
   static {
     AptCryptoProvider.current();
   }
@@ -77,16 +79,40 @@ final class AptSigningService {
     try (FencedLeaseManager.Lease lease = leases.acquire("apt:key:" + runtime.id())) {
       lease.assertHeld();
       ParsedKey parsed = parse(privateKeyArmor, passphrase == null ? "" : passphrase);
-      int revision = registry.findActiveSigningKey(runtime.id())
-          .map(key -> key.revision() + 1).orElse(1);
-      String encrypted = cipher().encrypt(TerraformSigningKeyMaterial.encode(
-          privateKeyArmor, passphrase == null ? "" : passphrase));
-      AptRegistryDao.SigningKey row = new AptRegistryDao.SigningKey(
-          runtime.id(), revision, parsed.keyId(), parsed.fingerprint(), encrypted,
-          parsed.publicArmor(), true, Instant.now());
-      registry.insertSigningKey(row);
-      return row;
+      return storeImported(runtime.id(), registry.findActiveSigningKey(runtime.id()).orElse(null),
+          parsed, privateKeyArmor, passphrase);
     }
+  }
+
+  /**
+   * Called in the repository write transaction. The repository row is already locked, so do not
+   * wait for an independent key rotation that may itself need the repository foreign key.
+   */
+  public boolean importIfChanged(long repositoryId, String privateKeyArmor, String passphrase) {
+    ParsedKey parsed = parse(privateKeyArmor, passphrase == null ? "" : passphrase);
+    try (var lease = leases.tryAcquire("apt:key:" + repositoryId).orElseThrow(() ->
+        new ResponseStatusException(HttpStatus.CONFLICT, "APT signing key is being updated. Retry the request"))) {
+      lease.assertHeld();
+      var active = registry.lockActiveSigningKey(repositoryId).orElse(null);
+      // Terraform sends the signing block on every PUT, even for an unrelated settings change.
+      if (active != null && parsed.fingerprint().equals(active.fingerprint())
+          && parsed.publicArmor().equals(active.publicKey())) {
+        return false;
+      }
+      storeImported(repositoryId, active, parsed, privateKeyArmor, passphrase);
+      return true;
+    }
+  }
+
+  private AptRegistryDao.SigningKey storeImported(long repositoryId, AptRegistryDao.SigningKey active,
+      ParsedKey parsed, String privateKeyArmor, String passphrase) {
+    String encrypted = cipher().encrypt(TerraformSigningKeyMaterial.encode(
+        privateKeyArmor, passphrase == null ? "" : passphrase));
+    var row = new AptRegistryDao.SigningKey(
+        repositoryId, active == null ? 1 : active.revision() + 1, parsed.keyId(), parsed.fingerprint(),
+        encrypted, parsed.publicArmor(), true, Instant.now());
+    registry.insertSigningKey(row);
+    return row;
   }
 
   AptRegistryDao.SigningKey rotateGenerated(RepositoryRuntime runtime) {

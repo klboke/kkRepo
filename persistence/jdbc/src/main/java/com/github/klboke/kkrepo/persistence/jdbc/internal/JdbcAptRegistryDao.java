@@ -598,6 +598,15 @@ public class JdbcAptRegistryDao implements AptRegistryDao {
   }
 
   @Override
+  public Optional<SigningKey> lockActiveSigningKey(long repositoryId) {
+    return jdbc.query(
+        """
+        SELECT * FROM apt_signing_key
+        WHERE repository_id = ? AND active = TRUE ORDER BY revision DESC FOR UPDATE
+        """, this::mapSigningKey, repositoryId).stream().findFirst();
+  }
+
+  @Override
   public Optional<SigningKey> findSigningKey(long repositoryId, int revision) {
     return jdbc.query(
         "SELECT * FROM apt_signing_key WHERE repository_id = ? AND revision = ?",

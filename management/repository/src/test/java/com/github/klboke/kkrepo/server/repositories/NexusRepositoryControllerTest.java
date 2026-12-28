@@ -9,9 +9,12 @@ import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryRecipes;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
+import com.github.klboke.kkrepo.server.apt.AptSigningService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig.Mode;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxySettings;
@@ -62,6 +65,71 @@ class NexusRepositoryControllerTest {
     body.put("httpClient", Map.of("blocked", true, "authentication", Map.of(
         "type", "username", "username", "service", "password", "sentinel-secret")));
     return body;
+  }
+
+  @Test
+  void aptHostedUsesWriteOnlyKeysAndOnlyRepublishesChangedSettingsOrKeys() {
+    var registry = mock(AptRegistryDao.class);
+    var signing = mock(AptSigningService.class);
+    service.setAptRegistry(registry);
+    service.setAptSigning(signing);
+    var body = config("debs");
+    body.put("apt", Map.of("distribution", "stable"));
+    body.put("aptSigning", Map.of("keypair", "fixture-armor", "passphrase", "fixture-pass"));
+    var parsed = NexusRepositoryRequest.parse(RepositoryRecipes.byName("apt-hosted").orElseThrow(), null, body);
+    assertFalse(parsed.toString().contains("fixture-"));
+    assertEquals(HttpStatus.CREATED, controller.create("apt", "hosted", body, request).getStatusCode());
+    long id = service.get("debs").id();
+    verify(signing).importIfChanged(id, "fixture-armor", "fixture-pass");
+    var detail = controller.getSettings("apt", "hosted", "debs", request);
+    assertEquals(Map.of("distribution", "stable"), detail.get("apt"));
+    assertEquals(Map.of("keypair", "****"), detail.get("aptSigning"));
+    assertFalse(controller.settings(request).toString().contains("fixture-"));
+
+    controller.update("apt", "hosted", "debs", detail, request);
+    verifyNoMoreInteractions(signing);
+    body.put("online", false);
+    controller.update("apt", "hosted", "debs", body, request);
+    verify(registry, never()).markSuiteDirty(anyLong(), anyString(), any());
+
+    when(registry.listDistributions(id)).thenReturn(List.of("stable", "oldstable"));
+    when(signing.importIfChanged(id, "next", null)).thenReturn(true);
+    body.put("aptSigning", Map.of("keypair", "next"));
+    controller.update("apt", "hosted", "debs", body, request);
+    verify(registry).markSuiteDirty(eq(id), eq("stable"), any());
+    verify(registry).markSuiteDirty(eq(id), eq("oldstable"), any());
+    body.remove("aptSigning");
+    body.put("apt", Map.of("distribution", "bookworm"));
+    controller.update("apt", "hosted", "debs", body, request);
+    verify(registry).markSuiteDirty(eq(id), eq("bookworm"), any());
+  }
+
+  @Test
+  void rejectsMisplacedOrInvalidSigningInputsAndDoesNotEchoSecrets() {
+    var body = config("debs");
+    body.put("apt", Map.of("distribution", "stable"));
+    for (var invalid : List.of(Map.of(), Map.of("keypair", "  "), Map.of("keypair", "****"),
+        Map.of("keypair", "key", "passphrase", 3))) {
+      body.put("aptSigning", invalid);
+      assertThrows(ResponseStatusException.class, () -> controller.create("apt", "hosted", body, request));
+    }
+    body.put("aptSigning", Map.of("keypair", "****", "passphrase", "other"));
+    assertThrows(ResponseStatusException.class, () -> controller.update("apt", "hosted", "debs", body, request));
+    body.remove("aptSigning");
+    for (String key : List.of("yumSigning", "alpineSigning", "aptSigningRepositories", "yumSigningRepositories")) {
+      body.put(key, Map.of("keypair", "private-fixture"));
+      assertThrows(ResponseStatusException.class, () -> controller.create("apt", "hosted", body, request));
+      body.remove(key);
+    }
+    var signing = mock(AptSigningService.class);
+    service.setAptSigning(signing);
+    body.put("aptSigning", Map.of("keypair", "private-fixture"));
+    assertThrows(ResponseStatusException.class, () -> controller.create("apt", "proxy", body, request));
+    when(signing.importIfChanged(anyLong(), eq("private-fixture"), isNull()))
+        .thenThrow(new IllegalArgumentException("private-fixture"));
+    var failure = assertThrows(RepositoryValidationException.class,
+        () -> controller.create("apt", "hosted", body, request));
+    assertEquals("Invalid APT signing key or passphrase", failure.getMessage());
   }
 
   @Test

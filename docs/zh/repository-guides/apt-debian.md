@@ -60,9 +60,20 @@ curl -u "admin:$KKREPO_PASSWORD" \
 `passphrase`。不要把 private key JSON 或 passphrase 留在 shell history。Private material 使用
 kkrepo credential secret 加密落库，API 永不回显；恢复后必须使用相同 secret 才能解密。
 
-轮换会先保存新 key，再同步重建签名 metadata。Rebuild 提交前，客户端继续读取上一套完整 snapshot。
-`/gpg.key` 会返回保留的当前与前一个 public key，允许客户端平稳经历轮换；旧信任锚退役前应先分发
-更新后的 keyring。
+内部轮换接口会先保存新密钥，再同步重建签名元数据。重建提交前，客户端继续读取上一套完整快照。
+`/gpg.key` 会返回当前和上一把公钥。请在停用旧密钥前分发更新后的密钥环。
+
+### Nexus REST 与 Terraform
+
+创建或更新 Hosted 仓库时，可在 `POST /service/rest/v1/repositories/apt/hosted` 或
+`PUT /service/rest/v1/repositories/apt/hosted/{name}` 的请求中使用 `aptSigning.keypair`
+传入 ASCII 装甲格式的 OpenPGP 私钥，并按需提供 `aptSigning.passphrase`。密钥或口令无效时，
+接口返回 `400` 并回滚仓库变更。省略整个签名配置时，创建仓库仍可按需自动生成密钥，更新仓库则保留现有密钥。
+
+读取仓库配置时，接口将密钥显示为 `****`，并省略口令。更新时原样回传该占位符会保留现有密钥。
+重复提交相同密钥和配置不会增加密钥版本或重新发布元数据。更换密钥后，后台任务会在事务提交后
+重新签发受影响的发行版元数据。停用旧密钥前，可通过 `GET /internal/repositories/{name}/apt/status`
+确认当前密钥及各发行版的签名版本。
 
 ## 配置 APT 客户端
 

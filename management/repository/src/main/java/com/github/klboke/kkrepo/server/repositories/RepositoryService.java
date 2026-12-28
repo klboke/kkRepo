@@ -12,6 +12,7 @@ import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValu
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringOrNull;
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringValue;
 
+import com.github.klboke.kkrepo.server.apt.AptSigningService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
@@ -135,6 +136,7 @@ public class RepositoryService implements RepositoryQueries {
   private CondaRegistryDao condaRegistry;
   private ConanRegistryDao conanRegistry;
   private AptRegistryDao aptRegistry;
+  private AptSigningService aptSigning;
   private AlpineRegistryDao alpineRegistry;
   private RRegistryDao rRegistry;
   private HuggingFaceRegistryDao huggingFaceRegistry;
@@ -230,6 +232,11 @@ public class RepositoryService implements RepositoryQueries {
   @Autowired(required = false)
   void setConanRegistry(ConanRegistryDao conanRegistry) {
     this.conanRegistry = conanRegistry;
+  }
+
+  @Autowired
+  void setAptSigning(AptSigningService aptSigning) {
+    this.aptSigning = aptSigning;
   }
 
   @Autowired(required = false)
@@ -369,16 +376,26 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView create(CreateCommand command) {
-    return create(command, Map.of(), null, false);
+    return create(command, null);
   }
 
   @Transactional
   public RepositoryView createFromNexus(NexusRepositoryRequest input) {
-    return create(input.command(), input.options(), input.policies(), true);
+    return create(input.command(), input);
   }
 
-  private RepositoryView create(CreateCommand command, Map<String, Object> options,
-      List<String> policies, boolean nexusCreate) {
+  private boolean applyAptSigning(long repositoryId, NexusRepositoryRequest.AptSigning signing) {
+    if (signing == null) return false;
+    try {
+      return aptSigning.importIfChanged(repositoryId, signing.keypair(), signing.passphrase());
+    } catch (IllegalArgumentException invalidKey) {
+      throw new RepositoryValidationException("Invalid APT signing key or passphrase");
+    }
+  }
+
+  private RepositoryView create(CreateCommand command, NexusRepositoryRequest input) {
+    Map<String, Object> options = input == null ? Map.of() : input.options();
+    List<String> policies = input == null ? null : input.policies();
     String name = requireName(command.name());
     RepositoryRecipe recipe = requireRecipe(command.recipe());
     if (repositoryDao.existsByName(name)) {
@@ -448,7 +465,7 @@ public class RepositoryService implements RepositoryQueries {
           layoutPolicy = (String) options.get("layoutPolicy");
         }
         ProxySettings proxy = proxyConfiguration.requireProxy(
-            command.proxy(), recipe.format(), outboundProxySettings, nexusCreate);
+            command.proxy(), recipe.format(), outboundProxySettings, input != null);
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
@@ -461,6 +478,7 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl, versionPolicy, layoutPolicy, writePolicy,
         strict, attributes);
     long id = repositoryDao.insert(toInsert);
+    if (input != null) applyAptSigning(id, input.aptSigning());
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
         && apt != null && hasConcreteAptDistribution(apt.distribution())) {
@@ -501,12 +519,18 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView update(String name, UpdateCommand command) {
-    return update(name, command, null, null, null);
+    return update(name, command, null);
   }
 
   @Transactional
-  public RepositoryView update(String name, UpdateCommand command,
-      String expectedRecipe, Map<String, Object> options, List<String> policies) {
+  public RepositoryView updateFromNexus(String name, NexusRepositoryRequest input) {
+    return update(name, input.update(), input);
+  }
+
+  private RepositoryView update(String name, UpdateCommand command, NexusRepositoryRequest input) {
+    String expectedRecipe = input == null ? null : input.command().recipe();
+    Map<String, Object> options = input == null ? null : input.options();
+    List<String> policies = input == null ? null : input.policies();
     RepositoryRecord observed = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (routingRules != null) {
@@ -647,15 +671,7 @@ public class RepositoryService implements RepositoryQueries {
       indexRebuildDao.enqueue(existing.id(), RepositoryIndexRebuildDao.YUM_METADATA);
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
-      AptSettings settings = readAptAttributes(toUpdate);
-      if (hasConcreteAptDistribution(settings.distribution())) {
-        aptRegistry.ensureSuite(existing.id(), settings.distribution(), java.time.Instant.now());
-        if (existing.type() == RepositoryType.HOSTED
-            || "RESIGN".equals(settings.metadataMode())) {
-          aptRegistry.markSuiteDirty(
-              existing.id(), settings.distribution(), java.time.Instant.now());
-        }
-      }
+      updateAptSuites(existing, toUpdate, input);
     }
     if (recipe.format() == RepositoryFormat.ALPINE && alpineRegistry != null) {
       AlpineSettings settings = readAlpineAttributes(toUpdate);
@@ -709,6 +725,26 @@ public class RepositoryService implements RepositoryQueries {
     refreshRepositoryCatalogAfterCommit();
     syncDockerConnectorsAfterCommit(existing.format());
     return get(name);
+  }
+
+  private void updateAptSuites(RepositoryRecord existing, RepositoryRecord updated, NexusRepositoryRequest input) {
+    AptSettings settings = readAptAttributes(updated);
+    String distribution = settings.distribution();
+    long id = existing.id();
+    if (input != null && applyAptSigning(id, input.aptSigning())) {
+      // The shared publisher sees the new key and all dirty suites together after commit.
+      Set<String> suites = new LinkedHashSet<>(aptRegistry.listDistributions(id));
+      if (hasConcreteAptDistribution(distribution)) suites.add(distribution);
+      for (String suite : suites) aptRegistry.markSuiteDirty(id, suite, java.time.Instant.now());
+      return;
+    }
+    if (!hasConcreteAptDistribution(distribution)) return;
+    boolean hosted = existing.type() == RepositoryType.HOSTED;
+    if (input != null && hosted && settings.equals(readAptAttributes(existing))) return;
+    aptRegistry.ensureSuite(id, distribution, java.time.Instant.now());
+    if (hosted || "RESIGN".equals(settings.metadataMode())) {
+      aptRegistry.markSuiteDirty(id, distribution, java.time.Instant.now());
+    }
   }
 
   @Transactional

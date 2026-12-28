@@ -124,8 +124,13 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
     if (view.raw() != null) row.put("raw", Map.of("contentDisposition", view.raw().contentDisposition()));
     if (view.cargo() != null) row.put("cargo", Map.of("requireAuthentication", view.cargo().requireAuthentication()));
     if (view.apt() != null) {
-      row.put("apt", Map.of("distribution", view.apt().distribution(), "flat", view.apt().flat(),
-          "enforceDistribution", view.apt().enforceDistribution()));
+      if (view.type() == RepositoryType.HOSTED) {
+        row.put("apt", Map.of("distribution", view.apt().distribution()));
+        row.put("aptSigning", Map.of("keypair", NexusRepositoryRequest.AptSigning.MASK));
+      } else {
+        row.put("apt", Map.of("distribution", view.apt().distribution(), "flat", view.apt().flat(),
+            "enforceDistribution", view.apt().enforceDistribution()));
+      }
     }
     if (view.pypi() != null) row.put("pypi", Map.of("suffix", view.pypi().indexPath(), "removeQuarantinedVersions", false));
     if (view.yum() != null) {
