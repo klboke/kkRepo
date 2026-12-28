@@ -1,6 +1,6 @@
-# 出站 HTTPS 自定义 CA 证书
+# 出站 HTTPS 与 LDAPS 自定义 CA 证书
 
-通过 `KKREPO_TLS_CA_CERTIFICATES` 为 HTTPS S3/MinIO Blob Store、`oss-native` Blob Store 和上游仓库请求配置受信任的内部 CA，也适用于经过 HTTP CONNECT 和 SOCKS 代理的上游请求：
+通过 `KKREPO_TLS_CA_CERTIFICATES` 为 HTTPS S3/MinIO Blob Store、`oss-native` Blob Store、上游仓库请求（包括经过 HTTP CONNECT 和 SOCKS 代理的请求）以及 `ldaps://` LDAP 认证域配置受信任的内部 CA：
 
 ```bash
 export KKREPO_TLS_CA_CERTIFICATES=/etc/kkrepo/internal-ca.pem
@@ -18,6 +18,8 @@ kkrepo.tls.ca-certificates=/etc/kkrepo/internal-ca.pem
 ## 信任范围与多副本
 
 证书会在内存中追加到当前 Java 信任库，默认公共 CA 保持受信任。如果显式配置了 `javax.net.ssl.trustStore`，则以该信任库作为已有证书来源。原信任库文件与 Java 全局 SSL 设置不会被修改，证书链、有效期和主机名校验保持启用。
+
+对于 LDAP 认证域，仅当所有配置的 URL 都使用 `ldaps://` 时才应用该证书包；证书必须与 URL 中的主机名匹配。通过 `javax.net.ssl.keyStore` 配置的客户端证书仍会提供给 LDAP 服务器。
 
 每个副本在启动时加载一次证书包。请向所有副本部署相同文件，证书变更后重启所有副本。Kubernetes 可将同一个 ConfigMap 或 Secret 挂载到指定路径，更新后滚动部署。证书内容不会写入数据库或 Blob Store。
 

@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.internal.support.HashColumns;
 import com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcInserts;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao {
   private final JdbcTemplate jdbcTemplate;
   private final boolean guardMissingRoot;
+  private final MigrationPersistenceDialect directoryGuard;
   private final DirectoryDeletionSql deletion;
   private final String parentLock;
   private final RowMapper<BrowseChild> childRowMapper = (rs, rowNum) -> new BrowseChild(
@@ -48,6 +50,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   public JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, DatabaseDialect dialect) {
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = dialect.migrations().requiresBrowseRootGuard();
+    this.directoryGuard = guardMissingRoot ? dialect.migrations() : null;
     this.deletion = dialect.directoryDeletion();
     this.parentLock = dialect.foreignKeyReferenceLock();
   }
@@ -55,6 +58,7 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   JdbcBrowseNodeDao(JdbcTemplate jdbcTemplate, boolean guardMissingRoot) {
     this.jdbcTemplate = jdbcTemplate;
     this.guardMissingRoot = guardMissingRoot;
+    this.directoryGuard = null;
     this.deletion = null;
     this.parentLock = "FOR SHARE";
   }
@@ -75,8 +79,35 @@ public class JdbcBrowseNodeDao implements com.github.klboke.kkrepo.persistence.j
   @Override
   @Transactional
   public void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId) {
+    linkAsset(repositoryId, fullPath, assetId, componentId, null);
+  }
+
+  @Override
+  @Transactional
+  public void upsertMigratedPath(long repositoryId, String fullPath, long assetId, Long componentId) {
+    linkAsset(repositoryId, fullPath, assetId, componentId, directoryGuard);
+  }
+
+  private void linkAsset(long repositoryId, String fullPath, Long assetId, Long componentId,
+      MigrationPersistenceDialect guard) {
     List<Segment> levels = segments(fullPath);
-    if (!levels.isEmpty()) upsertPath(repositoryId, levels, assetId, componentId, batchFindIds(repositoryId, levels));
+    if (levels.isEmpty()) return;
+    var existing = batchFindIds(repositoryId, levels);
+    int leaf = levels.size() - 1;
+    if (guard != null && leaf > 1 && !existing.containsKey(ByteBuffer.wrap(levels.get(leaf - 1).pathHash))) {
+      // The root is guarded before taking asset FK locks. A shared root can still
+      // have many missing subdirectories. Coordinate only on the first missing
+      // directory so publishers of different branches can continue in parallel.
+      for (int i = 1; i < leaf; i++) {
+        byte[] hash = levels.get(i).pathHash;
+        if (existing.containsKey(ByteBuffer.wrap(hash))) continue;
+        guard.guardBrowseDirectory(jdbcTemplate, repositoryId, hash);
+        // At READ COMMITTED this sees the winner's directories after any wait.
+        existing.putAll(batchFindIds(repositoryId, levels.subList(i, leaf)));
+        break;
+      }
+    }
+    upsertPath(repositoryId, levels, assetId, componentId, existing);
   }
 
   @Override
