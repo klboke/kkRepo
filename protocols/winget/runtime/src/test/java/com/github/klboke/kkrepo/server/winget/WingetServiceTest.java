@@ -75,6 +75,19 @@ class WingetServiceTest {
   }
 
   @Test
+  void groupManifestProbesThroughAFailingMemberInsteadOfSurfacingItsFailure() throws Exception {
+    // The proxy member cannot reach its upstream while the hosted member answers a definitive
+    // miss: like the maven group (Nexus semantics), the overlay keeps probing and reports the
+    // miss instead of turning a member outage into a gateway error.
+    when(fetcher.fetch(any())).thenThrow(new java.io.IOException("connection refused"));
+
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxied.manifest(
+            groupOf(runtime(7L, RepositoryType.HOSTED, "ALLOW"), proxyMember()),
+            "Fabrikam.Missing", null, null)).status());
+  }
+
+  @Test
   void groupSearchMergesDuplicatePackagesAndKeepsTheFirstMembersName() throws Exception {
     publish(1L, "Contoso.Tool", "1.0.0");
     publish(2L, "Contoso.Tool", "1.0.0", "2.0.0");

@@ -85,8 +85,11 @@ final class WingetSmokeChecks {
     assertTrue(information.path("Data").path("ServerSupportedVersions").isArray());
 
     if (publish) {
-      // An empty catalog is a successful empty search.
-      assertEquals(0, json(handler.handle(request(group, "/api/manifestSearch",
+      // An empty catalog is a successful empty search on the hosted source. The group overlay is
+      // not asserted here: its proxy member's unreachable upstream fails a search that finds
+      // nothing closed (pinned by WingetServiceTest) instead of answering an unverifiable empty
+      // page, and that error body carries no Data.
+      assertEquals(0, json(handler.handle(request(hosted, "/api/manifestSearch",
           HttpMethod.POST, "{\"FetchAllManifests\":true}", "application/json")))
           .path("Data").size());
     }
@@ -112,7 +115,9 @@ final class WingetSmokeChecks {
           manifest.path("Data").path("Versions").get(0).path("PackageVersion").asText());
     }
 
-    // A missing package stays a definitive miss on the group overlay too.
+    // A missing package stays a definitive miss: the hosted source answers 404 directly, and the
+    // group overlay probes through its members (maven-group semantics) instead of surfacing the
+    // proxy member's unreachable upstream as a gateway error.
     for (String repository : new String[] {"winget-smoke-hosted", "winget-smoke-group"}) {
       assertEquals(404, status(handler.handle(request(
           runtimes.resolve(repository).orElseThrow(),

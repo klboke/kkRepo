@@ -81,6 +81,12 @@ public class WingetService {
     };
   }
 
+  /**
+   * A group manifest read is a member overlay: the first member wins per (version, channel) and
+   * only successful member responses count. Members that miss or fail are probed through, so a
+   * broken member cannot turn a missing package into a gateway error; a group whose members are
+   * all offline still reports the degradation instead of an unverifiable miss.
+   */
   private WingetManifest groupManifest(
       RepositoryRuntime group, String packageIdentifier, String packageVersion, String channel) {
     List<WingetManifest> manifests = new ArrayList<>();
@@ -100,22 +106,18 @@ public class WingetService {
           manifests.add(manifest);
         }
       } catch (WingetException missing) {
-        if (missing.status() != 404 && failure == null) {
-          failure = missing;
-        }
+        // A member's own failure must not take the overlay down: like the maven group (Nexus
+        // semantics: only successful member responses count), keep probing and report the
+        // definitive miss when nobody hosts the package.
         log.debug("WinGet group member {} failed: {}", member.name(), missing.getMessage());
       } catch (RuntimeException error) {
-        if (failure == null) {
-          failure = WingetException.upstream(
-              "WinGet group member " + member.name() + " failed");
-        }
         log.debug("WinGet group member {} failed: {}", member.name(), error.getMessage());
       }
     }
     if (manifests.isEmpty()) {
       if (failure != null) {
-        // A member failure is not a successful empty result: propagate it when no healthy
-        // member could answer for the package.
+        // Only an offline member is remembered as a failure: a degraded group must not answer
+        // with a success that silently hides its offline members' catalogs.
         throw failure;
       }
       throw WingetException.notFound("Package manifest not found: " + packageIdentifier);

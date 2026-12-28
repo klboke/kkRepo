@@ -243,22 +243,22 @@ public final class WingetDaoContract {
             + " AND LOWER(search_text) LIKE ?"
             + " GROUP BY LOWER(package_identifier)"
             + " ORDER BY MAX(updated_at) DESC, LOWER(package_identifier) ASC LIMIT ? OFFSET ?",
-        String.class, repository, "%plan-tool%", 200, 200);
+        String.class, repository, "%plan.tool%", 200, 200);
     var deepPlanTree = new ObjectMapper().readTree(deepPlan);
     assertTrue(deepPlanTree.size() > 0, "The deep-page plan must be explainable: " + deepPlan);
     List<String> firstPage =
-        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 0);
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan.tool")), 200, 0);
     List<String> deepPage =
-        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 200);
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan.tool")), 200, 200);
     assertEquals(200, firstPage.size());
     assertEquals(200, deepPage.size());
     assertTrue(java.util.Collections.disjoint(firstPage, deepPage), "Pages must not overlap");
     List<String> repeated =
-        dao.searchPackageIdentifiers(repository, List.of(List.of("plan-tool")), 200, 200);
+        dao.searchPackageIdentifiers(repository, List.of(List.of("plan.tool")), 200, 200);
     assertEquals(deepPage, repeated, "A repeated deep page must be stable");
     // One query is capped at 1000 identifiers; paging beyond the cap stays lossless.
     assertEquals(1000, dao.searchPackageIdentifiers(
-        repository, List.of(List.of("plan-tool")), 3000, 0).size());
+        repository, List.of(List.of("plan.tool")), 3000, 0).size());
   }
 
   private record Query(String sql, Object[] args) {}
