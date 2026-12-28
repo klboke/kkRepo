@@ -52,16 +52,26 @@ record NexusRepositoryRequest(
     boolean proxy = recipe.type() == RepositoryType.PROXY;
     boolean group = recipe.type() == RepositoryType.GROUP;
     RepositoryFormat format = recipe.format();
-    if (root.section("component").flag("proprietaryComponents", false)
-        || root.section("replication").flag("preemptivePullEnabled", false)
-        || !root.section("firewall").text("mode", "DISABLED").equals("DISABLED")) {
-      throw invalid("component, replication or firewall");
+    Map<String, Object> options = new LinkedHashMap<>();
+    if (hosted) {
+      // Hosted settings round-trip the marker only. Nexus ignores the proxy-only replication
+      // and firewall blocks here, and always returns a null component for Ansible Galaxy.
+      if (format != RepositoryFormat.ANSIBLEGALAXY && root.section("component").flag("proprietaryComponents", false)) {
+        options.put("proprietaryComponents", true);
+      }
+    } else {
+      if (root.section("component").flag("proprietaryComponents", false)) {
+        throw invalid("component.proprietaryComponents");
+      }
+      if (root.section("replication").flag("preemptivePullEnabled", false)) {
+        throw invalid("replication.preemptivePullEnabled");
+      }
+      if (!"DISABLED".equals(root.section("firewall").text("mode", "DISABLED"))) throw invalid("firewall.mode");
     }
     NexusFields cleanup = root.section("cleanup");
     List<String> policies = cleanup.has("policyNames") ? cleanup.strings("policyNames") : null;
     if (policies != null && (group || policies.stream().anyMatch(String::isBlank))) throw invalid("cleanup.policyNames");
     Signing signing = parseSigning(root, recipe, pathName != null);
-    Map<String, Object> options = new LinkedHashMap<>();
     NexusFields maven = root.section("maven");
     boolean maven2 = format == RepositoryFormat.MAVEN2 && !group;
     if (maven2) {

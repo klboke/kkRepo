@@ -21,6 +21,24 @@ cover provider 1.23.0 and 1.24.0. Terraform manages configuration only. Migrate 
    deletion before changing automation. Resume only after the migrated configuration
    produces the expected plan. An unchanged configuration should return exit code 0.
 
+### Limits of Nexus repository settings
+
+The following rules apply to typed repository POST and PUT requests under
+`/service/rest/v1/repositories/`. A successful request or an empty Terraform plan confirms
+configuration compatibility only. If a deployment depends on Sonatype Firewall or replication,
+verify those controls separately before cutover.
+
+| Field | Hosted | Proxy and group |
+| --- | --- | --- |
+| `component.proprietaryComponents` | Saves the boolean for settings reads. Omitting it on PUT resets it to `false`. Ansible Galaxy ignores the flag and returns `component: null`, matching Nexus. | Rejects `true` with HTTP 400. |
+| `replication.preemptivePullEnabled` | Ignored and omitted from settings reads. | Rejects `true` with HTTP 400. |
+| `firewall.mode` | Ignored and omitted from settings reads. | Rejects modes other than `DISABLED` with HTTP 400. |
+
+The proprietary flag is a configuration value only. It provides no namespace conflict protection.
+These fields do not start preemptive replication, enable Sonatype Firewall or IQ, quarantine
+components or change kkRepo's own scanning policies. For Ansible Galaxy, omit the `component`
+block in automation that expects a value on readback.
+
 ## Repository Data Scope And Format Boundaries
 
 - **Default scope:** Repository-data migration scans hosted repositories by default. To migrate a source proxy repository kept as historical backup data or upstream cache data, explicitly add its name under `Optional proxy repositories` on the migration page.

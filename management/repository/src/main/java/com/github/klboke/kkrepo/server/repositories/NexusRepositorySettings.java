@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.repositories;
 
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -61,7 +62,9 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
     row.put("storage", storage);
     if (view.hosted() != null) {
       storage.put("writePolicy", view.hosted().writePolicy());
-      row.put("component", Map.of("proprietaryComponents", false));
+      // Keep the explicit JSON null even when the application's mapper omits null map entries.
+      row.put("component", view.format() == RepositoryFormat.ANSIBLEGALAXY ? NullNode.getInstance()
+          : Map.of("proprietaryComponents", options.flag("proprietaryComponents", false)));
     }
     if (view.group() != null) {
       Map<String, Object> group = new LinkedHashMap<>();

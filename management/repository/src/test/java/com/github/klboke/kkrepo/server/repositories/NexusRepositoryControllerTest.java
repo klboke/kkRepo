@@ -5,6 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.AccessDecision;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
@@ -436,6 +439,65 @@ class NexusRepositoryControllerTest {
     assertTrue(detail.containsKey(format.equals("nuget") ? "nugetProxy" : format), detail::toString);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "gitlfs", "go", "cargo", "nuget", "r", "pub", "conan", "rubygems", "ansiblegalaxy", "yum"})
+  void hostedTemplatesKeepOnlySupportedComponentSettings(String format) {
+    var body = config("packages");
+    body.put("component", Map.of("proprietaryComponents", true));
+    body.put("replication", Map.of("preemptivePullEnabled", true));
+    body.put("firewall", Map.of("mode", "QUARANTINE"));
+    assertEquals(HttpStatus.CREATED, controller.create(format, "hosted", body, request).getStatusCode());
+    var settings = controller.getSettings(format, "hosted", "packages", request);
+    boolean ansible = format.equals("ansiblegalaxy");
+    var mapper = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    JsonNode created = mapper.valueToTree(settings);
+    assertEquals(mapper.valueToTree(ansible ? null : body.get("component")), created.path("component"));
+    assertEquals(settings, controller.settings(request).getFirst());
+    assertFalse(settings.containsKey("replication"));
+    assertFalse(settings.containsKey("firewall"));
+
+    body.remove("component");
+    assertEquals(HttpStatus.NO_CONTENT, controller.update(format, "hosted", "packages", body, request).getStatusCode());
+    var updated = controller.getSettings(format, "hosted", "packages", request);
+    JsonNode replaced = mapper.valueToTree(updated);
+    assertEquals(mapper.valueToTree(ansible ? null : Map.of("proprietaryComponents", false)), replaced.path("component"));
+    body.put("component", Map.of("proprietaryComponents", true));
+    controller.update(format, "hosted", "packages", body, request);
+    assertEquals(settings, controller.getSettings(format, "hosted", "packages", request));
+    body.put("component", Map.of("proprietaryComponents", false));
+    controller.update(format, "hosted", "packages", body, request);
+    assertEquals(updated, controller.getSettings(format, "hosted", "packages", request));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"proxy", "group"})
+  void nonHostedWritesRejectActiveFeaturesWithoutChangingSettings(String type) {
+    var body = type.equals("proxy") ? proxy() : config("remote");
+    if (type.equals("group")) {
+      controller.create("raw", "hosted", config("member"), request);
+      body.put("group", Map.of("memberNames", List.of("member")));
+    }
+    body.put("component", Map.of("proprietaryComponents", false));
+    body.put("replication", Map.of("preemptivePullEnabled", false));
+    body.put("firewall", Map.of("mode", "DISABLED"));
+    controller.create("raw", type, body, request);
+    var before = controller.getSettings("raw", type, "remote", request);
+    for (var field : List.of(Map.entry("component", Map.of("proprietaryComponents", true)),
+        Map.entry("replication", Map.of("preemptivePullEnabled", true)),
+        Map.entry("firewall", Map.of("mode", "AUDIT")))) {
+      var invalid = new LinkedHashMap<>(body);
+      invalid.put(field.getKey(), field.getValue());
+      invalid.put("online", false);
+      var failure = assertThrows(ResponseStatusException.class,
+          () -> controller.update("raw", type, "remote", invalid, request));
+      assertEquals(HttpStatus.BAD_REQUEST, failure.getStatusCode());
+      assertTrue(failure.getReason().contains(field.getKey()));
+      invalid.put("name", "other");
+      assertThrows(ResponseStatusException.class, () -> controller.create("raw", type, invalid, request));
+    }
+    assertEquals(before, controller.getSettings("raw", type, "remote", request));
+  }
+
   @Test
   void validatesNestedRequestsBeforeAnyWrite() throws Exception {
     var mvc = MockMvcBuilders.standaloneSetup(controller).build();
@@ -472,7 +534,7 @@ class NexusRepositoryControllerTest {
       assertThrows(ResponseStatusException.class, () -> controller.create("raw", "group", group, request));
     }
     for (var entry : List.of(Map.entry("cleanup", Map.of("policyNames", List.of(" "))),
-        Map.entry("component", Map.of("proprietaryComponents", true)), Map.entry("aptSigning", Map.of()),
+        Map.entry("component", Map.of("proprietaryComponents", "true")), Map.entry("aptSigning", Map.of()),
         Map.entry("raw", Map.of("forwardQueryParameters", true)))) {
       var body = config("test");
       body.put(entry.getKey(), entry.getValue());
