@@ -345,9 +345,9 @@ class StagingRuntimeTest {
         HttpResponse.BodyHandlers.ofString());
   }
 
-  private HttpResponse<String> freeze(HttpClient client, ConfigurableApplicationContext app,
+  private int freeze(HttpClient client, ConfigurableApplicationContext app,
       long session) throws Exception {
-    return post(client, app, "/internal/staging/sessions/" + session + "/freeze");
+    return post(client, app, "/internal/staging/sessions/" + session + "/freeze").statusCode();
   }
 
   private HttpResponse<String> preflight(HttpClient client, ConfigurableApplicationContext app,
@@ -355,14 +355,14 @@ class StagingRuntimeTest {
     return post(client, app, "/internal/staging/sessions/" + session + "/preflight");
   }
 
-  private HttpResponse<String> promote(HttpClient client, ConfigurableApplicationContext app,
+  private int promote(HttpClient client, ConfigurableApplicationContext app,
       long session) throws Exception {
-    return post(client, app, "/internal/staging/sessions/" + session + "/promote");
+    return post(client, app, "/internal/staging/sessions/" + session + "/promote").statusCode();
   }
 
-  private HttpResponse<String> cancel(HttpClient client, ConfigurableApplicationContext app,
+  private int cancel(HttpClient client, ConfigurableApplicationContext app,
       long session) throws Exception {
-    return post(client, app, "/internal/staging/sessions/" + session + "/cancel");
+    return post(client, app, "/internal/staging/sessions/" + session + "/cancel").statusCode();
   }
 
   private HttpResponse<String> post(HttpClient client, ConfigurableApplicationContext app,
