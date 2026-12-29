@@ -37,7 +37,6 @@ import org.springframework.web.server.ResponseStatusException;
     StagingService.StagingReport.class,
     StagingService.StagingWriteResult.class,
     StagingController.AddRepositoryRequest.class,
-    StagingController.ManifestView.class,
     com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord.class
 })
 public class StagingController {
@@ -102,7 +101,7 @@ public class StagingController {
   }
 
   @GetMapping("/sessions/{id}/manifest")
-  public ManifestView manifest(
+  public Map<String, Object> manifest(
       @PathVariable("id") long id, HttpServletRequest servlet) {
     StagingManifestRecord manifest = staging.manifest(id, subject(servlet))
         .orElseThrow(() -> new ResponseStatusException(
@@ -113,7 +112,7 @@ public class StagingController {
     fields.put("itemCount", manifest.itemCount());
     fields.put("createdAt", String.valueOf(manifest.createdAt()));
     fields.put("manifest", manifest.manifest());
-    return new ManifestView(fields);
+    return fields;
   }
 
   @PostMapping("/sessions/{id}/preflight")
@@ -150,9 +149,5 @@ public class StagingController {
   }
 
   public record AddRepositoryRequest(String repository) {
-  }
-
-  /** The immutable manifest of a frozen session, exactly as freeze stored it. */
-  public record ManifestView(Map<String, Object> fields) {
   }
 }
