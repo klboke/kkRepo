@@ -25,7 +25,7 @@ With Docker, Docker Compose, and curl installed, run this command in an empty di
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | bash
 ```
 
-On Windows 11, you can also use the [CMD scripts in the JVM ZIP archive](docs/en/build-deployment-guide.md#windows-11).
+On Windows, you can also use the [CMD scripts in the JVM ZIP archive](docs/en/build-deployment-guide.md#windows).
 
 ### Upload your first artifact
 

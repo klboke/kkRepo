@@ -366,7 +366,7 @@ export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
 
-### Windows 11
+### Windows
 
 使用包含 `bin\start.cmd` 的 JVM 发行包 `kkrepo-<版本>.zip`。Windows 脚本需要 JDK 25 和可访问的 MySQL 或 PostgreSQL。解压到当前用户可写的本地目录，保留 `bin`、`lib` 和 `conf` 的相对位置。脚本优先使用 `JAVA_HOME`，未设置时从 `PATH` 查找 `java.exe`。
 

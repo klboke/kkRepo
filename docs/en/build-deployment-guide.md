@@ -366,7 +366,7 @@ export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
 
-### Windows 11
+### Windows
 
 Use a JVM ZIP archive (`kkrepo-<version>.zip`) that includes `bin\start.cmd`. Install JDK 25 and prepare a MySQL or PostgreSQL database. Extract the ZIP into a writable local folder, keeping `bin`, `lib` and `conf` together. The scripts use `JAVA_HOME` when set and otherwise look up `java.exe` on `PATH`.
 
