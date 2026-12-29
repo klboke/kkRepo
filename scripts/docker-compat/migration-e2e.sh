@@ -1286,14 +1286,18 @@ PY
   if [[ "$repository" == "$ALPINE_PROXY_KKREPO_REPOSITORY" ]]; then
     # After checking the migrated CDN URL, use the disposable Nexus repository
     # whose index is signed by the fixture key.
-    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" "$ALPINE_SIGNED_UPSTREAM" <<'PY'
+    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" "$ALPINE_SIGNED_UPSTREAM" \
+      "$ALPINE_FIXTURE_KEY_FILENAME" <<'PY'
 import json
 import pathlib
 import sys
 
 public_key = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 pathlib.Path(sys.argv[2]).write_text(json.dumps({
-    "alpine": {"upstreamPublicKeys": [public_key]},
+    "alpine": {
+        "verifyUpstreamSignatures": True,
+        "upstreamPublicKeys": [f"filename={sys.argv[4]}\n{public_key}"],
+    },
     "proxy": {"remoteUrl": sys.argv[3]},
     "online": True,
 }), encoding="utf-8")
