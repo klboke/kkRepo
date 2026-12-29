@@ -24,7 +24,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 /** Strict reader and trust verifier for signed APK v2 index archives. */
-final class AlpineIndexArchive {
+public final class AlpineIndexArchive {
   private static final long MAX_COMPRESSED_BYTES = 512L * 1024 * 1024;
   private static final long MAX_EXPANDED_BYTES = 1024L * 1024 * 1024;
   private static final int MAX_INDEX_BYTES = 512 * 1024 * 1024;
@@ -173,6 +173,15 @@ final class AlpineIndexArchive {
       }
     }
     return false;
+  }
+
+  /** Validate a REST trust configuration with the same parser used for APKINDEX verification. */
+  public static void validateTrustedKeys(List<String> configured) {
+    try {
+      parseKeys(configured);
+    } catch (IllegalArgumentException | RepositoryExceptions.BadUpstreamException malformed) {
+      throw new IllegalArgumentException("Expected filename=<name>.rsa.pub followed by a PEM public key");
+    }
   }
 
   private static List<TrustedKey> parseKeys(List<String> configured) {
