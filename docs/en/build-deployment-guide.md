@@ -291,10 +291,15 @@ kkrepo-<release-version>/
     stop.sh
     restart.sh
     status.sh
+    start.cmd
+    stop.cmd
+    restart.cmd
+    status.cmd
   conf/
     application.properties
   lib/
     kkrepo.jar        # JVM archive
+    kkrepo-launcher.jar  # Windows JVM launchers
     # or kkrepo       # Native archive
   logs/
   data/
@@ -360,6 +365,25 @@ JVM example:
 export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
+
+### Windows
+
+Use a JVM ZIP archive (`kkrepo-<version>.zip`) that includes `bin\start.cmd`. Install JDK 25 and prepare a MySQL or PostgreSQL database. Extract the ZIP into a writable local folder, keeping `bin`, `lib` and `conf` together. The scripts use `JAVA_HOME` when set and otherwise look up `java.exe` on `PATH`.
+
+1. Open PowerShell or Command Prompt in the extracted directory. Run `notepad .\conf\application.properties` and set the database connection, two independent encryption secrets and ports as described above.
+   Double-quote paths with spaces in `JAVA_OPTS`. For example, in PowerShell use `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`.
+2. Start the server and check its status.
+
+```powershell
+.\bin\start.cmd
+.\bin\status.cmd
+```
+
+The server may still be initializing when the start command returns. Once the status shows `health=UP`, open the [admin console](http://127.0.0.1:8080/admin/) to set the administrator password. If `health=UNKNOWN` persists, check `logs\console.log`, `logs\kkrepo.log` and the management port (default `8081`).
+
+Use `.\bin\restart.cmd` after configuration changes and `.\bin\stop.cmd` to shut down. Repeating the start command keeps the existing process. Stop waits up to 30 seconds by default. A timeout returns an error and prevents a restart from starting another process. Set `KKREPO_STOP_TIMEOUT_SECONDS` to adjust the timeout.
+
+The scripts manage a local background process without registering a Windows service. Give each instance its own local log directory and PID file so replicas never share process control files.
 
 ## systemd Example
 
