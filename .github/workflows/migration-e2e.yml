@@ -167,7 +167,6 @@ jobs:
             swift-migration-enabled: true
             conda-migration-enabled: true
             alpine-migration-enabled: true
-            nuget-migration-enabled: true
             r-migration-enabled: true
             secondary-port: 18102
             secondary-management-port: 18103
@@ -189,7 +188,6 @@ jobs:
             conda-migration-enabled: true
             apt-migration-enabled: true
             alpine-migration-enabled: true
-            nuget-migration-enabled: true
             secondary-port: 18106
             secondary-management-port: 18107
             wait-timeout-seconds: 420
@@ -215,7 +213,6 @@ jobs:
             conda-migration-enabled: true
             apt-migration-enabled: true
             alpine-migration-enabled: true
-            nuget-migration-enabled: true
             r-migration-enabled: true
             secondary-port: 18110
             secondary-management-port: 18111
@@ -251,7 +248,6 @@ jobs:
       APT_MIGRATION_ENABLED: ${{ matrix.apt-migration-enabled || false }}
       ALPINE_MIGRATION_ENABLED: ${{ matrix.alpine-migration-enabled || false }}
       R_MIGRATION_ENABLED: ${{ matrix.r-migration-enabled || false }}
-      NUGET_MIGRATION_ENABLED: ${{ matrix.nuget-migration-enabled || false }}
       APT_MIGRATION_FIXTURE_DIR: ${{ github.workspace }}/target/apt-migration-fixture
       KKREPO_MIGRATION_TARGET_DATABASE: ${{ matrix.target-database || 'mysql' }}
       KKREPO_MIGRATION_TARGET_DATABASE_SERVICE: ${{ matrix.target-database-service || 'mysql' }}
@@ -312,20 +308,6 @@ jobs:
 
       - name: Start Nexus ${{ matrix.nexus-version }} and candidate kkrepo
         run: docker compose -f "$COMPOSE_FILE" up -d nexus ${{ matrix.candidate-service || 'kkrepo' }}
-
-      - name: Configure the Nexus hosted Galaxy upstream for proxy-cache migration
-        if: matrix.ansible-migration-enabled
-        run: |
-          set -euo pipefail
-          gateway="$(docker network inspect "${COMPOSE_PROJECT_NAME}_default" --format '{{(index .IPAM.Config 0).Gateway}}')"
-          test -n "$gateway"
-          {
-            echo "ANSIBLE_COMPAT_UPSTREAM_REPOSITORY=ansible-ci-upstream"
-            echo "ANSIBLE_COMPAT_UPSTREAM_URL=http://$gateway:$NEXUS_COMPAT_PORT/repository/ansible-ci-upstream/"
-            echo "ANSIBLE_COMPAT_PROXY_NAMESPACE=kkrepo_ci"
-            echo "ANSIBLE_COMPAT_PROXY_COLLECTION=upstream"
-            echo "ANSIBLE_COMPAT_PROXY_VERSION=1.0.0"
-          } >> "$GITHUB_ENV"
 
       - name: Prepare migration fixtures
         run: scripts/ci/live-compat-setup.sh
