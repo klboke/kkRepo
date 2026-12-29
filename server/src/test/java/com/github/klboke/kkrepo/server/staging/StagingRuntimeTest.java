@@ -160,10 +160,12 @@ class StagingRuntimeTest {
     assertTrue(report.get("successful").asBoolean());
     assertEquals("added", report.get("items").get(0).get("result").asText());
 
-    // A terminal session keeps its history and never blocks a repository deletion.
+    // A terminal session keeps its history and never blocks a repository deletion; trunk requires
+    // the repository to be emptied first, which a raw DELETE does through the normal URL.
     var manifest = JSON.readTree(
         get2(client, app, "/internal/staging/sessions/" + session + "/manifest"));
     assertFalse(manifest.get("manifestSha256").asText().isBlank());
+    assertEquals(204, liveDelete(client, app, RAW, "docs/a.bin"));
     assertEquals(204, deleteRepository(client, app, RAW));
   }
 
@@ -230,6 +232,11 @@ class StagingRuntimeTest {
     assertEquals(404, liveStatus(client, app, RAW, "docs/cancelled.bin"));
     assertEquals(409, liveStatusSessionUrl(client, app, doomed, RAW, "docs/a.bin"));
     assertEquals(409, promote(client, app, doomed));
+    // The staged uploads of the cancelled session never reached the live repository, so it can be
+    // emptied and deleted normally (the group must go first, it holds the membership).
+    assertEquals(204, liveDelete(client, app, RAW, "docs/live.bin"));
+    assertEquals(204, deleteRepository(client, app, GROUP));
+    assertEquals(204, deleteRepository(client, app, RAW));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -316,6 +323,8 @@ class StagingRuntimeTest {
             .state());
     assertEquals(404, liveStatus(client, app, RAW, "docs/expired.bin"));
     assertEquals(409, liveStatusSessionUrl(client, app, session, RAW, "docs/a.bin"));
+    // The cancelled session published nothing, so the repository is empty and deletable.
+    assertEquals(204, deleteRepository(client, app, RAW));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -418,6 +427,15 @@ class StagingRuntimeTest {
     return body2(client, HttpRequest.newBuilder(
             URI.create(url(app) + "/repository/" + repository + "/" + path))
         .timeout(Duration.ofSeconds(60)).header("Authorization", AUTH).GET().build());
+  }
+
+  /** Removes live content through the normal URL, so the repository can be deleted. */
+  private int liveDelete(HttpClient client, ConfigurableApplicationContext app,
+      String repository, String path) throws Exception {
+    return client.send(HttpRequest.newBuilder(
+            URI.create(url(app) + "/repository/" + repository + "/" + path))
+        .timeout(Duration.ofSeconds(60)).header("Authorization", AUTH).DELETE().build(),
+        HttpResponse.BodyHandlers.ofString()).statusCode();
   }
 
   private int liveStatus(HttpClient client, ConfigurableApplicationContext app,
