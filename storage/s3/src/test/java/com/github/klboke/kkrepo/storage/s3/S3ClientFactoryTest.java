@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.klboke.kkrepo.storage.s3.admin.S3BlobStoreAdmin;
+import com.github.klboke.kkrepo.storage.s3.admin.S3ProbeResult;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -50,6 +54,60 @@ class S3ClientFactoryTest {
   @AfterEach
   void stopFixture() {
     server.stop(0);
+  }
+
+  @Test
+  void adminProbeListsOneKeyAndRemovesItsObjectFromAnEmptyBucket() {
+    var result = probeWithListing(200, "<ListBucketResult><Name>bucket</Name><KeyCount>0</KeyCount></ListBucketResult>");
+    assertTrue(result.ok(), result::message);
+    assertEquals("Started", result.summary().state());
+    assertTrue(result.summary().bucketExists());
+    assertEquals(3, authorizations.size(), "Expected a PUT, GET and DELETE for the probe object");
+    assertTrue(objects.isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "404, NoSuchBucket, Missing, Bucket does not exist",
+      "404, NotFound, Missing, Bucket does not exist",
+      "403, AccessDenied, Unavailable, Listing denied"
+  })
+  void adminProbeDistinguishesMissingBucketsFromDeniedListAccess(
+      int status, String code, String state, String message) {
+    var result = probeWithListing(status, "<Error><Code>" + code + "</Code><Message>Listing denied</Message></Error>");
+    assertFalse(result.ok());
+    assertFalse(result.summary().bucketExists());
+    assertEquals(state, result.summary().state());
+    assertEquals(message, result.message());
+    assertTrue(authorizations.isEmpty(), "A failed listing must stop before any object request");
+  }
+
+  private S3ProbeResult probeWithListing(int status, String xml) {
+    server.createContext("/bucket", exchange -> {
+      if (!exchange.getRequestURI().getPath().matches("/bucket/?")) {
+        handle(exchange);
+        return;
+      }
+      try (exchange) {
+        String query = exchange.getRequestURI().getQuery();
+        if (!exchange.getRequestMethod().equals("GET") || query == null
+            || !List.of(query.split("&")).containsAll(List.of("list-type=2", "max-keys=1"))) {
+          exchange.sendResponseHeaders(400, -1);
+          return;
+        }
+        byte[] body = xml.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/xml");
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+      }
+    });
+    var factory = new S3ClientFactory();
+    try {
+      var admin = new S3BlobStoreAdmin(factory, new S3BlobStorageFactory(factory, null), null);
+      return admin.probeReadWrite(config(endpoint, 1, Map.of("accessKey", "K", "secretKey", "s")));
+    } finally {
+      factory.shutdown();
+    }
   }
 
   @Test
