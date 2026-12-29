@@ -12,7 +12,44 @@ import org.junit.jupiter.api.Test;
 
 /** Proves the PostgreSQL baseline validates and remains idempotent on repeated startup. */
 class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupport {
-  private static final int LATEST_MIGRATION = 82;
+  private static final int LATEST_MIGRATION = 83;
+
+  @Test
+  void hostedStagingCoreCreatesItsTablesAndRestrictsRepositoryDeletion() {
+    jdbc().update("INSERT INTO blob_store (name, type, attributes_json) VALUES (?, 'S3', CAST('{}' AS jsonb))",
+        "staging-restrict-store");
+    jdbc().update("""
+        INSERT INTO repository (name, format, type, recipe_name, blob_store_id, attributes_json)
+        VALUES ('staging-restrict', 'raw', 'hosted', 'raw-hosted',
+          (SELECT id FROM blob_store WHERE name = 'staging-restrict-store'), CAST('{}' AS jsonb))
+        """);
+    long repo = jdbc().queryForObject(
+        "SELECT id FROM repository WHERE name = 'staging-restrict'", Long.class);
+    jdbc().update("""
+        INSERT INTO staging_session
+          (name, state, revision, owner_source, owner_user_id, expires_at)
+        VALUES ('restrict-s', 'OPEN', 0, 'Local', 'admin', NOW() + INTERVAL '7 days')
+        """);
+    long sessionId = jdbc().queryForObject(
+        "SELECT id FROM staging_session WHERE name = 'restrict-s'", Long.class);
+    jdbc().update("""
+        INSERT INTO staging_session_repository (session_id, repository_id, format)
+        VALUES (?, ?, 'raw')
+        """, sessionId, repo);
+    // The membership and item foreign keys to repository are RESTRICT: a code path that misses
+    // the coordination lock must fail at the database, not shorten an active release.
+    org.junit.jupiter.api.Assertions.assertThrows(
+        org.springframework.dao.DataIntegrityViolationException.class,
+        () -> jdbc().update("DELETE FROM repository WHERE id = ?", repo));
+    assertEquals(1, jdbc().queryForObject(
+        "SELECT COUNT(*) FROM repository WHERE id = ?", Integer.class, repo));
+    // Promotion releases the items and memberships, and history keeps the session from blocking.
+    jdbc().update("DELETE FROM staging_session_repository WHERE session_id = ?", sessionId);
+    jdbc().update("DELETE FROM staging_session WHERE id = ?", sessionId);
+    jdbc().update("DELETE FROM repository WHERE id = ?", repo);
+    assertEquals(0, jdbc().queryForObject(
+        "SELECT COUNT(*) FROM repository WHERE id = ?", Integer.class, repo));
+  }
 
   @Test
   void yumMetadataIndexCanReplaceAnInterruptedConcurrentBuild() throws Exception {

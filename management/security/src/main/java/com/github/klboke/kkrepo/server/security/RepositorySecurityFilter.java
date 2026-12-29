@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPath;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
 import com.github.klboke.kkrepo.protocol.composer.ComposerPathParser;
@@ -23,6 +24,7 @@ import com.github.klboke.kkrepo.protocol.terraform.TerraformPath;
 import com.github.klboke.kkrepo.protocol.terraform.TerraformPathParser;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+import com.github.klboke.kkrepo.staging.StagingSessions;
 import com.github.klboke.kkrepo.protocol.npm.NpmTokenPaths;
 import com.github.klboke.kkrepo.protocol.pypi.PypiExceptions;
 import com.github.klboke.kkrepo.protocol.pypi.PypiRequestPath;
@@ -42,6 +44,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.session.web.http.SessionRepositoryFilter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Order(RepositorySecurityFilter.FILTER_ORDER)
@@ -75,6 +78,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private final TerraformRegistryDao terraformRegistryDao;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final NexusLegacyUiCompatibility legacyUi;
+  private com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao stagingDao;
+  private SecurityManagementService securityManagement;
   private ConanBearerAuthentication conanAuth;
   private GitLfsAuthorization gitLfsAccess;
   private OhpmAuthorization ohpmAccess;
@@ -90,6 +95,16 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   @Autowired
   void setOhpmAccess(OhpmAuthorization access) {
     this.ohpmAccess = access;
+  }
+
+  @Autowired(required = false)
+  void setStagingDao(com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao stagingDao) {
+    this.stagingDao = stagingDao;
+  }
+
+  @Autowired(required = false)
+  void setSecurityManagement(SecurityManagementService securityManagement) {
+    this.securityManagement = securityManagement;
   }
 
   @Autowired
@@ -144,6 +159,17 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       securedRequest = resolve(request);
     } catch (IllegalArgumentException e) {
       response.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid repository URI path");
+      return;
+    }
+    if (securedRequest.isPresent()
+        && request.getHeader(StagingSessions.LEGACY_HEADER) != null
+        && securedRequest.get().stagingSessionKey() == null) {
+      // The staging selector used to be a header. It is no longer accepted: a proxy that drops
+      // it, or an older replica that never knew it, must never turn a staged upload into a live
+      // publication.
+      response.sendError(HttpServletResponse.SC_BAD_REQUEST,
+          "The " + StagingSessions.LEGACY_HEADER
+              + " header is no longer accepted; address files through the staging session URL");
       return;
     }
     if (securedRequest.isEmpty()) {
@@ -273,6 +299,35 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     }
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, authenticated.get());
 
+    if (target.stagingSessionKey() != null) {
+      // Session-URL request: apply the session failure table before anything is read or written.
+      // 404 unknown or unreadable session, 409 wrong repository/format/state/expiry.
+      boolean admin = securityManagement != null && securityManagement.decide(
+          authenticated.get().permissionSubject(), StagingSessions.ADMIN_PERMISSION).allowed();
+      StagingSessionRecord session;
+      try {
+        session = StagingSessions.requireForRequest(
+            stagingDao,
+            target.stagingSessionKey(),
+            repository.get(),
+            authenticated.get().source(),
+            authenticated.get().userId(),
+            admin,
+            isWriteMethod(request.getMethod()));
+      } catch (ResponseStatusException refusal) {
+        response.sendError(refusal.getStatusCode().value(), refusal.getReason());
+        return;
+      }
+      request.setAttribute(
+          RepositoryRequestAttributes.STAGING_SESSION_KEY, target.stagingSessionKey());
+      request.setAttribute(RepositoryRequestAttributes.STAGING_SESSION_RECORD, session);
+      if (request.getAttribute(NORMALIZED_REPOSITORY_PATH_ATTRIBUTE) == null) {
+        // Handlers resolve the served path through this attribute; the live fallback of a session
+        // URL must see exactly the path a normal repository URL would have carried.
+        request.setAttribute(NORMALIZED_REPOSITORY_PATH_ATTRIBUTE, target.path());
+      }
+    }
+
     if (target.componentUploadRoute()
         && ComponentUploadAccess.authorizesEachDestination(repository.get().format())) {
       // Like Nexus, Raw and Maven uploads are authorized per destination path; ComponentUploadService
@@ -313,6 +368,11 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       }
     }
     filterChain.doFilter(request, response);
+  }
+
+  private static boolean isWriteMethod(String method) {
+    return "PUT".equalsIgnoreCase(method) || "POST".equalsIgnoreCase(method)
+        || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
   }
 
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {
@@ -412,6 +472,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private Optional<RepositoryRequest> resolve(HttpServletRequest request) {
     String method = request.getMethod();
     String uri = SecurityRequestPath.rawPath(request);
+    if (uri.startsWith(StagingSessions.SESSION_URL_PREFIX + "/")) {
+      return stagingRoute(method, uri);
+    }
     if (uri.startsWith(RepositoryUrlPrefix.path(request))) {
       return repositoryRoute(method, uri, RepositoryUrlPrefix.path(request));
     }
@@ -438,6 +501,23 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
           true));
     }
     return Optional.empty();
+  }
+
+  /** Parses {@code /staging/<session>/repository/<repository>/<path>} into a repository request. */
+  private Optional<RepositoryRequest> stagingRoute(String method, String uri) {
+    String remaining = uri.substring(StagingSessions.SESSION_URL_PREFIX.length() + 1);
+    String[] segments = remaining.split("/", 3);
+    if (segments.length < 3 || !"repository".equals(segments[1]) || segments[0].isBlank()) {
+      return Optional.empty();
+    }
+    int slash = segments[2].indexOf('/');
+    String repository = slash < 0 ? segments[2] : segments[2].substring(0, slash);
+    String path = slash < 0 ? "" : segments[2].substring(slash + 1);
+    if (repository.isBlank()) {
+      return Optional.empty();
+    }
+    return Optional.of(new RepositoryRequest(
+        decode(repository), path, method, null, false, false, decode(segments[0])));
   }
 
   private Optional<RepositoryRequest> repositoryRoute(String method, String uri, String prefix) {
@@ -730,7 +810,18 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       String method,
       List<PermissionAction> fixedActions,
       boolean npmTokenRoute,
-      boolean componentUploadRoute) {
+      boolean componentUploadRoute,
+      String stagingSessionKey) {
+    private RepositoryRequest(
+        String repository,
+        String path,
+        String method,
+        List<PermissionAction> fixedActions,
+        boolean npmTokenRoute,
+        boolean componentUploadRoute) {
+      this(repository, path, method, fixedActions, npmTokenRoute, componentUploadRoute, null);
+    }
+
     private List<PermissionAction> actions(RepositoryFormat format) {
       return fixedActions == null ? actionsForRepository(method, path, format) : fixedActions;
     }
@@ -748,8 +839,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
 
     private RepositoryRequest withPath(String normalizedPath) {
       return new RepositoryRequest(
-          repository, normalizedPath, method, fixedActions, npmTokenRoute, componentUploadRoute);
+          repository, normalizedPath, method, fixedActions, npmTokenRoute, componentUploadRoute,
+          stagingSessionKey);
     }
-
   }
 }

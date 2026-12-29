@@ -18,5 +18,17 @@ public final class RepositoryRequestAttributes {
   public static final String EXPECTED_REFUSAL =
       "com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes.EXPECTED_REFUSAL";
 
+  /**
+   * Session key segment of a session-URL request ({@code /staging/<session>/repository/...}).
+   * A repository request without this attribute is a live request; the legacy
+   * {@code X-KkRepo-Staging} header is refused, so a dropped header can never turn a staged
+   * upload into a live publication.
+   */
+  public static final String STAGING_SESSION_KEY =
+      "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.STAGING_SESSION_KEY";
+  /** Resolved staging session record of a session-URL request, resolved once per request. */
+  public static final String STAGING_SESSION_RECORD =
+      "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.STAGING_SESSION_RECORD";
+
   private RepositoryRequestAttributes() {}
 }
