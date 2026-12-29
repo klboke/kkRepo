@@ -156,7 +156,10 @@ ALPINE_DISTRIBUTION="${ALPINE_MIGRATION_DISTRIBUTION:-v3.23}"
 ALPINE_CHANNEL="${ALPINE_MIGRATION_CHANNEL:-main}"
 ALPINE_ARCHITECTURE="${ALPINE_MIGRATION_ARCHITECTURE:-x86_64}"
 ALPINE_SOURCE_URL="${ALPINE_MIGRATION_SOURCE_URL:-http://nexus:8081}"
-ALPINE_SIGNED_UPSTREAM="${ALPINE_SOURCE_URL%/}/repository/$ALPINE_NEXUS_REPOSITORY/"
+ALPINE_SIGNED_UPSTREAM=""
+ALPINE_UPSTREAM_REPOSITORY=""
+ALPINE_PROXY_PACKAGE="kkrepo-alpine-upstream-$TAG_SAFE_LC"
+ALPINE_PROXY_KEY_FILENAME=""
 ALPINE_CLIENT_IMAGE="${ALPINE_MIGRATION_CLIENT_IMAGE:-alpine:3.23}"
 ALPINE_FIXTURE_WORKDIR=""
 ALPINE_FIXTURE_PRIVATE_KEY=""
@@ -365,6 +368,10 @@ cleanup() {
     rmdir "$APT_FIXTURE_WORKDIR" >/dev/null 2>&1 || true
   fi
   if [[ -n "$ALPINE_FIXTURE_WORKDIR" ]]; then
+    if [[ -n "$ALPINE_UPSTREAM_REPOSITORY" ]]; then
+      curl -m 20 -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -X DELETE \
+        "$NEXUS_URL/service/rest/v1/repositories/$ALPINE_UPSTREAM_REPOSITORY" >/dev/null || true
+    fi
     rm -rf "$ALPINE_FIXTURE_WORKDIR"
   fi
   if [[ -n "$R_FIXTURE_WORKDIR" ]]; then
@@ -1066,10 +1073,14 @@ wait_for_alpine_index() {
   local username="$3"
   local password="$4"
   local output="$5"
+  shift 5
+  if [[ "$#" == 0 ]]; then
+    set -- "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE"
+  fi
   local index_url="$target_url/repository/$repository/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/APKINDEX.tar.gz"
   for ((i = 1; i <= WAIT_TIMEOUT_SECONDS; i++)); do
     if curl -m 30 -fsS -u "$username:$password" "$index_url" -o "$output" 2>/dev/null \
-        && python3 - "$output" "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE" <<'PY'
+        && python3 - "$output" "$@" <<'PY'
 import gzip
 import io
 import pathlib
@@ -1083,7 +1094,7 @@ with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         raise SystemExit(1)
     text = member.read().decode("utf-8")
 names = {line[2:] for line in text.splitlines() if line.startswith("P:")}
-raise SystemExit(0 if set(sys.argv[2:4]) <= names else 1)
+raise SystemExit(0 if set(sys.argv[2:]) <= names else 1)
 PY
     then
       return 0
@@ -1264,6 +1275,33 @@ alpine_signing_key_count() {
     WHERE r.name IN ($hosted, $proxy, $group)"
 }
 
+# Provision a separate signed origin after migration. The hosted dependency graph
+# must come from the migrated data, and the proxy must contribute a distinct APK.
+prepare_alpine_proxy_upstream() {
+  local name="alpine-upstream-$TAG_SAFE_LC"
+  local payload="$ALPINE_FIXTURE_WORKDIR/upstream.json"
+  local archive="$ALPINE_FIXTURE_WORKDIR/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk"
+  local index="$ALPINE_FIXTURE_WORKDIR/upstream-APKINDEX.tar.gz"
+  python3 - "$ALPINE_FIXTURE_WORKDIR/hosted.json" "$name" >"$payload" <<'PY'
+import json, pathlib, sys
+hosted = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(json.dumps({**hosted, "name": sys.argv[2]}))
+PY
+  create_nexus_alpine_repository hosted "$payload"
+  ALPINE_UPSTREAM_REPOSITORY="$name"
+  ALPINE_SIGNED_UPSTREAM="${ALPINE_SOURCE_URL%/}/repository/$name/"
+  python3 "$PROJECT_ROOT/scripts/ci/create-alpine-e2e-fixture.py" \
+    --output "$archive" --package "$ALPINE_PROXY_PACKAGE" --version "$ALPINE_VERSION" \
+    --architecture noarch --message "Alpine proxy migration $TAG_SAFE_LC" \
+    --signing-key "$ALPINE_FIXTURE_PRIVATE_KEY" --signature-key-name "$ALPINE_PACKAGE_KEY_FILENAME" \
+    >"$ALPINE_FIXTURE_WORKDIR/upstream-package.json"
+  curl -m 90 -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" \
+    -X PUT -H 'Content-Type: application/vnd.alpine.apk' --data-binary "@$archive" \
+    "$NEXUS_URL/repository/$name/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$(basename "$archive")" >/dev/null
+  wait_for_alpine_index "$NEXUS_URL" "$name" "$NEXUS_USER" "$NEXUS_PASSWORD" "$index" "$ALPINE_PROXY_PACKAGE"
+  ALPINE_PROXY_KEY_FILENAME="$(alpine_index_key_filename "$index")"
+}
+
 import_alpine_signing_key() {
   local repository="$1"
   local payload="$ALPINE_FIXTURE_WORKDIR/key-$repository.json"
@@ -1287,7 +1325,7 @@ PY
     # After checking the migrated CDN URL, use the disposable Nexus repository
     # whose index is signed by the fixture key.
     python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" "$ALPINE_SIGNED_UPSTREAM" \
-      "$ALPINE_FIXTURE_KEY_FILENAME" <<'PY'
+      "$ALPINE_PROXY_KEY_FILENAME" <<'PY'
 import json
 import pathlib
 import sys
@@ -1311,12 +1349,13 @@ PY
 }
 
 activate_migrated_alpine_repositories() {
+  prepare_alpine_proxy_upstream
   import_alpine_signing_key "$ALPINE_KKREPO_REPOSITORY"
   import_alpine_signing_key "$ALPINE_PROXY_KKREPO_REPOSITORY"
   # A RESIGN member needs a verified upstream projection before group publication.
   wait_for_alpine_index \
     "$KKREPO_URL" "$ALPINE_PROXY_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" \
-    "$ALPINE_FIXTURE_WORKDIR/proxy-APKINDEX.tar.gz"
+    "$ALPINE_FIXTURE_WORKDIR/proxy-APKINDEX.tar.gz" "$ALPINE_PROXY_PACKAGE"
   import_alpine_signing_key "$ALPINE_GROUP_KKREPO_REPOSITORY"
   local namespace="$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE"
   local repository
@@ -1367,7 +1406,12 @@ PY
     activate_migrated_alpine_repositories
   fi
   wait_for_alpine_index \
-    "$target_url" "$ALPINE_GROUP_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" "$index"
+    "$target_url" "$ALPINE_GROUP_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" "$index" \
+    "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE" "$ALPINE_PROXY_PACKAGE"
+  curl -m 60 -fsS -u "$(auth)" \
+    "$target_url/repository/$ALPINE_GROUP_KKREPO_REPOSITORY/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk" \
+    -o "$workdir/proxy.apk"
+  cmp "$ALPINE_FIXTURE_WORKDIR/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk" "$workdir/proxy.apk"
   curl -m 60 -fsS -u "$(auth)" \
     "$target_url/repository/$ALPINE_KKREPO_REPOSITORY/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$(basename "$ALPINE_APP_ARCHIVE")" \
     -o "$downloaded"
