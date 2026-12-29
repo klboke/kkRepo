@@ -9341,7 +9341,7 @@ public abstract class PersistenceApiContract {
     assertEquals(1, stores().blobReferences().releaseOwner("staging_item", stored.id()));
 
     // The frozen manifest is immutable and unique per session.
-    String manifest = "item\u0000" + repositoryId + "\u0000raw\u0000docs/a.bin\u0000ADD\n";
+    String manifest = "item\u001F" + repositoryId + "\u001Fraw\u001Fdocs/a.bin\u001FADD\n";
     long manifestId = dao.insertManifest(new StagingManifestRecord(
         null, sessionId, "a".repeat(64), manifest, 1, now));
     assertEquals(manifestId, dao.findManifestBySession(sessionId).orElseThrow().id());

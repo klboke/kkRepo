@@ -1308,7 +1308,8 @@ public class StagingServiceImpl implements StagingService {
    * The canonical manifest text: one line per file, sorted by repository ID and path, holding the
    * repository identity, the action, the staged content identity and the expected live content.
    * Freeze stores it verbatim; promotion re-derives the same text from the item rows to prove the
-   * two still agree.
+   * two still agree. Fields are separated by the ASCII unit separator and escaped, so PostgreSQL
+   * (which rejects NUL in text) stores the same bytes MySQL does.
    */
   private static String manifestText(List<StagingItemRecord> items) {
     StringBuilder manifest = new StringBuilder();
@@ -1316,20 +1317,28 @@ public class StagingServiceImpl implements StagingService {
         .sorted(Comparator.comparingLong(StagingItemRecord::repositoryId)
             .thenComparing(StagingItemRecord::logicalPath))
         .toList()) {
-      manifest.append("item").append('\u0000')
-          .append(item.repositoryId()).append('\u0000')
-          .append(item.format() == null ? "" : item.format().id()).append('\u0000')
-          .append(item.logicalPath()).append('\u0000')
-          .append(item.action()).append('\u0000')
-          .append(item.assetBlobId() == null ? "" : item.assetBlobId()).append('\u0000')
-          .append(item.sha256() == null ? "" : item.sha256()).append('\u0000')
-          .append(item.size() == null ? "" : item.size()).append('\u0000')
-          .append(item.contentType() == null ? "" : item.contentType()).append('\u0000')
-          .append("expected=").append(item.expectedSha256() == null ? "absent" : item.expectedSha256())
-          .append(item.expectedSize() == null ? "" : "@" + item.expectedSize())
+      manifest.append("item").append('\u001F')
+          .append(field(item.repositoryId())).append('\u001F')
+          .append(field(item.format() == null ? "" : item.format().id())).append('\u001F')
+          .append(field(item.logicalPath())).append('\u001F')
+          .append(field(item.action())).append('\u001F')
+          .append(field(item.assetBlobId())).append('\u001F')
+          .append(field(item.sha256())).append('\u001F')
+          .append(field(item.size())).append('\u001F')
+          .append(field(item.contentType())).append('\u001F')
+          .append("expected=").append(field(item.expectedSha256() == null
+              ? "absent" : item.expectedSha256()))
+          .append(item.expectedSize() == null ? "" : "@" + field(item.expectedSize()))
           .append('\n');
     }
     return manifest.toString();
+  }
+
+  private static String field(Object value) {
+    String text = value == null ? "" : String.valueOf(value);
+    return text.replace("\\", "\\\\")
+        .replace("\u0000", "\\0")
+        .replace("\u001F", "\\u001F");
   }
 
   // ---------------------------------------------------------------------------------------------
