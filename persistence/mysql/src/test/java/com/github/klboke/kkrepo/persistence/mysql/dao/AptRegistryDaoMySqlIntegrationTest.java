@@ -237,6 +237,7 @@ class AptRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
     assertEquals(List.of(all), dao.listPackages(repositoryId, "stable", "main", "all"));
     assertEquals(1, dao.findSuite(repositoryId, "stable").orElseThrow().publishedRevision());
 
+    assertTrue(inTransaction(() -> dao.lockActiveSigningKey(repositoryId)).isEmpty());
     dao.insertSigningKey(new AptRegistryDao.SigningKey(
         repositoryId, 1, "ABCD", "F".repeat(40), "encrypted", "public", true, now));
     assertEquals("ABCD", dao.findActiveSigningKey(repositoryId).orElseThrow().keyId());
@@ -245,6 +246,7 @@ class AptRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
         repositoryId, 2, "EFGH", "E".repeat(40), "encrypted-2", "public-2", true,
         now.plusSeconds(1)));
     assertEquals("EFGH", dao.findActiveSigningKey(repositoryId).orElseThrow().keyId());
+    assertEquals("EFGH", inTransaction(() -> dao.lockActiveSigningKey(repositoryId)).orElseThrow().keyId());
     assertEquals(2, dao.listSigningKeys(repositoryId, 100).size());
     Map<String, AptRegistryDao.ProxyIndex> indices = Map.of(
         "dists/testing/main/binary-amd64/Packages.gz",

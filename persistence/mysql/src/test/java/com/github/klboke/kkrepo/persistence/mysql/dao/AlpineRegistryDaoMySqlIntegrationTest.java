@@ -81,6 +81,7 @@ class AlpineRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
 
     dao.insertSigningKey(key(hostedId, 1, now));
     dao.insertSigningKey(key(hostedId, 2, now.plusSeconds(1)));
+    assertEquals(2, inTransaction(() -> dao.lockActiveSigningKey(hostedId)).orElseThrow().revision());
     assertEquals(2, dao.findActiveSigningKey(hostedId).orElseThrow().revision());
     assertEquals(1, dao.findSigningKey(hostedId, 1).orElseThrow().revision());
     assertEquals(2, dao.listSigningKeys(hostedId, 10).size());
@@ -176,8 +177,10 @@ class AlpineRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
     AlpineRegistryDao.ProxyDistribution observed =
         dao.findProxyDistribution(hostedId, namespace).orElseThrow();
     assertTrue(observed.signatureVerified());
+    assertEquals(observed.observedAt(), dao.verifiedProxyObservation(hostedId, namespace).orElseThrow());
     assertEquals(stored.sha256(), observed.indices().get(stored.path()).sha256());
     dao.observeProxyDistribution(hostedId, "edge/main/x86_64", "release-2", now);
+    assertTrue(dao.verifiedProxyObservation(hostedId, "edge/main/x86_64").isEmpty());
     assertEquals(2, dao.listProxyDistributions(hostedId).size());
 
     assertThrows(DataIntegrityViolationException.class, () -> jdbc().update(
