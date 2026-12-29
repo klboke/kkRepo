@@ -155,6 +155,8 @@ ALPINE_VERSION="${ALPINE_MIGRATION_VERSION:-1.2.3-r0}"
 ALPINE_DISTRIBUTION="${ALPINE_MIGRATION_DISTRIBUTION:-v3.23}"
 ALPINE_CHANNEL="${ALPINE_MIGRATION_CHANNEL:-main}"
 ALPINE_ARCHITECTURE="${ALPINE_MIGRATION_ARCHITECTURE:-x86_64}"
+ALPINE_SOURCE_URL="${ALPINE_MIGRATION_SOURCE_URL:-http://nexus:8081}"
+ALPINE_SIGNED_UPSTREAM="${ALPINE_SOURCE_URL%/}/repository/$ALPINE_NEXUS_REPOSITORY/"
 ALPINE_CLIENT_IMAGE="${ALPINE_MIGRATION_CLIENT_IMAGE:-alpine:3.23}"
 ALPINE_FIXTURE_WORKDIR=""
 ALPINE_FIXTURE_PRIVATE_KEY=""
@@ -1211,7 +1213,7 @@ verify_alpine_repository_definitions() {
   python3 - \
     "$hosted" "$proxy" "$group" "$expected_online" \
     "$ALPINE_KKREPO_REPOSITORY" "$ALPINE_PROXY_KKREPO_REPOSITORY" \
-    "$ALPINE_GROUP_KKREPO_REPOSITORY" <<'PY'
+    "$ALPINE_GROUP_KKREPO_REPOSITORY" "$ALPINE_SIGNED_UPSTREAM" <<'PY'
 import json
 import pathlib
 import sys
@@ -1235,8 +1237,8 @@ for repository, recipe in (
         )
     if (repository.get("alpine") or {}).get("metadataMode") != "RESIGN":
         raise SystemExit(f"migrated Alpine signing mode is invalid: {repository}")
-if (proxy.get("proxy") or {}).get("remoteUrl", "").rstrip("/") != \
-        "https://dl-cdn.alpinelinux.org/alpine":
+expected_remote = sys.argv[8] if expected_online else "https://dl-cdn.alpinelinux.org/alpine/"
+if (proxy.get("proxy") or {}).get("remoteUrl", "").rstrip("/") != expected_remote.rstrip("/"):
     raise SystemExit(f"migrated Alpine proxy remote URL changed: {proxy}")
 upstream_keys = (proxy.get("alpine") or {}).get("upstreamPublicKeys") or []
 if expected_online and not upstream_keys:
@@ -1282,7 +1284,9 @@ PY
     -X PUT -H 'Content-Type: application/json' --data-binary "@$payload" \
     "$KKREPO_URL/internal/repositories/$repository/alpine/signing-key" >/dev/null
   if [[ "$repository" == "$ALPINE_PROXY_KKREPO_REPOSITORY" ]]; then
-    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" <<'PY'
+    # After checking the migrated CDN URL, use the disposable Nexus repository
+    # whose index is signed by the fixture key.
+    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" "$ALPINE_SIGNED_UPSTREAM" <<'PY'
 import json
 import pathlib
 import sys
@@ -1290,6 +1294,7 @@ import sys
 public_key = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 pathlib.Path(sys.argv[2]).write_text(json.dumps({
     "alpine": {"upstreamPublicKeys": [public_key]},
+    "proxy": {"remoteUrl": sys.argv[3]},
     "online": True,
 }), encoding="utf-8")
 PY
@@ -1304,6 +1309,10 @@ PY
 activate_migrated_alpine_repositories() {
   import_alpine_signing_key "$ALPINE_KKREPO_REPOSITORY"
   import_alpine_signing_key "$ALPINE_PROXY_KKREPO_REPOSITORY"
+  # A RESIGN member needs a verified upstream projection before group publication.
+  wait_for_alpine_index \
+    "$KKREPO_URL" "$ALPINE_PROXY_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" \
+    "$ALPINE_FIXTURE_WORKDIR/proxy-APKINDEX.tar.gz"
   import_alpine_signing_key "$ALPINE_GROUP_KKREPO_REPOSITORY"
   local namespace="$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE"
   local repository
