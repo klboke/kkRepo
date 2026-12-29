@@ -72,8 +72,8 @@ class AlpineRepositoryBlackBoxCompatibilityTest {
     String path = "v3.23/main/x86_64/" + fixture.filename();
 
     try {
-      createNexusHosted(config, repository, key);
-      createCandidateHosted(config, repository, key);
+      createSigned(config.nexusAdmin(), config.nexusBlobStore(), repository, null, key);
+      createSigned(config.candidateAdmin(), config.candidateBlobStore(), repository, null, key);
 
       assertRepositoryRootMatchesNexus(config, repository);
 
@@ -101,6 +101,17 @@ class AlpineRepositoryBlackBoxCompatibilityTest {
 
       assertTrue(verifyIndex(nexus, key));
       assertTrue(verifyIndex(candidate, key));
+      assertEquals(nexus.keyFilename(), candidate.keyFilename());
+      String group = repository + "-group";
+      try {
+        createSigned(config.nexusAdmin(), config.nexusBlobStore(), group, repository, key);
+        createSigned(config.candidateAdmin(), config.candidateBlobStore(), group, repository, key);
+        assertTrue(verifyIndex(waitForIndex(config.nexus(group), fixture.name()), key));
+        assertTrue(verifyIndex(waitForIndex(config.candidate(group), fixture.name()), key));
+      } finally {
+        deleteRepository(config.nexusAdmin(), group);
+        deleteRepository(config.candidateAdmin(), group);
+      }
       assertPackageHttp(config.nexus(repository), path, fixture.bytes());
       assertPackageHttp(config.candidate(repository), path, fixture.bytes());
       assertBrowseAndSearch(config, repository, fixture);
@@ -215,57 +226,31 @@ class AlpineRepositoryBlackBoxCompatibilityTest {
     assertTrue(directLeaf, "Alpine package must be a direct Browse leaf in its APK namespace");
   }
 
-  private static void createNexusHosted(
-      Config config, String repository, AlpineCompatibilityFixtures.SigningKey key)
-      throws Exception {
+  private static void createSigned(
+      AdminEndpoint admin, String blobStore, String repository, String member,
+      AlpineCompatibilityFixtures.SigningKey key) throws Exception {
+    String path = "/service/rest/v1/repositories/alpine/" + (member == null ? "hosted" : "group");
     var body = JSON.createObjectNode();
     body.put("name", repository);
     body.put("online", true);
     var storage = body.putObject("storage");
-    storage.put("blobStoreName", config.nexusBlobStore());
+    storage.put("blobStoreName", blobStore);
     storage.put("strictContentTypeValidation", true);
-    storage.put("writePolicy", "ALLOW");
+    if (member == null) {
+      storage.put("writePolicy", "ALLOW");
+    } else {
+      body.putObject("group").putArray("memberNames").add(member);
+    }
     body.putObject("alpineSigning").put("keypair", key.privatePem());
-    body.putObject("component").put("proprietaryComponents", false);
-    Exchange response = send(config.nexusAdmin().request(
-            "/service/rest/v1/repositories/alpine/hosted")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, response.status(), () -> "Nexus Alpine create: " + response.text());
-  }
-
-  private static void createCandidateHosted(
-      Config config, String repository, AlpineCompatibilityFixtures.SigningKey key)
-      throws Exception {
-    var body = JSON.createObjectNode();
-    body.put("name", repository);
-    body.put("recipe", "alpine-hosted");
-    body.put("online", true);
-    body.put("blobStoreName", config.candidateBlobStore());
-    body.put("strictContentTypeValidation", true);
-    body.putObject("hosted").put("writePolicy", "ALLOW");
-    var alpine = body.putObject("alpine");
-    alpine.putArray("distributions").add("v3.23");
-    alpine.putArray("channels").add("main");
-    alpine.putArray("architectures").add("x86_64");
-    alpine.put("metadataMode", "RESIGN");
-    alpine.put("verifyUpstreamSignatures", true);
-    alpine.put("keyFilename", "kkrepo-compat.rsa.pub");
-    alpine.put("signatureType", "RSA");
-    Exchange created = send(config.candidateAdmin().request("/internal/repositories")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, created.status(), () -> "kkRepo Alpine create: " + created.text());
-
-    var signing = JSON.createObjectNode();
-    signing.put("privateKey", key.privatePem());
-    signing.put("keyFilename", "kkrepo-compat.rsa.pub");
-    signing.put("signatureType", "RSA");
-    Exchange imported = send(config.candidateAdmin().request(
-            "/internal/repositories/" + repository + "/alpine/signing-key")
-        .header("Content-Type", "application/json")
-        .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(signing))));
-    assertEquals(200, imported.status(), () -> "kkRepo Alpine key import: " + imported.text());
+    byte[] payload = JSON.writeValueAsBytes(body);
+    assertEquals(201, send(admin.request(path).header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofByteArray(payload))).status());
+    String resource = path + "/" + encode(repository);
+    Exchange detail = send(admin.request(resource).GET());
+    assertEquals(200, detail.status());
+    assertTrue(JSON.readTree(detail.body()).path("alpineSigning").isObject());
+    assertEquals(204, send(admin.request(resource).header("Content-Type", "application/json")
+        .PUT(HttpRequest.BodyPublishers.ofByteArray(payload))).status());
   }
 
   private static boolean verifyIndex(
@@ -291,7 +276,7 @@ class AlpineRepositoryBlackBoxCompatibilityTest {
         if (signature == null || text == null) continue;
         AlpineSignature.ParsedEntry parsed = AlpineSignature.parseEntryName(signature.getKey());
         return new IndexShape(
-            AlpineIndex.parse(text), unsignedMember, signature.getValue(), parsed.type());
+            AlpineIndex.parse(text), unsignedMember, signature.getValue(), parsed.type(), parsed.keyFilename());
       } catch (RuntimeException ignored) {
         // A gzip magic sequence can occur inside compressed data; keep searching.
       }
@@ -424,7 +409,7 @@ class AlpineRepositoryBlackBoxCompatibilityTest {
       List<AlpineIndexRecord> records,
       byte[] unsignedMember,
       byte[] signature,
-      AlpineSignature.Type signatureType) {
+      AlpineSignature.Type signatureType, String keyFilename) {
   }
 
   private record Exchange(int status, byte[] body, Map<String, List<String>> headers) {

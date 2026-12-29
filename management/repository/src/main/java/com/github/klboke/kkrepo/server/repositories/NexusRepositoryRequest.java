@@ -5,7 +5,9 @@ import static com.github.klboke.kkrepo.server.catalog.NexusFields.invalid;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
 import com.github.klboke.kkrepo.server.catalog.NexusFields;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AlpineSettings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.AptSettings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CargoSettings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.CreateCommand;
@@ -23,7 +25,18 @@ import java.util.Map;
 import java.util.Set;
 
 /** Translate Nexus write models into the same commands used by the admin UI. */
-record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options, List<String> policies) {
+record NexusRepositoryRequest(
+    CreateCommand command, Map<String, Object> options, List<String> policies, Signing signing) {
+  // Never put the write-only signing material in the persisted Nexus options or repository view.
+  record Signing(String keypair, String passphrase) {
+    static final String MASK = "****";
+
+    @Override
+    public String toString() {
+      return "Signing[redacted]";
+    }
+  }
+
   static NexusRepositoryRequest parse(RepositoryRecipe recipe, String pathName, Map<String, Object> body) {
     return parse(recipe, pathName, body, false);
   }
@@ -39,19 +52,26 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
     boolean proxy = recipe.type() == RepositoryType.PROXY;
     boolean group = recipe.type() == RepositoryType.GROUP;
     RepositoryFormat format = recipe.format();
-    if (root.section("component").flag("proprietaryComponents", false)
-        || root.section("replication").flag("preemptivePullEnabled", false)
-        || !root.section("firewall").text("mode", "DISABLED").equals("DISABLED")) {
-      throw invalid("component, replication or firewall");
+    Map<String, Object> options = new LinkedHashMap<>();
+    if (hosted) {
+      // Hosted settings round-trip the marker only. Nexus ignores the proxy-only replication
+      // and firewall blocks here, and always returns a null component for Ansible Galaxy.
+      if (format != RepositoryFormat.ANSIBLEGALAXY && root.section("component").flag("proprietaryComponents", false)) {
+        options.put("proprietaryComponents", true);
+      }
+    } else {
+      if (root.section("component").flag("proprietaryComponents", false)) {
+        throw invalid("component.proprietaryComponents");
+      }
+      if (root.section("replication").flag("preemptivePullEnabled", false)) {
+        throw invalid("replication.preemptivePullEnabled");
+      }
+      if (!"DISABLED".equals(root.section("firewall").text("mode", "DISABLED"))) throw invalid("firewall.mode");
     }
     NexusFields cleanup = root.section("cleanup");
     List<String> policies = cleanup.has("policyNames") ? cleanup.strings("policyNames") : null;
     if (policies != null && (group || policies.stream().anyMatch(String::isBlank))) throw invalid("cleanup.policyNames");
-    if (root.has("aptSigning") || root.has("yumSigning") || root.has("alpineSigning")
-        || root.has("aptSigningRepositories") || root.has("yumSigningRepositories")) {
-      throw invalid("signing key import");
-    }
-    Map<String, Object> options = new LinkedHashMap<>();
+    Signing signing = parseSigning(root, recipe, pathName != null);
     NexusFields maven = root.section("maven");
     boolean maven2 = format == RepositoryFormat.MAVEN2 && !group;
     if (maven2) {
@@ -123,12 +143,50 @@ record NexusRepositoryRequest(CreateCommand command, Map<String, Object> options
         format == RepositoryFormat.CARGO ? new CargoSettings(root.section("cargo").flag("requireAuthentication", false)) : null,
         membership,
         format == RepositoryFormat.APT ? new AptSettings(apt.text("distribution"), null, null,
-            apt.flag("flat", false), apt.flag("enforceDistribution", hosted), null, null, null, null) : null,
-        null,
+            apt.flag("flat", false), apt.flag("enforceDistribution", hosted),
+            signing == null ? null : "RESIGN", null, null, null) : null,
+        format == RepositoryFormat.ALPINE ? alpine(root, proxy, signing) : null,
         format == RepositoryFormat.PYPI && proxy ? new PypiSettings(root.section("pypi").text("suffix")) : null,
         format == RepositoryFormat.YUM && hosted ? yumSettings(root.section("yum")) : null,
         null, proxy ? root.text("routingRule", root.text("routingRuleName", "")) : null);
-    return new NexusRepositoryRequest(command, Map.copyOf(options), policies);
+    return new NexusRepositoryRequest(command, Map.copyOf(options), policies, signing);
+  }
+
+  private static Signing parseSigning(NexusFields root, RepositoryRecipe recipe, boolean update) {
+    String field = switch (recipe.format()) {
+      case APT -> "aptSigning";
+      case ALPINE -> "alpineSigning";
+      case YUM -> recipe.type() == RepositoryType.HOSTED ? null : "yumSigning";
+      default -> null;
+    };
+    for (String name : List.of("aptSigning", "alpineSigning", "yumSigning",
+        "aptSigningRepositories", "yumSigningRepositories")) {
+      if (root.has(name) && !name.equals(field)) throw invalid("signing key import");
+    }
+    if (field == null || !root.has(field)) return null;
+    NexusFields fields = root.section(field);
+    if (fields.fields().isEmpty() && (recipe.format() == RepositoryFormat.YUM
+        || (recipe.format() == RepositoryFormat.APT && recipe.type() == RepositoryType.PROXY))) return null;
+    String keypair = fields.required("keypair");
+    String passphrase = fields.text("passphrase");
+    if (!Signing.MASK.equals(keypair)) return new Signing(keypair, passphrase);
+    // A GET representation can be sent back unchanged, but cannot supply a new passphrase.
+    if (!update || (passphrase != null && !passphrase.isEmpty())) throw invalid(field + ".keypair");
+    return null;
+  }
+
+  private static AlpineSettings alpine(NexusFields root, boolean proxy, Signing signing) {
+    NexusFields alpine = root.section("alpine");
+    List<String> upstream = proxy && alpine.has("upstreamPublicKeys") ? alpine.strings("upstreamPublicKeys") : null;
+    if (signing == null && upstream == null) return null;
+    String filename;
+    try {
+      filename = signing == null ? null : AlpineSigningService.nexusKeyFilename(signing.keypair());
+    } catch (IllegalArgumentException malformed) {
+      throw invalid("alpineSigning.keypair");
+    }
+    return new AlpineSettings(null, null, null, signing == null ? null : "RESIGN",
+        true, null, filename, null, null, upstream);
   }
 
   private static Integer port(NexusFields docker, String key) {

@@ -13,6 +13,22 @@ kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行
 2. 使用独立工作目录和本地状态，复制源端状态或导入目标端已有资源。将 Provider 指向 kkRepo，单独提供只写凭据。本地用户在 Nexus 接口中的来源为 `default`。
 3. 执行 `terraform plan -detailed-exitcode`。如果出现意外新增、替换或删除，先核对权限和配置差异。确认计划符合预期后再切换自动化任务。配置一致时退出码应为 0。
 
+### Nexus 仓库配置的兼容范围
+
+以下规则适用于 `/service/rest/v1/repositories/` 下按格式和类型创建、更新仓库的 POST 和 PUT 请求。
+请求成功或 Terraform 计划无差异，只能说明配置兼容。原部署若依赖 Sonatype Firewall 或复制能力，
+切换前需单独确认这些能力的替代方案。
+
+| 字段 | Hosted | Proxy 和 Group |
+| --- | --- | --- |
+| `component.proprietaryComponents` | 保存布尔标记并在读取配置时返回。PUT 省略该字段会重置为 `false`。Ansible Galaxy 与 Nexus 一致，忽略标记并返回 `component: null`。 | 传入 `true` 返回 HTTP 400。 |
+| `replication.preemptivePullEnabled` | 忽略，读取配置时不返回。 | 传入 `true` 返回 HTTP 400。 |
+| `firewall.mode` | 忽略，读取配置时不返回。 | 传入 `DISABLED` 以外的模式返回 HTTP 400。 |
+
+专有组件标记仅用于配置回读，不提供命名空间冲突防护。这些字段不会开启预拉取复制、Sonatype Firewall、
+IQ 或制品隔离，也不会修改 kkRepo 自身的扫描策略。管理 Ansible Galaxy 时，若自动化工具要求写入和回读
+的值一致，请省略 `component` 配置块。
+
 ## 仓库数据范围与格式边界
 
 - **默认范围：** 仓库数据迁移默认扫描 hosted 仓库。如需迁移源端作为历史备份或回源缓存使用的 proxy 仓库，必须在迁移页面的 `Optional proxy repositories` 中显式填写仓库名。
