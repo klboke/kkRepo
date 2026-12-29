@@ -344,7 +344,7 @@ metadata 不会被送入扫描器。
 | 仓库格式 | 当前扫描目标 |
 | --- | --- |
 | Maven | `.jar`、`.war`、`.ear`、`.zip` |
-| npm | package `.tgz` |
+| npm | package `.tgz`；仅识别归档内实际包含 `package.json` 的包，不含声明的依赖或 lock 文件 |
 | PyPI | `.whl`、`.tar.gz`、`.zip` |
 | Go | module `.zip`，不扫描 `.info`/`.mod` |
 | Helm | chart `.tgz`，不扫描 `.prov` |

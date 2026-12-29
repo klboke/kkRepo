@@ -584,6 +584,11 @@ public class AlpineService implements PackageRepository {
         .orElseGet(() -> registry.ensureSuite(runtime.id(), namespace, Instant.now()));
     if (before.desiredRevision() == before.publishedRevision()
         && publishedSnapshots.find(runtime.id(), namespace).isPresent()) return true;
+    // A passthrough observation can predate enabling re-signing. Only a verified
+    // projection is eligible for local signing, including background key rotation.
+    if (runtime.isProxy() && registry.verifiedProxyObservation(runtime.id(), namespace).isEmpty()) {
+      return false;
+    }
     Optional<FencedLeaseManager.Lease> acquired = waitForLease
         ? Optional.of(leases.acquire("alpine:publish:" + runtime.id() + ":" + namespace))
         : leases.tryAcquire("alpine:publish:" + runtime.id() + ":" + namespace);

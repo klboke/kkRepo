@@ -32,6 +32,7 @@ import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -94,6 +95,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
       List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
           ScanTaskPriorities.POLICY);
+  private static final Duration FAILED_REMATCH_COOLDOWN = Duration.ofHours(1);
   private static final int PREFERRED_AUTOMATIC_SORT_PRIORITY =
       ScanTaskPriorities.VULNERABILITY_DATABASE + 1;
   private static final Comparator<ClaimCandidate> CLAIM_TIME_ORDER =
@@ -1022,6 +1024,31 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     return new BackfillPage(rows.size(), marked, nextAssetId, rows.size() < limit);
   }
 
+  private static final String CANCELLED_NPM_SCAN = """
+       AND scan_state = 'PENDING' AND policy_reason_code = 'SCAN_PENDING'
+       AND EXISTS (
+         SELECT 1
+         FROM security_scan_candidate candidate
+         JOIN asset ON asset.id = candidate.asset_id
+          AND asset.asset_blob_id = candidate.asset_blob_id
+         WHERE candidate.asset_id = asset_security_state.asset_id
+           AND candidate.content_generation = asset_security_state.content_generation
+           AND candidate.enqueued_generation >= candidate.content_generation
+           AND asset.format = ?)
+       AND EXISTS (
+         SELECT 1 FROM security_scan_task task
+         WHERE task.asset_id = asset_security_state.asset_id
+           AND task.profile_id = asset_security_state.profile_id
+           AND task.content_generation = asset_security_state.content_generation
+           AND task.status = 'CANCELLED')
+       AND NOT EXISTS (
+         SELECT 1 FROM security_scan_task task
+         WHERE task.asset_id = asset_security_state.asset_id
+           AND task.profile_id = asset_security_state.profile_id
+           AND task.content_generation = asset_security_state.content_generation
+           AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT'))
+      """;
+
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public ReconciliationPage reconcileArtifactChanges(
@@ -1073,7 +1100,41 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         marked += foldContentChange(binding.assetId(), false);
       }
     }
-    return marked;
+    return marked + requeueCancelledNpmScans(bindings);
+  }
+
+  // Replicas that disagree on the npm subject key cancel each other's queued scans during an
+  // upgrade. The candidate is already marked enqueued, so nothing else would schedule it again.
+  // An operator's cancellation moves the state out of PENDING and is left alone. The reason code
+  // makes each recovery one-shot, even if the asset is no longer in scope for scanning.
+  private int requeueCancelledNpmScans(List<ArtifactBinding> bindings) {
+    if (bindings.isEmpty()) return 0;
+    String npm = EnumColumns.write(RepositoryFormat.NPM);
+    List<Object> args = new ArrayList<>(
+        bindings.stream().map(ArtifactBinding::assetId).toList());
+    args.add(npm);
+    List<Long> assetIds = jdbc.queryForList(
+        "SELECT DISTINCT asset_id FROM asset_security_state WHERE asset_id IN ("
+            + String.join(", ", Collections.nCopies(bindings.size(), "?")) + ")"
+            + CANCELLED_NPM_SCAN + " ORDER BY asset_id",
+        Long.class, args.toArray());
+    int requeued = 0;
+    for (long assetId : assetIds) {
+      // Enqueueing holds this lock, so the update sees its task. A busy row waits for the next pass.
+      List<Long> blobIds = jdbc.queryForList("""
+          SELECT asset_blob_id FROM security_scan_candidate
+          WHERE asset_id = ?
+          FOR UPDATE SKIP LOCKED
+          """, Long.class, assetId);
+      if (!blobIds.isEmpty() && jdbc.update("""
+          UPDATE asset_security_state
+          SET policy_reason_code = 'SCAN_REQUEUED', version = version + 1
+          WHERE asset_id = ?
+          """ + CANCELLED_NPM_SCAN, assetId, npm) > 0) {
+        requeued += markUnchangedCandidatePending(assetId, blobIds.getFirst());
+      }
+    }
+    return requeued;
   }
 
   private static ArtifactBinding artifactBinding(ResultSet rs, int rowNumber)
@@ -3800,7 +3861,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     // (asset_id, profile_id, content_generation).
     return jdbc.query("""
         SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
-               s.scan_state = 'STALE' AND (
+               s.scan_state IN ('STALE', 'FAILED') AND (
                  SELECT 1 FROM security_scan_task task
                  WHERE task.asset_id = s.asset_id
                    AND task.profile_id = s.profile_id
@@ -3809,7 +3870,12 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
                    AND COALESCE(task.requested_scanner_snapshot_id = ?, FALSE)
                    AND task.stage = 'MATCH_ONLY'
                    AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
-                   AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
+                   AND (
+                     (s.scan_state = 'STALE'
+                       AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT'))
+                     OR (s.scan_state = 'FAILED'
+                       AND task.status = 'FAILED' AND task.finished_at > ?)
+                   )
                  LIMIT 1
                ) IS NOT NULL AS already_scheduled
         FROM asset_security_state s
@@ -3853,7 +3919,9 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, (rs, rowNum) -> new SnapshotRematchCandidate(
             rs.getLong("asset_id"), rs.getLong("content_generation"),
             nullableLong(rs, "latest_scan_run_id"), rs.getBoolean("already_scheduled")),
-        profileRevision, scannerSnapshotId, profileId, Math.max(0, afterAssetId),
+        profileRevision, scannerSnapshotId,
+        nullableTimestamp(Instant.now().minus(FAILED_REMATCH_COOLDOWN)),
+        profileId, Math.max(0, afterAssetId),
         scannerSnapshotId, SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
   }
 

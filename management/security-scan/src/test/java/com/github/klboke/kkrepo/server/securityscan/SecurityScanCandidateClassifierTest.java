@@ -219,6 +219,14 @@ class SecurityScanCandidateClassifierTest {
   }
 
   @Test
+  void separatesNpmPackagesFromSbomsCatalogedWithoutPackageJson() {
+    AssetRecord npm = asset(RepositoryFormat.NPM, "lodash/-/lodash-4.17.11.tgz", "package");
+
+    assertEquals("npm-package-v2:sha256:" + "a".repeat(64),
+        classifier.subjectIdentity(npm, blob(42)).key());
+  }
+
+  @Test
   void exposesRDescriptionIdentityAndPartialCoverageWithoutScanningStaticTarballs() {
     AssetRecord source = asset(
         RepositoryFormat.R, "src/contrib/demo_1.0.0.tar.gz", "r");

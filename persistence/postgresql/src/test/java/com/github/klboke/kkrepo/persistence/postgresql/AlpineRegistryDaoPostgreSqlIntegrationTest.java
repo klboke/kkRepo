@@ -50,6 +50,11 @@ class AlpineRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTe
 
     dao.insertSigningKey(key(repositoryId, 1, now));
     dao.insertSigningKey(key(repositoryId, 2, now.plusSeconds(1)));
+    assertEquals(2, inTransaction(() -> dao.lockActiveSigningKey(repositoryId)).orElseThrow().revision());
+    dao.observeProxyDistribution(repositoryId, namespace, "release-1", now);
+    assertTrue(dao.verifiedProxyObservation(repositoryId, namespace).isEmpty());
+    dao.observeProxyDistribution(repositoryId, namespace, "release-1", Map.of(), true, now);
+    assertEquals(now, dao.verifiedProxyObservation(repositoryId, namespace).orElseThrow());
     assertEquals(2, dao.findActiveSigningKey(repositoryId).orElseThrow().revision());
     assertThrows(DataIntegrityViolationException.class, () -> jdbc().update(
         "UPDATE alpine_signing_key SET active = true WHERE repository_id = ? AND revision = 1",
