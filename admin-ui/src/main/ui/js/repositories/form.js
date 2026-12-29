@@ -263,7 +263,8 @@ function repositoryFormPayload() {
     }
   } else if (type === "GROUP") {
     payload.group = {
-      memberNames: [...memberTransfer.selected]
+      memberNames: [...memberTransfer.selected],
+      writeRepository: document.getElementById("repository-group-write-target").value.trim() || null
     };
     if (recipe.format === "docker") {
       payload.group.writableMember = document.getElementById("repository-writable-member").value || null;
@@ -350,6 +351,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-yum-depth").value = "0";
   document.getElementById("repository-yum-deploy-policy").value = "STRICT";
   document.getElementById("repository-pypi-index-path").value = "/simple";
+  document.getElementById("repository-group-write-target").value = "";
   document.getElementById("repository-allowed-redirect-hosts").value = "";
   document.getElementById("repository-remote-authentication-type").value = "auto";
   document.getElementById("repository-remote-ntlm-domain").value = "";
@@ -511,6 +513,8 @@ function showEditRepositoryForm(name) {
     memberTransfer.selected = [...repo.group.memberNames];
     document.getElementById("repository-writable-member").value = repo.group.writableMember || "";
   }
+  document.getElementById("repository-group-write-target").value =
+    repo.group?.writeRepository || "";
   if (repo.docker) {
     document.getElementById("repository-docker-https-enabled").checked = Boolean(repo.docker.httpsConnectorEnabled);
     document.getElementById("repository-docker-https-port").value = repo.docker.httpsConnectorPort ?? "";

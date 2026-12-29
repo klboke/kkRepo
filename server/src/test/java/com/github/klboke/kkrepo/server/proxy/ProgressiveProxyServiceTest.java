@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.proxy;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;

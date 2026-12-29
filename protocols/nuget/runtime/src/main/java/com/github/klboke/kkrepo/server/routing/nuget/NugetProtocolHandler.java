@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.routing.nuget;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.nuget.NugetPaths;
+import com.github.klboke.kkrepo.server.nuget.NugetMultipartUpload;
 import com.github.klboke.kkrepo.server.nuget.NugetService;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
@@ -11,7 +12,6 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
 import java.io.IOException;
@@ -70,7 +70,7 @@ public final class NugetProtocolHandler implements RepositoryProtocolHandler {
     String raw = http.extractRepositoryPath(name, request, true);
     RepositoryResponse resp;
     if (isNugetPackagePublishPath(raw) && http.isMultipart(contentType)) {
-      Part part = nugetPackagePart(request);
+      Part part = NugetMultipartUpload.packagePart(request);
       try (InputStream body = part.getInputStream()) {
         resp = nuget.putPackage(runtime, NugetPaths.PACKAGE_PUBLISH, body,
             part.getContentType(), userId, ClientAddress.from(request));
@@ -88,31 +88,5 @@ public final class NugetProtocolHandler implements RepositoryProtocolHandler {
     while (path.startsWith("/")) path = path.substring(1);
     while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
     return path.isEmpty() || NugetPaths.PACKAGE_PUBLISH.equals(path);
-  }
-
-  private static Part nugetPackagePart(HttpServletRequest request) throws IOException {
-    try {
-      Part firstFile = null;
-      for (Part part : request.getParts()) {
-        if (part == null || part.getSize() <= 0) {
-          continue;
-        }
-        boolean namedPackage = "package".equals(part.getName());
-        boolean hasFilename = part.getSubmittedFileName() != null
-            && !part.getSubmittedFileName().isBlank();
-        if (namedPackage) {
-          return part;
-        }
-        if (firstFile == null && hasFilename) {
-          firstFile = part;
-        }
-      }
-      if (firstFile != null) {
-        return firstFile;
-      }
-      throw new RepositoryExceptions.LayoutPolicyViolation("NuGet multipart upload requires a package file part");
-    } catch (ServletException e) {
-      throw new RepositoryExceptions.LayoutPolicyViolation("Invalid NuGet multipart upload");
-    }
   }
 }

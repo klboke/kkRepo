@@ -29,6 +29,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.protocol.ansible.AnsibleGalaxyPathParser;
 import com.github.klboke.kkrepo.server.ansible.AnsibleGalaxyService;
 import com.github.klboke.kkrepo.server.apt.AptService;
+import com.github.klboke.kkrepo.server.arch.ArchService;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.cargo.CargoHostedService;
 import com.github.klboke.kkrepo.server.composer.ComposerHostedService;
@@ -116,6 +117,33 @@ class ComponentUploadServiceTest {
       assertThrows(RepositoryExceptions.MethodNotAllowed.class, () -> service.upload(
           target.name(), Map.of(), files("npm.asset", "demo.tgz"), PUBLISHER, "127.0.0.1"));
     }
+  }
+
+  @Test
+  void aGroupComponentUploadAuthorizesAgainstItsWriteTarget() {
+    RepositoryRuntime group = groupRuntime("npm-group", RepositoryFormat.NPM);
+    RepositoryRuntime member = runtime("npm-hosted", RepositoryFormat.NPM);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolve(group.name())).thenReturn(Optional.of(group));
+    var writeTarget =
+        mock(com.github.klboke.kkrepo.server.runtime.RepositoryWriteTargetResolver.class);
+    when(writeTarget.requireWriteTarget(group)).thenReturn(member);
+    java.util.concurrent.atomic.AtomicReference<String> authorizedAgainst =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    var access = new ComponentUploadAccess((subject, permission) -> {
+      authorizedAgainst.set(permission.repository());
+      return AccessDecision.deny("missing edit");
+    });
+    var service = new ComponentUploadService(access, registry, mock(AssetDao.class), null,
+        null, null, null, null, null, mock(RawHostedService.class), null);
+    service.setGroupWriteTargetService(writeTarget);
+
+    assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.upload(group.name(), Map.of(), new LinkedMultiValueMap<>(), PUBLISHER, "ip"));
+
+    // The upload is authorized against the hosted member the group writes through, not the group.
+    assertEquals("npm-hosted", authorizedAgainst.get());
+    verify(writeTarget).requireWriteTarget(group);
   }
 
   @Test
@@ -280,6 +308,47 @@ class ComponentUploadServiceTest {
     assertThrows(UploadValidationException.class, () -> service.upload(
         "r-hosted", Map.of("r.asset.pathId", new String[] {"src/contrib"}),
         files("r.asset", filename), PUBLISHER, "ip"));
+  }
+
+  @Test
+  void archComponentUploadPublishesThePackageUnderItsOriginalName() throws Exception {
+    ArchService arch = mock(ArchService.class);
+    ComponentUploadService service = service(arch);
+    String filename = "demo-1.0-1-x86_64.pkg.tar.zst";
+    List<String> received = new ArrayList<>();
+    when(arch.publish(any(RepositoryRuntime.class), eq(filename), any(InputStream.class),
+        eq("alice"), eq("127.0.0.1"))).thenAnswer(call -> {
+          received.add(new String(
+              call.<InputStream>getArgument(2).readAllBytes(), StandardCharsets.UTF_8));
+          return new ArchService.Published(filename);
+        });
+
+    UploadDefinition definition = service.definition("arch");
+    assertFalse(definition.multipleUpload());
+    assertEquals(List.of("asset"),
+        definition.assetFields().stream().map(UploadFieldDefinition::name).toList());
+
+    assertEquals(List.of(filename), service.upload("arch-hosted", Map.of(),
+        files("arch.asset", filename), PUBLISHER, "127.0.0.1").paths());
+    assertEquals(List.of("crate"), received);
+  }
+
+  @Test
+  void archComponentUploadRefusesOtherFilesAndAMissingRuntime() {
+    ArchService arch = mock(ArchService.class);
+    ComponentUploadService service = service(arch);
+    for (String filename : List.of("demo.zip", "core.db", "demo-1.0-1-any.pkg.tar.zst.sig")) {
+      assertEquals("Arch Linux upload requires a *.pkg.tar.zst/xz/gz package", assertThrows(
+          UploadValidationException.class,
+          () -> service.upload("arch-hosted", Map.of(),
+              files("arch.asset", filename), PUBLISHER, "ip")).getMessage());
+    }
+    verifyNoInteractions(arch);
+
+    assertEquals("Arch Linux upload service is unavailable", assertThrows(
+        UploadValidationException.class,
+        () -> service((ArchService) null).upload("arch-hosted", Map.of(),
+            files("arch.asset", "demo-1.0-1-any.pkg.tar.zst"), PUBLISHER, "ip")).getMessage());
   }
 
   @Test
@@ -1206,6 +1275,14 @@ class ComponentUploadServiceTest {
     return service;
   }
 
+  private static ComponentUploadService service(ArchService archService) {
+    RepositoryRuntime runtime = runtime("arch-hosted", RepositoryFormat.ARCH);
+    ComponentUploadService service = service(
+        runtime, mock(CargoHostedService.class), mock(PubHostedService.class));
+    service.setArchService(archService);
+    return service;
+  }
+
   private static ComponentUploadService service(AptService aptService) {
     RepositoryRuntime runtime = runtime("apt-hosted", RepositoryFormat.APT);
     ComponentUploadService service = service(
@@ -1258,6 +1335,12 @@ class ComponentUploadServiceTest {
         "application/x-tar",
         "crate".getBytes(StandardCharsets.UTF_8)));
     return files;
+  }
+
+  private static RepositoryRuntime groupRuntime(String name, RepositoryFormat format) {
+    return new RepositoryRuntime(
+        2L, name, format, RepositoryType.GROUP, name, true, 1L, "ALLOW_ONCE", null, null, true,
+        null, 60, 30, true, null, List.of());
   }
 
   private static RepositoryRuntime runtime(String name, RepositoryFormat format) {

@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.config;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;

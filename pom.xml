@@ -35,6 +35,8 @@
     <module>protocols/r/spec</module>
     <module>protocols/huggingface/spec</module>
     <module>protocols/gitlfs/spec</module>
+    <module>protocols/arch/spec</module>
+    <module>protocols/arch/runtime</module>
     <module>protocols/go/spec</module>
     <module>protocols/helm/spec</module>
     <module>protocols/docker/spec</module>
@@ -79,6 +81,7 @@
     <module>management/repository</module>
     <module>management/migration</module>
     <module>management/browse</module>
+    <module>management/staging</module>
     <module>management/cleanup</module>
     <module>management/security-scan</module>
     <module>management/component-upload</module>
@@ -319,6 +322,16 @@
       </dependency>
       <dependency>
         <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-arch</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-arch-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-go</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -535,6 +548,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-browse-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-staging-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

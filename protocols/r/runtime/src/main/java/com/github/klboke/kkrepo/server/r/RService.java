@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.r.RPackageMetadata;
+import com.github.klboke.kkrepo.protocol.r.RMediaTypes;
 import com.github.klboke.kkrepo.protocol.r.RPath;
 import com.github.klboke.kkrepo.protocol.r.RPathParser;
 import com.github.klboke.kkrepo.protocol.r.RVersions;
@@ -34,6 +35,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class RService implements PackageRepository {
   public static final String SOURCE_NAMESPACE = "src/contrib";
+  static final String COMPONENT = "source";
+  static final String ARCHITECTURE = "source";
   private static final int MAX_GROUP_DEPTH = 8;
   private static final int GROUP_BINDING_BATCH_SIZE = 512;
 
@@ -308,6 +311,43 @@ public class RService implements PackageRepository {
         .toList();
     return new Status(namespaces, proxies);
   }
+  /** Serves PACKAGES.gz from the live projection merged with staged package rows. */
+  RepositoryResponse stagedPackagesIndex(
+      RepositoryRuntime runtime,
+      RPath path,
+      List<RRegistryDao.PackageRecord> staged,
+      java.util.Set<String> deletedPaths,
+      boolean headOnly) {
+    requireR(runtime);
+    if (path == null || path.kind() != RPath.Kind.PACKAGES_GZIP) {
+      throw new RepositoryExceptions.NotFoundException(path == null ? "" : path.normalized());
+    }
+    java.util.Set<String> hidden = new java.util.HashSet<>();
+    if (deletedPaths != null) hidden.addAll(deletedPaths);
+    staged.forEach(record -> hidden.add(record.path()));
+    byte[] bytes = indexBuilder.render(visitor -> {
+      // The latest-only index needs every version of a package next to each other, so staged
+      // versions join the live rows of the same name and only new packages are appended.
+      java.util.Map<String, List<RRegistryDao.PackageRecord>> pending =
+          new java.util.TreeMap<>();
+      staged.forEach(record -> pending.computeIfAbsent(
+          record.packageName(), ignored -> new java.util.ArrayList<>()).add(record));
+      registry.visitPackages(
+          runtime.id(), SOURCE_NAMESPACE, COMPONENT, ARCHITECTURE, record -> {
+            if (hidden.contains(record.path())) return;
+            List<RRegistryDao.PackageRecord> sameName = pending.remove(record.packageName());
+            if (sameName != null) sameName.forEach(visitor);
+            visitor.accept(record);
+          });
+      pending.values().forEach(records -> records.forEach(visitor));
+    });
+    return headOnly
+        ? RepositoryResponse.noBody(200, bytes.length, RMediaTypes.PACKAGES_GZIP, null, null)
+        : RepositoryResponse.ok(
+            new java.io.ByteArrayInputStream(bytes), bytes.length,
+            RMediaTypes.PACKAGES_GZIP, null, null);
+  }
+
 
   boolean publishPendingIfAvailable(RepositoryRuntime runtime, String namespace) {
     requireR(runtime);

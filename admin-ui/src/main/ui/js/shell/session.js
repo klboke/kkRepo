@@ -92,6 +92,11 @@ function canAdmin(permission) {
 
 function canAccessAdminView(view) {
   if (canAdmin("nexus:*")) return view !== "loading";
+  // Staging sessions are owner-scoped, but the admin console only exposes the view to accounts
+  // holding a staging permission; the server still enforces ownership per session.
+  if (view === "staging") {
+    return ["admin", "read", "create"].some((action) => canAdmin(`nexus:staging:${action}`));
+  }
   if (view === "proxy-settings" || view === "download-offload") return canAdmin("nexus:settings:read");
   if (view === "security-scanning") return canAdmin("nexus:security-scanning:read");
   return view === "content-selectors" && ["read", "create", "update", "delete"]

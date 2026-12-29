@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.gitlfs;
 
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
+
 import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
@@ -9,7 +11,10 @@ import com.github.klboke.kkrepo.protocol.gitlfs.GitLfsProtocol;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsAccess;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
+import com.github.klboke.kkrepo.server.gitlfs.GitLfsStagingService;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
+import com.github.klboke.kkrepo.staging.StagingSelector;
+import jakarta.servlet.http.HttpServletRequest;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.routing.*;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
@@ -21,6 +26,8 @@ import java.util.Map;
 import org.springframework.http.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -36,6 +43,12 @@ public class GitLfsProtocolHandler implements RepositoryProtocolHandler {
   private final BlobStorageRegistry storages;
   private final RepositoryReadPolicy downloads;
   private final ObjectMapper json;
+  private GitLfsStagingService staging;
+
+  @Autowired(required = false)
+  public void setStagingService(GitLfsStagingService staging) {
+    this.staging = staging;
+  }
 
   public GitLfsProtocolHandler(GitLfsHostedService service, BlobStorageRegistry storages,
       RepositoryReadPolicy downloads, ObjectMapper json) {
@@ -67,7 +80,14 @@ public class GitLfsProtocolHandler implements RepositoryProtocolHandler {
         return json(200, service.verify(context.runtime(), oid, request));
       }
       if (context.method() == HttpMethod.PUT) {
-        service.put(context.runtime(), oid, request);
+        String stagingSession = stagingSession(request);
+        if (stagingSession != null) {
+          if (staging == null) throw new GitLfsException(503, "Staging is unavailable");
+          staging.put(context.runtime(), oid, stagingSession, request,
+              GitLfsAccess.subject(request), com.github.klboke.kkrepo.server.runtime.security.ClientAddress.from(request));
+        } else {
+          service.put(context.runtime(), oid, request);
+        }
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").build();
       }
       if (context.method() != HttpMethod.GET && context.method() != HttpMethod.HEAD) {
@@ -132,6 +152,18 @@ public class GitLfsProtocolHandler implements RepositoryProtocolHandler {
         return builder.body((StreamingResponseBody) output -> json.writeValue(output, body));
       }
       return builder.body(body);
+    }
+  }
+
+  /** Every selector (header, query, credential binding) must route before the live writer. */
+  private static String stagingSession(HttpServletRequest request) {
+    try {
+      return StagingSelector.resolve(request);
+    } catch (ResponseStatusException selectorError) {
+      throw new GitLfsException(
+          selectorError.getStatusCode().value(),
+          selectorError.getReason() == null
+              ? "Invalid staging session" : selectorError.getReason());
     }
   }
 

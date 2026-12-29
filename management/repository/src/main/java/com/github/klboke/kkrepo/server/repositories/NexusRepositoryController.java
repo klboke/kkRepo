@@ -37,6 +37,7 @@ public class NexusRepositoryController {
   private final RepositoryService repositories;
   private final SecurityManagementService security;
   private final StorageStatisticsService statistics;
+  private NexusStagingRepositoryView stagingView;
 
   public NexusRepositoryController(RepositoryService repositories, SecurityManagementService security,
       StorageStatisticsService statistics) {
@@ -45,8 +46,17 @@ public class NexusRepositoryController {
     this.statistics = statistics;
   }
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setStagingRepositoryView(NexusStagingRepositoryView stagingView) {
+    this.stagingView = stagingView;
+  }
+
   @GetMapping("/repositories")
   public List<Map<String, Object>> list(HttpServletRequest request) {
+    String stagingSession = request.getParameter("stagingSession");
+    if (stagingView != null && stagingSession != null && !stagingSession.isBlank()) {
+      return stagingView.repositories(stagingSession, request);
+    }
     var subject = subject(request);
     boolean all = security.decide(subject.permissionSubject(), "nexus:repository-view:*:*:browse").allowed();
     var visible = repositories.summaries().stream()
@@ -72,6 +82,10 @@ public class NexusRepositoryController {
 
   @GetMapping("/repositories/{name}")
   public Map<String, Object> get(@PathVariable("name") String name, HttpServletRequest request) {
+    String stagingSession = request.getParameter("stagingSession");
+    if (stagingView != null && stagingSession != null && !stagingSession.isBlank()) {
+      return stagingView.repository(stagingSession, name, request);
+    }
     var summary = repositories.summary(name);
     var view = summary.view();
     var subject = subject(request);

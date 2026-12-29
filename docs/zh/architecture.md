@@ -87,6 +87,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocols/maven/spec` | Maven 路径、metadata、layout、policy 辅助逻辑 |
 | `protocols/npm/spec` | npm 路径和 metadata 辅助逻辑 |
 | `protocols/pypi/spec` | PyPI 名称规范化、路径、simple index 解析与生成、Remote Index Path、请求路径解码和错误类型 |
+| `protocols/arch/spec` | pacman 路径、包文件名标识、`desc` 记录和版本排序 |
 | `protocols/go/spec` | Go module path/version 校验，以及 hosted、proxy、group 协议辅助逻辑 |
 | `protocols/helm/spec` | Helm chart 和 index 辅助逻辑 |
 | `protocols/cargo/spec` | Cargo sparse registry 路径、index、publish body、checksum 和错误模型辅助逻辑 |

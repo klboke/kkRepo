@@ -12,6 +12,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
+import com.github.klboke.kkrepo.protocol.helm.HelmChartMetadata;
 import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -309,5 +311,27 @@ class HelmHostedServiceTest {
       AssetMetadataCache cache,
       BlobStorage storage,
       HelmHostedService service) {
+  }
+
+  @Test
+  void linkingAStagedChartHonoursTheWritePolicyAndSchedulesTheIndex() {
+    Fixture fixture = fixture();
+    AssetBlobRecord blob = mock(AssetBlobRecord.class);
+    HelmChartMetadata metadata = new HelmChartMetadata(
+        "v2", "demo", "1.0.0", null, null, null, List.of(), List.of(), Map.of());
+    RepositoryRuntime runtime = runtime(RepositoryType.HOSTED, 7L, "ALLOW");
+
+    assertEquals(200, fixture.service.linkExistingChart(runtime, "/demo-1.0.0.tgz", blob, metadata,
+        "application/gzip", "user", "ip").status());
+    verify(fixture.writer).linkExistingBlob(runtime, 7L, "demo-1.0.0.tgz", blob, metadata,
+        "application/gzip", "user", "ip");
+    verify(fixture.indexDao).enqueue(runtime.id(), RepositoryIndexRebuildDao.HELM_INDEX);
+
+    assertEquals(404, fixture.service.linkExistingChart(runtime, "demo-1.0.0.tgz.prov", blob,
+        metadata, "application/gzip", "user", "ip").status());
+    assertThrows(RepositoryExceptions.WritePolicyDenied.class, () ->
+        fixture.service.linkExistingChart(runtime(RepositoryType.HOSTED, 7L, "DENY"),
+            "demo-1.0.0.tgz", blob, metadata, "application/gzip", "user", "ip"));
+    org.mockito.Mockito.verifyNoMoreInteractions(fixture.writer, fixture.indexDao);
   }
 }

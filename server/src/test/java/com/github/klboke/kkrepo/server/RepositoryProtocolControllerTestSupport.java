@@ -59,8 +59,14 @@ import java.util.function.Consumer;
 
 /** Keeps focused legacy routing tests readable while production controllers stay protocol-free. */
 public final class RepositoryProtocolControllerTestSupport extends RepositoryProtocolController {
-  private RepositoryProtocolControllerTestSupport(RepositoryProtocolDispatcher dispatcher) {
+  private final RepositoryProtocolDispatcher dispatcher;
+  private final PubProtocolHandler pub;
+
+  private RepositoryProtocolControllerTestSupport(
+      RepositoryProtocolDispatcher dispatcher, PubProtocolHandler pub) {
     super(dispatcher);
+    this.dispatcher = dispatcher;
+    this.pub = pub;
   }
 
   public static RepositoryProtocolControllerTestSupport controller(
@@ -98,7 +104,7 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     return new RepositoryProtocolControllerTestSupport(
         new RepositoryProtocolDispatcher(runtimes,
             List.of(maven, docker, raw, helm, charts, pypi, yum, npm, cargo, pub, composer,
-                go, terraform, swift, conda, ansible, apt, alpine, r, conan)));
+                go, terraform, swift, conda, ansible, apt, alpine, r, conan)), pub);
   }
 
   /** Only the services used by focused routing tests need to be provided. */
@@ -132,5 +138,16 @@ public final class RepositoryProtocolControllerTestSupport extends RepositoryPro
     public AlpineService alpine;
     public RService r;
     public ConanService conan;
+  }
+
+  void setStagingHttpSupport(
+      com.github.klboke.kkrepo.server.staging.StagingHttpSupport support) {
+    dispatcher.setInterceptors(List.of(
+        new com.github.klboke.kkrepo.server.staging.StagingDispatchInterceptor(support)));
+  }
+
+  public void setPubStagingService(
+      com.github.klboke.kkrepo.server.pub.PubStagingService service) {
+    pub.setPubStagingService(service);
   }
 }

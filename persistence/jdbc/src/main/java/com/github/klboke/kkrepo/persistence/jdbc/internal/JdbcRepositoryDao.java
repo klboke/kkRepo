@@ -134,6 +134,22 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
   }
 
   @Override
+  public List<RepositoryRecord> findByIds(java.util.Collection<Long> ids) {
+    if (ids == null || ids.isEmpty()) {
+      return List.of();
+    }
+    List<Long> distinct = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+    if (distinct.isEmpty()) {
+      return List.of();
+    }
+    String placeholders = String.join(",", java.util.Collections.nCopies(distinct.size(), "?"));
+    return jdbcTemplate.query(
+        "SELECT * FROM repository WHERE id IN (" + placeholders + ") ORDER BY name",
+        rowMapper,
+        distinct.toArray());
+  }
+
+  @Override
   public Map<String, RepositoryRecord> findByNames(List<String> names) {
     Map<String, RepositoryRecord> result = new LinkedHashMap<>();
     for (int offset = 0; offset < names.size(); offset += 200) {

@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.conan;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+
 import com.github.klboke.kkrepo.cache.LocalCache;
 import com.github.klboke.kkrepo.cache.LocalCacheFactory;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;

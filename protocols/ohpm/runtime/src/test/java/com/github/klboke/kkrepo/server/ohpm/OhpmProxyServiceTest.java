@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.ohpm;
 
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.ArgumentMatchers.anyLong;

@@ -120,6 +120,7 @@ final class RepositoryProxyConfiguration {
       case SWIFT -> "https://github.com/";
       case ANSIBLEGALAXY -> "https://galaxy.ansible.com/";
       case CONAN -> "https://center2.conan.io/";
+      case ARCH -> "https://geo.mirror.pkgbuild.com/core/os/x86_64/";
       default -> null;
     };
   }

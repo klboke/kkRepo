@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.routing.pub;
 
+import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
+
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.pub.PubPath;
 import com.github.klboke.kkrepo.protocol.pub.PubPathParser;
@@ -7,6 +9,9 @@ import com.github.klboke.kkrepo.server.pub.PubExceptions;
 import com.github.klboke.kkrepo.server.pub.PubGroupService;
 import com.github.klboke.kkrepo.server.pub.PubHostedService;
 import com.github.klboke.kkrepo.server.pub.PubProxyService;
+import com.github.klboke.kkrepo.server.pub.PubStagingService;
+import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.staging.StagingSelector;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRoute;
@@ -35,6 +40,12 @@ public final class PubProtocolHandler implements RepositoryProtocolHandler {
   private final PubProxyService proxy;
   private final PubGroupService group;
   private final RepositoryRouteSupport http;
+  private PubStagingService pubStaging;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setPubStagingService(PubStagingService pubStaging) {
+    this.pubStaging = pubStaging;
+  }
 
   public PubProtocolHandler(
       PubHostedService hosted, PubProxyService proxy, PubGroupService group,
@@ -84,6 +95,13 @@ public final class PubProtocolHandler implements RepositoryProtocolHandler {
     }
   }
 
+  private static com.github.klboke.kkrepo.auth.PermissionSubject permissionSubject(
+      HttpServletRequest request) {
+    Object subject = request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
+    return subject instanceof AuthenticatedSubject authenticated
+        ? authenticated.permissionSubject() : null;
+  }
+
   private RepositoryResponse read(
       RepositoryRuntime runtime,
       PubPath path,
@@ -96,6 +114,19 @@ public final class PubProtocolHandler implements RepositoryProtocolHandler {
           yield hosted.initPublish(runtime, baseUrl, http.requestUserId(request), http.requestApiKeyId(request), headOnly);
         }
         if (path.kind() == PubPath.Kind.PUBLISH_FINALIZE) {
+          String stagingSession = StagingSelector.resolve(request);
+          if (stagingSession != null) {
+            if (pubStaging == null) {
+              throw new org.springframework.web.server.ResponseStatusException(
+                  org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                  "Staging is unavailable");
+            }
+            yield pubStaging.finalizeStaged(
+                runtime, path.sessionId(), stagingSession, http.requestUserId(request),
+                http.requestApiKeyId(request),
+                com.github.klboke.kkrepo.server.runtime.security.ClientAddress.from(request),
+                permissionSubject(request), headOnly);
+          }
           yield hosted.finalizeUpload(runtime, path.sessionId(), http.requestUserId(request),
               http.requestApiKeyId(request), request.getHeader(HttpHeaders.USER_AGENT), headOnly);
         }

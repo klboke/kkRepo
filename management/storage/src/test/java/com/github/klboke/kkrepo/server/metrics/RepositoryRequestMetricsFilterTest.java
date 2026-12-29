@@ -78,6 +78,42 @@ class RepositoryRequestMetricsFilterTest {
   }
 
   @Test
+  void recordsLowCardinalityArchOperations() throws Exception {
+    String packagePath = "/repository/arch/demo-1.0-1-x86_64.pkg.tar.zst";
+    String[][] requests = {
+        {"GET", "/repository/arch/core.db", "arch_database"},
+        {"GET", "/repository/arch/core.db.tar.gz", "arch_database"},
+        {"GET", "/repository/arch/core.db.tar.zst", "arch_database"},
+        {"GET", "/repository/arch/core.files", "arch_database"},
+        {"GET", "/repository/arch/core.files.tar.gz", "arch_database"},
+        {"GET", "/repository/arch/core.files.tar.xz", "arch_database"},
+        {"GET", "/repository/arch/core.files.tar.zst", "arch_database"},
+        {"GET", "/repository/arch/core.db.sig", "arch_signature"},
+        {"GET", packagePath + ".sig", "arch_signature"},
+        {"GET", packagePath, "arch_package_download"},
+        {"HEAD", packagePath, "arch_package_download"},
+        {"PUT", packagePath, "arch_package_publish"},
+        {"DELETE", packagePath, "arch_package_delete"},
+        {"PUT", "/repository/arch/demo-1.0-1-any.pkg.tar", "arch_package_publish"},
+        {"GET", "/repository/arch/public-key", "arch_request"},
+    };
+
+    for (String[] item : requests) {
+      SimpleMeterRegistry registry = new SimpleMeterRegistry();
+      new RepositoryRequestMetricsFilter(new KkRepoMetrics(registry), true, "").doFilter(
+          new MockHttpServletRequest(item[0], item[1]),
+          new MockHttpServletResponse(),
+          (req, resp) -> req.setAttribute(
+              RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+              repository("arch", RepositoryFormat.ARCH, RepositoryType.HOSTED)));
+
+      assertNotNull(registry.find("kkrepo_repository_requests_total")
+          .tags("operation", item[2], "status", "200")
+          .counter(), item[0] + " " + item[1]);
+    }
+  }
+
+  @Test
   void recordsLowCardinalityAptOperations() throws Exception {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
     RepositoryRequestMetricsFilter filter = new RepositoryRequestMetricsFilter(
