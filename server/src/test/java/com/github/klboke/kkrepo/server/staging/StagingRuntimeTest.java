@@ -308,12 +308,11 @@ class StagingRuntimeTest {
     var detail = JSON.readTree(get2(client, app,
         "/internal/staging/sessions/" + session));
     assertEquals("CANCELLED", detail.at("/session/state").asText());
-    // A terminal session no longer blocks the deletion.
+    // A terminal session no longer blocks the deletion, and its own row stays readable.
     assertEquals(204, deleteRepository(client, app, RAW_RACE));
-    var manifest = JSON.readTree(get2(client, app,
-        "/internal/staging/sessions/" + session + "/manifest"));
-    assertTrue(manifest.get("manifestSha256").asText().isEmpty()
-        || !manifest.get("manifestSha256").isNull());
+    var afterDeletion = JSON.readTree(get2(client, app,
+        "/internal/staging/sessions/" + session));
+    assertEquals("CANCELLED", afterDeletion.at("/session/state").asText());
   }
 
   // -------------------------------------------------------------------------------------------
