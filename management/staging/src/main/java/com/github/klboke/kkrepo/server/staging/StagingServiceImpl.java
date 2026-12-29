@@ -448,7 +448,6 @@ public class StagingServiceImpl implements StagingService {
           ? null : assets.findBlobById(previous.get().assetBlobId()).orElse(null);
       String result = applyItem(runtime, item, actor);
       blobReferences.releaseOwner(BLOB_OWNER_TYPE, item.id());
-      staging.updateItemStatus(item.id(), StagingDao.ITEM_PROMOTED);
       Map<String, Object> row = new LinkedHashMap<>();
       row.put("repositoryId", item.repositoryId());
       row.put("repository", runtime.name());
@@ -478,6 +477,11 @@ public class StagingServiceImpl implements StagingService {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Staging session changed during promotion");
     }
+    // Like cancellation and expiry, promotion releases the item and membership rows: the manifest
+    // and report remain, so the finished session keeps its history and never blocks a repository
+    // deletion through the RESTRICT foreign keys.
+    staging.deleteItems(session.id());
+    staging.removeRepositories(session.id());
     audit(actor, remoteAddr, "staging-promote", session, "promoted",
         Map.of("reportId", reportId, "items", items.size()));
     return new StagingReport(

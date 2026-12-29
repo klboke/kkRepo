@@ -313,7 +313,8 @@ class StagingServiceTest {
     verify(fixture.rawHosted).linkInternalBlobWithComponentAtBrowsePathIfAbsent(
         any(), eq("docs/a.bin"), any(), any(), any(), any(), any(), any());
     verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, item.id());
-    verify(fixture.staging).updateItemStatus(item.id(), StagingDao.ITEM_PROMOTED);
+    verify(fixture.staging).deleteItems(1L);
+    verify(fixture.staging).removeRepositories(1L);
   }
 
   @Test
@@ -340,7 +341,8 @@ class StagingServiceTest {
 
     assertTrue(report.successful());
     assertEquals("unchanged", report.items().get(0).get("result"));
-    verify(fixture.staging).updateItemStatus(item.id(), StagingDao.ITEM_PROMOTED);
+    verify(fixture.staging).deleteItems(1L);
+    verify(fixture.staging).removeRepositories(1L);
   }
 
   @Test
