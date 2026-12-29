@@ -486,11 +486,12 @@ class StagingRuntimeTest {
   }
 
   /** A held lock or barrier must block the other side; fail fast if it does not. */
-  private static void assertBlocks(Future<?> future) throws Exception {
+  private static void assertBlocks(Future<HttpResponse<String>> future) throws Exception {
     try {
-      future.get(2, TimeUnit.SECONDS);
+      HttpResponse<String> done = future.get(2, TimeUnit.SECONDS);
       throw new IllegalStateException(
-          "the operation finished while the repository lock was still held; the race is not exercised");
+          "the operation finished while the repository lock was still held; the race is not"
+              + " exercised: " + done.statusCode() + " " + done.body());
     } catch (java.util.concurrent.TimeoutException expected) {
       // The operation is waiting for the lock, as the race requires.
     }
