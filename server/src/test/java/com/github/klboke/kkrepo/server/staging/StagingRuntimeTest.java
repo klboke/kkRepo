@@ -222,7 +222,7 @@ class StagingRuntimeTest {
     assertEquals(201, put(client, app, session, RAW_RULES, "docs/gone.bin", "temp"));
     assertEquals(204, deleteSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
     assertEquals(404, liveStatusSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
-    assertEquals(200, putLive(client, app, RAW_RULES, "docs/live.bin", "live"));
+    assertEquals(201, putLive(client, app, RAW_RULES, "docs/live.bin", "live"));
     assertEquals(409, deleteSessionUrl(client, app, session, RAW_RULES, "docs/live.bin"));
     assertEquals("live", liveGet(client, app, RAW_RULES, "docs/live.bin"));
 
