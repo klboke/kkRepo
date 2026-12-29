@@ -27,8 +27,9 @@ class PostgreSqlMigrationCompatibilityTest extends PostgreSqlIntegrationTestSupp
         "SELECT id FROM repository WHERE name = 'staging-restrict'", Long.class);
     jdbc().update("""
         INSERT INTO staging_session
-          (name, state, revision, owner_source, owner_user_id, expires_at)
-        VALUES ('restrict-s', 'OPEN', 0, 'Local', 'admin', NOW() + INTERVAL '7 days')
+          (name, state, revision, owner_source, owner_user_id, expires_at, attributes_json)
+        VALUES ('restrict-s', 'OPEN', 0, 'Local', 'admin', NOW() + INTERVAL '7 days',
+          CAST('{}' AS jsonb))
         """);
     long sessionId = jdbc().queryForObject(
         "SELECT id FROM staging_session WHERE name = 'restrict-s'", Long.class);

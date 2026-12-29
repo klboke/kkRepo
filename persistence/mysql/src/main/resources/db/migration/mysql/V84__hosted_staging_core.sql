@@ -18,6 +18,7 @@ CREATE TABLE staging_session (
   frozen_at DATETIME(3) NULL,
   finished_at DATETIME(3) NULL,
   expires_at DATETIME(3) NULL,
+  attributes_json JSON NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_staging_session_name (name),
   INDEX idx_staging_session_state (state, expires_at),

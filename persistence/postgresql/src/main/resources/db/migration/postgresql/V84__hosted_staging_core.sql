@@ -17,7 +17,8 @@ CREATE TABLE staging_session (
   opened_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   frozen_at TIMESTAMP(3) NULL,
   finished_at TIMESTAMP(3) NULL,
-  expires_at TIMESTAMP(3) NULL
+  expires_at TIMESTAMP(3) NULL,
+  attributes_json JSONB NOT NULL
 );
 
 CREATE UNIQUE INDEX uk_staging_session_name ON staging_session (name);
