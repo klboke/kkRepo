@@ -48,7 +48,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RestController
 @RequestMapping(StagingSessionContentController.SESSION_URL_PREFIX + "/{sessionKey}"
     + "/repository/{name}")
-public class StagingSessionContentController {
+public class StagingSessionContentController
+    implements com.github.klboke.kkrepo.server.routing.RepositoryHttpController {
   /** Fixed prefix of the session URL; also recognized by the repository security filter. */
   public static final String SESSION_URL_PREFIX = "/staging";
   static final String SESSION_ACTION_HEADER = "X-KkRepo-Staging-Action";
