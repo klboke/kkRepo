@@ -223,8 +223,11 @@ class StagingRuntimeTest {
     assertEquals(204, deleteSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
     assertEquals(404, liveStatusSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
     assertEquals(201, putLive(client, app, RAW_RULES, "docs/live.bin", "live"));
-    assertEquals(409, deleteSessionUrl(client, app, session, RAW_RULES, "docs/live.bin"));
-    assertEquals("live", liveGet(client, app, RAW_RULES, "docs/live.bin"));
+    // The session already holds docs/live.bin as a staged file, so its DELETE removes the staged
+    // file; a path that exists only live is refused, because live deletion is a follow-up.
+    assertEquals(201, putLive(client, app, RAW_RULES, "docs/only-live.bin", "live"));
+    assertEquals(409, deleteSessionUrl(client, app, session, RAW_RULES, "docs/only-live.bin"));
+    assertEquals("live", liveGet(client, app, RAW_RULES, "docs/only-live.bin"));
 
     // Cancellation before publication leaves the live repository untouched.
     long doomed = createSession(client, app, RAW_RULES);
@@ -235,7 +238,7 @@ class StagingRuntimeTest {
     assertEquals(409, promote(client, app, doomed));
     // The staged uploads of the cancelled session never reached the live repository, so it can be
     // emptied and deleted normally (the group must go first, it holds the membership).
-    assertEquals(204, liveDelete(client, app, RAW_RULES, "docs/live.bin"));
+    assertEquals(204, liveDelete(client, app, RAW_RULES, "docs/only-live.bin"));
     assertEquals(204, deleteRepository(client, app, GROUP));
     assertEquals(204, deleteRepository(client, app, RAW_RULES));
   }
