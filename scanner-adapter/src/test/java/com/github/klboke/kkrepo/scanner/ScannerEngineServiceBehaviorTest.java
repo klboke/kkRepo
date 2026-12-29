@@ -309,6 +309,68 @@ class ScannerEngineServiceBehaviorTest {
   }
 
   @Test
+  void catalogsNpmManifestsAndRejectsAnInventoryWithoutThem() throws Exception {
+    Fixture fixture = new Fixture(temporaryDirectory);
+    when(fixture.archiveGuard.inspect(any(), any(), any(), any()))
+        .thenReturn(new ArchiveGuard.Inspection(2, 8, 0));
+
+    when(fixture.scannerInput.copy(any(), any(), eq(SHA256), eq(8L), any(), any()))
+        .thenAnswer(invocation ->
+            new ScannerInput.Verified(invocation.getArgument(1), SHA256, 8));
+
+    // The default fixture inventory has no npm component.
+    assertCode("NPM_CATALOG_EMPTY", () -> fixture.engine.catalog(
+        new ByteArrayInputStream("artifact".getBytes()), SHA256, 8,
+        ScannerArtifactType.NPM, limits()));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<String>> command = ArgumentCaptor.forClass(List.class);
+    verify(fixture.processes).run(command.capture(), any(), any(), any(), any());
+    assertTrue(command.getValue().contains(
+        "+javascript-package-cataloger,-javascript-lock-cataloger"));
+
+    Component lodash = new Component(
+        "npm-ref", "pkg:npm/lodash@4.17.11", "library", null, "lodash", "4.17.11", "UNKNOWN",
+        List.of("package/package.json"), List.of(), Map.of("syft:package:type", "npm"));
+    CatalogResponse inventory = new CatalogResponse(
+        "adapter", "1", "syft", "1.2", "cap", SHA256,
+        ScanCompleteness.COMPLETE, "CycloneDX", "1.5", 1, 0,
+        "{}".getBytes(), List.of(lodash), Map.of());
+    when(fixture.documents.catalog(any(), anyString(), anyString(), anyString(), any()))
+        .thenReturn(inventory);
+    assertEquals(inventory, fixture.engine.catalog(
+        new ByteArrayInputStream("artifact".getBytes()), SHA256, 8,
+        ScannerArtifactType.NPM, limits()));
+  }
+
+  @Test
+  void inspectsTheDatabaseOncePerGenerationWhenMatching() throws Exception {
+    Fixture fixture = new Fixture(temporaryDirectory);
+    byte[] sbom = "{}".getBytes();
+    String checksum = ScannerDocumentMapper.sha256(sbom);
+    when(fixture.documents.database(any()))
+        .thenThrow(new ScannerRequestException("GRYPE_DATABASE_STATUS_INVALID", "bad", 422, false))
+        .thenReturn(new DatabaseProvenance("db-1", NOW));
+
+    // A failed inspection must not be remembered.
+    assertCode(
+        "SCANNER_NOT_READY",
+        () -> fixture.engine.match(new ByteArrayInputStream(sbom), checksum, limits()));
+    fixture.engine.match(new ByteArrayInputStream(sbom), checksum, limits());
+    fixture.engine.match(new ByteArrayInputStream(sbom), checksum, limits());
+    verify(fixture.documents, times(2)).database(any());
+
+    DatabaseProvenance updated = new DatabaseProvenance("db-2", NOW.plusSeconds(60));
+    when(fixture.documents.database(any())).thenReturn(updated);
+    fixture.database.updateIfDue(
+        Duration.ZERO,
+        Duration.ofSeconds(1),
+        directory -> Files.writeString(directory.resolve("database"), "newer"));
+    fixture.engine.match(new ByteArrayInputStream(sbom), checksum, limits());
+    verify(fixture.documents).match(any(), anyString(), eq(updated), anyString());
+  }
+
+  @Test
   void scansOciPlatformsAndReturnsPartialWhenOnePlatformIsMissing() throws Exception {
     Fixture fixture = new Fixture(temporaryDirectory);
     fixture.failPlatform = "linux/arm64";
@@ -512,6 +574,7 @@ class ScannerEngineServiceBehaviorTest {
     final ConanPackageCataloger conanPackages = mock(ConanPackageCataloger.class);
     final OciRegistryStager ociRegistryStager = mock(OciRegistryStager.class);
     final ScannerDocumentMapper documents = mock(ScannerDocumentMapper.class);
+    final ScannerDatabaseCoordinator database;
     final ScannerEngineService engine;
     String failPlatform;
     String transientPlatform;
@@ -569,7 +632,7 @@ class ScannerEngineServiceBehaviorTest {
             ? "{}".getBytes() : syftOutput);
         return new BoundedProcessRunner.Result(0, Files.size(output), new byte[0]);
       }).when(processes).run(anyList(), any(), any(), any(), any());
-      ScannerDatabaseCoordinator database = new ScannerDatabaseCoordinator(properties);
+      database = new ScannerDatabaseCoordinator(properties);
       assertEquals(
           ScannerDatabaseCoordinator.UpdateResult.UPDATED,
           database.updateIfDue(

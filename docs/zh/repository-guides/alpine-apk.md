@@ -20,6 +20,19 @@ Hosted 用于发布私有 `.apk` 和签名 `APKINDEX.tar.gz` 快照；proxy 可�
 
 Hosted 与 group 始终发布本地签名的 v2 index。每个 `distribution/channel/repository-architecture` 都是独立不可变快照 namespace，例如 `v3.23/main/x86_64`。`PASSTHROUGH` proxy 保持上游 index/package 字节；`RESIGN` proxy 必须先使用配置的上游公钥验签，才能把校验后的 package record 投影到本地快照。为兼容 Nexus，`PASSTHROUGH` proxy 也可以作为 group member：group 遵循该 proxy 配置的上游验签策略，以 group key 签名聚合索引，并在首次下载时按 group snapshot 中绑定的精确 index identity 与 size 校验 package。关闭上游验签是管理员显式选择 transport trust，不会跳过 package checksum 校验。
 
+## 通过 Nexus REST 导入签名密钥
+
+创建或更新 Hosted、Proxy、Group 仓库时，可在 `POST /service/rest/v1/repositories/alpine/{type}`
+或 `PUT /service/rest/v1/repositories/alpine/{type}/{name}` 中使用 `alpineSigning.keypair`
+传入 PKCS#8 PEM 格式的 RSA 私钥。加密私钥还需提供 `alpineSigning.passphrase`。
+读取配置时仅显示 `****`，不返回口令。更新时回传占位符或省略签名配置会保留现有密钥。
+客户端安装公钥时须使用生效的完整文件名 `key-xxxxxxxx.rsa.pub`。
+
+为 Proxy 导入本地签名密钥会启用 `RESIGN`。上线前需通过管理界面或 kkRepo 扩展字段
+`alpine.upstreamPublicKeys` 配置上游公钥。数组中每个字符串的第一行为 `filename=<上游密钥名>.rsa.pub`，
+换行后填写 PEM 公钥，文件名须与上游索引签名一致。若 Terraform Provider 仅支持本地签名密钥，
+可先创建离线代理，配置上游公钥后再启用。创建代理时省略本地签名配置默认采用透传模式。
+
 ## 信任仓库公钥
 
 使用仓库管理读取权限下载公钥，并按配置中的精确文件名安装：

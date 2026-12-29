@@ -23,7 +23,9 @@ class ScannerContractAndEnumsTest {
       assertEquals(type, ScannerArtifactType.fromWireValue(type.wireValue().toLowerCase()));
       assertFalse(type.safeFilename().contains(".."));
       if (type != ScannerArtifactType.UNKNOWN) {
-        assertEquals(type, ScannerArtifactType.fromPath("directory\\PACKAGE" + type.suffix()));
+        // A path alone cannot tell npm from any other .tgz; the repository format decides.
+        var expected = type == ScannerArtifactType.NPM ? ScannerArtifactType.TGZ : type;
+        assertEquals(expected, ScannerArtifactType.fromPath("directory\\PACKAGE" + type.suffix()));
       }
     }
     assertEquals(ScannerArtifactType.UNKNOWN, ScannerArtifactType.fromPath(null));

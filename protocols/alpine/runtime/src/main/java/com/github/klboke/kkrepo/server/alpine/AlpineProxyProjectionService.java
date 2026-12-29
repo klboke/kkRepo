@@ -145,11 +145,9 @@ final class AlpineProxyProjectionService {
       AlpineRepositorySettings.Settings settings,
       String namespace,
       Instant now) {
-    Optional<AlpineRegistryDao.ProxyDistribution> current =
-        registry.findProxyDistribution(runtime.id(), namespace);
+    Optional<Instant> verified = registry.verifiedProxyObservation(runtime.id(), namespace);
     long minutes = Math.max(0, runtime.metadataMaxAgeMinutesOrDefault());
-    if (current.isPresent()
-        && current.orElseThrow().observedAt().plus(Duration.ofMinutes(minutes)).isAfter(now)) {
+    if (verified.isPresent() && verified.get().plus(Duration.ofMinutes(minutes)).isAfter(now)) {
       return false;
     }
     refreshForResign(runtime, settings, namespace);

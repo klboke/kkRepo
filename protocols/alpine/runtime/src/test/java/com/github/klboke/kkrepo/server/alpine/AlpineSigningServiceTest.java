@@ -29,9 +29,53 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import org.bouncycastle.openssl.PKCS8Generator;
+import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
+import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8EncryptorBuilder;
 import org.junit.jupiter.api.Test;
 
 class AlpineSigningServiceTest {
+
+  @Test
+  void importsPassphraseProtectedPkcs8WithoutRetainingThePassphrase() throws Exception {
+    var stored = new AtomicReference<AlpineRegistryDao.SigningKey>();
+    var registry = registry(stored);
+    var service = new AlpineSigningService(registry, new AlpineLeaseManager(registry),
+        mock(AlpineRepositorySettings.class));
+    var pair = rsa();
+    var encryptor = new JceOpenSSLPKCS8EncryptorBuilder(PKCS8Generator.AES_256_CBC)
+        .setProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider())
+        .setPassword("passphrase".toCharArray()).build();
+    byte[] protectedKey = new JcaPKCS8Generator(pair.getPrivate(), encryptor).generate().getContent();
+    var key = pem("ENCRYPTED PRIVATE KEY", protectedKey);
+    assertThrows(IllegalArgumentException.class, () -> service.importIfChanged(7L, key, "wrong", "RSA"));
+    assertTrue(service.importIfChanged(7L, key, "passphrase", "RSA"));
+    assertEquals(pair.getPublic(), service.active(runtime()).publicKey());
+  }
+
+  @Test
+  void restImportsMatchTheNexusFilenameAndAreIdempotent() throws Exception {
+    var stored = new AtomicReference<AlpineRegistryDao.SigningKey>();
+    var registry = registry(stored);
+    when(registry.lockActiveSigningKey(7L)).thenAnswer(ignored -> Optional.ofNullable(stored.get()));
+    var service = new AlpineSigningService(registry, new AlpineLeaseManager(registry), mock(AlpineRepositorySettings.class));
+    var first = rsa();
+    String key = pem("PRIVATE KEY", first.getPrivate().getEncoded());
+    assertTrue(service.importIfChanged(7L, key, null, "RSA"));
+    assertFalse(service.importIfChanged(7L, key.replace("\n", "\r\n"), "", "RSA"));
+    assertEquals(1, stored.get().revision());
+    assertTrue(stored.get().keyFilename().matches("key-[0-9a-f]{8}[.]rsa[.]pub"));
+    assertEquals(first.getPublic(), service.active(runtime()).publicKey());
+    assertThrows(IllegalArgumentException.class, () -> service.importIfChanged(7L, key, "wrong", "RSA"));
+    assertThrows(IllegalArgumentException.class, () -> service.importIfChanged(7L,
+        pem("ENCRYPTED PRIVATE KEY", new byte[10]), "wrong", "RSA"));
+    assertTrue(service.importIfChanged(7L, pem("PRIVATE KEY", rsa().getPrivate().getEncoded()), null, "RSA"));
+    assertEquals(2, stored.get().revision());
+    when(registry.tryAcquireLease(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+    var busy = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.importIfChanged(7L, key, "", "RSA"));
+    assertEquals(409, busy.getStatusCode().value());
+  }
 
   @Test
   void generatesEncryptedRepositoryKeysRotatesAndSignsExactBytes() {
