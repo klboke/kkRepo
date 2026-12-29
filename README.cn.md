@@ -25,6 +25,8 @@ kkRepo 是一个由社区驱动的开源、自托管制品仓库，旨在解决 
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | bash
 ```
 
+在 Windows 上，也可以使用 [JVM 压缩包中的 CMD 脚本](docs/zh/build-deployment-guide.md#windows) 启动 kkRepo。
+
 ### 上传第一个制品
 
 1. 打开[管理控制台](http://127.0.0.1:19090/admin/)，按提示为本地管理员 `admin` 设置密码。

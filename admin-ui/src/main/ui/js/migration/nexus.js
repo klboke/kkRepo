@@ -3,7 +3,7 @@ import { validateRequiredFields } from "../controls/fields.js";
 import { showToast } from "../controls/toast.js";
 import { loadRepositories } from "../repositories/list.js";
 import { loadSecurityUsers } from "../security/access.js";
-import { responseErrorMessage } from "../shell/http.js";
+import { fetchJson, responseErrorMessage } from "../shell/http.js";
 import { loadBlobStores } from "../storage/blob-stores.js";
 
 const nexusMigrationRequiredFields = [
@@ -11,6 +11,34 @@ const nexusMigrationRequiredFields = [
   { id: "migration-source-username", label: "Source username" },
   { id: "migration-source-password", label: "Source password" }
 ];
+
+let nexusTargetCheck = 0;
+
+function setNexusTargetState(state, label, tone = "") {
+  document.getElementById("migration-target").dataset.state = state;
+  const badge = document.getElementById("migration-target-status");
+  badge.className = `state-badge ${tone}`;
+  badge.textContent = label;
+  document.getElementById("migration-target-hint").hidden = state !== "missing";
+  document.getElementById("migration-target-create").hidden = state !== "missing";
+  document.getElementById("migration-target-refresh").disabled = state === "checking";
+  document.getElementById("migration-preflight-button").disabled = state !== "ready";
+  document.getElementById("migration-run-button").disabled = state !== "ready";
+}
+
+async function loadNexusMigrationTarget() {
+  const check = ++nexusTargetCheck;
+  setNexusTargetState("checking", "Checking");
+  const target = await fetchJson("/internal/migration/nexus/target-blob-store", null, "Failed to load blob stores");
+  if (check !== nexusTargetCheck) return;
+  if (!target?.name || typeof target.exists !== "boolean") {
+    setNexusTargetState("error", "Check failed", "bad");
+    return;
+  }
+  document.getElementById("migration-target-name").textContent = target.name;
+  if (target.exists) setNexusTargetState("ready", "Configured", "ok");
+  else setNexusTargetState("missing", "Missing", "warn");
+}
 
 function migrationPayload() {
   return {
@@ -295,12 +323,13 @@ function renderMigrationError(title, message) {
     <div class="form-title">${escapeHtml(title)}</div>
     <div class="migration-error-panel">
       <div class="migration-list-title">Error</div>
-      <pre class="code-panel">${escapeHtml(message || "Migration request failed.")}</pre>
+      <div class="code-panel">${escapeHtml(message || "Migration request failed.")}</div>
     </div>
   `;
 }
 
 async function runNexusMigrationPreflight() {
+  if (document.getElementById("migration-preflight-button").disabled) return;
   if (!validateRequiredFields(nexusMigrationRequiredFields)) return;
   try {
     showToast("Running preflight...");
@@ -309,6 +338,7 @@ async function runNexusMigrationPreflight() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(migrationPayload())
     });
+    if (response.status === 400) loadNexusMigrationTarget();
     if (!response.ok) throw new Error(await responseErrorMessage(response));
     renderMigrationResult(await response.json(), "Preflight result");
     showToast("Preflight finished.", "ok");
@@ -319,6 +349,7 @@ async function runNexusMigrationPreflight() {
 }
 
 async function runNexusMigration() {
+  if (document.getElementById("migration-run-button").disabled) return;
   if (!validateRequiredFields(nexusMigrationRequiredFields)) return;
   try {
     showToast("Running migration...");
@@ -327,6 +358,7 @@ async function runNexusMigration() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(migrationPayload())
     });
+    if (response.status === 400) loadNexusMigrationTarget();
     if (!response.ok) throw new Error(await responseErrorMessage(response));
     renderMigrationResult(await response.json(), "Migration result");
     showToast("Migration finished.", "ok");
@@ -338,6 +370,7 @@ async function runNexusMigration() {
 }
 
 export {
+  loadNexusMigrationTarget,
   nexusMigrationRequiredFields,
   renderMigrationList,
   renderMigrationPlan,
