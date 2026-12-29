@@ -43,6 +43,18 @@ function form() {
   return { context, element, run: script => vm.runInContext(script, context) };
 }
 
+test('migration locks the target name for one creation and keeps the engine selectable', () => {
+  const { context, element } = form();
+  context.showCreateBlobStoreForm({ fixedName: 'default' });
+  assert.equal(element('blobstore-name').disabled, true);
+  assert.equal(context.blobStoreFormPayload().name, 'default');
+  assert.equal(element('blobstore-engine').disabled, false);
+  context.hideBlobStoreForm();
+  context.showCreateBlobStoreForm();
+  assert.equal(element('blobstore-name').disabled, false);
+  assert.equal(element('blobstore-name').value, '');
+});
+
 test('engine selection is available only when creating a blob store', () => {
   const { context, element, run } = form();
   const picker = element('blobstore-engine');
