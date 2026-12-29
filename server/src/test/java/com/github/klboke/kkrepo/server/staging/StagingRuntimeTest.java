@@ -108,7 +108,7 @@ class StagingRuntimeTest {
       createRaw(repositories, RAW);
       repositories.create(new CreateCommand(
           MAVEN, "maven2-hosted", true, "default", false,
-          new HostedSettings("ALLOW", "RELEASE", null), null, null, null, null, null));
+          new HostedSettings("ALLOW", "RELEASE", "STRICT"), null, null, null, null, null));
       mavenReleaseRoundTrip(client, app);
       createRaw(repositories, RAW);
       sessionUrlFailureTable(client, app, repositories);
