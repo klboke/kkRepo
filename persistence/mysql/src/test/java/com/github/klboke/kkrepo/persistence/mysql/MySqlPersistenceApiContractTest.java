@@ -28,6 +28,8 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
       "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
+      "securityScanningPausesExhaustedRematchesForOneHour",
+      "securityScanningRequeuesNpmScansCancelledForAnOldIdentity",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
       "securityScanningUsesIdlePolicyTurnsForNewUploads",
       "securityScanningPrioritizesContentEventsDuringRecentBackfill",
@@ -62,6 +64,11 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
   @Override
   protected <T> T inReadCommittedTransaction(Supplier<T> action) {
     return backend.readCommittedTransaction(action);
+  }
+
+  @Override
+  protected Set<String> backendSpecificTables() {
+    return Set.of("migration_browse_guard");
   }
 
   @Override

@@ -39,6 +39,20 @@ dnf makecache --disablerepo='*' --enablerepo=kkrepo
 dnf install --enablerepo=kkrepo demo-package
 ```
 
+## Sign Repository Metadata
+
+For proxy and group repositories, send the ASCII-armored OpenPGP private key as
+`yumSigning.keypair` and optional `yumSigning.passphrase` to
+`POST /service/rest/v1/repositories/yum/{type}` or the named `PUT` endpoint.
+Settings reads mask the key as `****` and omit the passphrase. Updates that omit the
+block or return the mask preserve the key. Hosted repositories do not accept this block.
+
+Distribute the public key to clients through a trusted channel, configure `gpgkey`
+and set `repo_gpgcheck=1`. DNF checks `repodata/repomd.xml.asc` against the exact XML
+at the repository root or release subdirectory. The signature covers only repository
+metadata. Keep the separate `gpgcheck` policy for RPM packages. All replicas and restores
+must use the same `KKREPO_CREDENTIAL_SECRET` to decrypt the signing key.
+
 ## Publish An RPM
 
 Upload directly to hosted or use the Admin UI/component upload:

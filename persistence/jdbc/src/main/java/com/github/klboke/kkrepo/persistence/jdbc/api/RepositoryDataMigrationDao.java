@@ -91,7 +91,7 @@ public interface RepositoryDataMigrationDao {
 
   void refreshRepositoryProgress(long repositoryJobId);
 
-  /** The discovered paths that contain maven-metadata.xml. Reads all assets of the repository job one time. */
+  /** Indexed Yum candidates for the final metadata check, including checksum-only jobs. */
   List<String> listYumMavenMetadataPaths(long repositoryJobId);
 
   /**

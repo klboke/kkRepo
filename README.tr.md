@@ -25,6 +25,8 @@ Docker, Docker Compose ve curl kurulu iken, kkRepo'yu JVM ve MySQL üzerinde ba�
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | bash
 ```
 
+Windows üzerinde [JVM ZIP arşivindeki CMD betiklerini](docs/en/build-deployment-guide.md#windows) de kullanabilirsiniz.
+
 ### İlk yapıtınızı yükleyin
 
 1. [Yönetici konsolunu](http://127.0.0.1:19090/admin/) açın ve ilk yerel yönetici `admin` için bir parola belirleyin.
@@ -55,32 +57,32 @@ Varsayılan çalışma zamanı ve veritabanı JVM ve MySQL'dir. PostgreSQL için
 
 | Format | Barındırılan (Hosted) | Vekil (Proxy) | Grup (Group) | [Nexus geçişi](docs/en/nexus-migration-guide.md) |
 | :--- | :---: | :---: | :---: | :---: |
-| [Maven](docs/en/repository-guides/maven.md) | ✓ | ✓ | ✓ | ✓ |
-| [npm](docs/en/repository-guides/npm.md) | ✓ | ✓ | ✓ | ✓ |
-| [OHPM / HarmonyOS](docs/en/repository-guides/ohpm.md) | ✓ | ✓ | ✓ | ✗ |
-| [PyPI](docs/en/repository-guides/pypi.md) | ✓ | ✓ | ✓ | ✓ |
-| [Go](docs/en/repository-guides/go.md) | ✓ | ✓ | ✓ | ✓ |
-| [Helm](docs/en/repository-guides/helm.md) | ✓ | ✓ | ✓ | ✓ |
-| [Cargo / Rust](docs/en/repository-guides/cargo-rust.md) | ✓ | ✓ | ✓ | ✓ |
-| [Dart / Pub](docs/en/repository-guides/dart-pub.md) | ✓ | ✓ | ✓ | ✓ |
-| [Composer / PHP](docs/en/repository-guides/composer-php.md) | ✓ | ✓ | ✓ | ✓ |
-| [Terraform Provider / Module Registry](docs/en/repository-guides/terraform.md) | ✓ | ✓ | ✓ | ✓ |
-| [Swift Package Registry](docs/en/repository-guides/swift-package-registry.md) | ✓ | ✓ | ✓ | ✓ |
-| [Ansible Galaxy](docs/en/repository-guides/ansible-galaxy.md) | ✓ | ✓ | ✓ | ✓ |
-| [Conda](docs/en/repository-guides/conda.md) | ✓ | ✓ | ✓ | ✓ |
-| [APT / Debian](docs/en/repository-guides/apt-debian.md) | ✓ | ✓ | ✗ | ✓ |
-| [Conan 2](docs/en/repository-guides/conan-2.md) | ✓ | ✓ | ✓ | ✓ |
-| [Alpine / APK](docs/en/repository-guides/alpine-apk.md) | ✓ | ✓ | ✓ | ✓ |
-| [R / CRAN](docs/en/repository-guides/r-cran.md) | ✓ | ✓ | ✓ | ✓ |
-| [Hugging Face Models](docs/en/repository-guides/hugging-face-models.md) | ✗ | ✓ | ✗ | ✓ |
-| [Docker / OCI](docs/en/repository-guides/docker-oci.md) | ✓ | ✓ | ✓ | ✓ |
-| [NuGet](docs/en/repository-guides/nuget.md) | ✓ | ✓ | ✓ | ✓ |
-| [RubyGems](docs/en/repository-guides/rubygems.md) | ✓ | ✓ | ✓ | ✓ |
-| [Yum](docs/en/repository-guides/yum.md) | ✓ | ✓ | ✓ | ✓ |
-| [Git LFS](docs/en/repository-guides/git-lfs.md) | ✓ | ✗ | ✗ | ✓ |
-| [Raw](docs/en/repository-guides/raw.md) | ✓ | ✓ | ✓ | ✓ |
+| [Maven](docs/en/repository-guides/maven.md) | ✅ | ✅ | ✅ | ✅ |
+| [npm](docs/en/repository-guides/npm.md) | ✅ | ✅ | ✅ | ✅ |
+| [OHPM / HarmonyOS](docs/en/repository-guides/ohpm.md) | ✅ | ✅ | ✅ | ❌ |
+| [PyPI](docs/en/repository-guides/pypi.md) | ✅ | ✅ | ✅ | ✅ |
+| [Go](docs/en/repository-guides/go.md) | ✅ | ✅ | ✅ | ✅ |
+| [Helm](docs/en/repository-guides/helm.md) | ✅ | ✅ | ✅ | ✅ |
+| [Cargo / Rust](docs/en/repository-guides/cargo-rust.md) | ✅ | ✅ | ✅ | ✅ |
+| [Dart / Pub](docs/en/repository-guides/dart-pub.md) | ✅ | ✅ | ✅ | ✅ |
+| [Composer / PHP](docs/en/repository-guides/composer-php.md) | ✅ | ✅ | ✅ | ✅ |
+| [Terraform Provider / Module Registry](docs/en/repository-guides/terraform.md) | ✅ | ✅ | ✅ | ✅ |
+| [Swift Package Registry](docs/en/repository-guides/swift-package-registry.md) | ✅ | ✅ | ✅ | ✅ |
+| [Ansible Galaxy](docs/en/repository-guides/ansible-galaxy.md) | ✅ | ✅ | ✅ | ✅ |
+| [Conda](docs/en/repository-guides/conda.md) | ✅ | ✅ | ✅ | ✅ |
+| [APT / Debian](docs/en/repository-guides/apt-debian.md) | ✅ | ✅ | ❌ | ✅ |
+| [Conan 2](docs/en/repository-guides/conan-2.md) | ✅ | ✅ | ✅ | ✅ |
+| [Alpine / APK](docs/en/repository-guides/alpine-apk.md) | ✅ | ✅ | ✅ | ✅ |
+| [R / CRAN](docs/en/repository-guides/r-cran.md) | ✅ | ✅ | ✅ | ✅ |
+| [Hugging Face Models](docs/en/repository-guides/hugging-face-models.md) | ❌ | ✅ | ❌ | ✅ |
+| [Docker / OCI](docs/en/repository-guides/docker-oci.md) | ✅ | ✅ | ✅ | ✅ |
+| [NuGet](docs/en/repository-guides/nuget.md) | ✅ | ✅ | ✅ | ✅ |
+| [RubyGems](docs/en/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
+| [Yum](docs/en/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
+| [Git LFS](docs/en/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [Raw](docs/en/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
-Nexus geçişi sütunundaki ✓ işareti, formatın desteklenen bir geçiş yoluna sahip olduğu anlamına gelir. Geçiş kılavuzu kapsanan depo türlerini, verileri ve Nexus sürümlerini listeler.
+Nexus geçişi sütunundaki ✅ işareti, formatın desteklenen bir geçiş yoluna sahip olduğu anlamına gelir. Geçiş kılavuzu kapsanan depo türlerini, verileri ve Nexus sürümlerini listeler.
 
 ## Temel Özellikler
 

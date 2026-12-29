@@ -31,6 +31,22 @@ policy, signs the aggregate with the group key, and verifies every lazily fetche
 the exact index identity and size captured in the group snapshot. Disabling upstream signature
 verification is therefore an explicit transport-trust choice, not package-checksum bypass.
 
+## Import A Signing Key Through Nexus REST
+
+Send `alpineSigning.keypair` on `POST /service/rest/v1/repositories/alpine/{type}` or
+`PUT /service/rest/v1/repositories/alpine/{type}/{name}` for hosted, proxy or group.
+Use an RSA private key in PKCS#8 PEM format. For an encrypted key, include
+`alpineSigning.passphrase`. The settings response masks the key as `****` and omits the
+passphrase. A masked or omitted key on update preserves the existing key. Install the
+active `key-xxxxxxxx.rsa.pub` file under its exact name on clients.
+
+For a proxy, importing a signing key selects `RESIGN`. Before bringing it online, configure
+the upstream public keys in the admin UI or the kkRepo `alpine.upstreamPublicKeys` array.
+Each string starts with `filename=<upstream-key>.rsa.pub` on its own line followed by the
+PEM public key. Use the actual filename from the upstream index signature. If your Terraform
+provider only exposes the local signing key, create the proxy offline, configure upstream
+trust, then enable the proxy. An unsigned proxy defaults to passthrough.
+
 ## Trust The Repository Key
 
 Download the public key with repository-administration read permission and install it using the

@@ -138,7 +138,7 @@ public class SecurityScannerSnapshotRematchService {
               "sha256:" + blob.sha256(), java.util.Map.of(), true)
           : classifier.subjectIdentity(asset, blob);
       if (!identity.complete()) continue;
-      String requestUuid = snapshotRequestUuid(state, profile, snapshot);
+      String requestUuid = snapshotRequestUuid(state, profile, snapshot, identity.key());
       TaskDraft task = new TaskDraft(
           asset.repositoryId(), state.assetId(), subjectKind(asset.format(), asset.kind()),
           identity.key(), state.contentGeneration(), profile.id(), profile.revision(),
@@ -155,7 +155,9 @@ public class SecurityScannerSnapshotRematchService {
   }
 
   private static String snapshotRequestUuid(
-      SnapshotRematchCandidate state, ScanProfile profile, ScannerSnapshot snapshot) {
+      SnapshotRematchCandidate state, ScanProfile profile, ScannerSnapshot snapshot,
+      String subjectKey) {
+    // The subject key keeps a changed identity from reviving a task that carries the old one.
     String identity = String.join(
         "\0",
         "snapshot",
@@ -163,7 +165,8 @@ public class SecurityScannerSnapshotRematchService {
         Long.toString(state.contentGeneration()),
         Long.toString(profile.id()),
         Long.toString(profile.revision()),
-        Long.toString(snapshot.id()));
+        Long.toString(snapshot.id()),
+        subjectKey);
     return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
   }
 

@@ -345,6 +345,48 @@ class SecurityScanExecutorTest {
   }
 
   @Test
+  void rematchesAStoredOciSbomWithoutPullingTheImage() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.MATCH_ONLY, SubjectKind.OCI_MANIFEST);
+    Sbom sbom = storedSbom();
+    ScanRun prior = mock(ScanRun.class);
+    when(prior.sbomId()).thenReturn(sbom.id());
+    when(prior.scannedPlatforms()).thenReturn(List.of("linux/amd64"));
+    when(prior.missingPlatforms()).thenReturn(List.of("linux/arm64"));
+    AssetSecurityState state = mock(AssetSecurityState.class);
+    when(state.latestScanRunId()).thenReturn(88L);
+    when(fixture.scans.findAssetState(10L, 1L)).thenReturn(Optional.of(state));
+    when(fixture.scans.findRun(88L)).thenReturn(Optional.of(prior));
+    when(fixture.scans.findSbom(sbom.id())).thenReturn(Optional.of(sbom));
+    when(fixture.adapter.match(any(), any())).thenReturn(matchResponse());
+
+    ScanRun run = fixture.executor.execute(fixture.task);
+
+    verify(fixture.adapter, never()).scanOci(any());
+    assertEquals(ScanCompleteness.PARTIAL, run.scanCompleteness());
+    assertEquals(List.of("linux/amd64"), run.scannedPlatforms());
+    assertEquals(List.of("linux/arm64"), run.missingPlatforms());
+  }
+
+  @Test
+  void catalogsAgainWhenTheStoredSbomHasAnotherSubjectIdentity() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.MATCH_ONLY, SubjectKind.ASSET_BLOB);
+    Sbom outdated = mock(Sbom.class);
+    when(outdated.subjectIdentity()).thenReturn("previous-identity");
+    ScanRun prior = storedRun(88L, 20L);
+    AssetSecurityState state = mock(AssetSecurityState.class);
+    when(state.latestScanRunId()).thenReturn(prior.id());
+    when(fixture.scans.findAssetState(10L, 1L)).thenReturn(Optional.of(state));
+    when(fixture.scans.findRun(prior.id())).thenReturn(Optional.of(prior));
+    when(fixture.scans.findSbom(20L)).thenReturn(Optional.of(outdated));
+    when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());
+    when(fixture.adapter.match(any(), any())).thenReturn(matchResponse());
+
+    fixture.executor.execute(fixture.task);
+
+    verify(fixture.adapter).catalog(any(), any());
+  }
+
+  @Test
   void scansOciManifestAndMarksMissingPlatformsPartial() throws Exception {
     Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.OCI_MANIFEST);
     DockerManifestRecord manifest = mock(DockerManifestRecord.class);

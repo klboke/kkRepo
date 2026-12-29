@@ -58,13 +58,43 @@ to an empty value in the lab to compare only explicitly assigned roles.
   repository administration grants. A refresh with insufficient access can look like a
   missing resource. Check grants before acting on a proposed replacement.
 - Common repository settings use kkRepo recipes. The standard remote fetcher accepts a per-repository timeout.
-  Unsupported options such as custom trust stores, signing key import, firewall scanning
-  and preemptive replication are rejected. Docker auth/path/index flags, Maven disposition
+  Custom trust stores are rejected. Docker auth/path/index flags, Maven disposition
   and NuGet query settings are retained for configuration round trips. Protocol behavior
   still follows kkRepo's existing handlers.
+- APT hosted `POST /service/rest/v1/repositories/apt/hosted` and `PUT` on the named resource
+  accept `aptSigning.keypair` and an optional `aptSigning.passphrase` in the repository transaction.
+  Typed reads return `apt.distribution` and a masked `aptSigning.keypair`. The proxy-only fields
+  `flat` and `enforceDistribution` break strict decoding of hosted settings.
+  `AptRepositoryBlackBoxCompatibilityTest` checks both servers with the same signing fixture,
+  including upload and verification against the supplied public key.
+- APT proxy accepts `aptSigning` on non-flat archives and switches to verified local publication.
+  Alpine hosted, proxy and group accept `alpineSigning` with an RSA PKCS#8 key. An online re-signing
+  proxy must also have trusted upstream keys configured through kkRepo. `AlpineRepositoryBlackBoxCompatibilityTest`
+  compares key filenames, signed indexes and package downloads.
+- Yum proxy and group accept `yumSigning` for detached signatures of `repodata/repomd.xml`.
+  `NugetRubygemsYumRepositoryBlackBoxCompatibilityTest` verifies signed group metadata in release
+  subdirectories. Hosted RPM uploads and package signatures are unchanged. For all signing blocks,
+  typed settings reads mask the key and omit the passphrase. A masked or omitted key preserves the
+  active key on update.
 - File, S3 and Azure configurations use the existing storage backends. Secrets are write-only.
   Quotas report usage and do not block uploads. Remaining-space quotas require a file store.
   Check bucket connectivity separately from a configuration refresh.
+
+## Hosted settings from issue 778
+
+In Nexus Community 3.96.4 and 3.97.0, hosted POST and PUT accept templates with
+`component.proprietaryComponents`, `replication.preemptivePullEnabled` and `firewall.mode`.
+Tested formats include Raw, Git LFS, Go, Cargo, NuGet, R, Pub, Conan, RubyGems, Ansible Galaxy
+and Yum. Only the boolean component marker is stored. The typed GET and `v1/repositorySettings`
+return that marker, which defaults to `false` on creation and replacement. Ansible Galaxy
+returns `component: null`. The two proxy-only blocks are ignored on hosted repositories.
+
+Proxy and group writes still reject an enabled proprietary flag, preemptive pull or active
+Firewall mode. These settings provide no Sonatype IQ integration, namespace conflict protection,
+audit, quarantine or replication in kkRepo. The [migration guide](../docs/en/nexus-migration-guide.md#limits-of-nexus-repository-settings)
+lists the field-level limits. `NexusManagementBlackBoxCompatibilityTest` checks the hosted
+request and readback on both servers. The Terraform fixture sets `component.proprietary_components`
+on Maven hosted and checks plan stability after import and state transfer.
 
 ## Proxy settings from issue 716
 

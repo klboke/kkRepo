@@ -85,6 +85,15 @@ if [[ "$BUILD_MODE" == "native" ]]; then
 else
   echo "[dist] building Spring Boot executable jar and installing reactor artifacts..."
   mvn -pl server -am -DskipTests clean install spring-boot:repackage
+
+  echo "[dist] preparing Windows JVM launchers..."
+  tools_dir="server/target/dist-tools"
+  mkdir -p "$tools_dir/bin" "$tools_dir/lib"
+  cp server/src/dist/windows/*.cmd "$tools_dir/bin/"
+  javac --release 25 -encoding UTF-8 -cp "$RUNTIME_SOURCE" -d server/target/launcher-classes \
+    server/src/dist/windows/KkRepoLauncher.java
+  jar --create --file "$tools_dir/lib/kkrepo-launcher.jar" --main-class KkRepoLauncher \
+    -C server/target/launcher-classes .
 fi
 
 echo "[dist] assembling archive distribution..."

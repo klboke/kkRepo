@@ -13,11 +13,48 @@ import com.github.klboke.kkrepo.persistence.mysql.support.MySqlIntegrationTestSu
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 
 class RepositoryDataMigrationDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
+  @Test
+  void onlyCreationOfAMissingMigrationDirectoryTakesTheSharedSlotUntilCommit() {
+    long repo = insertRepository("migration-directory", "yum");
+    var nodes = stores().browseNodes();
+    var paths = List.of("org/acme/seed", "org/acme/new/nested/first", "org/acme/new/nested/second");
+    var ids = paths.stream().map(path -> stores().assets().insertAsset(new AssetRecord(
+        null, repo, null, null, RepositoryFormat.YUM, path, HashColumns.pathHash(path),
+        path, "METADATA", "application/xml", 42L, null, Instant.EPOCH, Map.of()))).toList();
+    nodes.upsertPathAncestors(repo, paths.getFirst(), ids.getFirst(), null);
+    assertEquals(0, availableDirectorySlots());
+
+    // Pre-existing slots have no owner outside the transaction. Observe the
+    // primary-key lock from a separate connection without relying on a timeout.
+    inTransaction(() -> dialect().migrations().guardBrowseDirectory(jdbc(), repo, HashColumns.pathHash("org/acme/new")));
+    assertEquals(1, availableDirectorySlots());
+    inReadCommittedTransaction(() -> {
+      nodes.upsertMigratedPath(repo, paths.get(1), ids.get(1), null);
+      assertEquals(0, availableDirectorySlots());
+      return null;
+    });
+    assertEquals(1, availableDirectorySlots());
+    inReadCommittedTransaction(() -> {
+      nodes.upsertMigratedPath(repo, paths.getLast(), ids.getLast(), null);
+      assertEquals(1, availableDirectorySlots());
+      return null;
+    });
+    assertEquals(1, availableDirectorySlots());
+    assertEquals(2, nodes.listChildPaths(repo, "org/acme/new/nested").size());
+  }
+
+  private int availableDirectorySlots() {
+    return CompletableFuture.supplyAsync(() -> inReadCommittedTransaction(() ->
+        jdbc().queryForList("SELECT slot FROM migration_browse_guard FOR UPDATE SKIP LOCKED", Integer.class).size()))
+        .join();
+  }
+
   @Test
   void siblingImportsReuseACompleteDirectoryAfterLosingAnInsertRace() {
     long repo = insertRepository("migration-siblings", "yum");

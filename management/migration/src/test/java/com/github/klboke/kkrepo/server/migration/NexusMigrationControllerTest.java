@@ -38,6 +38,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.security.ApiKeyAuthCache;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.BasicAuthCache;
+import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityAuthorizationCache;
 import com.github.klboke.kkrepo.server.security.SecurityCatalogCache;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
@@ -64,8 +65,27 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.server.ResponseStatusException;
 
 class NexusMigrationControllerTest {
+
+  @Test
+  void targetStatusChecksTheRequiredNameWithoutExposingStorageSettings() {
+    for (boolean exists : List.of(false, true)) {
+      MockHttpServletRequest request = new MockHttpServletRequest();
+      request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, adminSubject());
+      NexusMigrationController controller = controllerWith(exists ? defaultBlobStore() : null);
+      assertEquals(Map.of("name", "default", "exists", exists), controller.targetBlobStoreStatus(request));
+    }
+  }
+
+  @Test
+  void targetStatusRequiresAuthentication() {
+    NexusMigrationController controller = controllerWith(defaultBlobStore());
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> controller.targetBlobStoreStatus(new MockHttpServletRequest()));
+    assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+  }
 
   @Test
   void targetBlobStoreRequiresExistingDefaultBlobStore() {
@@ -75,7 +95,8 @@ class NexusMigrationControllerTest {
         IllegalArgumentException.class,
         controller::targetBlobStore);
 
-    assertEquals("target blob store 'default' must exist before Nexus migration", thrown.getMessage());
+    assertEquals("Create a blob store named 'default' in Repository > Blob Stores before migrating. "
+        + "kkRepo uses its settings for every blob store migrated from Nexus.", thrown.getMessage());
   }
 
   @Test
@@ -107,13 +128,11 @@ class NexusMigrationControllerTest {
   void badRequestHandlerReturnsExplicitMessageBody() {
     NexusMigrationController controller = controllerWith(null);
 
-    ResponseEntity<Map<String, Object>> response = controller.handleBadRequest(
-        new IllegalArgumentException("target blob store 'default' must exist before Nexus migration"));
+    IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, controller::targetBlobStore);
+    ResponseEntity<Map<String, Object>> response = controller.handleBadRequest(missing);
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-    assertEquals(
-        "target blob store 'default' must exist before Nexus migration",
-        response.getBody().get("message"));
+    assertEquals(missing.getMessage(), response.getBody().get("message"));
   }
 
   @Test
@@ -466,8 +485,8 @@ class NexusMigrationControllerTest {
         null,
         null,
         null,
-        null,
-        null,
+        mock(SecurityAuthenticationService.class),
+        new AllowingSecurityService(),
         null,
         null,
         null,

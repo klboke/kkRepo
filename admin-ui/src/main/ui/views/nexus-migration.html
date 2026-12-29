@@ -4,6 +4,21 @@
             <h1>Nexus Metadata</h1>
             <span class="heading-copy">Migrate Nexus users, roles, permissions, blob stores, and repository definitions</span>
           </div>
+          <div class="migration-target" id="migration-target" data-state="checking">
+            <span class="lucide-icon icon-database" aria-hidden="true"></span>
+            <div class="migration-target-details" role="status" aria-atomic="true">
+              <div class="migration-target-heading">
+                <strong>Target blob store</strong>
+                <code id="migration-target-name" data-i18n-skip>default</code>
+                <span class="state-badge" id="migration-target-status">Checking</span>
+              </div>
+              <p id="migration-target-hint" hidden>Create this store first. kkRepo uses its settings for every blob store migrated from Nexus.</p>
+            </div>
+            <div class="migration-target-actions">
+              <button class="create-button" id="migration-target-create" type="button" hidden><span class="lucide-icon icon-plus" aria-hidden="true"></span> Create blob store</button>
+              <button class="create-button secondary" id="migration-target-refresh" type="button" disabled><span class="lucide-icon icon-refresh-cw" aria-hidden="true"></span> Refresh</button>
+            </div>
+          </div>
           <form class="blobstore-form" id="nexus-migration-form" novalidate>
             <div class="form-grid">
               <label><span>Source URL <span class="required-mark">*</span></span><input id="migration-source-url" type="url" value="http://localhost:28090/" required></label>
@@ -11,8 +26,8 @@
               <label><span>Source password <span class="required-mark">*</span></span><input id="migration-source-password" type="password" autocomplete="new-password" required></label>
             </div>
             <div class="form-actions">
-              <button class="create-button" id="migration-preflight-button" type="button">Run preflight</button>
-              <button class="create-button" id="migration-run-button" type="button">Run migration</button>
+              <button class="create-button" id="migration-preflight-button" type="button" disabled>Run preflight</button>
+              <button class="create-button" id="migration-run-button" type="button" disabled>Run migration</button>
             </div>
           </form>
           <div class="migration-result" id="migration-result" hidden></div>

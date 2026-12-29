@@ -165,6 +165,35 @@ class YumServiceTest {
   }
 
   @Test
+  void proxySignsOnlyTheExactMetadataPathAndRequestsFullXmlForHead() throws Exception {
+    RawProxyService proxy = mock(RawProxyService.class);
+    YumService service = new YumService(null, proxy, null, null, null, null);
+    var signing = mock(YumSigningService.class);
+    service.setSigning(signing);
+    RepositoryRuntime runtime = proxy(21L);
+    String xml = "fedora/repodata/repomd.xml";
+    var metadata = RepositoryResponse.noBody(200);
+    when(proxy.get(runtime, xml, false)).thenReturn(metadata);
+    assertEquals(200, service.get(runtime, xml, false).status());
+    service.get(runtime, "Packages/example.rpm", false);
+    service.get(runtime, "notrepodata/repomd.xml.asc", false);
+    verifyNoInteractions(signing);
+
+    var head = RepositoryResponse.noBody(200);
+    when(signing.signature(eq(21L), eq(true), any())).thenAnswer(call -> {
+      java.util.function.Supplier<RepositoryResponse> source = call.getArgument(2);
+      assertEquals(metadata, source.get());
+      return Optional.of(head);
+    });
+    assertEquals(head, service.get(runtime, xml + ".asc", true));
+    verify(proxy, org.mockito.Mockito.times(2)).get(runtime, xml, false);
+
+    // Without a local key, continue serving the upstream signature unchanged.
+    when(proxy.get(runtime, xml + ".asc", false)).thenReturn(RepositoryResponse.noBody(304));
+    assertEquals(304, service.get(runtime, xml + ".asc", false).status());
+  }
+
+  @Test
   void proxyReadDelegatesToRawProxyForLazyBackfill() throws Exception {
     RawProxyService proxy = mock(RawProxyService.class);
     YumService service = new YumService(null, proxy, null, null, null, null);
@@ -312,6 +341,9 @@ class YumServiceTest {
     String repomd = body(response);
 
     assertEquals(200, response.status());
+    long timestamp = Instant.parse("2026-06-09T00:00:00Z").getEpochSecond();
+    assertTrue(repomd.contains("<timestamp>" + timestamp + "</timestamp>"));
+    assertEquals(repomd, body(service.get(group(hosted(11L), hosted(12L)), "repodata/repomd.xml", false)));
     assertTrue(repomd.contains("<data type=\"primary\">"));
     assertTrue(repomd.contains("<data type=\"filelists\">"));
     assertTrue(repomd.contains("<data type=\"other\">"));
