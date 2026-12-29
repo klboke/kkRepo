@@ -270,7 +270,11 @@ class StagingRuntimeTest {
     var sessions = JSON.readTree(get2(client, app,
         "/internal/staging/sessions?limit=100"));
     for (JsonNode item : sessions) {
-      assertFalse(item.at("/session/name").asText().startsWith("race-"),
+      boolean referencesDeletedRepository = java.util.stream.StreamSupport
+          .stream(item.get("repositories").spliterator(), false)
+          .anyMatch(repository -> "raw-deleted-race".equals(
+              repository.get("name").asText()));
+      assertFalse(referencesDeletedRepository,
           "a failed registration must not leave a partial membership");
     }
   }
