@@ -840,7 +840,10 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void delete(String name, Long expectedId) {
-    RepositoryRecord existing = repositoryDao.findByName(name)
+    // The deletion takes the repository row lock before it reads anything else, so it cannot
+    // remove a repository while a registration or freeze is reading the same row behind
+    // staging's repository locks; the staging foreign keys to repository are RESTRICT.
+    RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (expectedId != null && !expectedId.equals(existing.id())) {
       throw new RepositoryNotFoundException(name);
