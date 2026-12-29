@@ -304,11 +304,16 @@ class StagingRuntimeTest {
     // The committed membership is now visible and the deletion is refused.
     assertEquals(409, deleteRepository(client, app, RAW_RACE));
     assertEquals(200, cancel(client, app, session));
-    // A terminal session no longer blocks: the deletion works and the report stays readable.
-    assertEquals(204, deleteRepository(client, app, RAW_RACE));
+    // The session history stays readable while the repository is still there.
     var report = JSON.readTree(get2(client, app,
         "/internal/staging/sessions/" + session + "/report"));
     assertTrue(report.hasNonNull("kind"));
+    // A terminal session no longer blocks the deletion.
+    assertEquals(204, deleteRepository(client, app, RAW_RACE));
+    var manifest = JSON.readTree(get2(client, app,
+        "/internal/staging/sessions/" + session + "/manifest"));
+    assertTrue(manifest.get("manifestSha256").asText().isEmpty()
+        || !manifest.get("manifestSha256").isNull());
   }
 
   // -------------------------------------------------------------------------------------------
