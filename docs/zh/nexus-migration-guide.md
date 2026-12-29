@@ -13,6 +13,22 @@ kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行
 2. 使用独立工作目录和本地状态，复制源端状态或导入目标端已有资源。将 Provider 指向 kkRepo，单独提供只写凭据。本地用户在 Nexus 接口中的来源为 `default`。
 3. 执行 `terraform plan -detailed-exitcode`。如果出现意外新增、替换或删除，先核对权限和配置差异。确认计划符合预期后再切换自动化任务。配置一致时退出码应为 0。
 
+### Nexus 仓库配置的兼容范围
+
+以下规则适用于 `/service/rest/v1/repositories/` 下按格式和类型创建、更新仓库的 POST 和 PUT 请求。
+请求成功或 Terraform 计划无差异，只能说明配置兼容。原部署若依赖 Sonatype Firewall 或复制能力，
+切换前需单独确认这些能力的替代方案。
+
+| 字段 | Hosted | Proxy 和 Group |
+| --- | --- | --- |
+| `component.proprietaryComponents` | 保存布尔标记并在读取配置时返回。PUT 省略该字段会重置为 `false`。Ansible Galaxy 与 Nexus 一致，忽略标记并返回 `component: null`。 | 传入 `true` 返回 HTTP 400。 |
+| `replication.preemptivePullEnabled` | 忽略，读取配置时不返回。 | 传入 `true` 返回 HTTP 400。 |
+| `firewall.mode` | 忽略，读取配置时不返回。 | 传入 `DISABLED` 以外的模式返回 HTTP 400。 |
+
+专有组件标记仅用于配置回读，不提供命名空间冲突防护。这些字段不会开启预拉取复制、Sonatype Firewall、
+IQ 或制品隔离，也不会修改 kkRepo 自身的扫描策略。管理 Ansible Galaxy 时，若自动化工具要求写入和回读
+的值一致，请省略 `component` 配置块。
+
 ## 仓库数据范围与格式边界
 
 - **默认范围：** 仓库数据迁移默认扫描 hosted 仓库。如需迁移源端作为历史备份或回源缓存使用的 proxy 仓库，必须在迁移页面的 `Optional proxy repositories` 中显式填写仓库名。
@@ -45,14 +61,16 @@ kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行
 ## 迁移前准备
 
 - 确认 kkrepo 已经部署并连接生产 MySQL 或 PostgreSQL。
-- 在 kkrepo 中先创建名为 `default` 的 blob store；生产环境建议使用 OSS/S3 blob store。
+- kkRepo 使用目标端名为 `default` 的 Blob 存储作为配置模板，为 Nexus 中的各个 Blob 存储创建同名存储。生产环境建议使用 OSS/S3。
 - 确认源 Nexus 账号具备迁移权限，建议直接使用源 Nexus admin 账号。
 - 在源 Nexus 开启脚本能力，详见下方“源端脚本能力配置”。
 - 建议迁移窗口内保留源 Nexus 可访问，方便多轮增量同步和回查。
 
 ## 元数据迁移
 
-先进入 kkrepo 后台 `/admin/` 的 `Nexus Metadata` 页面，填写源 Nexus 地址、用户名和密码。
+进入 kkRepo 后台 `/admin/` 的「Nexus 元数据」页面。若目标端缺少 `default`，点击「创建 Blob 存储」，在弹窗中完成配置。名称已预填，已填写的源端信息会保留。在其他页面创建后，可点击「刷新」重新检查。
+
+「已配置」表示目标端存在 `default`。可在「仓库 > Blob 存储」检查读写状态。填写源 Nexus 地址、用户名和密码后即可预检。
 
 1. 点击 `Run preflight`，检查脚本能力、账号权限、repository/blob store/security 配置和不支持项。
 2. 根据 preflight 结果处理阻塞问题，例如脚本能力未开启、账号权限不足、部分用户密码 hash 无法补偿等。
@@ -195,7 +213,10 @@ proxy 备份，取消勾选 `Validate asset size` 时也会执行。如果不一
 
 **任务中断。** worker 停止后，这些文件可能不一致。请等待租约到期，即最后一次续租后 5 分钟；在此之前，**Phase** 可能仍显示
 **Verifying**。然后在同一任务中再次点击 `Sync packages`，即使任务显示 `finished` 也适用。任务会导入剩余文件，并重新执行最终检查。
-在同一任务中，每个仓库的最终检查只由一个副本执行；在其租约有效期间，点击 `Sync packages` 不会启动第二次检查。
+
+**重复点击。** 同一任务中，每个 Yum hosted 仓库同时只允许一个副本执行最终检查。检查期间，如果再次点击
+`Sync packages` 的请求到达正在执行该任务的副本，该副本会把本轮收到的多次请求合并为一次追加执行，届时会重新检查
+已完成的 Yum hosted 仓库。其他副本会跳过租约仍有效的检查。追加请求只保存在当前副本中，如果它中途停止，请在租约到期后再次点击。
 
 **持续写入。** 如果其他任务不断替换相同的文件，最终检查会在有限次数的尝试后停止，并在 `Error` 列显示原因。其他任务完成后，请再次点击
 `Sync packages`。

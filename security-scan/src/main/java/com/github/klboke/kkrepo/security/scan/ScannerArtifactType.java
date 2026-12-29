@@ -18,6 +18,8 @@ public enum ScannerArtifactType {
   ZIP(".zip", "artifact.zip"),
   TAR(".tar", "artifact.tar"),
   TGZ(".tgz", "artifact.tgz"),
+  // Shares its suffix with TGZ, so only the repository format can select it.
+  NPM(".tgz", "artifact.tgz"),
   TBZ2(".tbz2", "artifact.tbz2"),
   TXZ(".txz", "artifact.txz"),
   TZST(".tzst", "artifact.tzst"),
@@ -99,6 +101,7 @@ public enum ScannerArtifactType {
       case "ZIP" -> ZIP;
       case "TAR" -> TAR;
       case "TGZ" -> TGZ;
+      case "NPM" -> NPM;
       case "TBZ2" -> TBZ2;
       case "TXZ" -> TXZ;
       case "TZST" -> TZST;

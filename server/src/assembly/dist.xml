@@ -30,6 +30,18 @@
     </file>
   </files>
   <fileSets>
+    <!-- Native builds have their own suffix and must never pick up JVM tools from a previous build. -->
+    <fileSet>
+      <directory>${project.build.directory}/dist-tools${kkrepo.dist.suffix}/bin</directory>
+      <outputDirectory>bin</outputDirectory>
+      <fileMode>0644</fileMode>
+      <lineEnding>dos</lineEnding>
+    </fileSet>
+    <fileSet>
+      <directory>${project.build.directory}/dist-tools${kkrepo.dist.suffix}/lib</directory>
+      <outputDirectory>lib</outputDirectory>
+      <fileMode>0644</fileMode>
+    </fileSet>
     <fileSet>
       <directory>${project.basedir}/src/dist/bin</directory>
       <outputDirectory>bin</outputDirectory>

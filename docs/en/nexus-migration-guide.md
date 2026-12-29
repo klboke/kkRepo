@@ -21,6 +21,24 @@ cover provider 1.23.0 and 1.24.0. Terraform manages configuration only. Migrate 
    deletion before changing automation. Resume only after the migrated configuration
    produces the expected plan. An unchanged configuration should return exit code 0.
 
+### Limits of Nexus repository settings
+
+The following rules apply to typed repository POST and PUT requests under
+`/service/rest/v1/repositories/`. A successful request or an empty Terraform plan confirms
+configuration compatibility only. If a deployment depends on Sonatype Firewall or replication,
+verify those controls separately before cutover.
+
+| Field | Hosted | Proxy and group |
+| --- | --- | --- |
+| `component.proprietaryComponents` | Saves the boolean for settings reads. Omitting it on PUT resets it to `false`. Ansible Galaxy ignores the flag and returns `component: null`, matching Nexus. | Rejects `true` with HTTP 400. |
+| `replication.preemptivePullEnabled` | Ignored and omitted from settings reads. | Rejects `true` with HTTP 400. |
+| `firewall.mode` | Ignored and omitted from settings reads. | Rejects modes other than `DISABLED` with HTTP 400. |
+
+The proprietary flag is a configuration value only. It provides no namespace conflict protection.
+These fields do not start preemptive replication, enable Sonatype Firewall or IQ, quarantine
+components or change kkRepo's own scanning policies. For Ansible Galaxy, omit the `component`
+block in automation that expects a value on readback.
+
 ## Repository Data Scope And Format Boundaries
 
 - **Default scope:** Repository-data migration scans hosted repositories by default. To migrate a source proxy repository kept as historical backup data or upstream cache data, explicitly add its name under `Optional proxy repositories` on the migration page.
@@ -53,14 +71,16 @@ Migration runs in this order:
 ## Before Migration
 
 - Confirm kkrepo is deployed and connected to production MySQL or PostgreSQL.
-- Create a blob store named `default` in kkrepo first. OSS/S3 blob store is recommended for production.
+- kkRepo uses the target blob store named `default` as a configuration template when creating stores with the same names as the source Nexus stores. OSS/S3 is recommended for production.
 - Confirm the source Nexus account has migration permissions. The source Nexus admin account is recommended.
 - Enable script capability on the source Nexus, as described in "Source Script Capability Configuration" below.
 - Keep source Nexus accessible during the migration window so multiple incremental sync rounds and follow-up checks can be performed.
 
 ## Metadata Migration
 
-Open the `Nexus Metadata` page in the kkrepo `/admin/` console and fill in source Nexus URL, username, and password.
+Open `Nexus Metadata` in the kkRepo `/admin/` console. If the target lacks `default`, click `Create blob store` and complete the dialog. The name is preset and the page keeps any source details you have entered. If you created the store elsewhere, click `Refresh` to check again.
+
+`Configured` confirms that `default` exists. You can check read and write access under `Repository > Blob Stores`. Enter the source Nexus URL, username, and password to run preflight.
 
 1. Click `Run preflight` to check script capability, account permissions, repository/blob store/security configuration, and unsupported items.
 2. Resolve blocking issues based on preflight results, such as disabled script capability, insufficient account permissions, or local user password hashes that cannot be compensated.
@@ -214,8 +234,12 @@ files agree after the last of them finishes. Proxy backups always keep the sourc
 
 **Interrupted job.** The files can disagree after a worker stops. Wait until the leases expire, five minutes after the
 last renewal. Until then, **Phase** can continue to show **Verifying**. Then click `Sync packages` again on the same job,
-also if it shows `finished`. The job imports the remaining files and runs the final check again. Within a job,
-only one replica runs the final check of a repository. While its lease is active, `Sync packages` does not start a second one.
+also if it shows `finished`. The job imports the remaining files and runs the final check again.
+
+**Repeated clicks.** Only one replica at a time can verify a given hosted Yum repository within a job. If you click
+`Sync packages` during verification and the request reaches the replica running the job, it combines all such requests
+during that pass into one more run. That run checks completed hosted Yum repositories again. Other replicas skip checks
+with active leases. The extra run is queued only on that replica. If it stops, click again after the lease expires.
 
 **Continuous writes.** If other jobs replace the same files all the time, the final check stops after a limited number of
 attempts, and the `Error` column shows it. When the other jobs are finished, click `Sync packages` again.

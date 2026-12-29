@@ -24,7 +24,26 @@
               <div><span>Pending cleanup</span><strong id="blobstore-usage-pending">…</strong></div>
             </div>
           </div>
-          <div class="form-modal" id="blobstore-form-modal" data-form-id="blobstore-form" role="dialog" aria-modal="true" aria-labelledby="blobstore-form-title" hidden>
+          <div class="nx-table-frame fixed-table-frame">
+            <table class="nx-table blobstores-table usage-table">
+              <thead>
+                <tr>
+                  <th class="icon-column"></th>
+                  <th aria-sort="ascending"><button class="repo-sort-button is-active" data-blobstore-sort="name" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up" aria-hidden="true"></span><span>Name</span></button></th>
+                  <th>Engine / Type</th>
+                  <th>Health</th>
+                  <th class="inventory-count" title="Registered blobs; shared blobs count once. Includes blobs awaiting cleanup." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="blobCount" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Blob Count</span></button></th>
+                  <th class="inventory-count" aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="totalBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Stored size</span></button></th>
+                  <th class="inventory-count" title="Soft-deleted blobs still waiting for physical cleanup. This space has not been freed yet." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="pendingDeletionBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Pending cleanup</span></button></th>
+                  <th>Storage location</th>
+                  <th class="actions-column">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="blobstore-table"></tbody>
+            </table>
+          </div>
+        </section>
+        <div class="form-modal" id="blobstore-form-modal" data-form-id="blobstore-form" role="dialog" aria-modal="true" aria-labelledby="blobstore-form-title" hidden>
             <div class="form-modal-backdrop" data-modal-dismiss="blobstore-form"></div>
             <div class="form-modal-panel">
               <button class="form-modal-close" data-modal-dismiss="blobstore-form" type="button" aria-label="Close dialog" title="Close dialog"><span class="lucide-icon icon-x" aria-hidden="true"></span></button>
@@ -134,23 +153,4 @@
             </div>
           </form>
             </div>
-          </div>
-          <div class="nx-table-frame fixed-table-frame">
-            <table class="nx-table blobstores-table usage-table">
-              <thead>
-                <tr>
-                  <th class="icon-column"></th>
-                  <th aria-sort="ascending"><button class="repo-sort-button is-active" data-blobstore-sort="name" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up" aria-hidden="true"></span><span>Name</span></button></th>
-                  <th>Engine / Type</th>
-                  <th>Health</th>
-                  <th class="inventory-count" title="Registered blobs; shared blobs count once. Includes blobs awaiting cleanup." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="blobCount" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Blob Count</span></button></th>
-                  <th class="inventory-count" aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="totalBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Stored size</span></button></th>
-                  <th class="inventory-count" title="Soft-deleted blobs still waiting for physical cleanup. This space has not been freed yet." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="pendingDeletionBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Pending cleanup</span></button></th>
-                  <th>Storage location</th>
-                  <th class="actions-column">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="blobstore-table"></tbody>
-            </table>
-          </div>
-        </section>
+        </div>

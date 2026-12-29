@@ -929,6 +929,11 @@ public class HttpSecurityScannerAdapter implements Adapter {
       // The scanner validates the archive magic before selecting the metadata reader.
       return ScannerArtifactType.CONDA;
     }
+    if (subject != null
+        && "NPM".equalsIgnoreCase(subject.format())
+        && inferred == ScannerArtifactType.TGZ) {
+      return ScannerArtifactType.NPM;
+    }
     return inferred;
   }
 

@@ -1301,7 +1301,7 @@ class RepositoryDataMigrationWriterTest {
     assertEquals("model-file", assets.asset.attributes().get("huggingfaceRole"));
     assertEquals("weights/model.safetensors", assets.asset.attributes().get("filePath"));
     assertEquals((long) model.length, assets.asset.attributes().get("expectedSize"));
-    verify(browse).upsertPathAncestors(
+    verify(browse).upsertMigratedPath(
         14L, "org/model/" + commit + "/weights/model.safetensors", 200L, 501L);
 
     ArgumentCaptor<ComponentRecord> component = ArgumentCaptor.forClass(ComponentRecord.class);
