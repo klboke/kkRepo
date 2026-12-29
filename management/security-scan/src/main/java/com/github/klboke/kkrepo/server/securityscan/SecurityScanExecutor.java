@@ -198,12 +198,38 @@ public class SecurityScanExecutor {
 
     if (classification.subjectKind()
         == com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind.OCI_MANIFEST) {
+      if (task.stage() == ScanStage.MATCH_ONLY) {
+        ScanRun previous = previousRun(asset, profile);
+        Sbom stored = storedSbom(previous, subject);
+        // Required platforms are part of the configuration, so a changed profile needs a new scan.
+        if (stored != null
+            && profile.configurationDigest().equals(stored.catalogConfigurationDigest())) {
+          return matchAndFinalize(
+              task, profile, config, subject, stored, limits, executionSnapshot,
+              previous.scannedPlatforms(), previous.missingPlatforms());
+        }
+      }
       return executeOci(
           task, repository, asset, blob, profile, config, subject, limits, executionSnapshot);
     }
     Sbom sbom = resolveSbom(
         task, asset, blob, profile, subject, limits, executionSnapshot);
-    return matchAndFinalize(task, profile, config, subject, sbom, limits, executionSnapshot);
+    return matchAndFinalize(
+        task, profile, config, subject, sbom, limits, executionSnapshot, List.of(), List.of());
+  }
+
+  private ScanRun previousRun(AssetRecord asset, ScanProfile profile) {
+    return scans.findAssetState(asset.id(), profile.id())
+        .flatMap(state -> state.latestScanRunId() == null
+            ? java.util.Optional.empty() : scans.findRun(state.latestScanRunId()))
+        .orElse(null);
+  }
+
+  /** A changed subject identity means the catalog input or method changed since that run. */
+  private Sbom storedSbom(ScanRun run, ScanSubject subject) {
+    return run == null ? null : scans.findSbom(run.sbomId())
+        .filter(sbom -> subject.identity().equals(sbom.subjectIdentity()))
+        .orElse(null);
   }
 
   private ScanRun executeOci(
@@ -284,11 +310,7 @@ public class SecurityScanExecutor {
       ResourceLimits limits,
       ScannerSnapshot snapshot) {
     if (task.stage() == ScanStage.MATCH_ONLY) {
-      Sbom previous = scans.findAssetState(asset.id(), profile.id())
-          .flatMap(state -> state.latestScanRunId() == null
-              ? java.util.Optional.empty() : scans.findRun(state.latestScanRunId()))
-          .flatMap(run -> scans.findSbom(run.sbomId()))
-          .orElse(null);
+      Sbom previous = storedSbom(previousRun(asset, profile), subject);
       if (previous != null) return previous;
     }
 
@@ -440,7 +462,9 @@ public class SecurityScanExecutor {
       ScanSubject subject,
       Sbom sbom,
       ResourceLimits limits,
-      ScannerSnapshot snapshot) {
+      ScannerSnapshot snapshot,
+      List<String> scannedPlatforms,
+      List<String> missingPlatforms) {
     String expectedFingerprint = ScanFingerprints.match(
         sbom.documentSha256(),
         sbom.inventoryComplete(),
@@ -448,7 +472,9 @@ public class SecurityScanExecutor {
         snapshot.engineVersion(),
         snapshot.vulnerabilityDatabaseRevision(),
         snapshot.vulnerabilityDatabaseUpdatedAt(),
-        profile.configurationDigest());
+        profile.configurationDigest(),
+        scannedPlatforms,
+        missingPlatforms);
     String reusableFingerprint = matchFingerprint(task, expectedFingerprint);
     ScanRun reusable = reusableRun(task, reusableFingerprint);
     if (reusable != null) {
@@ -477,28 +503,16 @@ public class SecurityScanExecutor {
       throw e;
     }
     return persistAndFinalizeMatch(
-        task, profile, config, subject, sbom, response, snapshot);
-  }
-
-  private ScanRun persistAndFinalizeMatch(
-      ScanTask task,
-      ScanProfile profile,
-      RepositoryScanConfig config,
-      ScanSubject subject,
-      Sbom sbom,
-      MatchResponse response,
-      ScannerSnapshot readinessSnapshot) {
-    return persistAndFinalizeMatch(
         task,
         profile,
         config,
         subject,
         sbom,
         response,
-        readinessSnapshot,
-        stringList(response.summary().get("scannedPlatforms")),
-        stringList(response.summary().get("missingPlatforms")),
-        response.completeness());
+        snapshot,
+        scannedPlatforms,
+        missingPlatforms,
+        missingPlatforms.isEmpty() ? response.completeness() : ScanCompleteness.PARTIAL);
   }
 
   private ScanRun persistAndFinalizeMatch(
@@ -654,18 +668,6 @@ public class SecurityScanExecutor {
         "Scanner returned snapshot " + actualSnapshot.id()
             + " while task requested snapshot " + requestedId,
         true);
-  }
-
-  private static List<String> stringList(Object value) {
-    if (!(value instanceof List<?> values)) {
-      return List.of();
-    }
-    return values.stream()
-        .filter(String.class::isInstance)
-        .map(String.class::cast)
-        .filter(item -> !item.isBlank())
-        .distinct()
-        .toList();
   }
 
   private static ScanCompleteness combinedCompleteness(

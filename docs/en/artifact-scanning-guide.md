@@ -385,7 +385,7 @@ signatures, indexes, and ordinary protocol metadata are excluded.
 | Repository format | Current targets |
 | --- | --- |
 | Maven | `.jar`, `.war`, `.ear`, `.zip` |
-| npm | Package `.tgz` |
+| npm | Package `.tgz`; only the packages whose `package.json` ships in the archive, not declared dependencies or lock files |
 | PyPI | `.whl`, `.tar.gz`, `.zip` |
 | Go | Module `.zip`; excludes `.info`/`.mod` |
 | Helm | Chart `.tgz`; excludes `.prov` |

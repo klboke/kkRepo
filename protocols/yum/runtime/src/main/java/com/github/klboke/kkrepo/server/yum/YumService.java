@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -57,6 +58,13 @@ public class YumService {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final RepositoryIndexRebuildDao indexRebuildDao;
+
+  private YumSigningService signing;
+
+  @Autowired
+  void setSigning(YumSigningService signing) {
+    this.signing = signing;
+  }
 
   public YumService(
       RawHostedService hosted,
@@ -77,6 +85,14 @@ public class YumService {
     String path = normalize(rawPath);
     if (path.isEmpty()) {
       return repositoryInfo(headOnly);
+    }
+    if (signing != null && !runtime.isHosted() && path.endsWith("repodata/repomd.xml.asc")) {
+      String root = YumMetadataDepth.metadataRoot(path);
+      if (root != null && path.equals(root + "repodata/repomd.xml.asc")) {
+        var signature = signing.signature(runtime.id(), headOnly,
+            () -> get(runtime, root + "repodata/repomd.xml", false));
+        if (signature.isPresent()) return signature.get();
+      }
     }
     if (runtime.type() == RepositoryType.GROUP && YumMetadataDepth.metadataRoot(path) != null
         && canAggregateGroupMetadata(runtime)) {
@@ -237,7 +253,10 @@ public class YumService {
         new RepomdEntry("filelists", "repodata/" + filelists.fileName(), filelists),
         new RepomdEntry("other", "repodata/" + other.fileName(), other));
     if ("repodata/repomd.xml".equals(path)) {
-      byte[] bytes = repomdXml(entries).getBytes(StandardCharsets.UTF_8);
+      // The client fetches the XML and its detached signature in separate requests, possibly
+      // from different replicas. Identical group contents must produce identical XML bytes.
+      long timestamp = rpms.stream().mapToLong(RpmAsset::unixTime).max().orElse(0);
+      byte[] bytes = repomdXml(entries, timestamp).getBytes(StandardCharsets.UTF_8);
       return bytes(bytes, XML_CONTENT_TYPE, headOnly);
     }
     for (RepomdEntry entry : entries) {
@@ -291,7 +310,7 @@ public class YumService {
       AssetBlobRecord blob = blobs.get(asset.assetBlobId());
       if (blob == null) continue;
       RpmCoordinate coordinate = rpmCoordinate(asset.path());
-      Instant lastUpdated = asset.lastUpdatedAt() == null ? Instant.now() : asset.lastUpdatedAt();
+      Instant lastUpdated = asset.lastUpdatedAt() == null ? Instant.EPOCH : asset.lastUpdatedAt();
       RpmMetadata metadata = rpmMetadata(blob, coordinate, lastUpdated);
       assets.add(new RpmAsset(asset.path(), metadata, blob.sha256(), blob.size(), lastUpdated));
     }
@@ -418,7 +437,10 @@ public class YumService {
   }
 
   static String repomdXml(List<RepomdEntry> entries) {
-    long now = Instant.now().getEpochSecond();
+    return repomdXml(entries, Instant.now().getEpochSecond());
+  }
+
+  private static String repomdXml(List<RepomdEntry> entries, long now) {
     StringBuilder xml = new StringBuilder();
     xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.append("<repomd xmlns=\"http://linux.duke.edu/metadata/repo\">\n");
@@ -576,7 +598,7 @@ public class YumService {
     return escape(value).replace("\"", "&quot;");
   }
 
-  private static String sha256(byte[] bytes) {
+  static String sha256(byte[] bytes) {
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
       return HexFormat.of().formatHex(digest.digest(bytes));

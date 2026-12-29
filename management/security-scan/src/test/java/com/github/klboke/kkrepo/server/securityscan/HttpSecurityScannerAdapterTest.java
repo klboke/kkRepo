@@ -92,6 +92,16 @@ class HttpSecurityScannerAdapterTest {
     assertEquals(expected, HttpSecurityScannerAdapter.artifactType(subject("CONDA", path)));
   }
 
+  @Test
+  void mapsOnlyNpmTarballsToTheNpmScannerType() {
+    assertEquals(ScannerArtifactType.NPM,
+        HttpSecurityScannerAdapter.artifactType(subject("NPM", "lodash/-/lodash-4.17.11.tgz")));
+    assertEquals(ScannerArtifactType.UNKNOWN,
+        HttpSecurityScannerAdapter.artifactType(subject("NPM", "lodash")));
+    assertEquals(ScannerArtifactType.TGZ,
+        HttpSecurityScannerAdapter.artifactType(subject("HELM", "charts/demo-1.0.0.tgz")));
+  }
+
   private static ScanSubject subject(String format, String path) {
     return new ScanSubject(
         "CONDA".equals(format) ? SubjectKind.CONDA_PACKAGE : SubjectKind.ASSET_BLOB,

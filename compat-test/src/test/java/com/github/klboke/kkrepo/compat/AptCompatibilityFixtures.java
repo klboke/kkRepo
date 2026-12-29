@@ -1,5 +1,9 @@
 package com.github.klboke.kkrepo.compat;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
@@ -19,6 +23,12 @@ import org.bouncycastle.bcpg.HashAlgorithmTags;
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags;
 import org.bouncycastle.bcpg.sig.KeyFlags;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.openpgp.PGPObjectFactory;
+import org.bouncycastle.openpgp.PGPPublicKeyRingCollection;
+import org.bouncycastle.openpgp.PGPSignatureList;
+import org.bouncycastle.openpgp.PGPUtil;
+import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 import org.bouncycastle.openpgp.PGPKeyPair;
 import org.bouncycastle.openpgp.PGPKeyRingGenerator;
 import org.bouncycastle.openpgp.PGPPublicKey;
@@ -74,6 +84,25 @@ final class AptCompatibilityFixtures {
         architecture,
         archive,
         sha256(archive));
+  }
+
+  static boolean verifyDetached(byte[] content, byte[] signature, String publicArmor)
+      throws Exception {
+    PGPPublicKeyRingCollection keys = new PGPPublicKeyRingCollection(
+        PGPUtil.getDecoderStream(new ByteArrayInputStream(
+            publicArmor.getBytes(StandardCharsets.UTF_8))),
+        new JcaKeyFingerprintCalculator());
+    PGPObjectFactory objects = new PGPObjectFactory(
+        PGPUtil.getDecoderStream(new ByteArrayInputStream(signature)),
+        new JcaKeyFingerprintCalculator());
+    Object value = objects.nextObject();
+    assertTrue(value instanceof PGPSignatureList, "detached signature packet expected");
+    PGPSignature signed = ((PGPSignatureList) value).get(0);
+    PGPPublicKey key = keys.getPublicKey(signed.getKeyID());
+    assertNotNull(key, "signature key must match the supplied public key");
+    signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider("BC"), key);
+    signed.update(content);
+    return signed.verify();
   }
 
   static SigningKey signingKey(String identity) throws Exception {

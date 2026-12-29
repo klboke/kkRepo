@@ -37,6 +37,18 @@ dnf makecache --disablerepo='*' --enablerepo=kkrepo
 dnf install --enablerepo=kkrepo demo-package
 ```
 
+## 签名仓库元数据
+
+Proxy 和 Group 仓库可在 `POST /service/rest/v1/repositories/yum/{type}` 或对应的具名 `PUT` 请求中，
+通过 `yumSigning.keypair` 传入 ASCII 装甲格式的 OpenPGP 私钥，并按需提供 `yumSigning.passphrase`。
+读取配置时仅显示 `****`，不返回口令。更新时省略签名配置或回传占位符会保留现有密钥。
+Hosted 仓库不接受该签名配置。
+
+通过可信渠道向客户端分发公钥，配置 `gpgkey` 并启用 `repo_gpgcheck=1`。DNF 会使用仓库根目录
+或发行版子目录中的 `repodata/repomd.xml.asc` 校验对应的 XML。此签名只覆盖仓库元数据，
+RPM 软件包的签名校验仍由 `gpgcheck` 控制。所有副本及备份恢复环境须使用相同的
+`KKREPO_CREDENTIAL_SECRET` 解密签名密钥。
+
 ## 发布 RPM
 
 直接上传到 hosted，或使用 Admin UI/component upload：

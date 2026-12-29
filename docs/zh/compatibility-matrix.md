@@ -58,6 +58,7 @@ Swift 验证证据按层级区分。Nexus 3.94.x 对比覆盖 canonical JSON/`Li
 
 | 领域 | 当前兼容目标 | 验证方式 |
 | --- | --- | --- |
+| Nexus 仓库配置 | [部分字段兼容](nexus-migration-guide.md#nexus-仓库配置的兼容范围)。Hosted 的专有组件标记仅用于配置回读，不支持 Sonatype Firewall 和预拉取复制。 | `NexusManagementBlackBoxCompatibilityTest` 和 Terraform |
 | 安全管理 API | Nexus 风格的用户、角色、权限、仓库引用、realm 类型名，以及部分 ExtDirect/UI contract | `SecurityAdminBlackBoxCompatibilityTest` |
 | 仓库权限模型 | Nexus 风格的 repository view、browse、read、edit、add、delete、component-create 语义 | server 安全测试和 live compatibility 测试 |
 | 组件上传 API | Nexus 风格 `/service/rest/v1/components` 上传规格和部分格式上传 | `ComponentUploadBlackBoxCompatibilityTest` |

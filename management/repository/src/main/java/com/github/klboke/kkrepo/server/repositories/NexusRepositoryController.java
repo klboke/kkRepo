@@ -125,7 +125,7 @@ public class NexusRepositoryController {
     require(request, recipe.format(), name, "edit");
     var input = NexusRepositoryRequest.parse(recipe, name, body, format.equals("oci"));
     requirePolicyAdmin(request, input);
-    repositories.update(name, input.update(), recipe.name(), input.options(), input.policies());
+    repositories.updateFromNexus(name, input);
     return ResponseEntity.noContent().build();
   }
 

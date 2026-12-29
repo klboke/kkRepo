@@ -161,6 +161,9 @@ public interface AlpineRegistryDao {
 
   Optional<SigningKey> findActiveSigningKey(long repositoryId);
 
+  /** Read the current key while serializing repository writes, including MySQL repeatable read. */
+  Optional<SigningKey> lockActiveSigningKey(long repositoryId);
+
   Optional<SigningKey> findSigningKey(long repositoryId, int revision);
 
   /** Returns newest key revisions first; retained public keys verify snapshots during rotation. */
@@ -205,6 +208,9 @@ public interface AlpineRegistryDao {
       Map<String, ProxyIndex> indices,
       boolean signatureVerified,
       Instant observedAt);
+
+  /** Checks re-sign freshness without loading the per-package proxy manifest. */
+  Optional<Instant> verifiedProxyObservation(long repositoryId, String distribution);
 
   Optional<ProxyDistribution> findProxyDistribution(long repositoryId, String distribution);
 

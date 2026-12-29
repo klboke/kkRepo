@@ -1,15 +1,15 @@
-package com.github.klboke.kkrepo.server.apt;
+package com.github.klboke.kkrepo.server.runtime.signing;
 
 import java.security.Provider;
 import java.security.Security;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.springframework.core.NativeDetector;
 
-final class AptCryptoProvider {
-  private AptCryptoProvider() {
+public final class RepositoryCryptoProvider {
+  private RepositoryCryptoProvider() {
   }
 
-  static Provider current() {
+  public static Provider current() {
     if (NativeDetector.inNativeImage()) return null;
     Provider provider = Security.getProvider(BouncyCastleProvider.PROVIDER_NAME);
     if (provider == null) {
