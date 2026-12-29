@@ -35,6 +35,9 @@ public interface CleanupPolicyDao {
     return Map.copyOf(result);
   }
 
+  /** A null repository ID selects all bindings for a single repositorySettings snapshot. */
+  Map<Long, List<String>> repositoryPolicyNames(Long repositoryId);
+
   Optional<CleanupPolicy> findPolicy(long policyId);
 
   long createPolicy(CleanupPolicy policy);

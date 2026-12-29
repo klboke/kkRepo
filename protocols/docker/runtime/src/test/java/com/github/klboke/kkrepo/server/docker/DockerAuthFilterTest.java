@@ -17,6 +17,8 @@ import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
@@ -202,7 +204,7 @@ class DockerAuthFilterTest {
 
   @Test
   void baseProbeAcceptsValidBearerTokenWithoutRepositoryScope() throws Exception {
-    when(authService.authenticateBearer("base-token")).thenReturn(Optional.of(subject));
+    when(authService.authenticateBearer(any(), eq("base-token"))).thenReturn(Optional.of(subject));
     DockerAuthFilter filter = new DockerAuthFilter(
         registry,
         authService,
@@ -220,12 +222,44 @@ class DockerAuthFilterTest {
     verify(accessDecisionService, never()).decide(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
   }
 
+  @ParameterizedTest
+  @CsvSource({
+      "GET, /v2/, ''",
+      "GET, /v2/_catalog, registry:catalog:*",
+      "HEAD, /v2/library/alpine/manifests/latest, repository:library/alpine:pull"
+  })
+  void rejectedBearerSignalsRefreshAndPreservesConnectorScope(
+      String method, String path, String scope) throws Exception {
+    when(registry.resolve("mirror")).thenReturn(Optional.of(dockerProxy("mirror")));
+    var authentication = mock(RepositorySessionAuthentication.class);
+    var service = new DockerAuthService(mock(DockerAuthTokenDao.class), mock(DockerRegistryDao.class),
+        authentication, accessDecisionService, 900);
+    var filter = new DockerAuthFilter(registry, service, authentication, accessDecisionService, forwardedHeaderPolicy);
+    var request = new MockHttpServletRequest(method, path);
+    request.setServerName("registry.example.com");
+    request.setServerPort(5001);
+    request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "mirror");
+    request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer expired");
+    when(authentication.hasPresentedCredentials(request)).thenReturn(true);
+    var response = new MockHttpServletResponse();
+
+    filter.doFilter(request, response, new MockFilterChain());
+
+    assertUnauthorizedJson(response);
+    assertEquals(DockerConstants.API_VERSION, response.getHeader(DockerConstants.API_VERSION_HEADER));
+    assertEquals("Bearer realm=\"http://registry.example.com:5001/service/rest/v1/docker/token\","
+        + "service=\"registry.example.com:5001\""
+        + (scope.isEmpty() ? "" : ",scope=\"" + scope + "\"")
+        + ",error=\"invalid_token\"", response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
+    verify(authentication, never()).authenticateAnonymous(any());
+  }
+
   @Test
   void bearerTokenScopeFailureReturnsDockerChallengeInsteadOfEscapingAsServerError() throws Exception {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        anyString(), anyLong(), anyString(), anyString(), anyString(), any()))
+        any(), anyString(), anyLong(), anyString(), anyString(), anyString(), any()))
         .thenThrow(new DockerProtocolException(DockerErrorCode.DENIED, "token scope does not allow pull", 403));
     when(authService.challenge(
         "http://127.0.0.1:18090/service/rest/v1/docker/token",
@@ -243,7 +277,7 @@ class DockerAuthFilterTest {
     request.setScheme("http");
     request.setServerName("127.0.0.1");
     request.setServerPort(18090);
-    request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer expired-or-wrong-scope");
+    request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer wrong-scope");
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     filter.doFilter(request, response, new MockFilterChain());
@@ -294,7 +328,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -331,7 +365,7 @@ class DockerAuthFilterTest {
         null,
         realmPermissions);
     when(authService.authenticateBearer(
-        eq("ordinary-token"),
+        any(), eq("ordinary-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -363,7 +397,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("scanner-token"),
+        any(), eq("scanner-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -396,7 +430,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -430,7 +464,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -459,7 +493,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq("library/alpine"),
@@ -488,7 +522,7 @@ class DockerAuthFilterTest {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
     when(authService.authenticateBearer(
-        eq("valid-token"),
+        any(), eq("valid-token"),
         eq(runtime.id()),
         eq("docker-live-proxy"),
         eq(null),
@@ -530,13 +564,13 @@ class DockerAuthFilterTest {
       request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-live-proxy");
     }
     if (credential.equals("anonymous")) {
-      when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject));
+      when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(subject));
     } else if (credential.equals("basic")) {
       request.addHeader(HttpHeaders.AUTHORIZATION, "Basic credentials");
       when(authentication.authenticate(request)).thenReturn(Optional.of(subject));
     } else {
       request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer catalog-token");
-      when(authService.authenticateBearer(eq("catalog-token"), eq(runtime.id()),
+      when(authService.authenticateBearer(any(), eq("catalog-token"), eq(runtime.id()),
           eq("docker-live-proxy"), eq(null), eq("catalog"), any())).thenReturn(userBearer(subject));
     }
     DockerAuthFilter filter = new DockerAuthFilter(
@@ -554,9 +588,10 @@ class DockerAuthFilterTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"Basic invalid", "Bearer invalid"})
-  void invalidCatalogCredentialsCannotFallBackToAnonymous(String credential) throws Exception {
+  @CsvSource({"Basic invalid, false", "Bearer invalid, true"})
+  void invalidCatalogCredentialsCannotFallBackToAnonymous(String credential, boolean invalidToken) throws Exception {
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(dockerProxy("docker-live-proxy")));
+    when(authService.registryCatalogChallenge(anyString(), anyString())).thenReturn("catalog-challenge");
     RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/docker-live-proxy/_catalog");
     request.addHeader(HttpHeaders.AUTHORIZATION, credential);
@@ -570,17 +605,20 @@ class DockerAuthFilterTest {
 
     assertEquals(401, response.getStatus());
     assertEquals(null, chain.getRequest());
-    verify(authentication, never()).authenticateAnonymous();
+    verify(authentication, never()).authenticateAnonymous(any());
     assertUnauthorizedJson(response);
+    assertEquals("catalog-challenge" + (invalidToken ? ",error=\"invalid_token\"" : ""),
+        response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
   }
 
   @Test
   void catalogBearerStillRequiresCurrentReadPermission() throws Exception {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");
     when(registry.resolve("docker-live-proxy")).thenReturn(Optional.of(runtime));
-    when(authService.authenticateBearer(eq("catalog-token"), eq(runtime.id()), eq("docker-live-proxy"),
+    when(authService.authenticateBearer(any(), eq("catalog-token"), eq(runtime.id()), eq("docker-live-proxy"),
         eq(null), eq("catalog"), any())).thenReturn(userBearer(subject));
     when(accessDecisionService.decide(eq(permissionSubject), any())).thenReturn(AccessDecision.deny("no read"));
+    when(authService.registryCatalogChallenge(anyString(), anyString())).thenReturn("catalog-challenge");
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/docker-live-proxy/_catalog");
     request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer catalog-token");
     MockHttpServletResponse response = new MockHttpServletResponse();
@@ -590,6 +628,7 @@ class DockerAuthFilterTest {
 
     assertEquals(null, chain.getRequest());
     assertUnauthorizedJson(response);
+    assertEquals("catalog-challenge", response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
   }
 
   private static void assertUnauthorizedJson(MockHttpServletResponse response) throws Exception {

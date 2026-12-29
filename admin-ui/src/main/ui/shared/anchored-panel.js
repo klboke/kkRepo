@@ -1,5 +1,5 @@
 // Keep a popup in its owning dialog's DOM for focus handling, outside its scroll clipping.
-export function placeAnchoredPanel(anchor, panel, { alignEnd = false, maxHeight = Infinity, onDetach } = {}) {
+export function placeAnchoredPanel(anchor, panel, { alignEnd = false, matchWidth = false, maxHeight = Infinity, onDetach } = {}) {
   const gap = 6;
   const edge = 10;
   panel.hidden = false;
@@ -10,7 +10,7 @@ export function placeAnchoredPanel(anchor, panel, { alignEnd = false, maxHeight 
       return;
     }
     const rect = anchor.getBoundingClientRect();
-    const width = Math.min(Math.max(rect.width, panel.offsetWidth), window.innerWidth - 2 * edge);
+    const width = Math.min(matchWidth ? rect.width : Math.max(rect.width, panel.offsetWidth), window.innerWidth - 2 * edge);
     const below = window.innerHeight - rect.bottom - gap - edge;
     const above = rect.top - gap - edge;
     const upwards = below < Math.min(maxHeight, panel.scrollHeight) && above > below;

@@ -753,7 +753,7 @@ class ComponentSearchControllerSecurityTest {
     }
 
     @Override
-    public Optional<AuthenticatedSubject> authenticateAnonymous() {
+    public Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request) {
       return Optional.ofNullable(anonymous);
     }
   }

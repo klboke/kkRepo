@@ -36,18 +36,18 @@
                   <label><span>Package</span><input id="security-scan-waiver-package" type="text" disabled></label>
                   <label class="full-width">
                     <span>Repository artifact <span class="required-mark">*</span></span>
-                    <select id="security-scan-waiver-target" required></select>
+                    <kk-picker><select id="security-scan-waiver-target" required hidden></select></kk-picker>
                     <small class="form-note">Only artifacts associated with this finding are available.</small>
                   </label>
                   <label>
                     <span>Expires in <span class="required-mark">*</span></span>
-                    <select id="security-scan-waiver-duration" required>
+                    <kk-picker><select id="security-scan-waiver-duration" required hidden>
                       <option value="86400">1 day</option>
                       <option value="604800" selected>7 days</option>
                       <option value="2592000">30 days</option>
                       <option value="7776000">90 days</option>
                       <option value="never">Never expires</option>
-                    </select>
+                    </select></kk-picker>
                   </label>
                   <label class="full-width"><span>Reason <span class="required-mark">*</span></span><textarea id="security-scan-waiver-reason" rows="2" required></textarea></label>
                 </div>
@@ -70,7 +70,7 @@
                   <label><span>Package</span><input id="security-scan-package-waiver-package" type="text" disabled></label>
                   <label>
                     <span>Scope <span class="required-mark">*</span></span>
-                    <select id="security-scan-package-waiver-scope" required></select>
+                    <kk-picker><select id="security-scan-package-waiver-scope" required hidden></select></kk-picker>
                   </label>
                   <div class="full-width security-scan-package-waiver-urls">
                     <span>Package URL</span>
@@ -79,13 +79,13 @@
                   </div>
                   <label>
                     <span>Expires in <span class="required-mark">*</span></span>
-                    <select id="security-scan-package-waiver-duration" required>
+                    <kk-picker><select id="security-scan-package-waiver-duration" required hidden>
                       <option value="86400">1 day</option>
                       <option value="604800">7 days</option>
                       <option value="2592000">30 days</option>
                       <option value="7776000" selected>90 days</option>
                       <option value="never">Never expires</option>
-                    </select>
+                    </select></kk-picker>
                   </label>
                   <label class="full-width"><span>Reason <span class="required-mark">*</span></span><textarea id="security-scan-package-waiver-reason" rows="2" required></textarea></label>
                   <div class="full-width security-scan-package-waiver-replaced" id="security-scan-package-waiver-replaced"></div>
@@ -148,7 +148,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="runs" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="runs">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="runs" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="runs"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="runs" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
 
@@ -172,7 +172,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="tasks" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="tasks">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="tasks" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="tasks"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="tasks" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
 
@@ -212,7 +212,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="findings" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="findings">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="findings" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="findings"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="findings" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
 
@@ -235,25 +235,25 @@
                     </label>
                     <label>
                       <span>Scan policy</span>
-                      <select id="security-scan-policy-id" aria-describedby="security-scan-policy-help"></select>
+                      <kk-picker><select id="security-scan-policy-id" aria-describedby="security-scan-policy-help" hidden></select></kk-picker>
                       <small class="form-note" id="security-scan-policy-help"></small>
                     </label>
                     <label>
                       <span>Mode</span>
-                      <select id="security-scan-enforcement-mode">
+                      <kk-picker><select id="security-scan-enforcement-mode" hidden>
                         <option value="AUDIT">Audit only</option>
                         <option value="ENFORCE">Enforce policy</option>
-                      </select>
+                      </select></kk-picker>
                       <small class="form-note">Audit records decisions; enforce may block downloads.</small>
                     </label>
                     <label>
                       <span>Result validity</span>
-                      <select id="security-scan-max-age" aria-describedby="security-scan-validity-help">
+                      <kk-picker><select id="security-scan-max-age" aria-describedby="security-scan-validity-help" hidden>
                         <option value="">Use assigned policy (no repository limit)</option>
                         <option value="86400">1 day</option>
                         <option value="604800">7 days</option>
                         <option value="2592000">30 days</option>
-                      </select>
+                      </select></kk-picker>
                       <small class="form-note" id="security-scan-validity-help" aria-live="polite"></small>
                     </label>
                     <label class="checkbox-field security-scan-enabled-field"><input id="security-scan-enabled" type="checkbox"><span>Enable scanning for this repository</span></label>
@@ -270,9 +270,9 @@
                     <summary>Advanced exception handling</summary>
                     <p class="form-note">Choose what happens when no complete, current scan result is available. The safe audit default keeps downloads available.</p>
                     <div class="form-grid security-scan-advanced-grid">
-                      <label><span>Scan pending</span><select id="security-scan-pending-action"><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></label>
-                      <label><span>Scan failed</span><select id="security-scan-failure-action"><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></label>
-                      <label><span>Partial result</span><select id="security-scan-partial-action"><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></label>
+                      <label><span>Scan pending</span><kk-picker><select id="security-scan-pending-action" hidden><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></kk-picker></label>
+                      <label><span>Scan failed</span><kk-picker><select id="security-scan-failure-action" hidden><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></kk-picker></label>
+                      <label><span>Partial result</span><kk-picker><select id="security-scan-partial-action" hidden><option value="ALLOW">Allow download</option><option value="BLOCK">Block download</option></select></kk-picker></label>
                     </div>
                   </details>
                   <div class="form-actions">
@@ -301,7 +301,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="repositories" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="repositories">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="repositories" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="repositories"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="repositories" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
 
@@ -325,15 +325,15 @@
                   <input id="security-scan-policy-source-id" type="hidden">
                   <div class="form-grid security-scan-policy-grid">
                     <label><span>Name <span class="required-mark">*</span></span><input id="security-scan-policy-name" type="text" required></label>
-                    <label><span>Block severity</span><select id="security-scan-policy-severity"><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option><option>UNKNOWN</option></select></label>
+                    <label><span>Block severity</span><kk-picker><select id="security-scan-policy-severity" hidden><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option><option>UNKNOWN</option></select></kk-picker></label>
                     <label>
                       <span>Result validity</span>
-                      <select id="security-scan-policy-max-age">
+                      <kk-picker><select id="security-scan-policy-max-age" hidden>
                         <option value="">No expiry</option>
                         <option value="86400">1 day</option>
                         <option value="604800">7 days</option>
                         <option value="2592000">30 days</option>
-                      </select>
+                      </select></kk-picker>
                     </label>
                     <label class="checkbox-field"><input id="security-scan-policy-fixable" type="checkbox"><span>Only block fixable findings</span></label>
                     <label class="checkbox-field"><input id="security-scan-policy-block-unknown" type="checkbox"><span>Block unknown severity</span></label>
@@ -354,7 +354,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="policies" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="policies">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="policies" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="policies"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="policies" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
 
@@ -375,7 +375,7 @@
               <button class="row-action" data-security-scan-page-action="prev" data-security-scan-page-list="waivers" type="button" title="Previous page" aria-label="Previous page"><span class="lucide-icon icon-chevron-left" aria-hidden="true"></span></button>
               <span class="pagination-page" data-security-scan-page-label="waivers">Page 1</span>
               <button class="row-action" data-security-scan-page-action="next" data-security-scan-page-list="waivers" type="button" title="Next page" aria-label="Next page"><span class="lucide-icon icon-chevron-right" aria-hidden="true"></span></button>
-              <label class="select-filter pagination-size"><span>Rows</span><select data-security-scan-page-size="waivers"><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+              <label class="select-filter pagination-size"><span>Rows</span><kk-picker><select data-security-scan-page-size="waivers" hidden><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></kk-picker></label>
             </div>
           </div>
           </div>

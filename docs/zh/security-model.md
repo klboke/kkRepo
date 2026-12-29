@@ -81,6 +81,7 @@ kkrepo 使用 Nexus 风格 privilege。仓库权限动作包括：
 | 通用仓库 `PUT` | `edit` |
 | 通用仓库 `DELETE` | `delete` |
 | Nexus Components API `POST /service/rest/v1/components` | 仓库 `edit`；Raw 和 Maven 需要对每个目标路径拥有 `edit`（见下文） |
+| Nexus Assets API `/service/rest/v1/assets` | 列表需要 `browse`，读取单个资产需要 `read`，删除需要 `delete` |
 | 管理仓库配置 | repository administration privilege |
 | 管理用户、角色、realm、blob store | application/security/blob-store privilege |
 
@@ -123,6 +124,26 @@ CI 用户应使用最小权限角色。除非确实是管理自动化，否则�
 - 各 format 专用的认证流程保持其协议要求：npm、Swift 和 Conan 的登录或 token 入口、Docker token 流程，以及仍然要求凭据的 Git LFS 和 OHPM 上传。
 
 发布制品时优先使用具名、最小权限的 CI 凭据。只在确实需要免认证部署时授予 anonymous 写权限，例如迁移依赖相同 Nexus 配置的客户端期间。
+
+### 限制匿名访问来源
+
+在 **Security > Anonymous** 的 **允许的 IP 地址和 CIDR 网段** 中，每行填写一个 IPv4、IPv6 地址或 CIDR 网段，最多 256 条。例如，以下设置允许一个构建节点和两个网段使用匿名账号。
+
+```text
+192.0.2.10
+198.51.100.0/24
+2001:db8:42::/48
+```
+
+留空表示所有来源都可使用已启用的匿名账号，升级后默认保持这一行为。关闭匿名访问会保留列表。来源未命中时，请求无法使用匿名身份，仍可携带有效凭据访问。来源命中后，仓库、路径和操作权限仍由该账号的角色决定，包括已授予的写权限。只需开放 `docker-proxy` 时，应给匿名账号分配仅包含目标仓库所需权限的角色，并移除范围更广的授权。Docker 签发匿名令牌和后续使用该令牌时都会检查来源。
+
+直连时使用连接对端地址。经过反向代理时，在每个副本上仅将实际代理的 IP 或网段加入 `KKREPO_TRUSTED_PROXIES`，并让代理正确设置 `X-Forwarded-For`。kkRepo 从右向左跳过可信代理，取第一个不可信地址。启用来源限制后，可信代理未提供可验证的客户端地址时无法匿名访问。经过 NAT 的客户端可能共享同一来源地址。
+
+`GET /internal/security/anonymous` 返回 `allowedSources` 数组。通过 `PUT /internal/security/anonymous/account` 保存时，省略该字段或传 `null` 保留原列表，显式传 `[]` 清空。Nexus 兼容接口 `/service/rest/v1/security/anonymous` 保持原有字段，更新时保留来源限制。
+
+来源列表随匿名账号配置保存在共享数据库中。默认情况下，每个副本在加载安全目录时将列表编译到内存。普通匿名请求和 Docker 匿名令牌使用同一份来源规则。令牌校验仍会核对当前账号状态、身份和角色。
+
+保存后，本节点在事务提交后刷新，其他副本通过已有的安全目录通知和定期刷新同步。同步完成前，其他副本可能短暂沿用旧规则。显式关闭安全目录缓存时，请求会直接从数据库读取并解析配置。滚动升级时，请先升级所有副本，再启用来源限制，旧版本不会检查该列表。
 
 ## API Key 和 Token
 
@@ -232,7 +253,15 @@ KKREPO_OUTBOUND_ALLOWED_HOSTS=
 
 只有确实需要内部上游仓库时才允许内部 host。这可以降低 proxy repository 配置错误带来的 SSRF 类风险。
 
-直连出站请求仍由 kkrepo 在本机解析，并固定到策略允许的 IP。仓库显式配置 HTTP 或 SOCKS5
+Nexus 兼容 API 没有出站代理模式字段。通过该 API 创建代理仓库时，如果系统代理已开启，新仓库会继承系统设置。
+后续通过该 API 更新仓库会保留原有出站方式。通过内部 API 创建仓库时，如果既未指定代理模式也未配置仓库独立代理，
+新仓库默认直连，仍可在 `allowedRedirectHosts` 中使用独立的 `*`。
+
+各副本可以缓存仓库组的成员顺序，缓存中不保存系统代理凭据。解析继承系统代理的仓库或仓库组时，
+同一次解析只从数据库读取一次系统代理设置，所有继承成员共用该版本。修改系统代理、绕过名单或凭据后，
+各副本下一次解析即使用新配置，无须等待仓库缓存过期。
+
+直连出站请求仍由 kkrepo 在本机解析，并固定到策略允许的 IP。仓库使用 HTTP 或 SOCKS5
 出站代理后，上游域名会交给该代理解析，确保代理 DNS 规则和基于域名的路由生效。此时应把所配置的
 代理视为可信出站边界：kkrepo 默认仍会拒绝显式私网 IP 和仅限本地的域名，但无法检查代理内部 DNS
 最终返回的 IP。除非业务明确需要，代理侧应拒绝 loopback、私网、link-local 和云 metadata 目标。

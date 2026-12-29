@@ -231,6 +231,17 @@
   white-space: nowrap;
 }
 .state-badge::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.nx-shell .repository-status.offline { background: var(--surface-muted); color: var(--ink-2); }
+.nx-shell .state-badge.repository-status {
+  height: auto;
+  min-height: 22px;
+  margin-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .nx-shell .repository-status:is(.warn, .bad) { max-inline-size: 14ch; border-radius: var(--r-sm); }
+}
 .nx-shell .state-badge.ok { background: var(--success-bg); color: var(--success); }
 .nx-shell .state-badge.warn { background: var(--warning-bg); color: var(--warning); }
 .nx-shell .state-badge.bad { background: var(--danger-bg); color: var(--danger); }
@@ -244,12 +255,6 @@
 .credential-field input { width: 100%; padding-inline-end: 5rem; }
 .credential-toggle { position: absolute; inset-inline-end: 5px; padding: 3px 6px; background: var(--surface-muted); border: 0; border-radius: var(--r-xs); color: var(--brand-strong); cursor: pointer; font: inherit; font-size: 12px; }
 .credential-field:has(input:disabled) .credential-toggle { display: none; }
-.nx-shell input[type="file"] { max-width: 100%; color: var(--ink-2); }
-.nx-shell input[type="file"]::file-selector-button {
-  border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 5px 10px;
-  background: var(--surface-muted); color: var(--ink-2); margin-inline-end: 10px; cursor: pointer;
-}
-.file-selection:not([hidden]) { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: var(--fs-xs); }
 .copy-feedback { margin: 6px 0 0; color: var(--ink-2); font-size: var(--fs-xs); }
 .copy-feedback:empty { margin: 0; }
 @media (min-width: 981px) {

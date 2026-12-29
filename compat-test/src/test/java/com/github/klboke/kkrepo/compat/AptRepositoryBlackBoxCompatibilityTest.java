@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.protocol.apt.AptDeb822;
 import com.github.klboke.kkrepo.protocol.apt.AptRelease;
@@ -46,8 +47,9 @@ import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 import org.junit.jupiter.api.Test;
 
-/** Opt-in hosted APT contract against a live Nexus reference and kkRepo candidate. */
+/** Opt-in APT contract against a live Nexus reference and kkRepo candidate. */
 class AptRepositoryBlackBoxCompatibilityTest {
+  private static final String HOSTED_PATH = "/service/rest/v1/repositories/apt/hosted";
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final HttpClient HTTP = HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(20))
@@ -107,8 +109,10 @@ class AptRepositoryBlackBoxCompatibilityTest {
         first.name() + " (>= 1:1.0~rc1-1)", "all-architecture");
 
     try {
-      createNexusHosted(config, repository, key);
-      if (!config.referenceOnly()) createCandidateHosted(config, repository, key);
+      createSignedHosted(config.nexusAdmin(), config.nexusBlobStore(), repository, key, false);
+      if (!config.referenceOnly()) {
+        createSignedHosted(config.candidateAdmin(), config.candidateBlobStore(), repository, key, true);
+      }
 
       Exchange nexusUpload = rawRootUpload(config.nexus(repository), first);
       assertTrue(nexusUpload.status() >= 200 && nexusUpload.status() < 300,
@@ -122,7 +126,7 @@ class AptRepositoryBlackBoxCompatibilityTest {
       SnapshotShape nexus = waitForSnapshot(config.nexus(repository), first, key.publicArmor());
       assertSnapshot(repository, nexus, first);
       if (!config.referenceOnly()) {
-        SnapshotShape candidate = waitForSnapshot(config.candidate(repository), first, null);
+        SnapshotShape candidate = waitForSnapshot(config.candidate(repository), first, key.publicArmor());
         assertSnapshot(repository, candidate, first);
         assertEquals(nexus.packagePath(), candidate.packagePath(), "canonical pool path");
         assertTrue(candidate.representations().containsAll(nexus.representations()),
@@ -151,6 +155,83 @@ class AptRepositoryBlackBoxCompatibilityTest {
         if (!config.referenceOnly()) deleteRepository(config.candidateAdmin(), repository);
       }
     }
+  }
+
+  @Test
+  void migratedHostedWildcardRemainsVisibleWhenConfigured() throws Exception {
+    String name = System.getenv("APT_MIGRATED_WILDCARD_HOSTED_REPOSITORY");
+    assumeTrue(name != null && !name.isBlank(),
+        "Set APT_MIGRATED_WILDCARD_HOSTED_REPOSITORY to a hosted * repository migrated from Nexus");
+    Config config = configured();
+    assertHostedWildcard(config.nexusAdmin(), name);
+    if (!config.referenceOnly()) {
+      assertHostedWildcard(config.candidateAdmin(), name);
+      Exchange list = send(config.candidateAdmin().request("/internal/repositories").GET());
+      assertEquals(200, list.status(), list::text);
+      assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name));
+    }
+  }
+
+  private static void assertHostedWildcard(AdminEndpoint admin, String name) throws Exception {
+    for (String path : List.of("/service/rest/v1/repositories", "/service/rest/v1/repositorySettings")) {
+      Exchange list = send(admin.request(path).GET());
+      assertEquals(200, list.status(), path);
+      assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name), path);
+    }
+    Exchange detail = send(admin.request("/service/rest/v1/repositories/apt/hosted/" + encode(name)).GET());
+    assertEquals(200, detail.status(), detail::text);
+    assertEquals("*", JSON.readTree(detail.body()).path("apt").path("distribution").asText());
+  }
+
+  @Test
+  void wildcardProxyDistributionRoundTripsThroughNexusRestWhenConfigured() throws Exception {
+    Config config = configured();
+    String name = "apt-wildcard-" + UUID.randomUUID().toString().substring(0, 8);
+    try {
+      assertWildcardProxy(config.nexusAdmin(), name, config.nexusBlobStore());
+      if (!config.referenceOnly()) {
+        assertWildcardProxy(config.candidateAdmin(), name, config.candidateBlobStore());
+        Exchange list = send(config.candidateAdmin().request("/internal/repositories").GET());
+        assertEquals(200, list.status());
+        assertTrue(JSON.readTree(list.body()).findValuesAsText("name").contains(name));
+        Exchange rebuild = send(config.candidateAdmin()
+            .request("/internal/repositories/" + name + "/apt/rebuild")
+            .POST(HttpRequest.BodyPublishers.noBody()));
+        assertEquals(400, rebuild.status(), rebuild::text);
+        assertTrue(JSON.readTree(rebuild.body()).path("message").asText().contains("distribution"));
+      }
+    } finally {
+      if (!config.keepRepositories()) {
+        deleteRepository(config.nexusAdmin(), name);
+        if (!config.referenceOnly()) deleteRepository(config.candidateAdmin(), name);
+      }
+    }
+  }
+
+  private static void assertWildcardProxy(AdminEndpoint admin, String name, String blobStore)
+      throws Exception {
+    String path = "/service/rest/v1/repositories/apt/proxy";
+    var body = proxyBody(name, "https://deb.debian.org/debian/", blobStore, true, "*");
+    Exchange created = send(admin.request(path).header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+    assertEquals(201, created.status(), created::text);
+    String resource = path + "/" + name;
+    assertWildcardSettings(admin, resource, false);
+
+    body.put("apt", Map.of("distribution", "*", "flat", false, "enforceDistribution", true));
+    Exchange updated = send(admin.request(resource).header("Content-Type", "application/json")
+        .PUT(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+    assertEquals(204, updated.status(), updated::text);
+    assertWildcardSettings(admin, resource, true);
+  }
+
+  private static void assertWildcardSettings(AdminEndpoint admin, String resource, boolean enforce)
+      throws Exception {
+    Exchange detail = send(admin.request(resource).GET());
+    assertEquals(200, detail.status(), detail::text);
+    JsonNode apt = JSON.readTree(detail.body()).path("apt");
+    assertEquals("*", apt.path("distribution").asText());
+    assertEquals(Boolean.toString(enforce), apt.path("enforceDistribution").asText());
   }
 
   @Test
@@ -250,11 +331,21 @@ class AptRepositoryBlackBoxCompatibilityTest {
   private static void createProxy(
       AdminEndpoint admin, String repository, String remote, String blobStore, boolean nexus)
       throws Exception {
+    var body = proxyBody(repository, remote, blobStore, nexus, "bookworm");
+    Exchange created = send(admin.request(nexus
+            ? "/service/rest/v1/repositories/apt/proxy" : "/internal/repositories")
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
+    assertEquals(201, created.status(), () -> "APT proxy create: " + created.text());
+  }
+
+  private static Map<String, Object> proxyBody(
+      String repository, String remote, String blobStore, boolean nexus, String distribution) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("name", repository);
     body.put("online", true);
-    body.put("apt", Map.of("distribution", "bookworm", "flat", false));
     if (nexus) {
+      body.put("apt", Map.of("distribution", distribution, "flat", false));
       body.put("storage", Map.of("blobStoreName", blobStore, "strictContentTypeValidation", true));
       body.put("proxy", Map.of("remoteUrl", remote, "contentMaxAge", 1440, "metadataMaxAge", 60));
       body.put("negativeCache", Map.of("enabled", false, "timeToLive", 1));
@@ -263,14 +354,10 @@ class AptRepositoryBlackBoxCompatibilityTest {
       body.put("recipe", "apt-proxy");
       body.put("blobStoreName", blobStore);
       body.put("proxy", Map.of("remoteUrl", remote, "autoBlock", false, "streamingEnabled", true));
-      body.put("apt", Map.of("distribution", "bookworm", "flat", false,
+      body.put("apt", Map.of("distribution", distribution, "flat", false,
           "metadataMode", "PASSTHROUGH"));
     }
-    Exchange created = send(admin.request(nexus
-            ? "/service/rest/v1/repositories/apt/proxy" : "/internal/repositories")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, created.status(), () -> "APT proxy create: " + created.text());
+    return body;
   }
 
   private static AutoCloseable allowAptFixtureHost(AdminEndpoint admin, String host) throws Exception {
@@ -331,7 +418,8 @@ class AptRepositoryBlackBoxCompatibilityTest {
         packageName, version, architecture, null, marker);
 
     deleteRepository(config.nexusAdmin(), repository);
-    createNexusHosted(config, repository, key);
+    var settings = signedHostedSettings(config.nexusBlobStore(), repository, key);
+    assertEquals(201, postHosted(config.nexusAdmin(), settings).status());
     Exchange upload = rawRootUpload(config.nexus(repository), fixture);
     assertTrue(upload.status() >= 200 && upload.status() < 300,
         () -> "Nexus APT migration fixture upload failed: "
@@ -402,7 +490,7 @@ class AptRepositoryBlackBoxCompatibilityTest {
               && checksum.path().endsWith("/" + filename)),
           () -> "Release must contain SHA256 for " + filename);
     }
-    assertTrue(verifyDetached(
+    assertTrue(AptCompatibilityFixtures.verifyDetached(
         snapshot.releaseBytes(), snapshot.releaseSignature(), snapshot.publicKey()),
         repository + " Release.gpg must verify with gpg.key");
     assertTrue(verifyInRelease(snapshot.inRelease(), snapshot.publicKey()),
@@ -526,53 +614,60 @@ class AptRepositoryBlackBoxCompatibilityTest {
         canonicalPackagePath.substring(canonicalPackagePath.lastIndexOf('/') + 1)));
   }
 
-  private static void createNexusHosted(
-      Config config, String repository, AptCompatibilityFixtures.SigningKey key) throws Exception {
+  private static ObjectNode signedHostedSettings(
+      String blobStore, String repository, AptCompatibilityFixtures.SigningKey key) {
     var body = JSON.createObjectNode();
     body.put("name", repository);
     body.put("online", true);
     var storage = body.putObject("storage");
-    storage.put("blobStoreName", config.nexusBlobStore());
+    storage.put("blobStoreName", blobStore);
     storage.put("strictContentTypeValidation", true);
     storage.put("writePolicy", "ALLOW");
     body.putObject("apt").put("distribution", "stable");
     var signing = body.putObject("aptSigning");
     signing.put("keypair", key.privateArmor());
     signing.put("passphrase", "");
-    Exchange response = send(config.nexusAdmin().request("/service/rest/v1/repositories/apt/hosted")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, response.status(), () -> "Nexus APT create: " + response.text());
+    return body;
   }
 
-  private static void createCandidateHosted(
-      Config config, String repository, AptCompatibilityFixtures.SigningKey key) throws Exception {
-    var body = JSON.createObjectNode();
-    body.put("name", repository);
-    body.put("recipe", "apt-hosted");
-    body.put("online", true);
-    body.put("blobStoreName", config.candidateBlobStore());
-    body.put("strictContentTypeValidation", true);
-    body.putObject("hosted").put("writePolicy", "ALLOW");
-    var apt = body.putObject("apt");
-    apt.put("distribution", "stable");
-    apt.put("component", "main");
-    apt.putArray("architectures").add("amd64");
-    apt.put("metadataMode", "RESIGN");
-    apt.put("validUntilDays", 30);
-    Exchange created = send(config.candidateAdmin().request("/internal/repositories")
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))));
-    assertEquals(201, created.status(), () -> "kkRepo APT create: " + created.text());
+  private static Exchange postHosted(AdminEndpoint admin, JsonNode body) throws Exception {
+    return send(admin.request(HOSTED_PATH).header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
+  }
 
-    var signing = JSON.createObjectNode();
-    signing.put("privateKey", key.privateArmor());
-    signing.put("passphrase", "");
-    Exchange rotated = send(config.candidateAdmin().request(
-            "/internal/repositories/" + repository + "/apt/signing-key")
-        .header("Content-Type", "application/json")
-        .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(signing))));
-    assertEquals(200, rotated.status(), () -> "kkRepo APT key import: " + rotated.text());
+  private static void createSignedHosted(
+      AdminEndpoint admin, String blobStore, String repository,
+      AptCompatibilityFixtures.SigningKey key, boolean candidate) throws Exception {
+    String resource = HOSTED_PATH + "/" + encode(repository);
+    var body = signedHostedSettings(blobStore, repository, key);
+    if (candidate) {
+      var invalid = body.deepCopy();
+      invalid.putObject("aptSigning").put("keypair", "invalid fixture key");
+      assertEquals(400, postHosted(admin, invalid).status());
+      assertEquals(404, send(admin.request(resource).GET()).status());
+    }
+    assertEquals(201, postHosted(admin, body).status());
+    Exchange detail = send(admin.request(resource).GET());
+    assertEquals(200, detail.status());
+    JsonNode settings = JSON.readTree(detail.body());
+    assertEquals(body.path("apt"), settings.path("apt"));
+    assertTrue(settings.path("aptSigning").isObject());
+    if (candidate) {
+      assertFalse(detail.text().contains("PRIVATE KEY BLOCK"));
+      assertFalse(settings.path("aptSigning").has("passphrase"));
+      var invalid = body.deepCopy().put("online", false);
+      invalid.putObject("aptSigning").put("keypair", "invalid fixture key");
+      assertEquals(400, send(admin.request(resource).header("Content-Type", "application/json")
+          .PUT(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(invalid)))).status());
+      assertTrue(JSON.readTree(send(admin.request(resource).GET()).body()).path("online").asBoolean());
+    }
+    assertEquals(204, send(admin.request(resource).header("Content-Type", "application/json")
+        .PUT(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))).status());
+    if (candidate) {
+      Exchange status = send(admin.request("/internal/repositories/" + encode(repository) + "/apt/status").GET());
+      assertEquals(200, status.status());
+      assertEquals(1, JSON.readTree(status.body()).path("activeKey").path("revision").asInt());
+    }
   }
 
   private static Exchange rawRootUpload(
@@ -605,25 +700,6 @@ class AptRepositoryBlackBoxCompatibilityTest {
         // Best-effort cleanup for opt-in live fixtures.
       }
     }
-  }
-
-  private static boolean verifyDetached(byte[] content, byte[] signature, String publicArmor)
-      throws Exception {
-    PGPPublicKeyRingCollection keys = new PGPPublicKeyRingCollection(
-        PGPUtil.getDecoderStream(new ByteArrayInputStream(
-            publicArmor.getBytes(StandardCharsets.UTF_8))),
-        new JcaKeyFingerprintCalculator());
-    PGPObjectFactory objects = new PGPObjectFactory(
-        PGPUtil.getDecoderStream(new ByteArrayInputStream(signature)),
-        new JcaKeyFingerprintCalculator());
-    Object value = objects.nextObject();
-    assertTrue(value instanceof PGPSignatureList, "detached signature packet expected");
-    PGPSignature signed = ((PGPSignatureList) value).get(0);
-    PGPPublicKey key = keys.getPublicKey(signed.getKeyID());
-    assertNotNull(key, "signature key must exist in gpg.key");
-    signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider("BC"), key);
-    signed.update(content);
-    return signed.verify();
   }
 
   private static boolean verifyInRelease(String inRelease, String publicArmor) throws Exception {

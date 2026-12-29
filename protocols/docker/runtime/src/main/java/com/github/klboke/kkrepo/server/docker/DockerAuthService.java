@@ -80,7 +80,7 @@ public class DockerAuthService {
   public TokenView grant(HttpServletRequest request, String service, List<String> scopes) {
     Optional<AuthenticatedSubject> authenticated = authenticationService.authenticate(request);
     AuthenticatedSubject subject = authenticated.or(() -> authenticationService.hasPresentedCredentials(request)
-            ? Optional.empty() : authenticationService.authenticateAnonymous())
+            ? Optional.empty() : authenticationService.authenticateAnonymous(request))
         .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.UNAUTHORIZED, "authentication required"));
     List<Scope> granted = new ArrayList<>();
     for (Scope scope : parseScopes(scopes, connectorRepositoryOrNull(request))) {
@@ -103,7 +103,7 @@ public class DockerAuthService {
       }
     }
     String token = randomToken();
-    Instant expiresAt = Instant.now().plusSeconds(tokenTtlSeconds);
+    Instant issuedAt = Instant.now();
     tokenDao.insert(
         sha256(token),
         authenticated.isEmpty() ? ANONYMOUS_SUBJECT_SOURCE : subject.source(),
@@ -113,8 +113,8 @@ public class DockerAuthService {
         subject.apiKeyGeneration(),
         TokenKind.USER,
         granted.stream().map(Scope::toMap).toList(),
-        expiresAt);
-    return new TokenView(token, token, tokenTtlSeconds, issuedAt(expiresAt));
+        issuedAt.plusSeconds(tokenTtlSeconds));
+    return new TokenView(token, token, tokenTtlSeconds, issuedAt.toString());
   }
 
   /** Bearer tokens issued from a key that was reset must not outlive the old secret. */
@@ -124,12 +124,12 @@ public class DockerAuthService {
   }
 
   @Transactional
-  public Optional<AuthenticatedSubject> authenticateBearer(String token) {
+  public Optional<AuthenticatedSubject> authenticateBearer(HttpServletRequest request, String token) {
     if (token == null || token.isBlank()) {
       return Optional.empty();
     }
     return tokenDao.findValid(sha256(token), Instant.now())
-        .flatMap(this::restoreSubject);
+        .flatMap(row -> restoreSubject(row, request));
   }
 
   /**
@@ -183,6 +183,7 @@ public class DockerAuthService {
 
   @Transactional
   public Optional<BearerAuthentication> authenticateBearer(
+      HttpServletRequest request,
       String token,
       long repositoryId,
       String repository,
@@ -208,7 +209,7 @@ public class DockerAuthService {
           "scanner token does not allow the requested manifest graph resource",
           403);
     }
-    return restoreSubject(row)
+    return restoreSubject(row, request)
         .map(subject -> new BearerAuthentication(
             subject, row.tokenKind() == TokenKind.SECURITY_SCANNER));
   }
@@ -333,12 +334,13 @@ public class DockerAuthService {
     return Optional.empty();
   }
 
-  private Optional<AuthenticatedSubject> restoreSubject(DockerAuthTokenDao.TokenRecord row) {
+  private Optional<AuthenticatedSubject> restoreSubject(
+      DockerAuthTokenDao.TokenRecord row, HttpServletRequest request) {
     if (ANONYMOUS_SUBJECT_SOURCE.equals(row.subjectSource())) {
       // Preserve anonymous identity: restoring it as a login would add the default
       // authenticated role. The shared config must still enable this exact identity.
       // Older replicas do not recognize this source and fail closed during rolling upgrades.
-      return authenticationService.authenticateAnonymousFresh()
+      return authenticationService.authenticateAnonymousFresh(request)
           .filter(subject -> subject.userId().equals(row.subjectUserId())
               && java.util.Objects.equals(subject.realmId(), row.subjectRealmId()));
     }
@@ -516,10 +518,6 @@ public class DockerAuthService {
     } catch (Exception e) {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }
-  }
-
-  private static String issuedAt(Instant expiresAt) {
-    return expiresAt.minusSeconds(1).toString();
   }
 
   public record TokenView(String token, String access_token, long expires_in, String issued_at) {

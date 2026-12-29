@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.storage.s3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +20,24 @@ class S3BlobStoreProviderTest {
         () -> provider.create(descriptor(Map.of())));
 
     assertTrue(error.getMessage().contains("S3"), error.getMessage());
+  }
+
+  @Test
+  void explicitRolesNeverInheritNodeKeysAndChangingIdentityReplacesTheClientKey() {
+    var defaults = new S3StorageProperties();
+    defaults.setAccessKey("node-key");
+    defaults.setSecretKey("node-secret");
+    var provider = new S3BlobStoreProvider(null, defaults);
+    var ecs = descriptor(Map.of("engine", "oss-native", "credentialSource", "ecs-ram-role"));
+    var oidc = descriptor(Map.of("engine", "oss-native", "credentialSource", "oidc-role-arn"));
+    assertEquals("", provider.configFor(ecs).accessKey());
+    assertEquals("", provider.configFor(oidc).secretKey());
+    assertEquals(S3CredentialSource.ECS_RAM_ROLE, provider.configFor(ecs).credentialSource());
+    assertEquals(S3CredentialSource.OIDC_ROLE_ARN, provider.configFor(oidc).credentialSource());
+    assertNotEquals(provider.signature(ecs), provider.signature(oidc));
+    assertEquals("node-key", provider.configFor(descriptor(Map.of("engine", "oss-native"))).accessKey());
+    assertThrows(IllegalArgumentException.class, () -> provider.configFor(descriptor(Map.of(
+        "engine", "oss-native", "credentialSource", "static", "accessKey", "", "secretKey", ""))));
   }
 
   @Test

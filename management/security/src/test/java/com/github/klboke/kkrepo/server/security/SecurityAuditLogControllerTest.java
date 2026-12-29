@@ -8,9 +8,11 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao.AuditLogQu
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.server.support.dao.SecurityAuditDaoAdapter;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 class SecurityAuditLogControllerTest {
   @Test
@@ -20,6 +22,7 @@ class SecurityAuditLogControllerTest {
     LocalDateTime from = LocalDateTime.of(2026, 6, 1, 9, 0);
     LocalDateTime to = LocalDateTime.of(2026, 6, 1, 18, 0);
 
+    MockHttpServletResponse response = new MockHttpServletResponse();
     AuditLogPage page = controller.list(
         "admin",
         "Local",
@@ -33,7 +36,10 @@ class SecurityAuditLogControllerTest {
         from,
         to,
         2,
-        25);
+        25,
+        response);
+
+    assertEquals(ZoneId.systemDefault().getId(), response.getHeader("X-kkRepo-Audit-Time-Zone"));
 
     assertEquals(1, page.total());
     assertEquals("admin", dao.query.query());

@@ -73,12 +73,15 @@ class AlpineRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
     assertFalse(dao.renewLease(
         leaseKey, "wrong", lease.fencingToken(), now, now.plusSeconds(120)));
     dao.releaseLease(leaseKey, "owner-1", lease.fencingToken());
+    // releaseLease records wall-clock time, which can be later than the fixture's initial timestamp.
+    Instant afterRelease = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
     AlpineRegistryDao.Lease reacquired = dao.tryAcquireLease(
-        leaseKey, "owner-2", now.plusSeconds(1), now.plusSeconds(120)).orElseThrow();
+        leaseKey, "owner-2", afterRelease, afterRelease.plusSeconds(120)).orElseThrow();
     assertTrue(reacquired.fencingToken() > lease.fencingToken());
 
     dao.insertSigningKey(key(hostedId, 1, now));
     dao.insertSigningKey(key(hostedId, 2, now.plusSeconds(1)));
+    assertEquals(2, inTransaction(() -> dao.lockActiveSigningKey(hostedId)).orElseThrow().revision());
     assertEquals(2, dao.findActiveSigningKey(hostedId).orElseThrow().revision());
     assertEquals(1, dao.findSigningKey(hostedId, 1).orElseThrow().revision());
     assertEquals(2, dao.listSigningKeys(hostedId, 10).size());
@@ -174,8 +177,10 @@ class AlpineRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport 
     AlpineRegistryDao.ProxyDistribution observed =
         dao.findProxyDistribution(hostedId, namespace).orElseThrow();
     assertTrue(observed.signatureVerified());
+    assertEquals(observed.observedAt(), dao.verifiedProxyObservation(hostedId, namespace).orElseThrow());
     assertEquals(stored.sha256(), observed.indices().get(stored.path()).sha256());
     dao.observeProxyDistribution(hostedId, "edge/main/x86_64", "release-2", now);
+    assertTrue(dao.verifiedProxyObservation(hostedId, "edge/main/x86_64").isEmpty());
     assertEquals(2, dao.listProxyDistributions(hostedId).size());
 
     assertThrows(DataIntegrityViolationException.class, () -> jdbc().update(

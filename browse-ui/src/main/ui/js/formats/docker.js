@@ -5,7 +5,7 @@ import {
   formatInstant,
   pathSegments,
 } from "../details/format.js";
-import { codeValue, kv, maybeKv, shortDigest, usageSnippet } from "../details/pane.js";
+import { codeValue, kv, lastDownloadedRow, maybeKv, shortDigest, usageSnippet } from "../details/pane.js";
 import { currentRepository } from "../repositories/list.js";
 import { state } from "../tree/browser.js";
 
@@ -144,6 +144,7 @@ function renderDockerSummaryPanel(entry, detail, sourceRepository) {
         ${maybeKv("Cached platform", docker.cached_image_platform)}
         ${dockerActorRows(detail)}
         ${kv("Last updated", formatInstant(detail?.lastUpdatedAt || entry.lastUpdatedAt))}
+        ${lastDownloadedRow(detail)}
       </div>
     </section>`;
 }

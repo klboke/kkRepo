@@ -62,6 +62,28 @@ class DockerUploadCleanupWorkerTest {
   }
 
   @Test
+  void cleanupRetainsPublishedObjectAndRemovesCompletedSession() {
+    DockerUploadDao uploads = mock(DockerUploadDao.class);
+    RepositoryRuntimeRegistry repositories = mock(RepositoryRuntimeRegistry.class);
+    BlobStorageRegistry stores = mock(BlobStorageRegistry.class);
+    BlobStorage storage = mock(BlobStorage.class);
+    var runtime = hostedRuntime();
+    var published = new DockerUploadChunkRecord(
+        1L, "upload-1", 0, 0, 2, null, "published-key", "a".repeat(64), 3, Instant.now());
+    when(uploads.claimTerminalSessions(any(), anyString(), any(), eq(64)))
+        .thenReturn(List.of(session(runtime, "COMPLETED")));
+    when(uploads.listChunks("upload-1")).thenReturn(List.of(published));
+    when(repositories.resolveById(runtime.id())).thenReturn(Optional.of(runtime));
+    when(stores.forBlobStoreId(runtime.blobStoreId())).thenReturn(storage);
+
+    new DockerUploadCleanupWorker(uploads, repositories, stores, new RecordingTransactionManager(),
+        true, 64, 300).cleanup();
+
+    verify(storage, never()).delete(any());
+    verify(uploads).deleteSession("upload-1");
+  }
+
+  @Test
   void cleanupKeepsSessionWhenRepositoryRuntimeIsTemporarilyUnavailable() {
     DockerUploadDao uploadDao = mock(DockerUploadDao.class);
     RepositoryRuntimeRegistry runtimeRegistry = mock(RepositoryRuntimeRegistry.class);

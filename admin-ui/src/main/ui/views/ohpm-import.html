@@ -6,24 +6,22 @@
           </div>
           <form class="blobstore-form" id="ohpm-import-form">
             <div class="form-grid ohpm-import-grid">
-              <label><span>Target hosted repository</span><select id="ohpm-import-target" required></select></label>
-              <label><span>Source</span><select id="ohpm-import-source"><option value="DIRECTORY">File directory</option><option value="REGISTRY">Existing registry</option></select></label>
+              <label><span>Target hosted repository</span><kk-picker><select id="ohpm-import-target" required hidden></select></kk-picker></label>
+              <label><span>Source</span><kk-picker><select id="ohpm-import-source" hidden><option value="DIRECTORY">File directory</option><option value="REGISTRY">Existing registry</option></select></kk-picker></label>
             </div>
             <section id="ohpm-import-directory" class="ohpm-import-source">
-              <div class="field-label"><label for="ohpm-import-choose">Source directory</label>
+              <div class="field-label"><label for="ohpm-import-files">Source directory</label>
                 <span class="field-help" tabindex="0" role="note"
                   aria-label="A matching .metadata.json preserves package metadata and tags."
                   data-tooltip="A matching .metadata.json preserves package metadata and tags."><span class="lucide-icon icon-info" aria-hidden="true"></span></span>
               </div>
-              <div class="ohpm-import-line">
-                <button type="button" class="create-button secondary" id="ohpm-import-choose">Choose directory…</button>
-                <span class="form-note" id="ohpm-import-selection" aria-live="polite"></span>
-                <input type="file" id="ohpm-import-files" webkitdirectory multiple hidden>
-              </div>
+              <div id="ohpm-import-picker"></div>
+              <p class="form-note" id="ohpm-import-drop-error" role="alert" hidden>Drop a single directory here.</p>
+              <p class="form-note" id="ohpm-import-selection" hidden>Select the original directory to continue.</p>
               <p class="form-note">HAR/HSP pairs or HSP tgz bundles</p>
             </section>
             <div id="ohpm-import-registry" class="form-grid ohpm-import-grid ohpm-import-source" hidden>
-              <label><span>Source proxy repository <span class="field-help" tabindex="0" role="note" aria-label="Uses the selected proxy’s remote credentials and download allowlist." data-tooltip="Uses the selected proxy’s remote credentials and download allowlist."><span class="lucide-icon icon-info" aria-hidden="true"></span></span></span><select id="ohpm-import-proxy"></select></label>
+              <label><span>Source proxy repository <span class="field-help" tabindex="0" role="note" aria-label="Uses the selected proxy’s remote credentials and download allowlist." data-tooltip="Uses the selected proxy’s remote credentials and download allowlist."><span class="lucide-icon icon-info" aria-hidden="true"></span></span></span><kk-picker><select id="ohpm-import-proxy" hidden></select></kk-picker></label>
               <label><span>Package names, one per line</span><textarea id="ohpm-import-packages" rows="3" spellcheck="false" placeholder="@scope/library"></textarea></label>
             </div>
             <div class="ohpm-import-line form-actions">
@@ -37,7 +35,7 @@
             <section class="ohpm-import-jobs">
               <div class="field-label"><label for="ohpm-import-jobs">Saved jobs</label></div>
               <div class="ohpm-import-line">
-                <select id="ohpm-import-jobs"><option value="">Select a saved job</option></select>
+                <kk-picker><select id="ohpm-import-jobs" hidden><option value="">Select a saved job</option></select></kk-picker>
                 <button class="create-button secondary" id="ohpm-import-refresh" type="button">Refresh jobs</button>
               </div>
               <div id="ohpm-import-report" hidden>

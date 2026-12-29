@@ -112,6 +112,7 @@ for (const [hash, view] of [
   ["#admin/security/artifact-scanning/tasks", "security-scanning"],
   ["#admin/repository/cleanup/runs", "cleanup-policies"],
   ["#admin/migration/ohpm", "ohpm-import"],
+  ["#admin/migration/nexus", "nexus-migration"],
 ]) {
   test(`opens ${hash} directly after discovery`, async () => {
     const app = start(hash);
@@ -130,6 +131,7 @@ for (const [hash, view] of [
     assert.equal(app.location.hash, hash);
     if (view === "security-scanning") assert.deepEqual(app.tabs, [["scan", "tasks"]]);
     if (view === "cleanup-policies") assert.deepEqual(app.tabs, [["cleanup", "runs"]]);
+    if (view === "nexus-migration") assert.ok(app.loads.includes("loadNexusMigrationTarget"));
   });
 }
 

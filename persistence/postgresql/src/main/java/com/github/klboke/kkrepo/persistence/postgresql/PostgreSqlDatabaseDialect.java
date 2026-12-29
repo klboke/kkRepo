@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.ConanPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.CoordinationPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseType;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.JsonPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.HuggingFacePersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect;
@@ -21,6 +22,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -53,6 +55,22 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
       new PostgreSqlSecurityPersistenceDialect(json);
   private final MigrationPersistenceDialect migrations =
       new PostgreSqlMigrationPersistenceDialect(json);
+
+  private final String selectedIdsInRepository = " IN (" + json.selectLongsFromArray("id") + ") AND repository_id = ?";
+  private final DirectoryDeletionSql directoryDeletion = new DirectoryDeletionSql(
+      "SELECT id FROM component WHERE id" + selectedIdsInRepository + " ORDER BY id FOR UPDATE",
+      "SELECT id FROM asset WHERE id" + selectedIdsInRepository + " ORDER BY id FOR UPDATE",
+      "SELECT id FROM browse_node WHERE asset_id" + selectedIdsInRepository + " AND parent_id = ? ORDER BY id FOR UPDATE",
+      "SELECT id FROM browse_node WHERE parent_id IN (" + json.selectLongsFromArray("id") + ") LIMIT 1 FOR UPDATE",
+      "DELETE FROM browse_node WHERE id" + selectedIdsInRepository + " AND parent_id = ?",
+      "DELETE FROM asset WHERE id" + selectedIdsInRepository,
+      "DELETE FROM component c WHERE c.id" + selectedIdsInRepository
+          + " AND NOT EXISTS (SELECT 1 FROM asset a WHERE a.component_id = c.id)");
+
+  @Override
+  public DirectoryDeletionSql directoryDeletion() {
+    return directoryDeletion;
+  }
 
   @Override
   public DatabaseType type() {
@@ -335,6 +353,12 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
   private static final class PostgreSqlCoordinationPersistenceDialect
       implements CoordinationPersistenceDialect {
+    @Override
+    public boolean writable(JdbcOperations jdbc) {
+      return Boolean.TRUE.equals(jdbc.queryForObject(
+          "SELECT current_setting('transaction_read_only') = 'off' AND NOT pg_is_in_recovery()", Boolean.class));
+    }
+
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z0-9_.]+");
 
     @Override
@@ -629,6 +653,13 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public OptionalInt insertScanFindings(
+        JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
+      return OptionalInt.of(
+          jdbc.update(sql + " ON CONFLICT (scan_run_id, finding_key_hash) DO NOTHING", bind));
+    }
+
+    @Override
     public void insertScanRunSubject(
         JdbcTemplate jdbc, String sql, PreparedStatementSetter bind) {
       jdbc.update(sql + """
@@ -783,6 +814,11 @@ public final class PostgreSqlDatabaseDialect implements DatabaseDialect {
 
     private PostgreSqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "CURRENT_TIMESTAMP(3) - (? * INTERVAL '1 second')";
     }
 
     @Override

@@ -105,6 +105,9 @@ public interface AptRegistryDao {
 
   Optional<SigningKey> findActiveSigningKey(long repositoryId);
 
+  /** Current read for an import after taking the repository lock, even under MySQL repeatable read. */
+  Optional<SigningKey> lockActiveSigningKey(long repositoryId);
+
   Optional<SigningKey> findSigningKey(long repositoryId, int revision);
 
   /** Returns newest key revisions first; retained public keys verify snapshots during rotation. */

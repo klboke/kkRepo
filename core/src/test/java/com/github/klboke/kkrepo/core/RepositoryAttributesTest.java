@@ -1,12 +1,21 @@
 package com.github.klboke.kkrepo.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RepositoryAttributesTest {
+  @Test
+  void onlyAnExplicitWritableMemberEnablesDockerPush() {
+    assertNull(RepositoryAttributes.dockerWritableMember(null));
+    assertNull(RepositoryAttributes.dockerWritableMember(Map.of("group", Map.of("writableMember", true))));
+    assertNull(RepositoryAttributes.dockerWritableMember(Map.of("group", Map.of("writableMember", " "))));
+    assertEquals("hosted", RepositoryAttributes.dockerWritableMember(Map.of("group", Map.of("writableMember", "hosted"))));
+  }
+
   @Test
   void explicitYumDepthTakesPrecedenceOverEitherMigratedRepresentation() {
     var yum = Map.of("repodataDepth", "2");

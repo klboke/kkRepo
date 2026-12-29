@@ -252,6 +252,11 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
     };
   }
 
+  @Override
+  public RepositoryRuntime forInternalRead(RepositoryRuntime runtime, String path) {
+    return project(runtime, new Context(canonicalPath(path), snapshots.current()));
+  }
+
   private RepositoryRuntime prepareMatchedPath(RepositoryRuntime runtime, String path, HttpServletRequest request) {
     // Hosted reads cannot be restricted by routing rules and need no policy lookup.
     if (runtime.isHosted()) return runtime;

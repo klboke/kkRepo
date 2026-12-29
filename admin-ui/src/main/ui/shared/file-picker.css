@@ -1,0 +1,102 @@
+.upload-file {
+  --picker-height: 52px;
+  position: relative;
+  min-width: 0;
+}
+
+.upload-file label { grid-template-columns: minmax(0, 1fr); }
+.file-picker {
+  position: relative;
+  display: grid;
+  min-height: var(--picker-height);
+  align-items: center;
+  background: var(--surface);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  color: var(--brand-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.nx-shell .file-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file-picker:is(:hover, :focus-within, .is-dragging) {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+}
+.file-picker:focus-within { box-shadow: var(--focus-ring); }
+.file-picker.is-dragging { border-style: solid; }
+.upload-file:has(input:disabled) { opacity: .6; }
+.file-picker:has(input:disabled) { background: var(--surface-muted); border-color: var(--line); }
+.nx-shell .file-picker input:disabled { cursor: not-allowed; }
+
+.file-picker-prompt,
+.file-picker-selection {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  align-items: center;
+  padding: 8px 12px;
+  pointer-events: none;
+}
+.file-picker-prompt { justify-content: center; flex-wrap: wrap; row-gap: 2px; }
+.file-picker-prompt .lucide-icon, .file-picker-selection .lucide-icon { font-size: 18px; }
+.file-picker-hint { font-weight: var(--fw-regular); color: var(--ink-3); margin-inline-start: -4px; }
+.upload-file.has-file .file-picker { border-style: solid; }
+.file-picker-selection {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--picker-height);
+  padding-inline-end: 44px;
+  color: var(--brand-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.file-picker-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-1); }
+.file-picker-info { margin-inline-start: auto; color: var(--ink-3); font-weight: var(--fw-regular); white-space: nowrap; font-size: var(--fs-xs); }
+.file-picker-clear {
+  position: absolute;
+  inset-inline-end: 8px;
+  bottom: calc((var(--picker-height) - 30px) / 2);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 16px;
+}
+.file-picker-clear:hover { color: var(--danger); background: var(--danger-bg); }
+.upload-file:not(.has-file) :is(.file-picker-selection, .file-picker-clear),
+.upload-file.has-file .file-picker-prompt,
+.upload-file:has(input:disabled) .file-picker-clear { display: none; }
+
+@media (max-width: 440px) {
+  .file-picker-selection {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    row-gap: 0;
+    line-height: 1.3;
+  }
+  .file-picker-selection .lucide-icon { grid-row: 1 / 3; }
+  .file-picker-info { margin-inline-start: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+
+@media (forced-colors: active) {
+  .file-picker:focus-within { outline: 2px solid Highlight; }
+  .upload-file .lucide-icon { forced-color-adjust: none; color: ButtonText; }
+}

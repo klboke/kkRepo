@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 public interface DockerRegistryDao {
   /** Shared repository lock, acquired before publishing/removing manifest, tag or asset metadata. */
@@ -116,6 +117,9 @@ public interface DockerRegistryDao {
 
   /** Returns the first missing reference in the caller's order. */
   Optional<String> findMissingReferencedDigest(long repositoryId, String imageName, List<String> digests);
+
+  /** All missing references for group publication, with the same legacy and image scope as validation. */
+  Set<String> findMissingReferencedDigests(long repositoryId, String imageName, List<String> digests);
 
   boolean imageReferencesDigest(long repositoryId, String imageName, String digest);
 

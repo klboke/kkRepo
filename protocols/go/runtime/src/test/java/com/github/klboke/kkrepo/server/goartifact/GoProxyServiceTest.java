@@ -59,7 +59,7 @@ class GoProxyServiceTest {
     assertEquals(200, fixture.service.get(runtime, PATH, true).status());
     assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, PATH, true));
     verify(fixture.proxyStateDao, never()).recordFailure(eq(runtime.id()), anyLong(), anyString(), any());
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime, PATH);
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq(PATH), any());
   }
 
   @Test
@@ -177,7 +177,7 @@ class GoProxyServiceTest {
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
     assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> missing.service.get(runtime, PATH, false));
-    verify(missing.negativeCache).rememberNotFound(runtime, PATH);
+    verify(missing.negativeCache).rememberNotFound(eq(runtime), eq(PATH), any());
   }
 
   @Test

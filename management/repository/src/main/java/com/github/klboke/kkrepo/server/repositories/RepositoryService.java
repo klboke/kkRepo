@@ -12,11 +12,17 @@ import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValu
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringOrNull;
 import static com.github.klboke.kkrepo.server.repositories.RepositorySettingValues.stringValue;
 
+import com.github.klboke.kkrepo.server.alpine.AlpineIndexArchive;
+import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
+import com.github.klboke.kkrepo.server.apt.AptSigningService;
+import com.github.klboke.kkrepo.server.yum.YumSigningService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCatalogCache;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
@@ -84,6 +90,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -132,12 +139,21 @@ public class RepositoryService implements RepositoryQueries {
   private CondaRegistryDao condaRegistry;
   private ConanRegistryDao conanRegistry;
   private AptRegistryDao aptRegistry;
+  private AptSigningService aptSigning;
+  private AlpineSigningService alpineSigning;
+  private YumSigningService yumSigning;
   private AlpineRegistryDao alpineRegistry;
   private RRegistryDao rRegistry;
   private HuggingFaceRegistryDao huggingFaceRegistry;
   private DockerMigrationMetadataCleanup dockerMigrationCleanup;
   private YumMetadataCleanup yumMetadataCleanup;
   private CleanupPolicyDao cleanupPolicies;
+  private RepositoryCleanupBindings cleanupBindings;
+
+  @Autowired
+  void setCleanupBindings(RepositoryCleanupBindings cleanupBindings) {
+    this.cleanupBindings = cleanupBindings;
+  }
   private RepositoryIndexRebuildDao indexRebuildDao;
 
   @Autowired
@@ -223,6 +239,14 @@ public class RepositoryService implements RepositoryQueries {
     this.conanRegistry = conanRegistry;
   }
 
+  @Autowired
+  void setSigningServices(AptSigningService aptSigning, AlpineSigningService alpineSigning,
+      YumSigningService yumSigning) {
+    this.aptSigning = aptSigning;
+    this.alpineSigning = alpineSigning;
+    this.yumSigning = yumSigning;
+  }
+
   @Autowired(required = false)
   void setAptRegistry(AptRegistryDao aptRegistry) {
     this.aptRegistry = aptRegistry;
@@ -299,22 +323,34 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public List<RepositoryView> list() {
-    if (repositoryCatalogCache != null) {
-      var cached = repositoryCatalogCache.current();
-      if (cached.isPresent()) {
-        RepositoryCatalogCache.RepositoryCatalog catalog = cached.get();
-        List<RepositoryView> result = new ArrayList<>(catalog.records().size());
-        for (RepositoryRecord record : catalog.records()) {
-          result.add(toView(record, catalog.blobStoreNames(), catalog.membersOf(record.id())));
-        }
-        return result;
-      }
-    }
-    List<RepositoryRecord> records = repositoryDao.list();
-    Map<Long, String> blobStoreNames = blobStoreNameIndex();
-    List<RepositoryView> result = new ArrayList<>(records.size());
+    return projectList((view, record) -> view);
+  }
+
+  @Transactional(readOnly = true)
+  public List<NexusRepositorySettings> settings() {
+    Map<Long, List<String>> names = cleanupPolicies == null ? Map.of() : cleanupPolicies.repositoryPolicyNames(null);
+    return summaries().stream()
+        .map(s -> s.withPolicies(names.getOrDefault(s.view().id(), List.of()))).toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<NexusRepositorySettings> summaries() {
+    return projectList(NexusRepositorySettings::from);
+  }
+
+  private <T> List<T> projectList(BiFunction<RepositoryView, RepositoryRecord, T> project) {
+    var catalog = repositoryCatalogCache == null ? null : repositoryCatalogCache.current().orElse(null);
+    List<RepositoryRecord> records = catalog == null ? repositoryDao.list() : catalog.records();
+    Map<Long, String> blobStoreNames = catalog == null ? blobStoreNameIndex() : catalog.blobStoreNames();
+    // Backoff can start or expire without a configuration change. Keep it out of
+    // the catalog snapshot and read it once per list, even on a warm replica.
+    Set<Long> blocked = proxyState != null && records.stream().anyMatch(RepositoryService::onlineProxy)
+        ? proxyState.blockedRepositoryIds(java.time.Instant.now()) : Set.of();
+    List<T> result = new ArrayList<>(records.size());
     for (RepositoryRecord record : records) {
-      result.add(toView(record, blobStoreNames));
+      List<String> members = catalog == null ? memberNames(record) : catalog.membersOf(record.id());
+      result.add(project.apply(toView(record, blobStoreNames, members,
+          onlineProxy(record) && blocked.contains(record.id())), record));
     }
     return result;
   }
@@ -322,13 +358,62 @@ public class RepositoryService implements RepositoryQueries {
   @Transactional(readOnly = true)
   @Override
   public RepositoryView get(String name) {
+    return projectOne(name, (view, record) -> view);
+  }
+
+  @Transactional(readOnly = true)
+  public NexusRepositorySettings settings(String name) {
+    var result = summary(name);
+    Long id = result.view().id();
+    return cleanupPolicies == null ? result :
+        result.withPolicies(cleanupPolicies.repositoryPolicyNames(id).getOrDefault(id, List.of()));
+  }
+
+  @Transactional(readOnly = true)
+  public NexusRepositorySettings summary(String name) {
+    return projectOne(name, NexusRepositorySettings::from);
+  }
+
+  private <T> T projectOne(String name, BiFunction<RepositoryView, RepositoryRecord, T> project) {
     RepositoryRecord record = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
-    return toView(record, blobStoreNameIndex());
+    boolean blocked = onlineProxy(record) && proxyState != null
+        && proxyState.isBlocked(record.id(), java.time.Instant.now());
+    return project.apply(toView(record, blobStoreNameIndex(), memberNames(record), blocked), record);
   }
 
   @Transactional
   public RepositoryView create(CreateCommand command) {
+    return create(command, null);
+  }
+
+  @Transactional
+  public RepositoryView createFromNexus(NexusRepositoryRequest input) {
+    return create(input.command(), input);
+  }
+
+  private boolean importSigningKey(long id, RepositoryRecord repository, NexusRepositoryRequest input) {
+    if (input == null || input.signing() == null) return false;
+    var key = input.signing();
+    try {
+      return switch (repository.format()) {
+        case APT -> aptSigning.importIfChanged(id, key.keypair(), key.passphrase());
+        case ALPINE -> alpineSigning.importIfChanged(id, key.keypair(), key.passphrase(),
+            readAlpineAttributes(repository).signatureType());
+        case YUM -> {
+          yumSigning.importKey(id, key.keypair(), key.passphrase());
+          yield true;
+        }
+        default -> throw new RepositoryValidationException("Unsupported signing key import");
+      };
+    } catch (IllegalArgumentException invalidKey) {
+      throw new RepositoryValidationException("Invalid " + repository.format().name() + " signing key or passphrase");
+    }
+  }
+
+  private RepositoryView create(CreateCommand command, NexusRepositoryRequest input) {
+    Map<String, Object> options = input == null ? Map.of() : input.options();
+    List<String> policies = input == null ? null : input.policies();
     String name = requireName(command.name());
     RepositoryRecipe recipe = requireRecipe(command.recipe());
     if (repositoryDao.existsByName(name)) {
@@ -342,7 +427,12 @@ public class RepositoryService implements RepositoryQueries {
 
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
+    if (!options.isEmpty()) attributes.put("nexus", options);
+    if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
+      attributes.put("yumSigningConfigured", true);
+    }
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       attributes.put("raw", rawAttributes(command.raw()));
     }
@@ -357,12 +447,13 @@ public class RepositoryService implements RepositoryQueries {
     AptSettings apt = null;
     if (recipe.format() == RepositoryFormat.APT) {
       apt = normalizeApt(command.apt(), recipe.type());
+      validateApt(apt, recipe.type(), null);
       attributes.put("apt", aptAttributes(apt));
     }
     AlpineSettings alpine = null;
     if (recipe.format() == RepositoryFormat.ALPINE) {
       alpine = normalizeAlpine(command.alpine(), recipe.type(), name);
-      validateAlpineOperationalSettings(alpine, recipe.type(), online);
+      validateAlpineOperationalSettings(alpine, recipe.type(), online, input != null);
       attributes.put("alpine", alpineAttributes(alpine));
     }
     PypiSettings pypi = null;
@@ -372,7 +463,7 @@ public class RepositoryService implements RepositoryQueries {
     }
 
     if (recipe.format() == RepositoryFormat.YUM && recipe.type() == RepositoryType.HOSTED) {
-      attributes.put("yum", Map.of("repodataDepth", yumDepth(command.yum(), 0)));
+      attributes.put("yum", yumAttributes(command.yum(), yumDepth(command.yum(), 0), Map.of()));
     }
 
     putConanSettings(attributes, recipe.format(), recipe.type(), command.conan());
@@ -390,12 +481,16 @@ public class RepositoryService implements RepositoryQueries {
         layoutPolicy = hosted.layoutPolicy();
       }
       case PROXY -> {
+        if (recipe.format() == RepositoryFormat.MAVEN2 && options.containsKey("versionPolicy")) {
+          versionPolicy = (String) options.get("versionPolicy");
+          layoutPolicy = (String) options.get("layoutPolicy");
+        }
         ProxySettings proxy = proxyConfiguration.requireProxy(
-            command.proxy(), recipe.format(), outboundProxySettings);
+            command.proxy(), recipe.format(), outboundProxySettings, input != null);
         proxyRemoteUrl = proxy.remoteUrl();
         attributes.put("proxy", proxyAttributes(proxy));
       }
-      case GROUP -> attributes.put("group", Map.of());
+      case GROUP -> attributes.putIfAbsent("group", Map.of());
     }
 
     RepositoryRecord toInsert = new RepositoryRecord(
@@ -404,9 +499,10 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl, versionPolicy, layoutPolicy, writePolicy,
         strict, attributes);
     long id = repositoryDao.insert(toInsert);
+    importSigningKey(id, toInsert, input);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
-        && apt != null && apt.distribution() != null && !apt.distribution().isBlank()) {
+        && apt != null && hasConcreteAptDistribution(apt.distribution())) {
       aptRegistry.ensureSuite(id, apt.distribution(), java.time.Instant.now());
     }
     ensureConfiguredAlpineNamespaces(id, alpine);
@@ -432,6 +528,7 @@ public class RepositoryService implements RepositoryQueries {
       // snapshot; existing member and configuration change paths still invalidate it.
     }
 
+    if (policies != null && !policies.isEmpty()) cleanupBindings.replacePolicies(id, recipe.format(), policies);
     invalidateRuntimeCache(id, name);
     invalidateRepositoryCacheTokensAfterCommit(id);
     NexusRepositorySecurityContributor.ensureRepositoryPrivileges(securityDao, recipe.format(), name);
@@ -443,6 +540,18 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView update(String name, UpdateCommand command) {
+    return update(name, command, null);
+  }
+
+  @Transactional
+  public RepositoryView updateFromNexus(String name, NexusRepositoryRequest input) {
+    return update(name, input.update(), input);
+  }
+
+  private RepositoryView update(String name, UpdateCommand command, NexusRepositoryRequest input) {
+    String expectedRecipe = input == null ? null : input.command().recipe();
+    Map<String, Object> options = input == null ? null : input.options();
+    List<String> policies = input == null ? null : input.policies();
     RepositoryRecord observed = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (routingRules != null) {
@@ -453,6 +562,12 @@ public class RepositoryService implements RepositoryQueries {
     // an earlier snapshot must not undo a concurrent assignment or removal.
     RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
+    boolean wasOci = existing.attributes() != null && existing.attributes().get("nexus") instanceof Map<?, ?> saved
+        && Boolean.TRUE.equals(saved.get("oci"));
+    if (expectedRecipe != null && (!expectedRecipe.equals(existing.recipeName())
+        || wasOci != Boolean.TRUE.equals(options.get("oci")))) {
+      throw new RepositoryNotFoundException(name);
+    }
     RepositoryRecipe recipe = RepositoryRecipes.byName(existing.recipeName())
         .orElseThrow(() -> new RepositoryValidationException(
             "Stored recipe is unknown: " + existing.recipeName()));
@@ -466,7 +581,15 @@ public class RepositoryService implements RepositoryQueries {
 
     Map<String, Object> attributes = new LinkedHashMap<>(
         existing.attributes() == null ? Map.of() : existing.attributes());
+    if (options != null) {
+      if (options.isEmpty()) attributes.remove("nexus");
+      else attributes.put("nexus", options);
+    }
+    if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
+      attributes.put("yumSigningConfigured", true);
+    }
     attributes.put("recipe", recipe.name());
+    applyGroupSettings(recipe, command.group(), attributes);
     if (recipe.format() == RepositoryFormat.RAW) {
       RawSettings current = readRawAttributes(existing);
       RawSettings merged = command.raw() == null
@@ -492,13 +615,14 @@ public class RepositoryService implements RepositoryQueries {
     if (recipe.format() == RepositoryFormat.APT) {
       AptSettings current = readAptAttributes(existing);
       AptSettings merged = mergeApt(current, command.apt(), existing.type());
+      validateApt(merged, existing.type(), current);
       attributes.put("apt", aptAttributes(merged));
     }
     if (recipe.format() == RepositoryFormat.ALPINE) {
       AlpineSettings current = readAlpineAttributes(existing);
       AlpineSettings merged = mergeAlpine(
           current, command.alpine(), existing.type(), existing.name());
-      validateAlpineOperationalSettings(merged, existing.type(), online);
+      validateAlpineOperationalSettings(merged, existing.type(), online, input != null);
       attributes.put("alpine", alpineAttributes(merged));
     }
     if (recipe.format() == RepositoryFormat.PYPI && existing.type() == RepositoryType.PROXY) {
@@ -515,7 +639,7 @@ public class RepositoryService implements RepositoryQueries {
       boolean initialized = attributes.get("yum") instanceof Map<?, ?> yum
           && yum.get("repodataDepth") != null;
       rebuildYumMetadata = !initialized || depth != currentDepth;
-      attributes.put("yum", Map.of("repodataDepth", depth));
+      attributes.put("yum", yumAttributes(command.yum(), depth, existing.attributes()));
     }
 
     String versionPolicy = existing.versionPolicy();
@@ -534,7 +658,19 @@ public class RepositoryService implements RepositoryQueries {
         }
       }
       case PROXY -> {
+        if (recipe.format() == RepositoryFormat.MAVEN2 && options != null) {
+          versionPolicy = (String) options.get("versionPolicy");
+          layoutPolicy = (String) options.get("layoutPolicy");
+        }
         ProxySettings existingProxy = readProxyAttributes(existing);
+        if (expectedRecipe != null && !java.util.Objects.equals(existing.proxyRemoteUrl(), command.proxy().remoteUrl())) {
+          // Write-only credentials returned as masks or omitted on GET belong to the old upstream.
+          var incoming = command.proxy();
+          if ((Boolean.TRUE.equals(incoming.remotePasswordConfigured()) && !org.springframework.util.StringUtils.hasText(incoming.remotePassword()))
+              || (Boolean.TRUE.equals(incoming.remoteBearerTokenConfigured()) && !org.springframework.util.StringUtils.hasText(incoming.remoteBearerToken()))) {
+            throw new RepositoryValidationException("Supply fresh credentials when changing the proxy URL");
+          }
+        }
         ProxySettings merged = proxyConfiguration.requireProxy(
             mergeProxy(existingProxy, existing.proxyRemoteUrl(), command.proxy()),
             recipe.format(), outboundProxySettings);
@@ -542,7 +678,7 @@ public class RepositoryService implements RepositoryQueries {
         attributes.put("proxy", proxyAttributes(merged));
       }
       case GROUP -> {
-        // nothing extra on the repository row; members are replaced separately if provided
+        // Group settings were applied above. Replace ordered membership in the same transaction.
       }
     }
 
@@ -552,26 +688,26 @@ public class RepositoryService implements RepositoryQueries {
             : routingRules.binding(recipe.type(), command.routingRuleName(), existing.routingRuleId()), proxyRemoteUrl,
         versionPolicy, layoutPolicy, writePolicy, strict, attributes);
     repositoryDao.update(toUpdate);
+    boolean rotated = importSigningKey(existing.id(), toUpdate, input);
+    if (policies != null) cleanupBindings.replacePolicies(existing.id(), recipe.format(), policies);
     if (rebuildYumMetadata && indexRebuildDao != null) {
       // First initialization repairs legacy repositories; later saves rebuild only on depth changes.
       // The durable marker commits with the settings and is claimed by one replica.
       indexRebuildDao.enqueue(existing.id(), RepositoryIndexRebuildDao.YUM_METADATA);
     }
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null) {
-      AptSettings settings = readAptAttributes(toUpdate);
-      if (settings.distribution() != null && !settings.distribution().isBlank()) {
-        aptRegistry.ensureSuite(existing.id(), settings.distribution(), java.time.Instant.now());
-        if (existing.type() == RepositoryType.HOSTED
-            || "RESIGN".equals(settings.metadataMode())) {
-          aptRegistry.markSuiteDirty(
-              existing.id(), settings.distribution(), java.time.Instant.now());
-        }
-      }
+      updateAptSuites(existing, toUpdate, input != null, rotated);
     }
+    boolean alpineChanged = false;
     if (recipe.format() == RepositoryFormat.ALPINE && alpineRegistry != null) {
       AlpineSettings settings = readAlpineAttributes(toUpdate);
-      ensureConfiguredAlpineNamespaces(existing.id(), settings);
-      markAlpineSuitesDirty(existing.id());
+      alpineChanged = input == null || rotated || existing.online() != online
+          || !settings.equals(readAlpineAttributes(existing))
+          || !java.util.Objects.equals(existing.proxyRemoteUrl(), proxyRemoteUrl);
+      if (alpineChanged) ensureConfiguredAlpineNamespaces(existing.id(), settings);
+      if (existing.type() == RepositoryType.GROUP && command.group() == null && alpineChanged) {
+        markAlpineSuitesDirty(existing.id());
+      }
     }
     if (recipe.format() == RepositoryFormat.R && rRegistry != null) {
       rRegistry.ensureSuite(existing.id(), "src/contrib", java.time.Instant.now());
@@ -584,6 +720,9 @@ public class RepositoryService implements RepositoryQueries {
 
     if (recipe.type() == RepositoryType.GROUP && command.group() != null) {
       List<Long> memberIds = resolveMemberIds(name, recipe.format(), command.group());
+      if (recipe.format() == RepositoryFormat.ALPINE && !alpineChanged) {
+        alpineChanged = !memberNames(existing).equals(command.group().memberNames());
+      }
       repositoryDao.replaceMembers(existing.id(), memberIds);
       invalidateNpmGroupAfterCommit(existing.format(), existing.id());
       invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -593,7 +732,7 @@ public class RepositoryService implements RepositoryQueries {
       invalidateAnsibleGroupBindings(existing.format(), existing.id());
       invalidateCondaGroupBindings(existing.format(), existing.id());
       invalidateConanGroupBindings(existing.format(), existing.id());
-      invalidateAlpineGroupSnapshots(existing.format(), existing.id());
+      if (alpineChanged) invalidateAlpineGroupSnapshots(existing.format(), existing.id());
       invalidateRGroupSnapshots(existing.format(), existing.id());
     } else if (recipe.type() == RepositoryType.GROUP
         && existing.format() == RepositoryFormat.HELM
@@ -610,8 +749,11 @@ public class RepositoryService implements RepositoryQueries {
       invalidateAnsibleContainingGroupBindings(existing.format(), existing.id(), new HashSet<>());
       invalidateCondaMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
       invalidateConanMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
-      invalidateAlpineMemberAndContainingGroups(
-          existing.format(), existing.id(), new HashSet<>());
+      if (alpineChanged) {
+        // Unpublished proxy namespaces are built lazily after upstream verification.
+        markAlpineSuitesDirty(existing.id(), existing.type() == RepositoryType.PROXY);
+        invalidateAlpineContainingGroups(existing.format(), existing.id(), new HashSet<>());
+      }
       invalidateRMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
     }
 
@@ -622,10 +764,70 @@ public class RepositoryService implements RepositoryQueries {
     return get(name);
   }
 
+  private void updateAptSuites(RepositoryRecord existing, RepositoryRecord updated, boolean nexus, boolean rotated) {
+    AptSettings settings = readAptAttributes(updated);
+    String distribution = settings.distribution();
+    long id = existing.id();
+    if (rotated) {
+      // When enabling proxy re-signing, the first metadata request must verify and materialize
+      // the upstream projection before the worker can sign it.
+      if (existing.type() == RepositoryType.PROXY && !"RESIGN".equals(readAptAttributes(existing).metadataMode())) {
+        return;
+      }
+      // The shared publisher sees the new key and all dirty suites together after commit.
+      Set<String> suites = new LinkedHashSet<>(aptRegistry.listDistributions(id));
+      if (hasConcreteAptDistribution(distribution)) suites.add(distribution);
+      for (String suite : suites) aptRegistry.markSuiteDirty(id, suite, java.time.Instant.now());
+      return;
+    }
+    if (!hasConcreteAptDistribution(distribution)) return;
+    boolean hosted = existing.type() == RepositoryType.HOSTED;
+    if (nexus && settings.equals(readAptAttributes(existing))
+        && java.util.Objects.equals(existing.proxyRemoteUrl(), updated.proxyRemoteUrl())) return;
+    aptRegistry.ensureSuite(id, distribution, java.time.Instant.now());
+    if (hosted || "RESIGN".equals(settings.metadataMode())) {
+      aptRegistry.markSuiteDirty(id, distribution, java.time.Instant.now());
+    }
+  }
+
+  @Transactional
+  public void invalidateCache(RepositoryView view) {
+    if (view.type() == RepositoryType.HOSTED) {
+      throw new RepositoryValidationException("You can invalidate cache of proxy or group repository only");
+    }
+    // Proxy reads (including cached 404s) use the member's generation. Only descend
+    // from the requested group, never from other groups that share a proxy with it.
+    invalidateCacheTree(view.id(), view.type(), new HashSet<>(), new HashSet<>());
+  }
+
+  private void invalidateCacheTree(long id, RepositoryType type, Set<Long> expanded, Set<Long> invalidated) {
+    if (!expanded.add(id)) {
+      return;
+    }
+    if (cacheController != null) {
+      invalidateRepositoryCacheTokensAfterCommit(id, invalidated);
+    }
+    if (type == RepositoryType.GROUP) {
+      for (RepositoryRecord member : repositoryDao.listMembers(id)) {
+        if (member.type() != RepositoryType.HOSTED) {
+          invalidateCacheTree(member.id(), member.type(), expanded, invalidated);
+        }
+      }
+    }
+  }
+
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void delete(String name) {
+    delete(name, null);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public void delete(String name, Long expectedId) {
     RepositoryRecord existing = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
+    if (expectedId != null && !expectedId.equals(existing.id())) {
+      throw new RepositoryNotFoundException(name);
+    }
     List<RepositoryRecord> groups = repositoryDao.listGroupsContaining(existing.id());
     if (!groups.isEmpty()) {
       throw new RepositoryValidationException(
@@ -688,12 +890,13 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional
   public RepositoryView replaceMembers(String name, List<String> memberNames) {
-    RepositoryRecord existing = repositoryDao.findByName(name)
+    RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (existing.type() != RepositoryType.GROUP) {
       throw new RepositoryValidationException("Repository '" + name + "' is not a group");
     }
-    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(memberNames));
+    List<Long> memberIds = resolveMemberIds(name, existing.format(), new GroupSettings(
+        memberNames, RepositoryAttributes.dockerWritableMember(existing.attributes())));
     repositoryDao.replaceMembers(existing.id(), memberIds);
     invalidateNpmGroupAfterCommit(existing.format(), existing.id());
     invalidatePypiGroupAfterCommit(existing.format(), existing.id());
@@ -1006,9 +1209,14 @@ public class RepositoryService implements RepositoryQueries {
   }
 
   private void markAlpineSuitesDirty(long repositoryId) {
+    markAlpineSuitesDirty(repositoryId, false);
+  }
+
+  private void markAlpineSuitesDirty(long repositoryId, boolean publishedOnly) {
     if (alpineRegistry == null) return;
     java.time.Instant now = java.time.Instant.now();
     for (AlpineRegistryDao.SuiteState state : alpineRegistry.listSuites(repositoryId)) {
+      if (publishedOnly && state.publishedRevision() == 0) continue;
       alpineRegistry.markSuiteDirty(repositoryId, state.distribution(), now);
     }
   }
@@ -1018,13 +1226,6 @@ public class RepositoryService implements RepositoryQueries {
     if (format != RepositoryFormat.ALPINE || alpineRegistry == null) return;
     markAlpineSuitesDirty(groupRepositoryId);
     invalidateAlpineContainingGroups(format, groupRepositoryId, new HashSet<>());
-  }
-
-  private void invalidateAlpineMemberAndContainingGroups(
-      RepositoryFormat format, long repositoryId, Set<Long> visited) {
-    if (format != RepositoryFormat.ALPINE || alpineRegistry == null) return;
-    markAlpineSuitesDirty(repositoryId);
-    invalidateAlpineContainingGroups(format, repositoryId, visited);
   }
 
   private void invalidateAlpineContainingGroups(
@@ -1292,15 +1493,19 @@ public class RepositoryService implements RepositoryQueries {
 
   // ---- view assembly --------------------------------------------------------
 
-  private RepositoryView toView(RepositoryRecord record, Map<Long, String> blobStoreNames) {
-    List<String> groupMemberNames = record.type() == RepositoryType.GROUP
+  private static boolean onlineProxy(RepositoryRecord record) {
+    return record.online() && record.type() == RepositoryType.PROXY;
+  }
+
+  private List<String> memberNames(RepositoryRecord record) {
+    return record.type() == RepositoryType.GROUP
         ? repositoryDao.listMembers(record.id()).stream().map(RepositoryRecord::name).toList()
         : List.of();
-    return toView(record, blobStoreNames, groupMemberNames);
   }
 
   private RepositoryView toView(
-      RepositoryRecord record, Map<Long, String> blobStoreNames, List<String> groupMemberNames) {
+      RepositoryRecord record, Map<Long, String> blobStoreNames,
+      List<String> groupMemberNames, boolean remoteAutoBlocked) {
     String blobStoreName = record.blobStoreId() == null
         ? null
         : blobStoreNames.get(record.blobStoreId());
@@ -1325,7 +1530,8 @@ public class RepositoryService implements RepositoryQueries {
       case HOSTED -> hosted = new HostedSettings(
           record.writePolicy(), record.versionPolicy(), record.layoutPolicy());
       case PROXY -> proxy = readProxyAttributesOrDefaults(record);
-      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames);
+      case GROUP -> group = new GroupSettings(groupMemberNames == null ? List.of() : groupMemberNames,
+          RepositoryAttributes.dockerWritableMember(record.attributes()));
     }
 
     return new RepositoryView(
@@ -1334,10 +1540,11 @@ public class RepositoryService implements RepositoryQueries {
         blobStoreName, record.strictContentTypeValidation(), url,
         hosted, proxy, raw, docker, cargo, group, apt, alpine, pypi,
         record.format() == RepositoryFormat.YUM && record.type() == RepositoryType.HOSTED
-            ? new YumSettings(YumMetadataDepth.read(record.attributes())) : null,
+            ? new YumSettings(YumMetadataDepth.read(record.attributes()),
+                RepositoryAttributes.yumDeployPolicy(record.attributes())) : null,
         record.format() == RepositoryFormat.CONAN && record.type() != RepositoryType.GROUP
             ? ConanManifestPolicy.read(record.attributes()) : null,
-        routingRules == null ? null : routingRules.name(record.routingRuleId()));
+        routingRules == null ? null : routingRules.name(record.routingRuleId()), remoteAutoBlocked);
   }
 
   private Map<Long, String> blobStoreNameIndex() {
@@ -1447,6 +1654,18 @@ public class RepositoryService implements RepositoryQueries {
     return depth;
   }
 
+  private static Map<String, Object> yumAttributes(
+      YumSettings settings, int depth, Map<String, Object> currentAttributes) {
+    try {
+      String policy = settings == null || settings.deployPolicy() == null
+          ? RepositoryAttributes.yumDeployPolicy(currentAttributes)
+          : RepositoryAttributes.normalizeYumDeployPolicy(settings.deployPolicy());
+      return Map.of("repodataDepth", depth, "deployPolicy", policy);
+    } catch (IllegalArgumentException e) {
+      throw new RepositoryValidationException(e.getMessage());
+    }
+  }
+
   private static PypiSettings normalizePypi(PypiSettings settings) {
     String configured = settings == null ? null : settings.indexPath();
     try {
@@ -1474,6 +1693,13 @@ public class RepositoryService implements RepositoryQueries {
     return normalizePypi(new PypiSettings(indexPath == null ? null : indexPath.toString()));
   }
 
+  // Nexus can persist "*" for either recipe. Only named suites have metadata.
+  private static boolean hasConcreteAptDistribution(String distribution) {
+    return distribution != null && !distribution.isBlank() && !"*".equals(distribution);
+  }
+
+  // Read stored settings without applying write rules. An imported value must remain visible
+  // and editable even if it would be rejected when creating a repository.
   private static AptSettings normalizeApt(AptSettings input, RepositoryType type) {
     boolean hosted = type == RepositoryType.HOSTED;
     AptSettings source = input == null
@@ -1498,7 +1724,6 @@ public class RepositoryService implements RepositoryQueries {
     for (String architecture : rawArchitectures) {
       String normalized = architecture == null
           ? "" : architecture.trim().toLowerCase(java.util.Locale.ROOT);
-      requireAptSegment("architecture", normalized, 64);
       architectures.add(normalized);
     }
     boolean flat = Boolean.TRUE.equals(source.flat());
@@ -1507,19 +1732,36 @@ public class RepositoryService implements RepositoryQueries {
     String metadataMode = source.metadataMode() == null || source.metadataMode().isBlank()
         ? (hosted ? "RESIGN" : "PASSTHROUGH")
         : source.metadataMode().trim().toUpperCase(java.util.Locale.ROOT);
+    return new AptSettings(
+        distribution, component, List.copyOf(architectures), flat, enforce, metadataMode,
+        source.validUntilDays(), aptText(source.origin()), aptText(source.label()));
+  }
+
+  private static void validateApt(AptSettings settings, RepositoryType type, AptSettings previous) {
+    boolean hosted = type == RepositoryType.HOSTED;
+    String distribution = settings.distribution();
+    for (String architecture : settings.architectures()) {
+      requireAptSegment("architecture", architecture, 64);
+    }
     if (hosted && distribution.isBlank()) {
       throw new RepositoryValidationException("apt.distribution is required for hosted repositories");
     }
-    if (enforce && distribution.isBlank()) {
+    if (settings.enforceDistribution() && distribution.isBlank()) {
       throw new RepositoryValidationException(
           "apt.distribution is required when apt.enforceDistribution is enabled");
     }
-    if (!distribution.isBlank()) requireAptSegment("distribution", distribution, 128);
-    requireAptSegment("component", component, 128);
-    if (hosted && flat) {
+    // Only an imported hosted repository may keep its existing wildcard.
+    boolean keepHostedWildcard = hosted && "*".equals(distribution)
+        && previous != null && "*".equals(previous.distribution());
+    if (!keepHostedWildcard && (hosted || hasConcreteAptDistribution(distribution))) {
+      requireAptSegment("distribution", distribution, 128);
+    }
+    requireAptSegment("component", settings.component(), 128);
+    String metadataMode = settings.metadataMode();
+    if (hosted && settings.flat()) {
       throw new RepositoryValidationException("apt.flat is only supported for proxy repositories");
     }
-    if (!hosted && flat && "RESIGN".equals(metadataMode)) {
+    if (!hosted && settings.flat() && "RESIGN".equals(metadataMode)) {
       throw new RepositoryValidationException(
           "apt.flat proxy repositories only support PASSTHROUGH metadata");
     }
@@ -1530,21 +1772,17 @@ public class RepositoryService implements RepositoryQueries {
       throw new RepositoryValidationException(
           "apt.metadataMode must be PASSTHROUGH or RESIGN");
     }
-    Integer validUntilDays = source.validUntilDays();
+    Integer validUntilDays = settings.validUntilDays();
     if (validUntilDays != null && (validUntilDays < 0 || validUntilDays > 3650)) {
       throw new RepositoryValidationException("apt.validUntilDays must be between 0 and 3650");
     }
-    String origin = boundedAptText("origin", source.origin(), "kkRepo", 128);
-    String label = boundedAptText("label", source.label(), "kkRepo", 128);
-    return new AptSettings(
-        distribution, component, List.copyOf(architectures), flat, enforce, metadataMode,
-        validUntilDays, origin, label);
+    validateAptText("origin", settings.origin());
+    validateAptText("label", settings.label());
   }
 
   private static AptSettings mergeApt(
-      AptSettings base, AptSettings incoming, RepositoryType type) {
-    if (incoming == null) return normalizeApt(base, type);
-    AptSettings current = normalizeApt(base, type);
+      AptSettings current, AptSettings incoming, RepositoryType type) {
+    if (incoming == null) return current;
     return normalizeApt(new AptSettings(
         incoming.distribution() == null ? current.distribution() : incoming.distribution(),
         incoming.component() == null ? current.component() : incoming.component(),
@@ -1604,14 +1842,15 @@ public class RepositoryService implements RepositoryQueries {
     }
   }
 
-  private static String boundedAptText(
-      String field, String value, String fallback, int maxLength) {
-    String normalized = value == null || value.isBlank() ? fallback : value.trim();
-    if (normalized.length() > maxLength || normalized.indexOf('\0') >= 0
-        || normalized.indexOf('\r') >= 0 || normalized.indexOf('\n') >= 0) {
+  private static String aptText(String value) {
+    return value == null || value.isBlank() ? "kkRepo" : value.trim();
+  }
+
+  private static void validateAptText(String field, String value) {
+    if (value.length() > 128 || value.indexOf('\0') >= 0
+        || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
       throw new RepositoryValidationException("Invalid apt." + field);
     }
-    return normalized;
   }
 
   private static AlpineSettings normalizeAlpine(
@@ -1709,7 +1948,14 @@ public class RepositoryService implements RepositoryQueries {
   }
 
   private static void validateAlpineOperationalSettings(
-      AlpineSettings settings, RepositoryType type, boolean online) {
+      AlpineSettings settings, RepositoryType type, boolean online, boolean nexus) {
+    if (nexus && !settings.upstreamPublicKeys().isEmpty()) {
+      try {
+        AlpineIndexArchive.validateTrustedKeys(settings.upstreamPublicKeys());
+      } catch (IllegalArgumentException invalid) {
+        throw new RepositoryValidationException(invalid.getMessage());
+      }
+    }
     if (online && type == RepositoryType.PROXY && "RESIGN".equals(settings.metadataMode())
         && (!settings.verifyUpstreamSignatures() || settings.upstreamPublicKeys().isEmpty())) {
       throw new RepositoryValidationException(
@@ -1832,7 +2078,25 @@ public class RepositoryService implements RepositoryQueries {
     return normalized;
   }
 
+  private static void applyGroupSettings(
+      RepositoryRecipe recipe, GroupSettings group, Map<String, Object> attributes) {
+    if (group == null) return;
+    if (group.writableMember() != null
+        && (recipe.format() != RepositoryFormat.DOCKER || recipe.type() != RepositoryType.GROUP)) {
+      throw new RepositoryValidationException("group.writableMember is only supported for Docker groups");
+    }
+    if (recipe.format() == RepositoryFormat.DOCKER && recipe.type() == RepositoryType.GROUP) {
+      attributes.put("group", group.writableMember() == null
+          ? Map.of() : Map.of("writableMember", group.writableMember()));
+    }
+  }
+
   private List<Long> resolveMemberIds(String groupName, RepositoryFormat format, GroupSettings group) {
+    if (group != null && group.writableMember() != null
+        && (group.memberNames() == null || group.memberNames().isEmpty()
+            || !group.writableMember().equals(group.memberNames().getFirst()))) {
+      throw new RepositoryValidationException("group.writableMember must be the first member of the group");
+    }
     if (group == null || group.memberNames() == null) {
       return List.of();
     }
@@ -1857,6 +2121,9 @@ public class RepositoryService implements RepositoryQueries {
       if (member.format() != format) {
         badFormat.add(memberName);
         continue;
+      }
+      if (memberName.equals(group.writableMember()) && member.type() != RepositoryType.HOSTED) {
+        throw new RepositoryValidationException("group.writableMember must be a Docker hosted repository");
       }
       if (member.type() == RepositoryType.GROUP && !supportsNestedGroups(format)) {
         nested.add(memberName);

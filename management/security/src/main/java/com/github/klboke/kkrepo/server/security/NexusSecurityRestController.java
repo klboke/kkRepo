@@ -97,8 +97,9 @@ public class NexusSecurityRestController {
   public List<NexusUserSource> userSources() {
     Map<String, NexusUserSource> sources = new LinkedHashMap<>();
     for (RealmView realm : securityService.listRealms()) {
-      String source = sourceForRealm(realm);
-      sources.putIfAbsent(source, new NexusUserSource(source, realm.name()));
+      String source = restSource(sourceForRealm(realm));
+      sources.putIfAbsent(source, new NexusUserSource(source,
+          "default".equals(source) ? NEXUS_AUTHENTICATING_REALM : realm.name()));
     }
     return List.copyOf(sources.values());
   }
@@ -652,7 +653,7 @@ public class NexusSecurityRestController {
         user.firstName(),
         user.lastName(),
         user.email(),
-        user.source(),
+        restSource(user.source()),
         toNexusStatus(user.status()),
         user.external(),
         NexusExternalRoles.visibleRoles(user),
@@ -678,11 +679,11 @@ public class NexusSecurityRestController {
   private NexusRole toNexusRole(RoleView role) {
     return new NexusRole(
         role.roleId(),
-        role.source(),
+        restSource(role.source()),
         defaultString(role.name(), role.roleId()),
         defaultString(role.description(), role.roleId()),
         toSet(role.privileges()),
-        toSet(role.roles()));
+        toSet(role.roles()), role.readOnly());
   }
 
   private PrivilegeCommand toPrivilegeCommand(String type, String privilegeId, NexusPrivilege request) {
@@ -759,7 +760,8 @@ public class NexusSecurityRestController {
         privilege.readOnly(),
         pattern,
         domain,
-        actions,
+        actions == null ? null : expandedActions(actions).stream()
+            .map(NexusSecurityRestController::baseAction).map(NexusSecurityRestController::actionName).toList(),
         format,
         repository,
         contentSelector,
@@ -774,6 +776,12 @@ public class NexusSecurityRestController {
       return normalized;
     }
     return "local".equalsIgnoreCase(realm.realmId()) ? DEFAULT_SOURCE : realm.realmId();
+  }
+
+  // Provider state keys users by the exact (userId, source) pair returned by Nexus.
+  // Keep the local persistence identity and UI aliases separate from the REST representation.
+  private static String restSource(String source) {
+    return DEFAULT_SOURCE.equals(source) ? "default" : source;
   }
 
   private static String normalizeSource(String source) {

@@ -23,7 +23,7 @@ class BrowseNodeDaoTest {
         ByteBuffer.wrap(HashColumns.pathHash("com")), new ExistingRow(10L, true),
         ByteBuffer.wrap(HashColumns.pathHash("com/acme")), new ExistingRow(11L, true),
         ByteBuffer.wrap(HashColumns.pathHash("com/acme/app.jar")), new ExistingRow(12L, false)));
-    BrowseNodeDao dao = new JdbcBrowseNodeDao(jdbcTemplate);
+    BrowseNodeDao dao = new JdbcBrowseNodeDao(jdbcTemplate, true);
 
     dao.upsertPathAncestors(7L, "com/acme/app.jar", 101L, 201L);
 

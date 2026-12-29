@@ -8,7 +8,7 @@
             <form class="token-panel token-form" id="my-token-form" novalidate>
               <label>
                 <span>Domain</span>
-                <select id="my-token-domain">
+                <kk-picker><select id="my-token-domain" hidden>
                   <option value="NpmToken">NpmToken</option>
                   <option value="CargoToken">CargoToken</option>
                   <option value="NuGetApiKey">NuGetApiKey</option>
@@ -16,7 +16,7 @@
                   <option value="RubyGemsApiKey">RubyGemsApiKey</option>
                   <option value="GenericToken">GenericToken</option>
                   <option value="UserToken">UserToken (docker login and other Basic clients)</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span>Display name <span class="required-mark">*</span></span>

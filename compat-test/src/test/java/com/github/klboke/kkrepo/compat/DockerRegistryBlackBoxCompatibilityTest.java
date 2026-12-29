@@ -25,6 +25,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DockerRegistryBlackBoxCompatibilityTest {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -32,6 +34,35 @@ class DockerRegistryBlackBoxCompatibilityTest {
       .connectTimeout(Duration.ofSeconds(20))
       .followRedirects(HttpClient.Redirect.NEVER)
       .build();
+
+  @Test
+  void writableGroupPushIsReadableFromGroupAndDesignatedHostedConnector() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.enabled() && config.configured() && config.writeEnabled()
+        && config.nexusGroupEndpoint().isPresent() && config.nexusPlusGroupEndpoint().isPresent()
+        && Boolean.parseBoolean(setting("compat.docker.writableGroup", "COMPAT_DOCKER_WRITABLE_GROUP")
+            .orElse("false")), "Requires a licensed Nexus writable group and matching kkRepo connectors");
+    String image = config.uploadImage() + "/group-" + System.nanoTime();
+    byte[] layer = image.getBytes(StandardCharsets.UTF_8);
+    String digest = "sha256:" + sha256(layer);
+    byte[] manifest = singleLayerManifest(digest, layer.length).getBytes(StandardCharsets.UTF_8);
+    String path = image + "/manifests/v1";
+    for (var pair : List.of(List.of(config.nexusGroup(), config.nexus()),
+        List.of(config.nexusPlusGroup(), config.nexusPlus()))) {
+      Endpoint group = pair.getFirst();
+      pushBlob(group, image, "sha256:" + sha256(new byte[0]), new byte[0], true);
+      pushBlob(group, image, digest, layer, true);
+      Exchange published = put(group, group.v2(path), DockerConstants.MEDIA_TYPE_OCI_MANIFEST, manifest, true);
+      assertEquals(201, published.status(), group.name());
+      for (Endpoint endpoint : pair) {
+        Exchange fetched = get(endpoint, endpoint.v2(path), dockerAccept(), true);
+        assertEquals(200, fetched.status(), endpoint.name());
+        assertEquals("sha256:" + sha256(manifest), fetched.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+        assertArrayEquals(manifest, fetched.body());
+        assertArrayEquals(layer, get(endpoint, endpoint.v2(image + "/blobs/" + digest), "*/*", true).body());
+      }
+    }
+  }
 
   @Test
   void hostedTagPaginationMatchesNexus() throws Exception {
@@ -94,8 +125,9 @@ class DockerRegistryBlackBoxCompatibilityTest {
     }
   }
 
-  @Test
-  void wholeBlobFinalPutReturnsTheDigestAndDownloadableContent() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void wholeBlobInPatchOrFinalPutReturnsTheDigestAndDownloadableContent(boolean singlePatch) throws Exception {
     CompatConfig config = CompatConfig.load();
     assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),
         "Docker write compatibility is not configured");
@@ -106,11 +138,53 @@ class DockerRegistryBlackBoxCompatibilityTest {
       Exchange started = post(endpoint, endpoint.v2(image + "/blobs/uploads/"), true);
       assertEquals(202, started.status());
       String location = started.header("Location").orElseThrow();
+      if (singlePatch) {
+        Exchange staged = patch(endpoint, endpoint.resolve(location), "application/octet-stream", body, true);
+        assertEquals(202, staged.status());
+        assertEquals("0-" + (body.length - 1), staged.header("Range").orElseThrow());
+        location = staged.header("Location").orElseThrow();
+      }
       Exchange complete = put(endpoint, endpoint.resolve(location + (location.contains("?") ? "&" : "?")
-          + "digest=" + encode(digest)), "application/octet-stream", body, true);
+          + "digest=" + encode(digest)), "application/octet-stream", singlePatch ? new byte[0] : body, true);
       assertEquals(201, complete.status());
       assertEquals(digest, complete.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
       Exchange downloaded = get(endpoint, endpoint.v2(image + "/blobs/" + digest), "*/*", true);
+      assertEquals(200, downloaded.status());
+      assertArrayEquals(body, downloaded.body());
+    }
+  }
+
+  @Test
+  void closingPutAppendsTheFinalChunkToPatchedBytes() throws Exception {
+    CompatConfig config = CompatConfig.load();
+    assumeTrue(config.enabled() && config.configured() && config.writeEnabled(),
+        "Docker write compatibility is not configured");
+    String image = config.repositoryPath(config.uploadImage() + "/final-chunk-" + System.nanoTime());
+    byte[] prefix = image.getBytes(StandardCharsets.UTF_8);
+    byte[] tail = "-tail".getBytes(StandardCharsets.UTF_8);
+    byte[] body = (image + "-tail").getBytes(StandardCharsets.UTF_8);
+    String digest = "sha256:" + sha256(body);
+    for (Endpoint endpoint : List.of(config.nexus(), config.nexusPlus())) {
+      Exchange started = post(endpoint, endpoint.v2(image + "/blobs/uploads/"), true);
+      assertEquals(202, started.status());
+      URI upload = endpoint.resolve(started.header("Location").orElseThrow());
+      Exchange patched = send(auth(endpoint, true, HttpRequest.newBuilder(upload)
+          .timeout(Duration.ofSeconds(60))
+          .header("Content-Type", "application/octet-stream")
+          .header("Content-Range", "0-" + (prefix.length - 1))
+          .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(prefix))));
+      assertEquals(202, patched.status());
+      assertEquals("0-" + (prefix.length - 1), patched.header("Range").orElseThrow());
+      String location = patched.header("Location").orElseThrow();
+      URI close = endpoint.resolve(location + (location.contains("?") ? "&" : "?") + "digest=" + encode(digest));
+      Exchange completed = send(auth(endpoint, true, HttpRequest.newBuilder(close)
+          .timeout(Duration.ofSeconds(60))
+          .header("Content-Type", "application/octet-stream")
+          .header("Content-Range", prefix.length + "-" + (body.length - 1))
+          .PUT(HttpRequest.BodyPublishers.ofByteArray(tail))));
+      assertEquals(201, completed.status());
+      assertEquals(digest, completed.header(DockerConstants.CONTENT_DIGEST_HEADER).orElseThrow());
+      Exchange downloaded = get(endpoint, endpoint.resolve(completed.header("Location").orElseThrow()), "*/*", true);
       assertEquals(200, downloaded.status());
       assertArrayEquals(body, downloaded.body());
     }

@@ -24,7 +24,7 @@ function harness() {
   vm.runInContext(declarations(
     "cleanupRuleBadges", "cleanupRepositoryCandidates", "refreshCleanupCapabilityHelp",
     "cleanupOptionalNumber", "cleanupPolicyPayload", "cleanupRunRuleSnapshot", "cleanupRunNotes",
-    "showEditCleanupPolicyForm", "saveCleanupPolicy",
+    "showEditCleanupPolicyForm", "saveCleanupPolicy", "cleanupDecisionReason",
   ), context);
   element('cleanup-policy-format').value = 'maven2';
   element('cleanup-policy-mode').value = 'MAVEN_SNAPSHOT_BUILDS';
@@ -188,4 +188,61 @@ test('format-specific cleanup fields round trip through the payload and preview'
   assert.equal(rules.protectedTagPattern, undefined);
   assert.equal(rules.releaseType, 'PRERELEASE');
   assert.match(context.cleanupRunRuleSnapshot(rules), /PRERELEASE/);
+});
+
+test('only a configured component download rule can opt in to using update times', () => {
+  const { context, element } = harness();
+  const field = element('cleanup-policy-download-fallback-field');
+  const checkbox = element('cleanup-policy-download-fallback');
+  checkbox.checked = true;
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(field.hidden, true);
+  assert.equal(context.cleanupPolicyPayload().criteria.snapshot.useLastUpdatedForMissingDownloads, undefined);
+
+  element('cleanup-policy-mode').value = 'COMPONENT';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(field.hidden, false);
+  assert.equal(checkbox.disabled, false);
+  const rules = context.cleanupPolicyPayload().criteria;
+  assert.equal(rules.useLastUpdatedForMissingDownloads, true);
+  assert.match(context.cleanupRunRuleSnapshot(rules), /Enabled/);
+  checkbox.checked = false;
+  assert.equal(context.cleanupPolicyPayload().criteria.useLastUpdatedForMissingDownloads, false);
+
+  element('cleanup-policy-downloaded-days').value = '';
+  context.refreshCleanupCapabilityHelp();
+  assert.equal(field.hidden, true);
+  assert.equal(context.cleanupPolicyPayload().criteria.useLastUpdatedForMissingDownloads, undefined);
+});
+
+test('editing legacy policies never enables the fallback left checked by another form', () => {
+  const { context, element } = harness();
+  const policy = { name: 'apk', format: 'alpine',
+    criteria: { lastDownloadedOlderThanDays: 7, useLastUpdatedForMissingDownloads: true } };
+  Object.assign(context, {
+    cleanupPolicyView: () => ({ policy }), populateCleanupTimeZoneOptions() {}, populateCleanupFormatOptions() {},
+    refreshCleanupRepositoryOptions() {}, refreshCleanupScheduleFields() {}, scheduleCleanupSchedulePreview() {},
+    openFormModal() {},
+  });
+  context.showEditCleanupPolicyForm(3);
+  assert.equal(element('cleanup-policy-download-fallback').checked, true);
+  delete policy.criteria.useLastUpdatedForMissingDownloads;
+  context.showEditCleanupPolicyForm(4);
+  assert.equal(context.cleanupPolicyPayload().criteria.useLastUpdatedForMissingDownloads, false);
+  assert.match(context.cleanupRunRuleSnapshot(policy.criteria), /Disabled/);
+});
+
+test('run decisions identify the date used and preserve escaped reasons for other rules and historical runs', () => {
+  const { context } = harness();
+  context.formatDateTime = value => 'formatted ' + value;
+  context.escapeHtml = value => String(value).replaceAll('<', '&lt;');
+  const reason = { downloadAgeAt: '2026-08-24', downloadAgeSource: 'LAST_UPDATED', protectionReason: '<hold>' };
+  const html = context.cleanupDecisionReason({ reason });
+  assert.match(html, /Last updated.*formatted 2026-08-24/);
+  assert.match(html, /&lt;hold>/);
+  assert.doesNotMatch(html, /LAST_UPDATED|<hold>/);
+  reason.downloadAgeSource = 'LAST_DOWNLOADED';
+  assert.match(context.cleanupDecisionReason({ reason }), /Last downloaded/);
+  assert.equal(context.cleanupDecisionReason({ reason, errorSummary: '<failed>' }), '&lt;failed>');
+  assert.equal(context.cleanupDecisionReason({ reason: { retainCount: 1 } }), '{"retainCount":1}');
 });

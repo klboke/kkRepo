@@ -36,6 +36,10 @@ public class NexusAssetAuthorizer {
     this.securityService = securityService;
   }
 
+  public String requireUserId(HttpServletRequest request) {
+    return requireSubject(request).userId();
+  }
+
   public void requireSearch(HttpServletRequest request) {
     AuthenticatedSubject subject = requireSubject(request);
     String permission = "nexus:search:read";
@@ -124,7 +128,7 @@ public class NexusAssetAuthorizer {
     }
     Optional<AuthenticatedSubject> subject = authenticationService.authenticate(request);
     if (subject.isEmpty() && !authenticationService.hasPresentedCredentials(request)) {
-      subject = authenticationService.authenticateAnonymous();
+      subject = authenticationService.authenticateAnonymous(request);
       if (subject.isPresent()) {
         request.setAttribute(ANONYMOUS_ATTRIBUTE, Boolean.TRUE);
       }

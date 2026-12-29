@@ -37,6 +37,18 @@ dnf makecache --disablerepo='*' --enablerepo=kkrepo
 dnf install --enablerepo=kkrepo demo-package
 ```
 
+## 签名仓库元数据
+
+Proxy 和 Group 仓库可在 `POST /service/rest/v1/repositories/yum/{type}` 或对应的具名 `PUT` 请求中，
+通过 `yumSigning.keypair` 传入 ASCII 装甲格式的 OpenPGP 私钥，并按需提供 `yumSigning.passphrase`。
+读取配置时仅显示 `****`，不返回口令。更新时省略签名配置或回传占位符会保留现有密钥。
+Hosted 仓库不接受该签名配置。
+
+通过可信渠道向客户端分发公钥，配置 `gpgkey` 并启用 `repo_gpgcheck=1`。DNF 会使用仓库根目录
+或发行版子目录中的 `repodata/repomd.xml.asc` 校验对应的 XML。此签名只覆盖仓库元数据，
+RPM 软件包的签名校验仍由 `gpgcheck` 控制。所有副本及备份恢复环境须使用相同的
+`KKREPO_CREDENTIAL_SECRET` 解密签名密钥。
+
 ## 发布 RPM
 
 直接上传到 hosted，或使用 Admin UI/component upload：
@@ -48,6 +60,20 @@ curl -u alice:"$KKREPO_PASSWORD" \
 ```
 
 只有 hosted 接受发布。Package path 应保持稳定，使外部脚本和仓库 metadata 指向同一 asset。
+
+## Hosted 仓库的布局策略
+
+管理台新建仓库时，**布局策略**默认选中 **Strict**，允许上传 RPM 和
+`repodata/comps.xml`、`repodata/comps.xml.gz` 等软件包组定义文件。
+其他路径会在写入前返回 HTTP 400。切换策略不会删除已有文件，也不会触发仓库元数据重建。
+
+用 `mvn deploy:deploy-file` 发布 RPM 时，请选择 **Permissive**，允许 Maven 同时上传 POM、
+`maven-metadata.xml` 及其校验文件。启用禁止重复部署（`ALLOW_ONCE`）后，Maven 仍可刷新
+元数据和校验文件，已发布的 RPM 和 POM 则不能覆盖。
+
+Hosted 仓库 API 的 `yum.deployPolicy` 支持 `STRICT` 和 `PERMISSIVE`。
+通过 API 新建仓库时省略该字段，以及升级前未保存策略的仓库，均沿用宽松行为。
+更新时省略该字段会保留当前策略。从 Nexus 迁移仓库配置时会保留源仓库明确指定的策略。
 
 ## 按发行版生成子目录元数据
 

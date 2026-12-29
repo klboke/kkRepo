@@ -26,6 +26,16 @@ public class ComponentDaoAdapter implements ComponentDao {
   }
 
   @Override
+  public boolean lockComponentsForDeletion(long repositoryId, List<Long> componentIds) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public void deleteEmptyComponents(long repositoryId, List<Long> componentIds) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public int deleteIfNoAssets(long arg0) {
     throw new UnsupportedOperationException();
   }

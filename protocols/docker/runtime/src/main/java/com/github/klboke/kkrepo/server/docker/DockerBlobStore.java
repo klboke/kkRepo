@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import java.io.InputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +30,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -157,23 +159,30 @@ public class DockerBlobStore {
       String contentType,
       String createdBy,
       String createdByIp) {
-    return putVerifiedBlob(runtime, digest, body, size, contentType, createdBy, createdByIp, this::executePersist);
+    return putVerifiedBlob(runtime, digest, body, size, contentType, createdBy, createdByIp, null, this::executePersist);
   }
 
   /** Verifies/stores bytes first, then lets the upload owner atomically publish metadata and session state. */
   StoredBlob putVerifiedBlob(
       RepositoryRuntime runtime, DockerDigest digest, InputStream body, long size, String contentType,
-      String createdBy, String createdByIp,
+      String createdBy, String createdByIp, BlobReference stagedChunk,
       Function<Supplier<StoredBlob>, StoredBlob> publication) {
     if (!digest.isSha256()) {
       throw new DockerProtocolException(DockerErrorCode.DIGEST_INVALID, "only sha256 blobs are supported", 400);
     }
     try (VerifyingInputStream verified = new VerifyingInputStream(body, digest, size)) {
-      boolean reuseCandidate = assetDao.findReusableBlobBySha256(
-          runtime.blobStoreId(), digest.hex(), size).isPresent();
-      StoredBlob stored = reuseCandidate
-          ? verifyAndReuseBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication)
-          : storeVerifiedBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      StoredBlob stored;
+      if (stagedChunk != null) {
+        // The immutable PATCH object is already durable. Verify its contents before taking the session lock.
+        verified.transferTo(OutputStream.nullOutputStream());
+        verified.verifyDigest();
+        stored = publication.apply(() -> persistBlob(
+            runtime, digest, stagedChunk, size, contentType, createdBy, createdByIp));
+      } else if (assetDao.findReusableBlobBySha256(runtime.blobStoreId(), digest.hex(), size).isPresent()) {
+        stored = verifyAndReuseBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      } else {
+        stored = storeVerifiedBlob(runtime, digest, verified, size, contentType, createdBy, createdByIp, publication);
+      }
       recordDigest(runtime, "verified_blob", "success");
       return stored;
     } catch (RuntimeException e) {
@@ -183,6 +192,12 @@ public class DockerBlobStore {
       recordDigest(runtime, "verified_blob", "failure");
       throw new UncheckedIOException(e);
     }
+  }
+
+  void discardUnregisteredChunk(RepositoryRuntime runtime, BlobReference chunk) {
+    // A concurrent completion may already have transferred this key and removed its session.
+    BlobTransactionCleanup.deleteIfUnreferenced(
+        assetDao, storage(runtime), runtime.blobStoreId(), chunk, "Docker chunk append failure");
   }
 
   private StoredBlob verifyAndReuseBlob(
@@ -247,12 +262,8 @@ public class DockerBlobStore {
     if (!sameBlobStore(target, source)) {
       return Optional.empty();
     }
-    Optional<StoredBlob> sourceBlob = findBlob(source, digest);
-    if (sourceBlob.isEmpty()) {
-      return Optional.empty();
-    }
-    return Optional.of(executePersist(() -> persistBlobRecordReuse(
-        target, digest, sourceBlob.get().blob(), imageName, createdBy, createdByIp)));
+    return findBlob(source, digest).flatMap(blob ->
+        mountBlob(target, source, blob, digest, imageName, createdBy, createdByIp));
   }
 
   public Optional<StoredBlob> mountBlob(
@@ -266,8 +277,58 @@ public class DockerBlobStore {
     if (sourceBlob == null || !sameBlobStore(target, source)) {
       return Optional.empty();
     }
-    return Optional.of(executePersist(() -> persistBlobRecordReuse(
-        target, digest, sourceBlob.blob(), imageName, createdBy, createdByIp)));
+    return linkLiveBlob(target, sourceBlob.blob(), digest, imageName, createdBy, createdByIp);
+  }
+
+  // A lookup before publication is only a hint. Cleanup may have reclaimed that row in the meantime.
+  private Optional<StoredBlob> linkLiveBlob(RepositoryRuntime writer, AssetBlobRecord blob, DockerDigest digest,
+      String imageName, String user, String remoteAddr) {
+    return executePersist(() -> assetDao.findReusableBlobBySha256(writer.blobStoreId(), digest.hex(), blob.size())
+        .map(live -> persistBlobRecordReuse(writer, digest, live, imageName, user, remoteAddr)));
+  }
+
+  Map<DockerDigest, AssetBlobRecord> findGroupBlobs(RepositoryRuntime member, List<DockerDigest> digests) {
+    var checksums = digests.stream().filter(DockerDigest::isSha256).map(DockerDigest::hex).toList();
+    var byHash = assetDao.findDockerBlobsBySha256(member.id(), checksums);
+    Map<DockerDigest, AssetBlobRecord> found = new LinkedHashMap<>();
+    for (var digest : digests) {
+      if (!digest.isSha256()) {
+        findBlob(member, digest).ifPresent(stored -> found.put(digest, stored.blob()));
+      } else if (byHash.containsKey(digest.hex())) {
+        found.put(digest, byHash.get(digest.hex()));
+      }
+    }
+    return found;
+  }
+
+  /** The caller bounds the batch. Never hold database locks across storage reads or digest verification. */
+  void importGroupBlobs(RepositoryRuntime writer, Map<DockerDigest, AssetBlobRecord> sources,
+      String imageName, String user, String remoteAddr) {
+    Map<String, Long> sizes = new LinkedHashMap<>();
+    sources.forEach((digest, blob) -> {
+      if (writer.blobStoreId().equals(blob.blobStoreId())) {
+        sizes.put(digest.hex(), blob.size());
+      } else {
+        putVerifiedBlob(writer, digest, openBlob(blob), blob.size(), contentType(blob), user, remoteAddr);
+      }
+    });
+    if (sizes.isEmpty()) return;
+    var local = sources.entrySet().stream().filter(e -> writer.blobStoreId().equals(e.getValue().blobStoreId()))
+        .map(Map.Entry::getKey).toList();
+    executePersist(() -> {
+      // The source lookup is only a hint. Lock live rows in primary key order on every retry.
+      var live = assetDao.findReusableBlobsBySha256(writer.blobStoreId(), sizes);
+      var existing = assetDao.findAssetsByPaths(writer.id(), local.stream().map(this::blobPath).toList());
+      for (var digest : local) {
+        var blob = live.get(digest.hex());
+        if (blob == null) {
+          throw new DockerProtocolException(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, digest.value(), 400);
+        }
+        persistBlobRecordReuse(writer, digest, blob, imageName, user, remoteAddr,
+            Optional.ofNullable(existing.get(blobPath(digest))));
+      }
+      return null;
+    });
   }
 
   private StoredBlob persistBlob(
@@ -309,10 +370,15 @@ public class DockerBlobStore {
       String imageName,
       String createdBy,
       String createdByIp) {
+    return persistBlobRecordReuse(runtime, digest, blob, imageName, createdBy, createdByIp,
+        assetDao.findAssetByPath(runtime.id(), blobPath(digest)));
+  }
+
+  private StoredBlob persistBlobRecordReuse(RepositoryRuntime runtime, DockerDigest digest, AssetBlobRecord blob,
+      String imageName, String createdBy, String createdByIp, Optional<AssetRecord> existing) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, blobPath(digest));
     Instant now = Instant.now();
     String path = blobPath(digest);
-    Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path);
     Map<String, Object> attrs = new LinkedHashMap<>();
     attrs.put("docker", Map.of(
         "digest", digest.value(),

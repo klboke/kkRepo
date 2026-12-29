@@ -24,7 +24,26 @@
               <div><span>Pending cleanup</span><strong id="blobstore-usage-pending">…</strong></div>
             </div>
           </div>
-          <div class="form-modal" id="blobstore-form-modal" data-form-id="blobstore-form" role="dialog" aria-modal="true" aria-labelledby="blobstore-form-title" hidden>
+          <div class="nx-table-frame fixed-table-frame">
+            <table class="nx-table blobstores-table usage-table">
+              <thead>
+                <tr>
+                  <th class="icon-column"></th>
+                  <th aria-sort="ascending"><button class="repo-sort-button is-active" data-blobstore-sort="name" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up" aria-hidden="true"></span><span>Name</span></button></th>
+                  <th>Engine / Type</th>
+                  <th>Health</th>
+                  <th class="inventory-count" title="Registered blobs; shared blobs count once. Includes blobs awaiting cleanup." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="blobCount" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Blob Count</span></button></th>
+                  <th class="inventory-count" aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="totalBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Stored size</span></button></th>
+                  <th class="inventory-count" title="Soft-deleted blobs still waiting for physical cleanup. This space has not been freed yet." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="pendingDeletionBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Pending cleanup</span></button></th>
+                  <th>Storage location</th>
+                  <th class="actions-column">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="blobstore-table"></tbody>
+            </table>
+          </div>
+        </section>
+        <div class="form-modal" id="blobstore-form-modal" data-form-id="blobstore-form" role="dialog" aria-modal="true" aria-labelledby="blobstore-form-title" hidden>
             <div class="form-modal-backdrop" data-modal-dismiss="blobstore-form"></div>
             <div class="form-modal-panel">
               <button class="form-modal-close" data-modal-dismiss="blobstore-form" type="button" aria-label="Close dialog" title="Close dialog"><span class="lucide-icon icon-x" aria-hidden="true"></span></button>
@@ -37,12 +56,12 @@
               </label>
               <label>
                 <span>Engine</span>
-                <select id="blobstore-engine" name="engine">
+                <kk-picker><select id="blobstore-engine" name="engine" hidden>
                   <option value="aws-s3">AWS S3 SDK</option>
                   <option value="oss-native">OSS Native SDK</option>
                   <option value="azure">Azure Blob Storage</option>
                   <option value="file">File</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="object-store-only">
                 <span>Endpoint <span class="required-mark">*</span></span>
@@ -70,14 +89,16 @@
               </label>
               <label class="s3-only">
                 <span class="field-label">Credentials
-                  <span id="blobstore-credential-help" class="field-help" tabindex="0" role="note" aria-label="Default credentials use EC2 instance profiles, EKS Pod Identity / IRSA, or other AWS credentials and clear saved keys. OSS Native requires static keys." data-tooltip="Default credentials use EC2 instance profiles, EKS Pod Identity / IRSA, or other AWS credentials and clear saved keys. OSS Native requires static keys.">
+                  <span id="blobstore-credential-help" class="field-help" tabindex="0" role="note" aria-label="Default AWS credentials can use EC2, EKS Pod Identity or IRSA. OSS roles use ECS or ACK RRSA. These options clear saved keys." data-tooltip="Default AWS credentials can use EC2, EKS Pod Identity or IRSA. OSS roles use ECS or ACK RRSA. These options clear saved keys.">
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="blobstore-credential-source" name="credentialSource">
-                  <option value="default">Default AWS credentials</option>
+                <kk-picker><select id="blobstore-credential-source" name="credentialSource" hidden>
+                  <option value="default" data-engine="aws-s3">Default AWS credentials</option>
                   <option value="static">Static access key / secret key</option>
-                </select>
+                  <option value="ecs-ram-role" data-engine="oss-native" hidden>ECS RAM role</option>
+                  <option value="oidc-role-arn" data-engine="oss-native" hidden>OIDC role ARN (RRSA)</option>
+                </select></kk-picker>
               </label>
               <label class="s3-only static-credentials">
                 <span>Access key <span class="required-mark">*</span></span>
@@ -93,13 +114,13 @@
                     <span class="lucide-icon icon-info" aria-hidden="true"></span>
                   </span>
                 </span>
-                <select id="blobstore-azure-credential-type" name="credentialType">
+                <kk-picker><select id="blobstore-azure-credential-type" name="credentialType" hidden>
                   <option value="default">Default Azure credentials</option>
                   <option value="managed-identity">Managed identity</option>
                   <option value="workload-identity">Workload identity</option>
                   <option value="account-key">Account key</option>
                   <option value="sas">SAS token</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label class="azure-only azure-identity-fields" hidden>
                 <span>Client ID</span>
@@ -132,23 +153,4 @@
             </div>
           </form>
             </div>
-          </div>
-          <div class="nx-table-frame fixed-table-frame">
-            <table class="nx-table blobstores-table usage-table">
-              <thead>
-                <tr>
-                  <th class="icon-column"></th>
-                  <th aria-sort="ascending"><button class="repo-sort-button is-active" data-blobstore-sort="name" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up" aria-hidden="true"></span><span>Name</span></button></th>
-                  <th>Engine / Type</th>
-                  <th>Health</th>
-                  <th class="inventory-count" title="Registered blobs; shared blobs count once. Includes blobs awaiting cleanup." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="blobCount" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Blob Count</span></button></th>
-                  <th class="inventory-count" aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="totalBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Stored size</span></button></th>
-                  <th class="inventory-count" title="Soft-deleted blobs still waiting for physical cleanup. This space has not been freed yet." aria-sort="none"><button class="repo-sort-button" data-blobstore-sort="pendingDeletionBytes" type="button"><span class="repo-sort-indicator lucide-icon icon-arrow-up-down" aria-hidden="true"></span><span>Pending cleanup</span></button></th>
-                  <th>Storage location</th>
-                  <th class="actions-column">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="blobstore-table"></tbody>
-            </table>
-          </div>
-        </section>
+        </div>

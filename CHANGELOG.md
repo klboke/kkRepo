@@ -4,6 +4,136 @@ All notable public changes to kkrepo are documented in this file.
 
 This project follows a pragmatic release process. Stable releases call out migration impact, compatibility changes, operational notes, and any known behavior changes in their release section.
 
+## 1.9.0 - 2026-12-27
+
+### Added
+
+- List repository assets with pagination using `GET /service/rest/v1/assets?repository=...`. Delete individual assets by ID in hosted Maven, npm and Yum repositories. Group listings use the group's name and URLs. (#734)
+- Use an ECS RAM role or an ACK OIDC role (RRSA) with the OSS Native SDK instead of storing static access keys. (#751)
+- Resume interrupted Yum RPM downloads with HTTP byte ranges. (#733, #743)
+- Set `KKREPO_COMPATIBILITY_BASIC_REALM` to reuse credentials tied to a Nexus Basic realm. The default remains `kkrepo`. (#735)
+- Disable GitHub version checks with `KKREPO_VERSION_UPDATE_ENABLED=false`. Quickstart honors this setting, and Admin and Browse stop polling when checks are disabled. (#739, #748)
+
+### Fixed
+
+- Compute Maven group metadata checksums and ETags from the merged document. Refresh Maven and Yum indexes and associated Maven metadata checksums on repeat Nexus imports. (#731, #752, #740, #749)
+- Keep migrated APT hosted repositories with a wildcard distribution visible and editable. Choose a named distribution before importing packages, uploading or rebuilding metadata. (#746)
+- Enforce the Yum hosted layout policy on uploads and preserve it across management and migration. In permissive repositories, Maven can update metadata and checksums under Disable redeploy without replacing RPMs or POMs. (#732, #742)
+- Avoid blocking an entire proxy when an upstream refuses a single path. Back off refused Maven and npm paths separately from repository failures. (#737, #745)
+- Guard Browse deletions against concurrent changes, restore the npm `latest` tag after deletion, and invalidate cached Raw metadata when attributes change. (#754, #761)
+- Finalize Pub uploads against the original blob store and keep staged archives available after a failed attempt. (#759, #763)
+- Open proxied Docker blobs through the configured store and avoid reopening them after progressive cache writes. (#760, #762)
+
+### Changed
+
+- Use a single PutObject for small verified S3 and OSS uploads, avoid redundant Raw metadata writes, and skip request details when logging is disabled. (#757, #764, #753)
+- Resolve inherited proxy settings once per group. Builds now use Maven Central by default. (#747, #741)
+
+### Upgrade Notes
+
+- MySQL and PostgreSQL remain at Flyway V80. Back up the database before upgrading.
+- **npm audit:** kkRepo has no advisory source. Audit endpoints now return HTTP 400 instead of reporting zero vulnerabilities. Standalone `npm audit` fails; `npm install` and `npm ci` still work. Check any CI step that expects an audit report. (#736)
+- **Blob stores:** the storage engine cannot be changed after creation, even on an empty store. Credentials and supported authentication methods can still be changed. (#756)
+- **Proxy routing:** new repositories created through the Nexus-compatible proxy API inherit an enabled system proxy. Existing routes are preserved. The internal API still defaults to direct access when no route or proxy is specified. (#738, #747)
+
+## 1.8.1 - 2026-12-25
+
+### Added
+
+- Limit anonymous access to up to 256 IPv4 or IPv6 addresses and CIDR ranges in **Security → Anonymous**. The list applies to repository requests, Browse, search and anonymous Docker token issuance and reuse. An empty list leaves access unchanged. Repository permissions still come from the anonymous account's roles. (#726)
+
+### Fixed
+
+- Preserve a standalone `*` distribution on APT proxy repositories. After a Nexus migration, existing proxies work in Admin, the REST API and Terraform without a database repair or a second migration. Hosted repositories and metadata rebuilds still require a named distribution. (#725)
+- Let last-download cleanup policies use the file's last update when no download was recorded. A recorded download takes precedence. Browse shows when no download was recorded, and Try Run and execution history show which date determined a match. This does not create download records. (#729)
+- Align OIDC and LDAP fields, pickers and switches with other Admin form controls. (#722)
+
+### Changed
+
+- Reduce cleanup scan work while download tracking warms up and batch checks for protected Hugging Face revisions. (#729)
+- Avoid duplicate CI test runs and reuse database containers across isolated OHPM tests. (#727)
+
+### Upgrade Notes
+
+- Back up the database before upgrading. Flyway V80 adds a nullable source list on MySQL and PostgreSQL. Upgrade every replica before relying on source restrictions. Behind a reverse proxy, check `KKREPO_TRUSTED_PROXIES` and verify which client address kkRepo sees. (#726)
+- New last-download policies enable **Use the last update when no download is recorded** by default. Existing policies keep their previous behavior unless you opt in. Changing this setting pauses the schedule. Review **Try Run** before re-enabling it. The full tracking window and safety lag still apply. (#729)
+
+## 1.8.0 - 2026-12-24
+
+### Security
+
+- Fix a Docker Registry V2 authorization bypass that could allow unauthorized reads, writes or deletions in private repositories. All 27 releases from **0.2.0 through 1.7.1**, inclusive, are affected when path-based Docker routing is accessible. Upgrade every replica serving these routes to **1.8.0**. Version 0.1.0 predates Docker support. Dedicated Docker connector ports are unaffected.
+
+### Added
+
+- Push and pull through the same Docker group. Groups remain read-only by default. Administrators can select the first direct hosted member as the write target. Pushes require permission on both the group and the target and follow the target's write policy. (#710)
+- Manage repositories, blob stores, users and roles through Nexus-compatible REST endpoints. The tested Terraform workflows cover the `sonatype-nexus-community/sonatyperepo` provider versions 1.23.0 and 1.24.0. See the [tested operations and limitations](https://github.com/klboke/kkRepo/blob/v1.8.0/compat-test/nexus-management-mapping.md). (#717)
+
+### Fixed
+
+- Return HTTP 503 for authorized package requests to offline repositories, including cached reads. Admin and Browse distinguish offline repositories from proxies whose remote access is blocked manually or automatically. (#712)
+- Preserve distinct file and layer locations in scan findings. Concurrent workers now publish a scan run once and reuse the committed results, keeping the summary and finding counts consistent. (#713)
+- Prevent deadlocks during concurrent deletions in sibling directories and npm group cache invalidation by locking shared ancestors in a consistent order. (#718, #719)
+
+### Changed
+
+- Batch deletion of flat Raw hosted directories with 2–500 files. Nested directories retain the existing deletion path. (#720)
+- Batch scan finding inserts and avoid repeatedly hashing the same data in the scanner adapter. (#714)
+- Use consistent selection and date controls in Admin and Browse. Browse uploads and OHPM Import now share file and directory pickers. (#711, #715)
+- Update the AWS SDK, XZ and zstd-jni dependencies. (#695, #696, #697)
+
+### Upgrade Notes
+
+- Back up the database before upgrading. Flyway V79 adds the `nx-metrics-all` privilege on MySQL and PostgreSQL without changing existing role assignments. Review grants for clients that read detailed system status. (#717)
+- Complete the rollout across all replicas before enabling Docker group pushes. If you change the write target, restart uploads that were in progress. (#710)
+- Back up Terraform state and review a plan before pointing the provider at kkRepo. Changing cleanup policy assignments pauses scheduled cleanup until an administrator reviews the targets and re-enables the schedule. (#717)
+
+## 1.7.1 - 2026-12-22
+
+### Fixed
+
+- Report the actual issue time of Docker bearer tokens and signal invalid tokens in the registry challenge. BuildKit can refresh expired credentials during long builds. (#705)
+- Keep **Sync packages** responsive during large Nexus migrations. Workers on different replicas can claim separate assets, renew active downloads, and update progress without recounting the repository after every batch. (#702)
+
+### Changed
+
+- Reduce Docker upload traffic to object storage. After a single PATCH and an empty PUT, kkRepo can publish the verified PATCH object without writing a second copy. When the closing PUT carries a final chunk of known length, kkRepo combines it with the stored chunks without staging it separately. Both paths verify the full length and SHA-256. (#707, #708)
+- Use the keyboard to add or revisit search criteria in Browse. The picker highlights existing fields and shows **Group ID** and **Artifact ID** for Maven. (#706)
+
+### Upgrade Notes
+
+- Upgrading from 1.7.0 requires no new database migration or configuration changes. Both MySQL and PostgreSQL remain at Flyway V78.
+- Docker uploads can continue across a rolling upgrade. Older PATCH objects without the new session marker use the existing verification and write path.
+
+## 1.7.0 - 2026-12-21
+
+### Added
+
+- Search components and assets through the Nexus-compatible REST API. Filter by repository, format, group, name, version, and keyword, with paged results scoped to visible paths. Component searches include published Ansible collections and hosted Terraform providers. (#655, #679)
+- Combine criteria in Browse and share Nexus-style search links. Opening a link at the site root preserves its search fragment. Browse flags unsupported criteria before running the search. (#680, #681)
+- Set per-repository scan and deletion limits in the cleanup policy editor, including metadata lookup limits for Maven SNAPSHOT builds. Run details explain when a limit truncated the work. (#676)
+
+### Fixed
+
+- Decode Maven paths once across authorization, routing, proxy requests, and Browse links. Release stale Maven and npm group references after member content changes so unused blobs can become eligible for garbage collection. (#654, #678)
+- Allow authenticated asset lookups and searches to complete when sign-in needs to update a directory profile or a migrated password hash. (#675)
+- Use the Nexus repository path index for paged exports. Migration plans now include artifact data only for explicitly selected proxy backups and track that selection in the plan hash. (#688, #690)
+- Index new and replacement hosted Yum RPMs by header name and version-release. Packages for different architectures share a component and retain separate download paths. (#694)
+- Coordinate scan rematches with publication to avoid deadlocks. Handle expected PostgreSQL conflicts and replayed scan tasks without duplicate-key errors. (#674, #682)
+
+### Changed
+
+- Refill available scan slots as work finishes, batch snapshot scheduling, skip active rematches, and give recent uploads a turn during large backfills. (#685, #686, #691, #693)
+- Speed up combined MySQL searches and Browse pagination, reduce asset cache churn and idle polling, and stream eligible single-request Docker uploads directly to the verified blob writer. (#636, #687)
+- Reorganize Maven modules under `protocols/`, `storage/`, `persistence/`, and `management/`. Update the AWS SDK, LDAP SDK, Maven Artifact, Surefire, and GraalVM build tools. (#637–#644, #646, #649, #651, #656–#669, #671)
+
+### Upgrade Notes
+
+- Upgrading from 1.6.0 applies Flyway V75–V78. Back up the database and allow time and disk space for index builds. PostgreSQL builds search indexes concurrently in V75–V77. MySQL uses existing indexes for those queries. V78 adds scan event flags and indexes on both databases. Existing queued work stays in the ordinary queue.
+- Complete the rollout across all replicas before using the new search criteria. Maven proxy and group entries previously cached under paths containing literal percent escapes may need to be fetched again. Background reconciliation checks existing Maven and npm group references in batches.
+- Review Maven content selectors against decoded paths. For example, a request containing `%2B` now matches `+`. To access an older hosted file whose stored name contains the literal characters `%2B`, use `%252B` in the URL.
+- Existing hosted RPMs keep their previous component bindings until the corresponding RPM is uploaded again. Like Nexus 3.70.1, kkRepo groups architectures under one component (`group=null`). Nexus 3.94 uses the RPM architecture as `group`. When moving from 3.94, search by name and version-release and select the desired asset by path.
+
 ## 1.6.0 - 2026-12-11
 
 ### Added

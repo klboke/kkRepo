@@ -1,10 +1,13 @@
 package com.github.klboke.kkrepo.server.docker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +22,7 @@ import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.cache.GroupMemberAssetCache;
+import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
@@ -63,6 +67,116 @@ class DockerGroupServiceTest {
     assertEquals(digestValue, response.headers().get(DockerConstants.CONTENT_DIGEST_HEADER));
     verify(hosted).getBlob(hostedTwo, "library/alpine", digest, true);
     verify(hosted, never()).getBlob(hostedOne, "library/alpine", digest, true);
+  }
+
+  @Test
+  void twoMemberGroupFallsBackToProxyWithoutAccessingTheHintCache() {
+    var hosted = mock(DockerHostedService.class);
+    var proxy = mock(DockerProxyService.class);
+    var cache = mock(GroupMemberAssetCache.class);
+    var service = new DockerGroupService(hosted, proxy, null, cache);
+    var writer = hostedRuntime(1, "writer");
+    var remote = mock(RepositoryRuntime.class);
+    when(remote.type()).thenReturn(RepositoryType.PROXY);
+    var group = spy(groupRuntime(writer, remote));
+    when(group.dockerWritableMember()).thenReturn(writer.name());
+    var digest = DockerDigest.sha256(new byte[]{1});
+    var hit = DockerResponse.noBody(200);
+    when(hosted.getBlob(writer, "team/app", digest, true))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, "miss"));
+    when(proxy.getBlob(remote, "team/app", digest, true)).thenReturn(hit);
+    assertEquals(hit, service.getBlob(group, "team/app", digest, true));
+    verify(hosted).getBlob(writer, "team/app", digest, true);
+
+    var replacement = DockerResponse.noBody(200);
+    when(hosted.getManifest(writer, "team/app", "latest", true))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.MANIFEST_UNKNOWN, "miss")).thenReturn(replacement);
+    when(proxy.getManifest(remote, "team/app", "latest", true)).thenReturn(hit);
+    assertEquals(hit, service.getManifest(group, "team/app", "latest", true));
+    assertEquals(replacement, service.getManifest(group, "team/app", "latest", true));
+    verify(proxy).getManifest(remote, "team/app", "latest", true);
+    org.mockito.Mockito.verifyNoInteractions(cache);
+  }
+
+  @Test
+  void writableGroupChecksWriterBeforeHintsAndRecoversFromStaleBlobHits() {
+    var hosted = mock(DockerHostedService.class);
+    var cache = new GroupMemberAssetCache(new InMemorySharedCache(), mock(RepositoryDao.class),
+        new NexusLikeCacheController(new InMemoryVersionWatermark(), 60), true, 60);
+    var service = new DockerGroupService(hosted, mock(DockerProxyService.class), null, cache);
+    var writer = hostedRuntime(1, "writer");
+    var middle = hostedRuntime(2, "middle");
+    var last = hostedRuntime(3, "last");
+    var group = spy(groupRuntime(writer, middle, last));
+    when(group.dockerWritableMember()).thenReturn(writer.name());
+    var digest = DockerDigest.sha256(new byte[]{1});
+    var miss = new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, "miss");
+    var hit = DockerResponse.noBody(200);
+    var fresh = DockerResponse.noBody(200);
+    var fallback = DockerResponse.noBody(200);
+    when(hosted.getBlob(writer, "team/app", digest, true)).thenThrow(miss).thenThrow(miss)
+        .thenReturn(fresh).thenThrow(miss);
+    when(hosted.getBlob(middle, "team/app", digest, true)).thenThrow(miss).thenReturn(fallback);
+    when(hosted.getBlob(last, "team/app", digest, true)).thenReturn(hit, hit).thenThrow(miss);
+
+    assertEquals(hit, service.getBlob(group, "team/app", digest, true));
+    assertEquals(hit, service.getBlob(group, "team/app", digest, true));
+    verify(hosted, times(1)).getBlob(middle, "team/app", digest, true);
+    assertEquals(fresh, service.getBlob(group, "team/app", digest, true));
+    assertEquals(fallback, service.getBlob(group, "team/app", digest, true));
+    verify(hosted, times(4)).getBlob(writer, "team/app", digest, true);
+    verify(hosted, times(3)).getBlob(last, "team/app", digest, true);
+    verify(hosted, times(2)).getBlob(middle, "team/app", digest, true);
+  }
+
+  @Test
+  void anotherReplicaInvalidatingTheGroupRestoresMemberOrderWithoutWaitingForTtl() {
+    var hosted = mock(DockerHostedService.class);
+    var versions = new InMemoryVersionWatermark();
+    var cache = new GroupMemberAssetCache(new InMemorySharedCache(), mock(RepositoryDao.class),
+        new NexusLikeCacheController(versions, 60), true, 60);
+    var service = new DockerGroupService(hosted, mock(DockerProxyService.class), null, cache);
+    var writer = hostedRuntime(1, "writer");
+    var middle = hostedRuntime(2, "middle");
+    var last = hostedRuntime(3, "last");
+    var group = spy(groupRuntime(writer, middle, last));
+    when(group.dockerWritableMember()).thenReturn(writer.name());
+    var digest = DockerDigest.sha256(new byte[]{1});
+    var miss = new DockerProtocolException(DockerErrorCode.BLOB_UNKNOWN, "miss");
+    var firstHit = DockerResponse.noBody(200);
+    var newHit = DockerResponse.noBody(200);
+    when(hosted.getBlob(writer, "team/app", digest, true)).thenThrow(miss);
+    when(hosted.getBlob(middle, "team/app", digest, true)).thenThrow(miss).thenReturn(newHit);
+    when(hosted.getBlob(last, "team/app", digest, true)).thenReturn(firstHit);
+
+    assertEquals(firstHit, service.getBlob(group, "team/app", digest, true));
+    new NexusLikeCacheController(versions, 60).invalidateOrThrow(group.id(), NexusCacheType.CONTENT);
+    assertEquals(newHit, service.getBlob(group, "team/app", digest, true));
+    verify(hosted).getBlob(last, "team/app", digest, true);
+  }
+
+  @Test
+  void writableGroupIgnoresHintsForFilteredMembersAndNeverRetriesForbiddenReads() {
+    var hosted = mock(DockerHostedService.class);
+    var cache = mock(GroupMemberAssetCache.class);
+    var service = new DockerGroupService(hosted, mock(DockerProxyService.class), null, cache);
+    var writer = hostedRuntime(1, "writer");
+    var middle = hostedRuntime(2, "middle");
+    var last = hostedRuntime(3, "last");
+    var group = spy(groupRuntime(writer, middle, last));
+    when(group.dockerWritableMember()).thenReturn(writer.name());
+    var digest = DockerDigest.sha256(new byte[]{1});
+    var generation = new GroupMemberAssetCache.Generation(group.id(), NexusCacheType.CONTENT, "current");
+    when(cache.captureGeneration(group, NexusCacheType.CONTENT)).thenReturn(java.util.Optional.of(generation));
+    when(cache.getIfCurrent(eq(group), any(), eq(NexusCacheType.CONTENT), eq(generation)))
+        .thenReturn(java.util.Optional.of(4L));
+    when(hosted.getBlob(writer, "team/app", digest, true))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, "miss"));
+    when(hosted.getBlob(middle, "team/app", digest, true))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.DENIED, "denied", 403));
+    assertEquals(403, assertThrows(DockerProtocolException.class,
+        () -> service.getBlob(group, "team/app", digest, true)).status());
+    verify(hosted, never()).getBlob(last, "team/app", digest, true);
   }
 
   @Test

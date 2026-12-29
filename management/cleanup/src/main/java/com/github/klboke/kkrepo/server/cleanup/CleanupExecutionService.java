@@ -130,6 +130,12 @@ public class CleanupExecutionService {
         results.set(index, stale("usage revision changed"));
         continue;
       }
+      if (Boolean.TRUE.equals(run.criteriaSnapshot().get(CleanupCriteria.DOWNLOAD_FALLBACK))
+          && (!Objects.equals(expected.downloadAgeAt(), current.downloadAgeAt())
+              || !Objects.equals(expected.lastDownloadedAt(), current.lastDownloadedAt()))) {
+        results.set(index, stale("download activity changed"));
+        continue;
+      }
       var retained = candidates.get(index).retainedIds();
       if (!retained.isEmpty() && boundaries.computeIfAbsent(current.familyKey(), family ->
           scanner.retainedBoundary(repository, run.criteriaSnapshot(), retained, family)).test(current)) {

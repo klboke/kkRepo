@@ -75,6 +75,45 @@ class ScannerDocumentMapperTest {
   }
 
   @Test
+  void separatesPathsLayersAndSourcesButCountsRepeatedCoordinatesOnce() throws Exception {
+    JsonMapper json = JsonMapper.builder().build();
+    var report = json.createObjectNode();
+    var matches = report.putArray("matches");
+    var first = matches.addObject();
+    first.putObject("vulnerability").put("id", "CVE-1").put("namespace", "nvd").put("severity", "High");
+    var locations = first.putObject("artifact").put("name", "demo").put("version", "1")
+        .putArray("locations");
+    var app = locations.addObject().put("path", "app.jar").put("layerID", "layer-a");
+    var lib = locations.addObject().put("path", "lib.jar").put("layerID", "layer-b");
+    var reordered = first.deepCopy();
+    reordered.withObject("/artifact").putArray("locations").add(lib).add(app).add(app);
+    matches.add(reordered);
+    var moved = first.deepCopy();
+    moved.withObject("/artifact/locations/0").put("path", "other.jar");
+    matches.add(moved);
+    var swapped = first.deepCopy();
+    swapped.withObject("/artifact/locations/0").put("layerID", "layer-b");
+    swapped.withObject("/artifact/locations/1").put("layerID", "layer-a");
+    matches.add(swapped);
+    var otherSource = first.deepCopy();
+    otherSource.withObject("/vulnerability").put("namespace", "vendor");
+    matches.add(otherSource);
+
+    byte[] raw = json.writeValueAsBytes(report);
+    var response = mapper.match(
+        raw, "0.116.0", new DatabaseProvenance("db-1", Instant.EPOCH), "cap");
+
+    assertThat(response.reportJson()).isEqualTo(raw);
+    assertThat(response.completeness()).isEqualTo(ScanCompleteness.COMPLETE);
+    assertThat(response.summary())
+        .containsEntry("matchesReported", 5)
+        .containsEntry("findingProjectionCount", 4);
+    assertThat(response.findings()).extracting(ScannerContract.Finding::findingKey)
+        .hasSize(4).doesNotHaveDuplicates();
+    assertThat(response.findings().getFirst().locations()).containsExactly("app.jar", "lib.jar");
+  }
+
+  @Test
   void truncatesLargeEngineProjectionsBeforeSerializingTheAdapterResponse() throws Exception {
     JsonMapper json = JsonMapper.builder().build();
     var bom = json.createObjectNode();
@@ -102,6 +141,13 @@ class ScannerDocumentMapperTest {
       match.putObject("vulnerability").put("id", "CVE-" + index);
       match.putObject("artifact").put("name", "component-" + index);
     }
+    var last = matches.remove(ScannerContract.MAX_FINDING_PROJECTION_COUNT);
+    matches.add(matches.get(0));
+    var atLimit = mapper.match(
+        json.writeValueAsBytes(report), "1", new DatabaseProvenance("db", Instant.EPOCH), "cap");
+    assertThat(atLimit.findings()).hasSize(ScannerContract.MAX_FINDING_PROJECTION_COUNT);
+    assertThat(atLimit.completeness()).isEqualTo(ScanCompleteness.COMPLETE);
+    matches.add(last);
     var findings = mapper.match(
         json.writeValueAsBytes(report),
         "1",

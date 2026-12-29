@@ -193,6 +193,12 @@ public interface ComponentDao {
       String keyword,
       int limit);
 
+  /** Lock a sorted, distinct selection before locking its assets. False if any ID no longer belongs. */
+  boolean lockComponentsForDeletion(long repositoryId, List<Long> componentIds);
+
+  /** Remove only locked components left empty by the deletion. */
+  void deleteEmptyComponents(long repositoryId, List<Long> componentIds);
+
   int deleteIfNoAssets(long componentId);
 
   int deleteByRepositoryIdAndFormat(long repositoryId, RepositoryFormat format);

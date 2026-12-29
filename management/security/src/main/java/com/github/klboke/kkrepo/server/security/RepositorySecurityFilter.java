@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.session.web.http.SessionRepositoryFilter;
@@ -77,6 +78,14 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private ConanBearerAuthentication conanAuth;
   private GitLfsAuthorization gitLfsAccess;
   private OhpmAuthorization ohpmAccess;
+
+  private String basicRealm = "kkrepo";
+
+  /** Clients such as sbt and Ivy select a stored credential by realm, not only by host. */
+  @Value("${kkrepo.compatibility.basic-realm:kkrepo}")
+  void setBasicRealm(String basicRealm) {
+    this.basicRealm = basicRealm;
+  }
 
   @Autowired
   void setOhpmAccess(OhpmAuthorization access) {
@@ -147,6 +156,12 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     if (repository.isEmpty()) {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
+    }
+    // Gate only the requested protocol endpoint, never a member resolved inside a group.
+    // Keep the existing authentication and permission decisions (including 401/403) in
+    // front of the offline response. Management uploads and browse have their own rules.
+    if (!repository.get().online() && !target.componentUploadRoute() && !target.repositoryBrowseRoute()) {
+      filterChain = (req, res) -> response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Repository is offline");
     }
     request.setAttribute(REPOSITORY_RECORD_ATTRIBUTE, repository.get());
     request.setAttribute(ENTRY_REPOSITORY_ID_ATTRIBUTE, repository.get().id());
@@ -248,7 +263,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       authenticated = !explicitCredential
               && !isSwiftLogin(repository.get(), target)
               && !isConanCredentialRoute(repository.get(), target)
-          ? authenticationService.authenticateAnonymous()
+          ? authenticationService.authenticateAnonymous(request)
           : Optional.empty();
       authenticatedAnonymously = authenticated.isPresent();
       if (authenticated.isEmpty()) {
@@ -611,7 +626,8 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
           HttpHeaders.WWW_AUTHENTICATE,
           "Bearer realm=\"Conan API\", Basic realm=\"kkrepo\"");
     } else {
-      response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"kkrepo\"");
+      response.setHeader(
+          HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"" + quoteHeaderValue(basicRealm) + "\"");
     }
     if (repository.format() == RepositoryFormat.SWIFT) {
       swiftProblem(

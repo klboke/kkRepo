@@ -537,13 +537,9 @@ code,
 }
 
 @media (max-width: 520px) {
-  .upload-spec-asset-row {
+  .upload-fields,
+  .upload-asset-row {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .upload-spec-asset-row .upload-file,
-  .upload-spec-asset-row .upload-file:only-child {
-    grid-column: 1;
   }
 
   .format-showcase-heading {

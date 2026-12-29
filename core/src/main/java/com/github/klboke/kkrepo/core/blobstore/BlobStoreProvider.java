@@ -30,9 +30,14 @@ public interface BlobStoreProvider {
   /** Builds a storage wrapper; the caller owns its lifecycle and calls {@link BlobStorage#close()}. */
   BlobStorage create(BlobStoreDescriptor descriptor);
 
+  /** Stable engine selector for configuration updates, independent of credentials and metrics. */
+  default String backendEngine(BlobStoreDescriptor descriptor) {
+    return type();
+  }
+
   /** Metrics label distinguishing backends that share a provider, e.g. {@code aws-s3}. */
   default String engine(BlobStoreDescriptor descriptor) {
-    return type();
+    return backendEngine(descriptor);
   }
 
   /**

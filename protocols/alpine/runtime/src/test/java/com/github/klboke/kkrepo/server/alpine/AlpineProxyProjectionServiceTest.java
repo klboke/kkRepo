@@ -155,10 +155,7 @@ class AlpineProxyProjectionServiceTest {
   @Test
   void refreshDueHonorsMetadataAgeAndRefreshesExpiredProjection() throws Exception {
     Instant now = Instant.parse("2026-08-15T00:00:00Z");
-    AlpineRegistryDao.ProxyDistribution fresh = new AlpineRegistryDao.ProxyDistribution(
-        runtime.id(), NAMESPACE, "release", Map.of(), true, now, now);
-    when(registry.findProxyDistribution(runtime.id(), NAMESPACE))
-        .thenReturn(Optional.of(fresh));
+    when(registry.verifiedProxyObservation(runtime.id(), NAMESPACE)).thenReturn(Optional.of(now));
     assertFalse(service.refreshDue(runtime, settings(true, true, List.of()), NAMESPACE,
         now.plusSeconds(30)));
     verify(proxy, never()).getMetadataFromUrlUnindexed(any(), anyString(), anyString(), anyBoolean());
@@ -168,7 +165,8 @@ class AlpineProxyProjectionServiceTest {
     byte[] unsigned = indexArchive(indexRecord(apk));
     byte[] signed = AlpineTestPackage.concatenate(
         signatureArchive(".SIGN.RSA.fixture.rsa.pub", signSha1(unsigned, key)), unsigned);
-    when(registry.findProxyDistribution(runtime.id(), NAMESPACE)).thenReturn(Optional.empty());
+    // A fresh projection created in passthrough mode must be verified before re-signing it.
+    when(registry.verifiedProxyObservation(runtime.id(), NAMESPACE)).thenReturn(Optional.empty());
     when(assets.serve(runtime, INDEX_PATH, false)).thenReturn(response(signed));
     when(assets.serve(runtime, PACKAGE_PATH, false)).thenReturn(response(apk.bytes()));
     assertTrue(service.refreshDue(runtime, settings(

@@ -121,15 +121,30 @@ function enteredSearchCriteria() {
     .filter(({ value }) => value);
 }
 
-function addSearchCriterion(name, format) {
-  const ids = format === "maven2"
-    ? { group: "attributes.maven2.groupId", name: "attributes.maven2.artifactId" }
-    : { group: "group.raw", name: "name.raw" };
-  const id = ids[name] || name;
+function searchCriterionChoices(format) {
+  const maven = format === "maven2";
+  const fields = Array.from(document.querySelectorAll("[data-search-criterion]"));
+  return [
+    ["repository_name", "database"],
+    [maven ? "attributes.maven2.groupId" : "group.raw", "layers"],
+    [maven ? "attributes.maven2.artifactId" : "name.raw", "package"],
+    ["version", "archive"],
+  ].map(([id, icon]) => {
+    const { label, parameter } = SEARCH_CRITERIA[id];
+    // Nexus links can use different IDs for the same search parameter (e.g. group and group.raw).
+    const field = fields.find(input => SEARCH_CRITERIA[input.dataset.searchCriterion]?.parameter === parameter);
+    return { id, icon, label, field };
+  });
+}
+
+function addSearchCriterion({ id, field }, format) {
+  if (field) {
+    field.focus();
+    return;
+  }
   const container = document.getElementById("component-criteria");
-  const field = () => container.querySelector(`[data-search-criterion="${id}"]`);
-  if (!field()) container.insertAdjacentHTML("beforeend", criterionRow({ id, value: "" }, format));
-  field().focus();
+  container.insertAdjacentHTML("beforeend", criterionRow({ id, value: "" }, format));
+  container.lastElementChild.querySelector("input").focus();
 }
 
 export {
@@ -139,5 +154,6 @@ export {
   enteredSearchCriteria,
   hasCoordinateCriteria,
   parseSearchCriteria,
+  searchCriterionChoices,
   showSearchCriteria,
 };

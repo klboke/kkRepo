@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.ComponentUpsert;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.ComponentPersistenceDialect.TextMatchClause;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect.KeywordMatch;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
@@ -37,6 +38,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao {
@@ -186,8 +189,7 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   @Override
-  @org.springframework.transaction.annotation.Transactional(
-      propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+  @Transactional(propagation = Propagation.MANDATORY)
   public Optional<ComponentRecord> findByIdForUpdate(long componentId) {
     return jdbcTemplate.query("""
         SELECT * FROM component
@@ -893,6 +895,21 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
         """);
     args.add(safeLimit);
     return jdbcTemplate.query(sql.toString(), rowMapper, args.toArray());
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean lockComponentsForDeletion(long repositoryId, List<Long> componentIds) {
+    return componentIds.isEmpty() || jdbcTemplate.queryForList(databaseDialect.directoryDeletion().lockComponents(),
+        Long.class, DirectoryDeletionSql.ids(componentIds), repositoryId).equals(componentIds);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void deleteEmptyComponents(long repositoryId, List<Long> componentIds) {
+    if (componentIds.isEmpty()) return;
+    jdbcTemplate.update(databaseDialect.directoryDeletion().deleteEmptyComponents(),
+        DirectoryDeletionSql.ids(componentIds), repositoryId);
   }
 
   public int deleteIfNoAssets(long componentId) {

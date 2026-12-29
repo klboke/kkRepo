@@ -17,7 +17,7 @@
               </div>
               <fieldset id="system-proxy-fields" class="form-grid">
                 <legend class="sr-only">System proxy settings</legend>
-                <label><span>Proxy type</span><select id="system-proxy-type"><option value="HTTP">HTTP</option><option value="SOCKS">SOCKS5</option></select></label>
+                <label><span>Proxy type</span><kk-picker><select id="system-proxy-type" hidden><option value="HTTP">HTTP</option><option value="SOCKS">SOCKS5</option></select></kk-picker></label>
                 <label><span>Proxy host</span><input id="system-proxy-host" required placeholder="proxy.example.com" autocomplete="off"></label>
                 <label><span>Proxy port</span><input id="system-proxy-port" type="number" min="1" max="65535" required></label>
                 <label class="checkbox-field full-width"><input id="system-proxy-auth" type="checkbox"><span>Proxy requires authentication</span></label>

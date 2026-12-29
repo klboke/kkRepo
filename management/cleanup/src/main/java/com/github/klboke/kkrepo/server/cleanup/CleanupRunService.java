@@ -484,7 +484,8 @@ public class CleanupRunService {
         error,
         scanCursor,
         scan.nextCursor(),
-        "EXECUTE".equals(run.mode()) && !deleteLimitReached);
+        "EXECUTE".equals(run.mode()) && !deleteLimitReached
+            && (scan.safetyStatus() == null || scan.scannedSubjects() > 0));
   }
 
   private void heartbeat(ClaimedRunRepository claim) {

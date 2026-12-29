@@ -189,8 +189,10 @@ class AptRegistryDaoPostgreSqlIntegrationTest extends PostgreSqlIntegrationTestS
         packageRecord(repositoryId, "all", "2.0", now.plusSeconds(2))));
     assertEquals(1, dao.listPackages(repositoryId, "stable", "main", "amd64").size());
     assertEquals(List.of(all), dao.listPackages(repositoryId, "stable", "main", "all"));
+    assertTrue(inTransaction(() -> dao.lockActiveSigningKey(repositoryId)).isEmpty());
     dao.insertSigningKey(new AptRegistryDao.SigningKey(
         repositoryId, 1, "ABCD", "F".repeat(40), "encrypted", "public", true, now));
+    assertEquals("ABCD", inTransaction(() -> dao.lockActiveSigningKey(repositoryId)).orElseThrow().keyId());
     assertEquals(1, dao.listSigningKeys(repositoryId, 2).size());
     inTransaction(() -> dao.deletePackage(
         repositoryId, "stable", "main", "demo", "1.0", "amd64", "test", now.plusSeconds(3)));

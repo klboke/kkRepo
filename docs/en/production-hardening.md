@@ -149,6 +149,20 @@ KKREPO_OUTBOUND_ALLOW_PRIVATE_ADDRESSES=false
 KKREPO_OUTBOUND_ALLOWED_HOSTS=
 ```
 
+Admin and Browse check for new GitHub releases by default. For archive deployments, set the following property in `conf/application.properties` to stop these requests to `api.github.com`.
+
+```properties
+kkrepo.version-update.enabled=false
+```
+
+You can also set the environment variable below. It takes precedence over the file setting. Use the same value on every replica and restart kkRepo after changing it.
+
+```bash
+KKREPO_VERSION_UPDATE_ENABLED=false
+```
+
+When checks are disabled, each page contacts kkRepo once, hides the update link and stops polling. A temporary GitHub outage leaves polling active. Reload open tabs after re-enabling checks.
+
 ## Resource Sizing
 
 Starting point:

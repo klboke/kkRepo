@@ -238,6 +238,7 @@ public class CargoProxyService {
         false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.METADATA)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, path, result -> {
         int status = result.status();
@@ -274,7 +275,7 @@ public class CargoProxyService {
           if (cached.isPresent()) {
             return reader.serveSnapshot(cached.get(), headOnly, path);
           }
-          negativeCache.rememberNotFound(runtime, path);
+          negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new CargoExceptions.CargoIndexNotFoundException(crateName);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,
@@ -341,6 +342,7 @@ public class CargoProxyService {
         url, remoteEtag(cached), remoteLastModified(cached), null, false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT)
         .withRepositoryForContent(runtime, upstreamAuthRequired);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
@@ -375,7 +377,7 @@ public class CargoProxyService {
           if (cached.isPresent()) {
             return reader.serveSnapshot(cached.get(), headOnly, path);
           }
-          negativeCache.rememberNotFound(runtime, path);
+          negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new CargoExceptions.CargoNotFoundException(path);
         }
         return handleUpstreamFailure(runtime, path, cached, headOnly,

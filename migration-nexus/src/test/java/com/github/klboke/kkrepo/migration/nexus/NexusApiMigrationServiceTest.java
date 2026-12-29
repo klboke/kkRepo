@@ -220,6 +220,7 @@ class NexusApiMigrationServiceTest {
         com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class.getClassLoader(),
         new Class<?>[] {com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class},
         (proxy, method, args) -> {
+          if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
           if (!method.getName().startsWith("find")) {
             return null;
           }
@@ -395,7 +396,9 @@ class NexusApiMigrationServiceTest {
     return (com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao) Proxy.newProxyInstance(
         com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class.getClassLoader(),
         new Class<?>[] {com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.class},
-        (proxy, method, args) -> method.getName().startsWith("find") ? Optional.of(new Object()) : null);
+        (proxy, method, args) -> method.isDefault()
+            ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args)
+            : method.getName().startsWith("find") ? Optional.of(new Object()) : null);
   }
 
   private static NexusSecurityMigrationWriter recordingSecurityWriter(List<String> apiKeys) {
@@ -409,6 +412,58 @@ class NexusApiMigrationServiceTest {
           }
           return null;
         });
+  }
+
+  @Test
+  void preflightAndRepeatedImportsKeepEquivalentTargetEnginesInTheirOriginalForm() {
+    var inventory = new NexusInventory(List.of(Map.of("name", "legacy"), Map.of("name", "new")),
+        List.of(), NexusSecurityExport.empty(), List.of());
+    for (String engine : List.of("oss-native", "file")) {
+      boolean file = "file".equals(engine);
+      var template = new NexusMigrationTargetBlobStore("default", file ? "file" : "s3", null, null,
+          null, "team", Map.of("engine", engine));
+      var request = new NexusMigrationRequest("https://source.example", "admin", "secret", null, false, template);
+      var stores = new FakeBlobStoreDao();
+      var original = stores.upsertByName(new BlobStoreRecord(null, "legacy", template.type(),
+          null, null, null, "", file ? Map.of() : Map.of("engine", "oss")));
+      var service = new NexusApiMigrationService(new ObjectMapper(), stores.asDao(), new FakeRepositoryDao().asDao(),
+          presentSecurityDao(), new FakeMigrationJobDao(), noopSecurityWriter(), null, null, null,
+          (current, proposed) -> current.hasSameBackend(proposed)
+              || current.hasSameBackend(original) && engine.equals(proposed.storedEngine()));
+      var before = stores.snapshot();
+      service.preflight(inventory, template);
+      assertEquals(before, stores.snapshot());
+      for (int run = 0; run < 2; run++) {
+        service.migrate(inventory, request);
+        var updated = stores.findByName("legacy").orElseThrow();
+        assertEquals(original.id(), updated.id());
+        assertEquals(original.type(), updated.type());
+        assertEquals(original.attributes().get("engine"), updated.attributes().get("engine"));
+        assertEquals(!file, updated.attributes().containsKey("engine"));
+        assertEquals("team/legacy", updated.prefix());
+        assertEquals(engine, stores.findByName("new").orElseThrow().storedEngine());
+      }
+    }
+  }
+
+  @Test
+  void preflightAndImportRejectBackendChangesBeforeWritingAnyTargetStore() {
+    var inventory = new NexusInventory(List.of(Map.of("name", "new"), Map.of("name", "used")),
+        List.of(), NexusSecurityExport.empty(), List.of());
+    var target = new NexusMigrationTargetBlobStore("default", "s3", "https://s3.example.org",
+        "us-east-1", "bucket", "", Map.of("engine", "aws-s3"));
+    for (String engine : List.of("file", "oss-native")) {
+      var stores = new FakeBlobStoreDao();
+      stores.upsertByName(new BlobStoreRecord(null, "used", "file".equals(engine) ? "file" : "s3",
+          null, null, null, "", Map.of("engine", engine)));
+      var before = stores.snapshot();
+      var service = service(stores, new FakeRepositoryDao());
+      assertTrue(assertThrows(IllegalArgumentException.class, () -> service.preflight(inventory, target))
+          .getMessage().contains("'used'"));
+      var request = new NexusMigrationRequest("https://source.example", "admin", "secret", null, false, target);
+      assertThrows(IllegalArgumentException.class, () -> service.migrate(inventory, request));
+      assertEquals(before, stores.snapshot());
+    }
   }
 
   @Test
@@ -433,18 +488,20 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
-  void preservesYumRepodataDepthFromRestAndLegacyExportConfigurations() {
+  void preservesYumSettingsFromRestAndLegacyExportConfigurations() {
     FakeRepositoryDao repositories = new FakeRepositoryDao();
     NexusApiMigrationService service = service(new FakeBlobStoreDao(), repositories);
     NexusInventory inventory = new NexusInventory(List.of(Map.of("name", "default")), List.of(
         repository("yum-rest", "yum", "hosted", Map.of("storage", storage("default"),
-            "yum", Map.of("repodataDepth", 1))),
+            "yum", Map.of("repodataDepth", 1, "deployPolicy", "STRICT"))),
         repository("yum-export", "yum", "hosted", Map.of("storage", storage("default"),
             "attributes", Map.of("yum", Map.of("repodataDepth", 2))))),
         NexusSecurityExport.empty(), List.of());
     service.migrateConfig(inventory, request("https://old-nexus.example"));
-    assertEquals(Map.of("repodataDepth", 1), repositories.required("yum-rest").attributes().get("yum"));
-    assertEquals(Map.of("repodataDepth", 2), repositories.required("yum-export").attributes().get("yum"));
+    assertEquals(Map.of("repodataDepth", 1, "deployPolicy", "STRICT"),
+        repositories.required("yum-rest").attributes().get("yum"));
+    assertEquals(Map.of("repodataDepth", 2, "deployPolicy", "PERMISSIVE"),
+        repositories.required("yum-export").attributes().get("yum"));
   }
 
   @Test
@@ -1238,6 +1295,57 @@ class NexusApiMigrationServiceTest {
   }
 
   @Test
+  void aptHostedWildcardSurvivesMigrationOfflineWithAnActionableWarning() {
+    var repositories = new FakeRepositoryDao();
+    var service = service(new FakeBlobStoreDao(), repositories);
+    var inventory = new NexusInventory(List.of(Map.of("name", "default")),
+        List.of(repository("legacy", "apt", "hosted", Map.of(
+            "storage", storage("default"), "apt", Map.of("distribution", "*")))),
+        NexusSecurityExport.empty(), List.of());
+    var request = request("https://old-nexus.example");
+
+    var preflight = service.preflight(inventory, request.targetBlobStore());
+    assertTrue(preflight.warnings().stream().anyMatch(warning ->
+        warning.contains("legacy") && warning.contains("named distribution")));
+    service.migrateConfig(inventory, request);
+
+    var migrated = repositories.required("legacy");
+    assertFalse(migrated.online());
+    var apt = (Map<?, ?>) migrated.attributes().get("apt");
+    assertEquals("*", apt.get("distribution"));
+    assertEquals(true, apt.get("enforceDistribution"));
+  }
+
+  @Test
+  void aptProxyWildcardDoesNotImplyEnforcementWhenTheSourceOmitsTheFlag() {
+    var repositories = new FakeRepositoryDao();
+    var service = service(new FakeBlobStoreDao(), repositories);
+    var proxy = Map.of("remoteUrl", "https://deb.example.invalid/");
+    var inventory = new NexusInventory(List.of(Map.of("name", "default")),
+        List.of(
+            repository("multi", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "attributes", Map.of("apt", Map.of("distribution", "*")))),
+            repository("enforced", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "apt", Map.of("distribution", "*", "enforceDistribution", true))),
+            repository("single", "apt", "proxy", Map.of(
+                "storage", storage("default"), "proxy", proxy,
+                "apt", Map.of("distribution", "stable")))),
+        NexusSecurityExport.empty(), List.of());
+
+    service.migrateConfig(inventory, request("https://old-nexus.example"));
+
+    var multi = (Map<?, ?>) repositories.required("multi").attributes().get("apt");
+    assertEquals("*", multi.get("distribution"));
+    assertEquals(false, multi.get("enforceDistribution"));
+    for (String name : List.of("enforced", "single")) {
+      var apt = (Map<?, ?>) repositories.required(name).attributes().get("apt");
+      assertEquals(true, apt.get("enforceDistribution"));
+    }
+  }
+
+  @Test
   void requiresExplicitAptSigningKeyImportAndKeepsAffectedRepositoriesOffline() {
     FakeBlobStoreDao blobStores = new FakeBlobStoreDao();
     FakeRepositoryDao repositories = new FakeRepositoryDao();
@@ -1801,6 +1909,9 @@ class NexusApiMigrationServiceTest {
               yield null;
             }
             case "listMembers" -> listMembers((Long) args[0]);
+            case "findByNames" -> java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+            case "listAllGroupMembers" -> members.keySet().stream().collect(java.util.stream.Collectors.toMap(
+                id -> id, id -> listMembers(id).stream().map(RepositoryRecord::name).toList()));
             default -> throw new UnsupportedOperationException(method.getName());
           });
     }

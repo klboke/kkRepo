@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao.ProxyRemoteSt
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,6 +42,12 @@ public class JdbcProxyStateDao implements com.github.klboke.kkrepo.persistence.j
     return jdbcTemplate.query(
         "SELECT * FROM proxy_remote_state WHERE repository_id = ?",
         rowMapper, repositoryId).stream().findFirst();
+  }
+
+  @Override
+  public Set<Long> blockedRepositoryIds(Instant now) {
+    return Set.copyOf(jdbcTemplate.queryForList(
+        "SELECT repository_id FROM proxy_remote_state WHERE blocked_until > ?", Long.class, Timestamp.from(now)));
   }
 
   public boolean isBlocked(long repositoryId, Instant now) {

@@ -1,14 +1,20 @@
 package com.github.klboke.kkrepo.server.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +35,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao.MigrationJobProgress;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -37,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +54,127 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class RepositoryDataMigrationServiceTest {
+
+  private static RepositoryDataMigrationRepositoryRecord activeRepository() {
+    return new RepositoryDataMigrationRepositoryRecord(1L, 7L, "source", "target",
+        42L, RepositoryFormat.MAVEN2, "migrating", null, 100, 8, 8, 1, 0, null, null, Map.of(), Instant.EPOCH, null);
+  }
+
+  private static RepositoryRecord target() {
+    return new RepositoryRecord(42L, "target", RepositoryFormat.MAVEN2, RepositoryType.HOSTED,
+        "maven2-hosted", true, 1L, null, null, null, null, null, true, Map.of());
+  }
+
+  @Test
+  void restartingEnabledPackagesValidatesTargetsWithoutRewritingJob() {
+    MigrationJobDao jobs = mock(MigrationJobDao.class);
+    RepositoryDataMigrationDao migration = mock(RepositoryDataMigrationDao.class);
+    RepositoryDao repositories = mock(RepositoryDao.class);
+    var service = new RepositoryDataMigrationService(
+        new ObjectMapper(), jobs, migration, repositories, mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
+    var enabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    when(jobs.findById(7L)).thenReturn(Optional.of(enabled));
+    when(migration.listRepositories(7L)).thenReturn(List.of(activeRepository()));
+    when(repositories.findByNames(List.of("target"))).thenReturn(Map.of("target", target()));
+    assertEquals(7, service.enablePackageMigration(7L).pendingAssets());
+    assertEquals(7, service.retryFailedPackages(7L).pendingAssets());
+    verify(migration, never()).setPackageMigrationEnabled(anyLong(), anyBoolean());
+    verify(migration, never()).updateMigrationJobSummary(anyLong(), any(), any());
+
+    var missing = new RepositoryDataMigrationRepositoryRecord(1L, 7L, "source", "missing",
+        42L, RepositoryFormat.MAVEN2, "migrating", null, 100, 8, 8, 1, 0, null, null, Map.of(), Instant.EPOCH, null);
+    when(migration.listRepositories(7L)).thenReturn(List.of(missing));
+    assertThrows(IllegalArgumentException.class, () -> service.enablePackageMigration(7L));
+    assertThrows(IllegalArgumentException.class, () -> service.retryFailedPackages(7L));
+  }
+
+  @Test
+  void listsJobsInRequestedOrderWithOneSharedRepositoryRead() {
+    var jobs = mock(MigrationJobDao.class);
+    var migration = mock(RepositoryDataMigrationDao.class);
+    var service = new RepositoryDataMigrationService(new ObjectMapper(), jobs, migration,
+        mock(RepositoryDao.class), mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
+    var first = new MigrationJobRecord(8L, "3.70.1", "http://nexus.test", "finished",
+        Map.of(), Map.of(), Instant.EPOCH, null);
+    var second = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    when(migration.listRepositoryDataJobs(20)).thenReturn(List.of(first, second));
+    when(migration.listRepositoriesForJobs(List.of(8L, 7L))).thenReturn(List.of(activeRepository()));
+    var statuses = service.listJobs(20);
+    assertEquals(8L, statuses.getFirst().jobId());
+    assertEquals(0, statuses.getFirst().pendingAssets());
+    assertEquals(7, statuses.getLast().pendingAssets());
+    verify(migration, never()).listRepositories(anyLong());
+    verify(jobs, never()).findById(anyLong());
+  }
+
+  @Test
+  void aJobIsVerifyingOnlyWhileTheLeaseOfAFinalCheckIsActive() {
+    var jobs = mock(MigrationJobDao.class);
+    var migration = mock(RepositoryDataMigrationDao.class);
+    var service = new RepositoryDataMigrationService(new ObjectMapper(), jobs, migration,
+        mock(RepositoryDao.class), mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
+    var job = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    var other = new MigrationJobRecord(8L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    when(jobs.findById(7L)).thenReturn(Optional.of(job));
+
+    // No claim, or the claim of a discovery, is not a final check. The database is not read again.
+    when(migration.listRepositories(7L)).thenReturn(List.of(
+        yumRepository(1L, 7L, "migrating", null), yumRepository(2L, 7L, "discovering", Instant.EPOCH)));
+    assertFalse(service.status(7L).verifying());
+    verify(migration, never()).findVerifyingRepositories(any(), anyInt());
+
+    when(migration.listRepositories(7L)).thenReturn(List.of(
+        yumRepository(1L, 7L, "migrating", null), yumRepository(2L, 7L, "migrating", Instant.EPOCH)));
+    when(migration.findVerifyingRepositories(List.of(2L), 300)).thenReturn(Set.of(2L)).thenReturn(Set.of());
+    assertTrue(service.status(7L).verifying());
+    // The worker stopped and its lease expired. The job is active, but no check runs.
+    var stopped = service.status(7L);
+    assertFalse(stopped.verifying());
+    assertTrue(stopped.active());
+
+    when(migration.listRepositoryDataJobs(20)).thenReturn(List.of(job, other));
+    when(migration.listRepositoriesForJobs(List.of(7L, 8L))).thenReturn(List.of(
+        yumRepository(1L, 7L, "migrating", Instant.EPOCH), yumRepository(3L, 8L, "migrating", Instant.EPOCH)));
+    when(migration.findVerifyingRepositories(argThat(ids -> ids.size() == 2 && ids.containsAll(List.of(1L, 3L))), eq(300)))
+        .thenReturn(Set.of(3L));
+    assertEquals(List.of(false, true), service.listJobs(20).stream()
+        .map(RepositoryDataMigrationService.RepositoryDataMigrationStatus::verifying).toList());
+  }
+
+  private static RepositoryDataMigrationRepositoryRecord yumRepository(long id, long job, String status, Instant claimedAt) {
+    return new RepositoryDataMigrationRepositoryRecord(id, job, "source" + id, "target" + id, 42L, RepositoryFormat.YUM,
+        status, null, 100, 8, 8, 8, 0, claimedAt, null, Map.of("sourceType", "HOSTED"), Instant.EPOCH, null);
+  }
+
+  @Test
+  void initialEnableAndRealRetriesRefreshTheJob() {
+    MigrationJobDao jobs = mock(MigrationJobDao.class);
+    RepositoryDataMigrationDao migration = mock(RepositoryDataMigrationDao.class);
+    RepositoryDao repositories = mock(RepositoryDao.class);
+    var service = new RepositoryDataMigrationService(new ObjectMapper(), jobs, migration,
+        repositories, mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
+    assertThrows(IllegalArgumentException.class, () -> service.enablePackageMigration(7L));
+    var disabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", false), Map.of(), Instant.EPOCH, null);
+    var enabled = new MigrationJobRecord(7L, "3.70.1", "http://nexus.test", "running",
+        Map.of("packageMigrationEnabled", true), Map.of(), Instant.EPOCH, null);
+    when(jobs.findById(7L)).thenReturn(Optional.of(disabled)).thenReturn(Optional.of(enabled));
+    when(migration.listRepositories(7L)).thenReturn(List.of(activeRepository()));
+    when(repositories.findByNames(List.of("target"))).thenReturn(Map.of("target", target()));
+    assertEquals(true, service.enablePackageMigration(7L).packageMigrationEnabled());
+    when(migration.retryFailedAssets(7L)).thenReturn(1);
+    assertEquals(true, service.retryFailedPackages(7L).packageMigrationEnabled());
+    verify(migration).setPackageMigrationEnabled(7L, true);
+    verify(migration, times(2)).updateMigrationJobSummary(eq(7L), eq("running"), any());
+  }
 
   @ParameterizedTest
   @MethodSource("migrationSelections")
@@ -61,6 +190,7 @@ class RepositoryDataMigrationServiceTest {
     RepositoryDao repositories = mock(RepositoryDao.class);
     List<String> createdRepositories = new ArrayList<>();
     List<String> createdModes = new ArrayList<>();
+    when(repositories.findByNames(org.mockito.ArgumentMatchers.anyList())).thenCallRealMethod();
     when(repositories.findByName(anyString())).thenAnswer(invocation -> {
       String name = invocation.getArgument(0);
       RepositoryType type = name.equals("maven-central") ? RepositoryType.PROXY : RepositoryType.HOSTED;
@@ -72,8 +202,6 @@ class RepositoryDataMigrationServiceTest {
     when(jobs.findById(7L)).thenReturn(Optional.of(new MigrationJobRecord(
         7L, "3.29.2-02", "http://nexus.test", "running", Map.of(), Map.of(), Instant.EPOCH, null)));
     when(migration.listRepositories(7L)).thenReturn(List.of());
-    when(migration.jobProgress(7L)).thenReturn(new MigrationJobProgress(
-        expected.size(), 0, 0, 0, 0, 0, true, false));
     when(migration.createRepositoryJob(eq(7L), anyString(), anyString(), anyLong(), any(), anyInt(), any()))
         .thenAnswer(invocation -> {
           createdRepositories.add(invocation.getArgument(1));
@@ -82,9 +210,10 @@ class RepositoryDataMigrationServiceTest {
           return (long) createdRepositories.size();
         });
     RepositoryDataMigrationService service = new RepositoryDataMigrationService(
-        new ObjectMapper(), jobs, migration, repositories, mock(PlatformTransactionManager.class));
+        new ObjectMapper(), jobs, migration, repositories, mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
     try (var clients = mockConstruction(NexusRestClient.class,
-        (client, context) -> when(client.readInventory()).thenReturn(inventory))) {
+        (client, context) -> when(client.readInventory(org.mockito.ArgumentMatchers.anyList())).thenReturn(inventory))) {
       service.start(new RepositoryDataMigrationService.RepositoryDataMigrationRequest(
           "http://nexus.test", "admin", "secret", "3.29.2-02", 100, 1, true, null, hosted, proxies));
     }
@@ -307,6 +436,7 @@ class RepositoryDataMigrationServiceTest {
             false,
             true,
             false,
+            false,
             plan.adapter(),
             plan.profileHash(),
             plan.planHash(),
@@ -331,7 +461,8 @@ class RepositoryDataMigrationServiceTest {
       List<String> backupProxyRepositories,
       NexusInventory inventory) throws Exception {
     RepositoryDataMigrationService service = new RepositoryDataMigrationService(
-        null, null, null, null, mock(PlatformTransactionManager.class));
+        null, null, null, null, mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
     Method method = RepositoryDataMigrationService.class.getDeclaredMethod(
         "sourceRepositories",
         NexusInventory.class,
@@ -378,7 +509,8 @@ class RepositoryDataMigrationServiceTest {
       NexusSourceProfile profile,
       NexusMigrationPlan plan) throws Exception {
     RepositoryDataMigrationService service = new RepositoryDataMigrationService(
-        null, null, null, null, mock(PlatformTransactionManager.class));
+        null, null, null, null, mock(PlatformTransactionManager.class),
+        new com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry(mock(PlatformTransactionManager.class), 3, 0));
     Method method = RepositoryDataMigrationService.class.getDeclaredMethod(
         "jobOptions",
         RepositoryDataMigrationService.RepositoryDataMigrationRequest.class,

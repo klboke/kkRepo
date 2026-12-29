@@ -248,6 +248,17 @@ class RepositoryRoutingPolicyTest {
     assertThrows(IllegalStateException.class, policy::initialize);
   }
 
+  @Test void internalDockerReadsProjectEachDependencyWithoutChangingTheWriteRequest() {
+    RepositoryRuntime proxy = runtime(1, RepositoryType.PROXY);
+    RepositoryRuntime hosted = runtime(2, RepositoryType.HOSTED);
+    RepositoryRuntime group = runtime(3, RepositoryType.GROUP).withMembers(List.of(hosted, proxy));
+    when(rules.bindings()).thenReturn(List.of(binding("BLOCK", "/v2/private/blobs/.*")));
+    policy.initialize();
+    assertEquals(List.of(hosted), policy.forInternalRead(group, "/v2/private/blobs/sha256:abc").members());
+    assertSame(group, policy.forInternalRead(group, "/v2/public/blobs/sha256:abc"));
+    assertSame(group, policy.project(group));
+  }
+
   @Test void canonicalIdentitiesAreNotDecodedAgainAndStillFilterGroups() {
     RepositoryRuntime proxy = runtime(1, RepositoryType.PROXY);
     RepositoryRuntime hosted = runtime(2, RepositoryType.HOSTED);

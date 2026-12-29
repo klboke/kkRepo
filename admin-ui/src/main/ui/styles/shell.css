@@ -645,7 +645,7 @@ h1 {
 
 .audit-filter-bar {
   display: grid;
-  grid-template-columns: minmax(260px, 2fr) minmax(150px, 1fr) minmax(128px, auto) repeat(2, minmax(178px, auto)) auto auto;
+  grid-template-columns: minmax(260px, 2fr) minmax(150px, 1fr) minmax(128px, auto) repeat(2, minmax(232px, auto)) auto auto;
   gap: 8px;
   align-items: center;
   margin: 0 10px 8px;
@@ -669,7 +669,7 @@ h1 {
   padding: 0 8px;
 }
 
-.audit-field span {
+.audit-field label {
   color: #666666;
   font-weight: 700;
 }

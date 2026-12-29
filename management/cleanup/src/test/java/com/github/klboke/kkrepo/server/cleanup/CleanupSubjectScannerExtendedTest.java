@@ -3,18 +3,21 @@ package com.github.klboke.kkrepo.server.cleanup;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.AssetWithBlob;
+import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao.CleanupAsset;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupProtection;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupScanCursor;
@@ -32,6 +35,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -73,11 +77,11 @@ class CleanupSubjectScannerExtendedTest {
     RepositoryRecord repository = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
     AssetRecord first = asset(11, null, RepositoryFormat.RAW, "one.bin", "FILE", null, OLD);
     AssetRecord second = asset(12, null, RepositoryFormat.RAW, "two.bin", "FILE", 12L, OLD);
-    AssetWithBlob firstRow = new AssetWithBlob(first, blob(111, 321));
-    AssetWithBlob secondRow = new AssetWithBlob(second, blob(112, 12));
+    var firstRow = CleanupAsset.from(new AssetWithBlob(first, blob(111, 321)));
+    var secondRow = CleanupAsset.from(new AssetWithBlob(second, blob(112, 12)));
     CleanupScanCursor cursor = new CleanupScanCursor(
         7, 1, "ASSET", null, null, null, 0, 3, 0);
-    when(assets.listUnboundAssetWithBlobPage(1, 0, 2))
+    when(assets.listUnboundCleanupAssets(1, 0, 2))
         .thenReturn(List.of(firstRow, secondRow));
 
     var firstPage = scanner.scan(
@@ -89,7 +93,7 @@ class CleanupSubjectScannerExtendedTest {
     assertEquals(11, firstPage.nextCursor().subjectId());
 
     CleanupScanCursor next = firstPage.nextCursor();
-    when(assets.listUnboundAssetWithBlobPage(1, 11, 2)).thenReturn(List.of(secondRow));
+    when(assets.listUnboundCleanupAssets(1, 11, 2)).thenReturn(List.of(secondRow));
     var finalPage = scanner.scan(
         repository, Map.of("publishedOlderThanDays", 30), 1, CUTOFF, next);
 
@@ -115,7 +119,7 @@ class CleanupSubjectScannerExtendedTest {
           id + 100, id, fixture.format(), fixture.path(), fixture.kind(), 10L, OLD);
       when(components.listCleanupPage(1, null, 11)).thenReturn(List.of(component));
       when(assets.listAssetsByComponents(List.of(id))).thenReturn(List.of(asset));
-      when(assets.listUnboundAssetWithBlobPage(1, 0, 10)).thenReturn(List.of());
+      when(assets.listUnboundCleanupAssets(1, 0, 10)).thenReturn(List.of());
 
       var result = scanner.scan(
           repository(fixture.format(), RepositoryType.HOSTED),
@@ -138,8 +142,8 @@ class CleanupSubjectScannerExtendedTest {
         152, null, RepositoryFormat.NPM, "cached-metadata", "metadata", 10L, OLD);
     when(components.listCleanupPage(1, null, 11)).thenReturn(List.of(component));
     when(assets.listAssetsByComponents(List.of(51L))).thenReturn(List.of(metadata));
-    when(assets.listUnboundAssetWithBlobPage(1, 0, 10))
-        .thenReturn(List.of(new AssetWithBlob(unbound, null)));
+    when(assets.listUnboundCleanupAssets(1, 0, 10))
+        .thenReturn(List.of(new CleanupAsset(unbound, unbound.size())));
 
     var result = scanner.scan(
         repository, Map.of("publishedOlderThanDays", 30), 10, CUTOFF);
@@ -156,23 +160,17 @@ class CleanupSubjectScannerExtendedTest {
         61, RepositoryFormat.HUGGINGFACE, "openai", "demo", "a".repeat(40));
     ComponentRecord staleRevision = component(
         62, RepositoryFormat.HUGGINGFACE, "openai", "demo", "b".repeat(40));
-    AssetRecord protectedAsset = asset(
-        161, 61L, RepositoryFormat.HUGGINGFACE,
-        "models/openai/demo/resolve/" + "a".repeat(40) + "/model.safetensors",
-        "model-file", 10L, OLD);
     AssetRecord staleAsset = asset(
         162, 62L, RepositoryFormat.HUGGINGFACE,
         "models/openai/demo/resolve/" + "b".repeat(40) + "/model.safetensors",
         "model-file", 10L, OLD);
     HuggingFaceRegistryDao registry = mock(HuggingFaceRegistryDao.class);
     scanner.setHuggingFaceRegistry(registry);
-    when(registry.isRevisionProtected(1, 61)).thenReturn(true);
-    when(registry.isRevisionProtected(1, 62)).thenReturn(false);
+    when(registry.protectedRevisionComponentIds(1, List.of(61L, 62L))).thenReturn(Set.of(61L));
     when(components.listCleanupPage(1, null, 11))
         .thenReturn(List.of(protectedRevision, staleRevision));
-    when(assets.listAssetsByComponents(List.of(61L, 62L)))
-        .thenReturn(List.of(protectedAsset, staleAsset));
-    when(assets.listUnboundAssetWithBlobPage(1, 0, 10)).thenReturn(List.of());
+    when(assets.listAssetsByComponents(List.of(62L))).thenReturn(List.of(staleAsset));
+    when(assets.listUnboundCleanupAssets(1, 0, 10)).thenReturn(List.of());
 
     var result = scanner.scan(
         repository, Map.of("publishedOlderThanDays", 30), 10, CUTOFF);
@@ -180,6 +178,8 @@ class CleanupSubjectScannerExtendedTest {
     assertEquals(1, result.scannedSubjects());
     assertEquals(1, result.candidates().size());
     assertEquals(62, result.candidates().getFirst().subject().identityId());
+    verify(registry).protectedRevisionComponentIds(1, List.of(61L, 62L));
+    verify(cleanup).findAssetUsage(List.of(162L));
   }
 
   @Test
@@ -224,6 +224,44 @@ class CleanupSubjectScannerExtendedTest {
   }
 
   @Test
+  void dockerUsesTagOrManifestAgeOnlyAfterTrackingIsWarmAndProtectsNewAliases() {
+    var repo = repository(RepositoryFormat.DOCKER, RepositoryType.HOSTED);
+    var tag = tag(401, 301, "latest", "sha256:one");
+    var legacy = Map.<String, Object>of("lastDownloadedOlderThanDays", 7);
+    var rules = Map.<String, Object>of("lastDownloadedOlderThanDays", 7,
+        "useLastUpdatedForMissingDownloads", true);
+    var tagRules = Map.<String, Object>of("lastDownloadedOlderThanDays", 7,
+        "useLastUpdatedForMissingDownloads", true, "tagPattern", "*");
+    when(usageTracking.trackingStartedAt(1)).thenReturn(CUTOFF);
+    for (var criteria : List.of(rules, tagRules)) {
+      assertEquals("USAGE_TRACKING_WARMING_UP", scanner.scan(repo, criteria, 1, CUTOFF).safetyStatus());
+    }
+    verifyNoInteractions(docker, assets, cleanup);
+    when(usageTracking.trackingStartedAt(1)).thenReturn(OLD);
+    when(docker.listManifestCleanupCandidatesPage(1, 0, 2)).thenReturn(List.of(
+        new DockerRegistryDao.CleanupManifestCandidate("demo", "sha256:one", 201, null, OLD, 10)));
+    when(docker.listCleanupTagPage(1, 0, 2)).thenReturn(List.of(new DockerRegistryDao.CleanupTag(tag, 201L)));
+    when(docker.findManifestsByAssetIds(List.of(201L))).thenReturn(
+        Map.of(201L, manifest(301, 201, "demo", "sha256:one")));
+    when(assets.findAssetsByIds(List.of(201L))).thenReturn(Map.of(201L, asset(
+        201, null, RepositoryFormat.DOCKER, "v2/demo/manifests/sha256:one", "manifest", 10L, null)));
+    when(docker.listCleanupAliases(List.of(301L))).thenReturn(List.of(DockerRegistryDao.CleanupAlias.from(tag)));
+    assertTrue(scanner.scan(repo, legacy, 1, CUTOFF).candidates().isEmpty());
+    for (var criteria : List.of(rules, tagRules)) {
+      var match = scanner.scan(repo, criteria, 1, CUTOFF).candidates().getFirst();
+      assertEquals("LAST_UPDATED", match.reason().get("downloadAgeSource"));
+      assertEquals(OLD.toString(), match.reason().get("downloadAgeAt"));
+    }
+    when(docker.listCleanupAliases(List.of(301L))).thenReturn(List.of(
+        new DockerRegistryDao.CleanupAlias(301, "new", "sha256:one", CUTOFF)));
+    assertTrue(scanner.scan(repo, rules, 1, CUTOFF).candidates().isEmpty());
+    when(cleanup.findAssetUsage(List.of(201L))).thenReturn(Map.of(201L,
+        new CleanupUsage(201, 1, OLD, CUTOFF, 2, CUTOFF)));
+    assertTrue(scanner.scan(repo, rules, 1, CUTOFF).candidates().isEmpty());
+    assertTrue(scanner.scan(repo, tagRules, 1, CUTOFF).candidates().isEmpty());
+  }
+
+  @Test
   void dockerScanWithoutRegistryAdapterSafelyReturnsAnEmptyCycle() {
     CleanupSubjectScanner withoutDocker = new CleanupSubjectScanner(
         components, assets, new CleanupPolicyCapabilities());
@@ -237,13 +275,75 @@ class CleanupSubjectScannerExtendedTest {
   }
 
   @Test
+  void alpineProxyFallbackUsesTheSameObservationWindowAndSafetyLagAsDownloads() {
+    var repo = repository(RepositoryFormat.ALPINE, RepositoryType.PROXY);
+    var criteria = Map.<String, Object>of("lastDownloadedOlderThanDays", 7,
+        "useLastUpdatedForMissingDownloads", true);
+    var pkg = asset(601, 31L, RepositoryFormat.ALPINE, "v3.24/community/x86_64/demo-1-r0.apk",
+        "package", 10L, null);
+    when(components.listCleanupPage(1, null, 11))
+        .thenReturn(List.of(component(31, RepositoryFormat.ALPINE, "v3.24/community/x86_64", "demo", "1-r0")));
+    when(assets.listAssetsByComponents(List.of(31L))).thenReturn(List.of(pkg));
+    Instant threshold = CUTOFF.minusSeconds(7 * 86400 + 300);
+    when(usageTracking.trackingStartedAt(1)).thenReturn(threshold.plusSeconds(1));
+    var warming = scanner.scan(repo, criteria, 10, CUTOFF);
+    assertEquals("USAGE_TRACKING_WARMING_UP", warming.safetyStatus());
+    assertTrue(warming.candidates().isEmpty());
+    assertEquals(0, warming.scannedSubjects());
+    assertEquals(warming.startCursor(), warming.nextCursor());
+    verifyNoInteractions(components, assets, cleanup, docker);
+
+    when(usageTracking.trackingStartedAt(1)).thenReturn(threshold);
+    assertTrue(scanner.scan(repo, Map.of("lastDownloadedOlderThanDays", 7), 10, CUTOFF)
+        .candidates().isEmpty());
+    var match = scanner.scan(repo, criteria, 10, CUTOFF).candidates().getFirst();
+    assertEquals("LAST_UPDATED", match.reason().get("downloadAgeSource"));
+    assertEquals(OLD.toString(), match.reason().get("downloadAgeAt"));
+    assertNull(match.subject().lastDownloadedAt());
+    when(cleanup.findAssetUsage(List.of(601L))).thenReturn(
+        Map.of(601L, new CleanupUsage(601, 1, OLD, threshold, 5, CUTOFF)));
+    assertTrue(scanner.scan(repo, criteria, 10, CUTOFF).candidates().isEmpty());
+    when(cleanup.findAssetUsage(List.of(601L))).thenReturn(
+        Map.of(601L, new CleanupUsage(601, 1, OLD, threshold.minusSeconds(1), 6, CUTOFF)));
+    var downloaded = scanner.scan(repo, criteria, 10, CUTOFF).candidates().getFirst();
+    assertEquals("LAST_DOWNLOADED", downloaded.reason().get("downloadAgeSource"));
+    assertEquals(threshold.minusSeconds(1).toString(), downloaded.reason().get("downloadAgeAt"));
+  }
+
+  @Test
+  void componentTakesTheLatestPerFileAgeAndDoesNotInventAnUnknownTimestamp() {
+    var repo = repository(RepositoryFormat.PYPI, RepositoryType.HOSTED);
+    var criteria = Map.<String, Object>of("lastDownloadedOlderThanDays", 7,
+        "useLastUpdatedForMissingDownloads", true);
+    when(components.listCleanupPage(1, null, 11))
+        .thenReturn(List.of(component(1, RepositoryFormat.PYPI, "", "demo", "1.0")));
+    var downloaded = asset(20, 1L, RepositoryFormat.PYPI, "demo.whl", "package", 10L, OLD);
+    for (Instant updated : new Instant[] {CUTOFF, null, OLD.plusSeconds(30)}) {
+      var sibling = new AssetRecord(21L, 1L, 1L, 1021L, RepositoryFormat.PYPI, "demo.tar.gz",
+          new byte[32], "demo.tar.gz", "package", "application/gzip", 5L, null, updated, Map.of());
+      when(assets.listAssetsByComponents(List.of(1L))).thenReturn(List.of(downloaded, sibling));
+      var result = scanner.scan(repo, criteria, 10, CUTOFF);
+      if (updated == null || updated.equals(CUTOFF)) {
+        assertTrue(result.candidates().isEmpty());
+      } else {
+        var match = result.candidates().getFirst();
+        assertEquals(OLD, match.subject().lastDownloadedAt());
+        assertEquals("LAST_UPDATED", match.reason().get("downloadAgeSource"));
+        assertEquals(updated.toString(), match.reason().get("downloadAgeAt"));
+      }
+      assertEquals(1, scanner.scan(repo, Map.of("lastDownloadedOlderThanDays", 7), 10, CUTOFF)
+          .candidates().size());
+    }
+  }
+
+  @Test
   void usageAgeRulesFailClosedUntilTrackingIsWarmAndThenUseDurableWatermarks() {
     RepositoryRecord repository = repository(RepositoryFormat.RAW, RepositoryType.HOSTED);
     AssetRecord asset = asset(
         601, null, RepositoryFormat.RAW, "download.zip", "FILE", 10L, null);
     when(components.listCleanupPage(1, null, 11)).thenReturn(List.of());
-    when(assets.listUnboundAssetWithBlobPage(1, 0, 11))
-        .thenReturn(List.of(new AssetWithBlob(asset, null)));
+    when(assets.listUnboundCleanupAssets(1, 0, 11))
+        .thenReturn(List.of(new CleanupAsset(asset, asset.size())));
     when(usageTracking.trackingStartedAt(1)).thenReturn(null);
 
     var inactive = scanner.scan(
@@ -259,6 +359,9 @@ class CleanupSubjectScannerExtendedTest {
     CleanupUsage durable = new CleanupUsage(
         601, 1, OLD, OLD, Long.MAX_VALUE, CUTOFF.minusSeconds(1));
     when(usageTracking.trackingStartedAt(1)).thenReturn(Instant.EPOCH);
+    var fallback = scanner.scan(repository, Map.of("lastDownloadedOlderThanDays", 30,
+        "useLastUpdatedForMissingDownloads", true), 10, CUTOFF);
+    assertEquals("LAST_UPDATED", fallback.candidates().getFirst().reason().get("downloadAgeSource"));
     when(cleanup.findAssetUsage(List.of(601L))).thenReturn(Map.of(601L, durable));
     var warm = scanner.scan(
         repository, Map.of("lastDownloadedOlderThanDays", 30), 10, CUTOFF);

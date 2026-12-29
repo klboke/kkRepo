@@ -61,6 +61,23 @@ import org.springframework.web.server.ResponseStatusException;
 class BrowseAssetDetailServiceTest {
 
   @Test
+  void alpineAttributesExposeOnlyTheActualDownloadTime() {
+    var repo = repository(80L, "alpine-proxy", RepositoryFormat.ALPINE, RepositoryType.PROXY);
+    String path = "v3.24/community/x86_64/adw-gtk3-6.5-r0.apk";
+    for (Instant downloaded : new Instant[] {null, Instant.parse("2026-12-16T00:00:00Z")}) {
+      var asset = new AssetRecord(81L, repo.id(), null, 83L, RepositoryFormat.ALPINE,
+          path, PersistenceHashes.pathHash(path), "adw-gtk3-6.5-r0.apk", "apk",
+          "application/octet-stream", 41L, downloaded, Instant.EPOCH, Map.of());
+      var assets = new StubAssetDao(
+          Map.of(key(repo.id(), path), asset), Map.of(83L, blob(83L, 41L)));
+      var service = new BrowseAssetDetailService(new StubRepositoryDao(), assets, null, new ObjectMapper());
+      var detail = service.detail(repo, path, null);
+      assertEquals(downloaded, detail.lastDownloadedAt());
+      assertEquals(Instant.EPOCH, detail.lastUpdatedAt());
+    }
+  }
+
+  @Test
   void hostedRIndexDetailsFollowThePublishedPointerWithoutExposingTheSnapshotPath() {
     RepositoryRecord repository = repository(80L, "cran-hosted", RepositoryFormat.R, RepositoryType.HOSTED);
     String namespace = "src/contrib";

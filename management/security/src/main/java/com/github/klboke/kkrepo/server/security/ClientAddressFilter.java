@@ -23,7 +23,7 @@ public class ClientAddressFilter extends OncePerRequestFilter {
   @Override
   protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
       FilterChain chain) throws ServletException, IOException {
-    request.setAttribute(ClientAddress.ATTRIBUTE, policy.clientAddress(request));
+    request.setAttribute(ClientAddress.ATTRIBUTE, policy.resolveClient(request));
     chain.doFilter(request, response);
   }
 }

@@ -553,15 +553,24 @@ public final class RepositoryCommands {
       List<String> upstreamPublicKeys) {
   }
 
-  /** Number of path segments before a hosted Yum metadata root. */
-  public record YumSettings(Integer repodataDepth) {
+  /** Omitted fields preserve the current hosted Yum settings on update. */
+  public record YumSettings(Integer repodataDepth, String deployPolicy) {
+    public YumSettings(Integer repodataDepth) {
+      this(repodataDepth, null);
+    }
   }
 
   /** Nexus-compatible PyPI proxy settings. Empty indexPath means the upstream root index. */
   public record PypiSettings(String indexPath) {
   }
 
-  public record GroupSettings(
-      List<String> memberNames) {
+  public record GroupSettings(List<String> memberNames, String writableMember) {
+    public GroupSettings(List<String> memberNames) {
+      this(memberNames, null);
+    }
+
+    public GroupSettings {
+      writableMember = writableMember == null || writableMember.isBlank() ? null : writableMember.trim();
+    }
   }
 }

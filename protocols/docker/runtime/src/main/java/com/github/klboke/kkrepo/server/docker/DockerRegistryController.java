@@ -8,12 +8,10 @@ import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.core.http.UriPathDecoder;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerDigest;
 import com.github.klboke.kkrepo.protocol.docker.DockerErrorCode;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
-import com.github.klboke.kkrepo.protocol.docker.DockerPathParser;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -58,6 +56,13 @@ public class DockerRegistryController {
     this.routingPolicy = policy;
   }
 
+  private DockerGroupDeployment deployment;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void setDeployment(DockerGroupDeployment deployment) {
+    this.deployment = deployment;
+  }
+
   private final RepositoryRuntimeRegistry registry;
   private final DockerHostedService hosted;
   private final DockerProxyService proxy;
@@ -65,7 +70,6 @@ public class DockerRegistryController {
   private final DockerRangeSupport rangeSupport;
   private final AccessDecisionService accessDecisionService;
   private final ForwardedHeaderPolicy forwardedHeaderPolicy;
-  private final DockerPathParser parser = new DockerPathParser();
 
   public DockerRegistryController(
       RepositoryRuntimeRegistry registry,
@@ -99,7 +103,7 @@ public class DockerRegistryController {
       @RequestParam(name = "last", required = false) String last,
       @RequestParam(name = "artifactType", required = false) String artifactType,
       @RequestHeader(name = HttpHeaders.ACCEPT, required = false) List<String> accept) {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     if (target.path().kind() == DockerPath.Kind.BASE) {
       return registryBase();
     }
@@ -124,7 +128,7 @@ public class DockerRegistryController {
   public ResponseEntity<?> head(
       HttpServletRequest request,
       @RequestHeader(name = HttpHeaders.ACCEPT, required = false) List<String> accept) {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     if (target.path().kind() == DockerPath.Kind.BASE) {
       return registryBase();
     }
@@ -143,19 +147,25 @@ public class DockerRegistryController {
       HttpServletRequest request,
       @RequestParam(name = "mount", required = false) String mount,
       @RequestParam(name = "from", required = false) String from) {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     RepositoryRuntime runtime = runtime(target, request);
     DockerPath path = target.path();
     if (path.kind() != DockerPath.Kind.UPLOAD_START) {
       throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker POST path", 405);
     }
-    MountSource source = mount == null || mount.isBlank() ? null : mountSource(runtime, target, path.imageName(), from);
+    var route = deploymentRoute(request, runtime, path);
+    MountSource source = mount == null || mount.isBlank() ? null
+        : mountSource(route == null ? runtime : route.group(), target, path.imageName(), from);
     if (source != null) {
       ensureMountSourcePullAllowed(request, source.runtime(), source.imageName());
+      requireOnline(source.runtime());
     }
-    var status = hosted.startUpload(
-        runtime, path.imageName(), mount, source == null ? from : source.imageName(), source == null ? null : source.runtime(),
-        userId(request), ClientAddress.from(request));
+    String sourceImage = source == null ? from : source.imageName();
+    RepositoryRuntime sourceRuntime = source == null ? null : source.runtime();
+    var status = route == null
+        ? hosted.startUpload(runtime, path.imageName(), mount, sourceImage, sourceRuntime,
+            userId(request), ClientAddress.from(request))
+        : deployment.start(route, path.imageName(), mount, sourceImage, sourceRuntime, ClientAddress.from(request));
     if (status.mounted()) {
       return ResponseEntity.status(HttpStatus.CREATED)
           .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
@@ -170,14 +180,15 @@ public class DockerRegistryController {
   public ResponseEntity<?> patch(
       HttpServletRequest request,
       @RequestHeader(name = "Content-Range", required = false) String contentRange) throws IOException {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     RepositoryRuntime runtime = runtime(target, request);
     DockerPath path = target.path();
     if (path.kind() != DockerPath.Kind.UPLOAD_SESSION) {
       throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker PATCH path", 405);
     }
     var status = hosted.appendUpload(
-        runtime, path.uploadUuid(), request.getInputStream(), request.getContentLengthLong(), contentRange);
+        uploadTarget(request, runtime, path), path.uploadUuid(), request.getInputStream(),
+        request.getContentLengthLong(), contentRange);
     return uploadAccepted(request, runtime, target, path.imageName(), status);
   }
 
@@ -188,19 +199,21 @@ public class DockerRegistryController {
       @RequestParam(name = "tag", required = false) List<String> tags,
       @RequestHeader(name = HttpHeaders.CONTENT_TYPE, required = false) String contentType,
       @RequestHeader(name = "Content-Range", required = false) String contentRange) throws IOException {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     RepositoryRuntime runtime = runtime(target, request);
     DockerPath path = target.path();
     if (path.kind() == DockerPath.Kind.MANIFEST) {
-      DockerResponse response = hosted.putManifest(
-          runtime, path.imageName(), path.reference(), request.getInputStream(), contentType, tags,
-          userId(request), ClientAddress.from(request))
-          .withHeader(HttpHeaders.LOCATION, manifestLocation(request, runtime, target, path.imageName(), path.reference()));
+      var route = deploymentRoute(request, runtime, path);
+      DockerResponse response = route == null
+          ? hosted.putManifest(runtime, path.imageName(), path.reference(), request.getInputStream(),
+              contentType, tags, userId(request), ClientAddress.from(request))
+          : deployment.publish(route, path, request.getInputStream(), contentType, tags, ClientAddress.from(request));
+      response.withHeader(HttpHeaders.LOCATION, manifestLocation(request, runtime, target, path.imageName(), path.reference()));
       return stream(response, request, false);
     }
     if (path.kind() == DockerPath.Kind.UPLOAD_SESSION) {
       var result = hosted.completeUpload(
-          runtime,
+          uploadTarget(request, runtime, path),
           path.uploadUuid(),
           request.getInputStream(),
           request.getContentLengthLong(),
@@ -219,19 +232,34 @@ public class DockerRegistryController {
 
   @DeleteMapping("/**")
   public ResponseEntity<?> delete(HttpServletRequest request) {
-    DockerTarget target = target(request);
+    DockerTarget target = DockerTarget.forDispatch(request);
     RepositoryRuntime runtime = runtime(target, request);
     DockerPath path = target.path();
     if (path.kind() == DockerPath.Kind.MANIFEST) {
       return stream(hosted.deleteManifest(runtime, path.imageName(), path.reference()), request, false);
     }
     if (path.kind() == DockerPath.Kind.UPLOAD_SESSION) {
-      return stream(hosted.cancelUpload(runtime, path.uploadUuid()), request, false);
+      return stream(hosted.cancelUpload(uploadTarget(request, runtime, path), path.uploadUuid()), request, false);
     }
     if (path.kind() == DockerPath.Kind.BLOB) {
       return stream(hosted.deleteBlob(runtime, path.digest()), request, false);
     }
     throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported Docker DELETE path", 405);
+  }
+
+  private DockerGroupDeployment.Route deploymentRoute(
+      HttpServletRequest request, RepositoryRuntime entry, DockerPath path) {
+    if (!entry.isGroup()) return null;
+    if (entry.dockerWritableMember() == null) {
+      throw new DockerProtocolException(DockerErrorCode.UNSUPPORTED, "unsupported repository type", 405);
+    }
+    return deployment.resolve(entry, path,
+        (AuthenticatedSubject) request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
+  }
+
+  private RepositoryRuntime uploadTarget(HttpServletRequest request, RepositoryRuntime entry, DockerPath path) {
+    var route = deploymentRoute(request, entry, path);
+    return route == null ? entry : route.writer();
   }
 
   private ResponseEntity<Void> registryBase() {
@@ -291,7 +319,8 @@ public class DockerRegistryController {
 
   private ResponseEntity<?> uploadStatus(
       HttpServletRequest request, RepositoryRuntime runtime, DockerTarget target, DockerPath path) {
-    var status = hosted.uploadStatus(runtime, path.uploadUuid());
+    var route = deploymentRoute(request, runtime, path);
+    var status = route == null ? hosted.uploadStatus(runtime, path.uploadUuid()) : deployment.uploadStatus(route);
     return ResponseEntity.status(HttpStatus.NO_CONTENT)
         .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
         .header(HttpHeaders.LOCATION, uploadLocation(request, runtime, target, path.imageName(), path.uploadUuid()))
@@ -386,36 +415,12 @@ public class DockerRegistryController {
     return headers;
   }
 
-  private DockerTarget target(HttpServletRequest request) {
-    String uri = stripContextPath(request);
-    if (uri.equals("/v2") || uri.equals("/v2/")) {
-      return new DockerTarget(connectorRepositoryOrNull(request), parser.parse(""), connectorRepositoryOrNull(request) != null);
-    }
-    if (!uri.startsWith("/v2/")) {
-      throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, "not a Docker Registry V2 path");
-    }
-    String raw = uri.substring("/v2/".length());
-    String connectorRepository = connectorRepositoryOrNull(request);
-    if (connectorRepository != null) {
-      return new DockerTarget(connectorRepository, parser.parse(raw), true);
-    }
-    int slash = raw.indexOf('/');
-    if (slash <= 0) {
-      throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, "Docker repository route is missing");
-    }
-    String repository = decode(raw.substring(0, slash));
-    return new DockerTarget(repository, parser.parse(raw.substring(slash + 1)), false);
-  }
-
   private RepositoryRuntime runtime(DockerTarget target, HttpServletRequest request) {
-    if (target.repository() == null || target.repository().isBlank()) {
+    RepositoryRuntime runtime = target.runtime();
+    if (runtime == null) {
       throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, "Docker repository route is missing");
     }
-    RepositoryRuntime runtime = registry.resolve(target.repository())
-        .orElseThrow(() -> new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, target.repository()));
-    if (runtime.format() != RepositoryFormat.DOCKER) {
-      throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, target.repository());
-    }
+    requireOnline(runtime);
     if (routingPolicy != null && ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod()))) {
       // The target parser has already decoded segments and normalized digest identities.
       // Match that same resource, including connector routes without a repository prefix.
@@ -433,6 +438,12 @@ public class DockerRegistryController {
       runtime = routingPolicy.prepareCanonical(runtime, path, request);
     }
     return runtime;
+  }
+
+  private static void requireOnline(RepositoryRuntime runtime) {
+    if (!runtime.online()) {
+      throw new DockerProtocolException(DockerErrorCode.UNAVAILABLE, "Repository is offline");
+    }
   }
 
   private static String userId(HttpServletRequest request) {
@@ -468,7 +479,8 @@ public class DockerRegistryController {
       int slash = from.indexOf('/');
       if (slash > 0) {
         String candidateRepository = from.substring(0, slash);
-        var resolved = registry.resolve(candidateRepository);
+        var resolved = candidateRepository.equals(targetRuntime.name())
+            ? java.util.Optional.of(targetRuntime) : registry.resolve(candidateRepository);
         if (resolved.isPresent() && resolved.get().format() == RepositoryFormat.DOCKER) {
           sourceRuntime = resolved.get();
           sourceImage = from.substring(slash + 1);
@@ -479,14 +491,6 @@ public class DockerRegistryController {
       }
     }
     return new MountSource(sourceRuntime, sourceImage);
-  }
-
-  private static String connectorRepositoryOrNull(HttpServletRequest request) {
-    Object repository = request.getAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE);
-    if (repository instanceof String value && !value.isBlank()) {
-      return value;
-    }
-    return null;
   }
 
   private static DockerDigest parseUploadDigest(String digest) {
@@ -538,15 +542,6 @@ public class DockerRegistryController {
     return forwardedHeaderPolicy.serverBaseUrl(request);
   }
 
-  private static String stripContextPath(HttpServletRequest request) {
-    String uri = request.getRequestURI();
-    String contextPath = request.getContextPath();
-    if (contextPath != null && !contextPath.isBlank() && uri.startsWith(contextPath)) {
-      return uri.substring(contextPath.length());
-    }
-    return uri;
-  }
-
   private static String trimTrailingSlash(String value) {
     String trimmed = value.trim();
     while (trimmed.endsWith("/")) {
@@ -555,16 +550,8 @@ public class DockerRegistryController {
     return trimmed;
   }
 
-  private static String decode(String value) {
-    try {
-      return UriPathDecoder.decodeSegment(value);
-    } catch (IllegalArgumentException e) {
-      throw new DockerProtocolException(DockerErrorCode.NAME_INVALID, "Invalid repository URI path");
-    }
-  }
-
   private String linkHeader(HttpServletRequest request, int limit, String nextLast) {
-    String uri = stripContextPath(request);
+    String uri = DockerTarget.requestPath(request);
     String query = request.getQueryString();
     StringBuilder target = new StringBuilder(uri);
     String separator = "?";
@@ -580,9 +567,6 @@ public class DockerRegistryController {
     target.append(separator).append("n=").append(Math.max(1, Math.min(limit, 1000)));
     target.append("&last=").append(URLEncoder.encode(nextLast, StandardCharsets.UTF_8));
     return "<" + target + ">; rel=\"next\"";
-  }
-
-  private record DockerTarget(String repository, DockerPath path, boolean connectorRoute) {
   }
 
   private record MountSource(RepositoryRuntime runtime, String imageName) {

@@ -69,6 +69,7 @@ class MavenSnapshotCleanupServiceTest {
     var result = service.scan(repository(), rules(Map.of("retainCount", 1, "publishedOlderThanDays", 10,
         "lastDownloadedOlderThanDays", 7)), 100, NOW, null);
     assertEquals(List.of(2L), result.candidates().stream().map(c -> c.subject().identityId()).toList());
+    assertEquals("LAST_UPDATED", result.candidates().getFirst().reason().get("downloadAgeSource"));
   }
 
   @Test void stopsBeforeReadingAssetsWhenIndexOrDownloadObservationIsNotReady() {

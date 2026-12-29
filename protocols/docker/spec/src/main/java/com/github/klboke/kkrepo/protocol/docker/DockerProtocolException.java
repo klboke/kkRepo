@@ -27,6 +27,7 @@ public class DockerProtocolException extends RuntimeException {
       case UNAUTHORIZED -> 401;
       case DENIED -> 403;
       case UNSUPPORTED -> 405;
+      case UNAVAILABLE -> 503;
       default -> 404;
     };
   }

@@ -1,5 +1,27 @@
 package com.github.klboke.kkrepo.server.security;
 
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
+import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import java.util.HashMap;
+import javax.net.ssl.TrustManagerFactory;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -57,6 +79,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class SecurityAuthenticationServiceTest {
 
@@ -1102,7 +1125,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     SecurityAuthenticationService service = service(dao);
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertEquals("Local", authenticated.get().source());
@@ -1121,20 +1144,21 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     var catalog = mock(SecurityCatalogCache.SecurityCatalog.class);
     org.mockito.Mockito.when(catalog.anonymousConfig()).thenReturn(enabled);
+    org.mockito.Mockito.when(catalog.anonymousSources()).thenReturn(AnonymousSources.compile(enabled));
     org.mockito.Mockito.when(catalog.anonymousUser()).thenReturn(user);
     org.mockito.Mockito.when(catalog.userRoleIds("Local", "anonymous")).thenReturn(List.of("nx-anonymous"));
     var cache = mock(SecurityCatalogCache.class);
     org.mockito.Mockito.when(cache.current()).thenReturn(Optional.of(catalog));
     var service = new SecurityAuthenticationService(dao, OBJECT_MAPPER,
         "X-Nexus-Plus-Token", "nx-anonymous", cache);
-    assertTrue(service.authenticateAnonymous().isPresent());
-    assertTrue(service.authenticateAnonymousFresh().isPresent());
+    assertTrue(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
+    assertTrue(service.authenticateAnonymousFresh(new MockHttpServletRequest()).isPresent());
     dao.anonymous(new SecurityAnonymousConfigRecord(false, "Local", "anonymous", "NexusAuthorizingRealm"));
-    assertTrue(service.authenticateAnonymous().isPresent(), "Cached replica still has its previous public settings");
-    assertTrue(service.authenticateAnonymousFresh().isEmpty());
+    assertTrue(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent(), "Cached replica still has its previous public settings");
+    assertTrue(service.authenticateAnonymousFresh(new MockHttpServletRequest()).isEmpty());
     dao.anonymous(enabled);
     dao.roles(3L);
-    assertFalse(service.authenticateAnonymousFresh().orElseThrow().permissionSubject().groupIds().contains("nx-anonymous"));
+    assertFalse(service.authenticateAnonymousFresh(new MockHttpServletRequest()).orElseThrow().permissionSubject().groupIds().contains("nx-anonymous"));
   }
 
   @Test
@@ -1148,7 +1172,7 @@ class SecurityAuthenticationServiceTest {
     dao.user(user(3L, "Local", "anonymous", null));
     SecurityAuthenticationService service = service(dao, "authenticated-default");
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertFalse(authenticated.get().permissionSubject().groupIds().contains("authenticated-default"));
@@ -1168,7 +1192,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(4L, "directory-reader");
     SecurityAuthenticationService service = service(dao);
 
-    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous();
+    Optional<AuthenticatedSubject> authenticated = service.authenticateAnonymous(new MockHttpServletRequest());
 
     assertTrue(authenticated.isPresent());
     assertEquals("Local", authenticated.get().source());
@@ -1490,7 +1514,7 @@ class SecurityAuthenticationServiceTest {
     dao.user(user(3L, "Local", "anonymous", null));
     SecurityAuthenticationService service = service(dao);
 
-    assertFalse(service.authenticateAnonymous().isPresent());
+    assertFalse(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
   }
 
   @Test
@@ -1500,7 +1524,7 @@ class SecurityAuthenticationServiceTest {
     dao.roles(3L, "nx-anonymous");
     SecurityAuthenticationService service = service(dao);
 
-    assertFalse(service.authenticateAnonymous().isPresent());
+    assertFalse(service.authenticateAnonymous(new MockHttpServletRequest()).isPresent());
   }
 
   @Test
@@ -1571,6 +1595,234 @@ class SecurityAuthenticationServiceTest {
         + encoder.encodeToString(payload.getBytes(StandardCharsets.UTF_8))
         + "."
         + encoder.encodeToString(signature.getBytes(StandardCharsets.UTF_8));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "true, 127.0.0.1, true",
+      "false, 127.0.0.1, false",
+      "true, localhost, false"
+  })
+  void ldapsBindTrustsTheConfiguredCaAndStillVerifiesTheHostName(
+      boolean configured, String urlHost, boolean succeeds, @TempDir Path directory) throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    KeyPair caKeys = generator.generateKeyPair();
+    KeyPair serverKeys = generator.generateKeyPair();
+    X500Name ca = new X500Name("CN=ldap-test-ca");
+    X509Certificate caCertificate = certificate(ca, ca, caKeys.getPublic(), caKeys, true);
+    X509Certificate serverCertificate = certificate(
+        ca, new X500Name("CN=ldap-test-server"), serverKeys.getPublic(), caKeys, false);
+    KeyStore keys = KeyStore.getInstance("PKCS12");
+    keys.load(null, null);
+    keys.setKeyEntry("server", serverKeys.getPrivate(), "test".toCharArray(),
+        new java.security.cert.Certificate[] {serverCertificate, caCertificate});
+    KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    managers.init(keys, "test".toCharArray());
+    SSLContext serverContext = SSLContext.getInstance("TLS");
+    serverContext.init(managers.getKeyManagers(), null, null);
+    Path bundle = Files.writeString(directory.resolve("ca.pem"), "-----BEGIN CERTIFICATE-----\n"
+        + Base64.getMimeEncoder().encodeToString(caCertificate.getEncoded())
+        + "\n-----END CERTIFICATE-----\n");
+
+    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("dc=example,dc=com");
+    config.addAdditionalBindCredentials("cn=alice,dc=example,dc=com", "ldap-secret");
+    config.setListenerConfigs(InMemoryListenerConfig.createLDAPSConfig(
+        "ldaps", InetAddress.getByName("127.0.0.1"), 0, serverContext.getServerSocketFactory(), null));
+    InMemoryDirectoryServer ldap = new InMemoryDirectoryServer(config);
+    ldap.startListening();
+    try {
+      FakeSecurityDao dao = new FakeSecurityDao();
+      dao.realm(new SecurityRealmRecord(1L, "ldap", "LDAP", "Corporate LDAP", true, 0, Map.of(
+          "source", "LDAP",
+          "url", "ldaps://" + urlHost + ":" + ldap.getListenPort(),
+          "managerDn", "cn=alice,dc=example,dc=com",
+          "managerPassword", "ldap-secret",
+          "userDnTemplate", "cn={0},dc=example,dc=com")));
+      SecurityAuthenticationService service = service(dao);
+      service.configureOutboundTlsTrust(
+          configured ? OutboundTlsTrust.fromPemBundle(bundle.toString()) : OutboundTlsTrust.defaults());
+      var credentials = request(Map.of("Authorization", basic("alice", "ldap-secret")));
+
+      if (succeeds) {
+        assertEquals("alice", service.authenticate(credentials).orElseThrow().userId());
+      } else {
+        assertThrows(SecurityValidationException.class, () -> service.authenticate(credentials));
+      }
+    } finally {
+      ldap.shutDown(true);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void ldapsBindKeepsTheJsseClientCertificateWithACaBundle(
+      boolean clientKeyStore, @TempDir Path directory) throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    KeyPair caKeys = generator.generateKeyPair();
+    KeyPair serverKeys = generator.generateKeyPair();
+    KeyPair clientKeys = generator.generateKeyPair();
+    KeyPair otherKeys = generator.generateKeyPair();
+    X500Name ca = new X500Name("CN=ldap-test-ca");
+    X500Name other = new X500Name("CN=unrelated-ca");
+    X509Certificate caCertificate = certificate(ca, ca, caKeys.getPublic(), caKeys, true);
+    X509Certificate serverCertificate = certificate(
+        ca, new X500Name("CN=ldap-test-server"), serverKeys.getPublic(), caKeys, false);
+    X509Certificate clientCertificate = certificate(
+        ca, new X500Name("CN=ldap-test-client"), clientKeys.getPublic(), caKeys, false);
+    X509Certificate otherCertificate = certificate(other, other, otherKeys.getPublic(), otherKeys, true);
+    char[] password = "test".toCharArray();
+
+    KeyStore trusted = KeyStore.getInstance("PKCS12");
+    trusted.load(null, null);
+    trusted.setCertificateEntry("ca", caCertificate);
+    Path trustStore = directory.resolve("trust.p12");
+    try (var output = Files.newOutputStream(trustStore)) {
+      trusted.store(output, password);
+    }
+    KeyStore client = KeyStore.getInstance("PKCS12");
+    client.load(null, null);
+    client.setKeyEntry("client", clientKeys.getPrivate(), password,
+        new java.security.cert.Certificate[] {clientCertificate, caCertificate});
+    Path keyStore = directory.resolve("client.p12");
+    try (var output = Files.newOutputStream(keyStore)) {
+      client.store(output, password);
+    }
+    KeyStore server = KeyStore.getInstance("PKCS12");
+    server.load(null, null);
+    server.setKeyEntry("server", serverKeys.getPrivate(), password,
+        new java.security.cert.Certificate[] {serverCertificate, caCertificate});
+    KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    keyManagers.init(server, password);
+    TrustManagerFactory trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+    trustManagers.init(trusted);
+    SSLContext serverContext = SSLContext.getInstance("TLS");
+    serverContext.init(keyManagers.getKeyManagers(), trustManagers.getTrustManagers(), null);
+
+    Map<String, String> properties = new HashMap<>();
+    properties.put("javax.net.ssl.trustStore", trustStore.toString());
+    properties.put("javax.net.ssl.trustStorePassword", "test");
+    properties.put("javax.net.ssl.trustStoreType", "PKCS12");
+    properties.put("javax.net.ssl.keyStore", clientKeyStore ? keyStore.toString() : null);
+    properties.put("javax.net.ssl.keyStorePassword", clientKeyStore ? "test" : null);
+    properties.put("javax.net.ssl.keyStoreType", clientKeyStore ? "PKCS12" : null);
+    Map<String, String> previous = new HashMap<>();
+    properties.keySet().forEach(name -> previous.put(name, System.getProperty(name)));
+    InMemoryDirectoryServer ldap = null;
+    try {
+      properties.forEach(SecurityAuthenticationServiceTest::setProperty);
+      ldap = ldapsServer(serverContext.getServerSocketFactory(), true);
+      SecurityAuthenticationService service = service(ldapsDao("127.0.0.1", ldap.getListenPort()));
+      service.configureOutboundTlsTrust(OutboundTlsTrust.fromPemBundle(
+          pemBundle(directory.resolve("other.pem"), otherCertificate).toString()));
+      var credentials = request(Map.of("Authorization", basic("alice", "ldap-secret")));
+
+      if (clientKeyStore) {
+        assertEquals("alice", service.authenticate(credentials).orElseThrow().userId());
+      } else {
+        assertThrows(SecurityValidationException.class, () -> service.authenticate(credentials));
+      }
+    } finally {
+      previous.forEach(SecurityAuthenticationServiceTest::setProperty);
+      if (ldap != null) {
+        ldap.shutDown(true);
+      }
+    }
+  }
+
+  @Test
+  void ldapsTrustOfOneServiceIsNotReplacedByAnother(@TempDir Path directory) throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    KeyPair caKeys = generator.generateKeyPair();
+    KeyPair serverKeys = generator.generateKeyPair();
+    KeyPair otherKeys = generator.generateKeyPair();
+    X500Name ca = new X500Name("CN=ldap-test-ca");
+    X500Name other = new X500Name("CN=unrelated-ca");
+    X509Certificate caCertificate = certificate(ca, ca, caKeys.getPublic(), caKeys, true);
+    X509Certificate serverCertificate = certificate(
+        ca, new X500Name("CN=ldap-test-server"), serverKeys.getPublic(), caKeys, false);
+    X509Certificate otherCertificate = certificate(other, other, otherKeys.getPublic(), otherKeys, true);
+    KeyStore server = KeyStore.getInstance("PKCS12");
+    server.load(null, null);
+    server.setKeyEntry("server", serverKeys.getPrivate(), "test".toCharArray(),
+        new java.security.cert.Certificate[] {serverCertificate, caCertificate});
+    KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    keyManagers.init(server, "test".toCharArray());
+    SSLContext serverContext = SSLContext.getInstance("TLS");
+    serverContext.init(keyManagers.getKeyManagers(), null, null);
+
+    InMemoryDirectoryServer ldap = ldapsServer(serverContext.getServerSocketFactory(), false);
+    try {
+      SecurityAuthenticationService first = service(ldapsDao("127.0.0.1", ldap.getListenPort()));
+      first.configureOutboundTlsTrust(OutboundTlsTrust.fromPemBundle(
+          pemBundle(directory.resolve("ca.pem"), caCertificate).toString()));
+      SecurityAuthenticationService second = service(ldapsDao("127.0.0.1", ldap.getListenPort()));
+      second.configureOutboundTlsTrust(OutboundTlsTrust.fromPemBundle(
+          pemBundle(directory.resolve("other.pem"), otherCertificate).toString()));
+
+      assertEquals("alice", first.authenticate(
+          request(Map.of("Authorization", basic("alice", "ldap-secret")))).orElseThrow().userId());
+    } finally {
+      ldap.shutDown(true);
+    }
+  }
+
+  private static void setProperty(String name, String value) {
+    if (value == null) {
+      System.clearProperty(name);
+    } else {
+      System.setProperty(name, value);
+    }
+  }
+
+  private static Path pemBundle(Path path, X509Certificate certificate) throws Exception {
+    return Files.writeString(path, "-----BEGIN CERTIFICATE-----\n"
+        + Base64.getMimeEncoder().encodeToString(certificate.getEncoded())
+        + "\n-----END CERTIFICATE-----\n");
+  }
+
+  private static InMemoryDirectoryServer ldapsServer(
+      javax.net.ServerSocketFactory sockets, boolean requireClientCertificate) throws Exception {
+    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("dc=example,dc=com");
+    config.addAdditionalBindCredentials("cn=alice,dc=example,dc=com", "ldap-secret");
+    config.setListenerConfigs(new InMemoryListenerConfig("ldaps", InetAddress.getByName("127.0.0.1"), 0,
+        sockets, null, null, requireClientCertificate, requireClientCertificate));
+    InMemoryDirectoryServer ldap = new InMemoryDirectoryServer(config);
+    ldap.startListening();
+    return ldap;
+  }
+
+  private static FakeSecurityDao ldapsDao(String host, int port) {
+    FakeSecurityDao dao = new FakeSecurityDao();
+    dao.realm(new SecurityRealmRecord(1L, "ldap", "LDAP", "Corporate LDAP", true, 0, Map.of(
+        "source", "LDAP",
+        "url", "ldaps://" + host + ":" + port,
+        "managerDn", "cn=alice,dc=example,dc=com",
+        "managerPassword", "ldap-secret",
+        "userDnTemplate", "cn={0},dc=example,dc=com")));
+    return dao;
+  }
+
+  private static X509Certificate certificate(
+      X500Name issuer, X500Name subject, PublicKey publicKey, KeyPair issuerKeys, boolean authority)
+      throws Exception {
+    Instant now = Instant.now();
+    var builder = new JcaX509v3CertificateBuilder(
+        issuer,
+        new BigInteger(120, new java.security.SecureRandom()),
+        java.util.Date.from(now.minusSeconds(3600)),
+        java.util.Date.from(now.plusSeconds(3600)),
+        subject,
+        publicKey);
+    builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(authority));
+    if (!authority) {
+      builder.addExtension(Extension.subjectAlternativeName, false,
+          new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
+    }
+    return new JcaX509CertificateConverter().getCertificate(builder.build(
+        new JcaContentSignerBuilder("SHA256withRSA").build(issuerKeys.getPrivate())));
   }
 
   private static InMemoryDirectoryServer ldapServer() throws Exception {

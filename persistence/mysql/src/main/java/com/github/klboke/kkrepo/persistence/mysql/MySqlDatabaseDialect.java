@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.ConanPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.CoordinationPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.DatabaseType;
+import com.github.klboke.kkrepo.persistence.jdbc.spi.DirectoryDeletionSql;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.JsonPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.HuggingFacePersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.MigrationPersistenceDialect;
@@ -15,6 +16,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.spi.RPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SearchPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.SecurityPersistenceDialect;
 import com.github.klboke.kkrepo.persistence.jdbc.spi.TextPrefixes;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -50,6 +52,29 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
   private final SecurityPersistenceDialect security = new MySqlSecurityPersistenceDialect(json);
   private final MigrationPersistenceDialect migrations =
       new MySqlMigrationPersistenceDialect(json);
+
+  // An IN list can make InnoDB scan and lock unrelated rows via a repository index.
+  // Drive every lock and delete from the ordered input, including after the ancestor lock.
+  private static final String DIRECTORY_IDS = "JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT PATH '$')) ids STRAIGHT_JOIN ";
+  private static final DirectoryDeletionSql DIRECTORY_DELETION = new DirectoryDeletionSql(
+      "SELECT c.id FROM " + DIRECTORY_IDS + "component c FORCE INDEX (PRIMARY) ON c.id = ids.id "
+          + "WHERE c.repository_id = ? ORDER BY c.id FOR UPDATE OF c",
+      "SELECT a.id FROM " + DIRECTORY_IDS + "asset a FORCE INDEX (PRIMARY) ON a.id = ids.id "
+          + "WHERE a.repository_id = ? ORDER BY a.id FOR UPDATE OF a",
+      "SELECT b.id FROM " + DIRECTORY_IDS + "browse_node b FORCE INDEX (uk_browse_node_asset) ON b.asset_id = ids.id "
+          + "WHERE b.repository_id = ? AND b.parent_id = ? ORDER BY b.id FOR UPDATE OF b",
+      "SELECT b.id FROM " + DIRECTORY_IDS + "browse_node b FORCE INDEX (idx_browse_node_parent_subtree) "
+          + "ON b.parent_id = ids.id LIMIT 1 FOR UPDATE OF b",
+      "DELETE b FROM " + DIRECTORY_IDS + "browse_node b FORCE INDEX (PRIMARY) ON b.id = ids.id "
+          + "WHERE b.repository_id = ? AND b.parent_id = ?",
+      "DELETE a FROM " + DIRECTORY_IDS + "asset a FORCE INDEX (PRIMARY) ON a.id = ids.id WHERE a.repository_id = ?",
+      "DELETE c FROM " + DIRECTORY_IDS + "component c FORCE INDEX (PRIMARY) ON c.id = ids.id WHERE c.repository_id = ? "
+          + "AND NOT EXISTS (SELECT 1 FROM asset a WHERE a.component_id = c.id)");
+
+  @Override
+  public DirectoryDeletionSql directoryDeletion() {
+    return DIRECTORY_DELETION;
+  }
 
   @Override
   public DatabaseType type() {
@@ -402,6 +427,12 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
   private static final class MySqlCoordinationPersistenceDialect
       implements CoordinationPersistenceDialect {
+    @Override
+    public boolean writable(JdbcOperations jdbc) {
+      return Boolean.TRUE.equals(jdbc.queryForObject(
+          "SELECT NOT (@@global.read_only OR @@session.transaction_read_only)", Boolean.class));
+    }
+
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z0-9_.]+");
 
     @Override
@@ -854,6 +885,34 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
 
     private MySqlMigrationPersistenceDialect(JsonPersistenceDialect json) {
       this.json = json;
+    }
+
+    @Override
+    public boolean requiresBrowseRootGuard() {
+      return true;
+    }
+
+    @Override
+    public void guardBrowseDirectory(JdbcOperations jdbc, long repositoryId, byte[] pathHash) {
+      // One of 4096 reused primary keys. A collision only queues unrelated creators.
+      // An upsert takes the exclusive record lock directly, without a lock upgrade.
+      long slot = (ByteBuffer.wrap(pathHash).getShort() ^ repositoryId) & 4095;
+      jdbc.update("INSERT INTO migration_browse_guard (slot) VALUES (?) ON DUPLICATE KEY UPDATE slot = slot", slot);
+    }
+
+    @Override
+    public String yumMetadataJobPredicate() {
+      return "yum_metadata_job_id = ?";
+    }
+
+    @Override
+    public String leaseNow() {
+      return "UTC_TIMESTAMP(3)";
+    }
+
+    @Override
+    public String leaseCutoff() {
+      return "TIMESTAMPADD(SECOND, -?, " + leaseNow() + ")";
     }
 
     @Override

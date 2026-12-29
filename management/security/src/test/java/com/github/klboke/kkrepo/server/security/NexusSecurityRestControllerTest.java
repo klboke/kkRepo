@@ -112,8 +112,8 @@ class NexusSecurityRestControllerTest {
     var sources = controller.userSources();
 
     assertEquals(3, sources.size());
-    assertEquals("Local", sources.get(0).id());
-    assertEquals("Local", sources.get(0).name());
+    assertEquals("default", sources.get(0).id());
+    assertEquals("NexusAuthenticatingRealm", sources.get(0).name());
     assertEquals("LDAP", sources.get(1).id());
     assertEquals("LDAP", sources.get(1).name());
     assertEquals("OIDC", sources.get(2).id());
@@ -269,7 +269,7 @@ class NexusSecurityRestControllerTest {
         Set.of()));
 
     assertEquals("Local", dao.findRole("team-role").orElseThrow().source());
-    assertEquals("Local", createdRole.source());
+    assertEquals("default", createdRole.source());
     assertEquals(1, controller.roles("Nexus").stream()
         .filter(role -> "team-role".equals(role.id()))
         .count());
@@ -311,7 +311,7 @@ class NexusSecurityRestControllerTest {
         Set.of(),
         Set.of()));
 
-    assertEquals("Local", created.source());
+    assertEquals("default", created.source());
     assertEquals("Local", dao.findRole("api-role").orElseThrow().source());
     assertEquals("API Role Updated", dao.findRole("api-role").orElseThrow().name());
   }
@@ -327,7 +327,7 @@ class NexusSecurityRestControllerTest {
 
     assertEquals("team-role", ldapRole.id());
     assertEquals("team-role", role.id());
-    assertEquals("Local", role.source());
+    assertEquals("default", role.source());
     assertEquals(List.of("team-role"), controller.roles("LDAP").stream()
         .map(NexusRole::id)
         .toList());
@@ -779,6 +779,24 @@ class NexusSecurityRestControllerTest {
         new SecurityPayloads.AnonymousAccountCommand(null, "reader")));
     assertThrows(SecurityValidationException.class, () -> controller.updateAnonymousAccount(
         new SecurityPayloads.AnonymousAccountCommand(true, " ")));
+  }
+
+  @Test
+  void consoleValidatesAnonymousSourcesAndRequiresAnExplicitListToClearThem() {
+    var dao = new FakeSecurityDao();
+    var controller = new SecurityManagementController(new SecurityManagementService(dao));
+    var sources = List.of("192.0.2.0/24", "2001:db8::1");
+    var restricted = controller.updateAnonymousAccount(new SecurityPayloads.AnonymousAccountCommand(
+        true, "anonymous", List.of(" 192.0.2.0/24 ", "2001:db8::1", "192.0.2.0/24")));
+    assertEquals(sources, restricted.allowedSources());
+    assertThrows(SecurityValidationException.class, () -> controller.updateAnonymousAccount(
+        new SecurityPayloads.AnonymousAccountCommand(true, "anonymous", List.of("192.0.2.0/33"))));
+    assertEquals(sources, dao.findAnonymousConfig().orElseThrow().allowedSources());
+    var legacy = controller.updateAnonymousAccount(new SecurityPayloads.AnonymousAccountCommand(false, "reader"));
+    assertEquals(sources, legacy.allowedSources());
+    var cleared = controller.updateAnonymousAccount(
+        new SecurityPayloads.AnonymousAccountCommand(true, "reader", List.of()));
+    assertEquals(List.of(), cleared.allowedSources());
   }
 
   @Test
@@ -3161,7 +3179,8 @@ class NexusSecurityRestControllerTest {
     @Override
     public void upsertAnonymousAccount(SecurityAnonymousConfigRecord record) {
       anonymousConfig = anonymousConfig == null ? record : new SecurityAnonymousConfigRecord(
-          record.enabled(), anonymousConfig.userSource(), record.userId(), anonymousConfig.realmName());
+          record.enabled(), anonymousConfig.userSource(), record.userId(), anonymousConfig.realmName(),
+          record.allowedSources() == null ? anonymousConfig.allowedSources() : record.allowedSources());
     }
 
     @Override

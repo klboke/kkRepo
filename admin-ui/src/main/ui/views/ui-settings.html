@@ -8,7 +8,7 @@
             <div class="form-grid">
               <label>
                 <span>Default language <span class="required-mark">*</span></span>
-                <select id="ui-default-language" required>
+                <kk-picker><select id="ui-default-language" required hidden>
                   <option value="browser">Follow browser</option>
                   <option value="zh-CN">Chinese</option>
                   <option value="en" selected>English</option>
@@ -24,13 +24,13 @@
                   <option value="ja" lang="ja" data-i18n-skip>日本語</option>
                   <option value="ko" lang="ko" data-i18n-skip>한국어</option>
                   <option value="tr" lang="tr" data-i18n-skip>Türkçe</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label>
                 <span>Default theme <span class="required-mark">*</span></span>
-                <select id="ui-default-theme" required>
+                <kk-picker><select id="ui-default-theme" required hidden>
                   <option value="default" selected>Default</option>
-                </select>
+                </select></kk-picker>
               </label>
               <p class="form-note full-width">These preferences are stored in the database and apply to the administration, browse, and sign-in UI on every replica. The current kkRepo design is provided as the default CSS theme template.</p>
               <p class="form-note full-width ui-theme-preview-status" id="ui-theme-preview-status" role="status" aria-live="polite" hidden>Theme preview is active. Save UI settings to make it the default.</p>

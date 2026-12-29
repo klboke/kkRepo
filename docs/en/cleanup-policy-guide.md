@@ -123,7 +123,7 @@ its schedule. Existing repository/component/asset protection rules also protect 
 | --- | --- |
 | **Name/path pattern** | Optional scope filter. **Wildcard** matches the whole name or displayed coordinate/path and supports `*` and `?`; **Regular expression** uses kkRepo's validated regular-expression matcher. A pattern does not make an artifact eligible by itself. |
 | **Published older than (days)** | Selects a subject only when its format-specific publication/update watermark is older than the configured age at the start of the run. |
-| **Last downloaded older than (days)** | Selects a subject only when it has a recorded download watermark older than the configured age. Artifacts without a download timestamp are skipped. |
+| **Last downloaded older than (days)** | Compares the last recorded download with the age limit. New policies use the last update for files with no recorded download by default. |
 | **Keep newest versions** | Protects the newest `N` versions inside each package or module family using its protocol comparator. Docker uses manifest publication/update time per image name. `0` disables the count floor; unsupported formats disable the field. |
 
 At least one deletion criterion is required: publication age, last-download age, or version
@@ -136,18 +136,30 @@ whose publication and last-download watermarks are both old enough.
 
 ### Last-Download Watermarks
 
-Last-download retention is available for every current format and follows these rules:
+For an Alpine proxy with a seven-day rule, a package cached months ago and downloaded yesterday
+stays in the cache. A package with no recorded downloads can qualify once both its last update and
+the start of tracking are old enough. With the default safety lag, allow seven days and five minutes
+after tracking starts. This applies to all formats that support automatic cleanup.
 
 - A successful, authorized external `GET` records usage. `HEAD`, rejected requests, and internal
   scanner reads do not update the watermark.
 - A download through a group is attributed to the hosted or proxy repository that actually served
   the artifact, so a policy on that member sees the correct usage.
-- When a subject contains several assets, the newest asset watermark protects the whole logical
-  subject.
+- **Use the last update when no download is recorded** is on for new policies with a download
+  age. Existing policies keep their behavior until you opt in. With this option off, only recorded
+  downloads count, and items with no recorded download are skipped. Changing the option pauses the
+  schedule. Review **Try Run** before enabling it again.
+- With the option on, each file uses its own download time or, if missing, its last update. The
+  newest of these times protects the whole component. If a file has neither time, the component
+  stays. Docker uses the manifest download and falls back to the tag update in tag mode or the
+  latest manifest or alias update in manifest mode. Maven SNAPSHOT build mode keeps its separate
+  build-level rule.
+- Browse shows **Last downloaded** or **No recorded download**. Tracking does not reconstruct
+  earlier downloads. **Try Run** shows the time used for each match and labels it **Last updated**
+  or **Last downloaded**. The fallback never writes a download record.
 - Tracking starts automatically when a repository is targeted by a policy with a last-download
   rule. Until the configured observation period plus the safety lag has elapsed, runs report the
-  usage tracker as warming up and do not select subjects from that repository. This avoids deleting
-  old content before kkRepo has observed a complete usage window.
+  usage tracker as warming up, skip the scan and leave the repository cursor in place.
 
 ## Create a Policy
 
@@ -311,7 +323,7 @@ ownership intentional and use run snapshots when investigating results.
 | Symptom | What to check |
 | --- | --- |
 | No repositories appear in the picker | Confirm that the selected format matches and that the repository is hosted or proxy, not group. |
-| Try Run reports zero matches | Check that all configured age rules match, the pattern matches the artifact name or displayed path, retained versions are outside the newest `N`, and last-download tracking is no longer warming up. Artifacts without a download timestamp are skipped by a last-download rule. |
+| Try Run reports zero matches | Check that all configured age rules match, the pattern matches the artifact name or displayed path, retained versions are outside the newest `N`, and last-download tracking is no longer warming up. For an older policy, check whether the option to use the last update is enabled. |
 | Policy remains `PAUSED` | New policies and materially edited policies require **Enable schedule** from the actions menu. A Cron expression alone does not activate execution. |
 | Run is `SUCCEEDED_TRUNCATED` | Check **Run notes** for the limiting factor. Adjust the corresponding setting in **Execution limits** if appropriate, or let subsequent executions continue the scan. |
 | Run is `PARTIAL_LIMIT_REACHED` | The delete safeguard was reached. Review the committed decisions, then run again or wait for the next schedule. |

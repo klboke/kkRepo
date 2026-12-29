@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
 class CleanupPolicyServiceTest {
@@ -180,11 +182,55 @@ class CleanupPolicyServiceTest {
   }
 
   @Test
-  void acceptsLastDownloadRuleForEveryRepositoryFormat() {
+  void fallbackIsAnExplicitDecisionForExistingPoliciesAndPausesAChangedSchedule() {
+    var dao = mock(CleanupPolicyDao.class);
+    var repositories = mock(RepositoryDao.class);
+    var service = new CleanupPolicyService(dao, repositories, new CleanupPolicyCapabilities(), Clock.systemUTC());
+    var format = RepositoryFormat.ALPINE;
+    var now = Instant.parse("2026-12-24T12:00:00Z");
+    var legacy = Map.<String, Object>of("lastDownloadedOlderThanDays", 7);
+    var enabled = Map.<String, Object>of("lastDownloadedOlderThanDays", 7, "useLastUpdatedForMissingDownloads", true);
+    var disabled = Map.<String, Object>of("lastDownloadedOlderThanDays", 7, "useLastUpdatedForMissingDownloads", false);
+    var schedule = new ScheduleCommand("0 0 4 * * ?", "UTC", true);
+    when(repositories.findById(2)).thenReturn(Optional.of(repository(2, "alpine", format)));
+    when(dao.listTargets(9)).thenReturn(List.of(
+        new CleanupPolicyDao.TargetRepository(2, "alpine", format, RepositoryType.HOSTED, true)));
+    when(dao.updatePolicy(any(), eq(1L))).thenReturn(true);
+
+    for (var saved : List.of(legacy, enabled)) {
+      when(dao.findPolicy(9)).thenReturn(Optional.of(new CleanupPolicyDao.CleanupPolicy(
+          9L, "apk", format, null, saved, 1, "ACTIVE", 100, 10, now, now)));
+      for (var submitted : List.of(legacy, disabled, enabled)) {
+        service.update(9, new PolicyCommand(
+            "apk", format, null, submitted, List.of(2L), 100, 10, schedule, 1L));
+      }
+    }
+    var policies = ArgumentCaptor.forClass(CleanupPolicyDao.CleanupPolicy.class);
+    verify(dao, times(6)).updatePolicy(policies.capture(), eq(1L));
+    assertEquals(List.of(legacy, legacy, enabled, enabled, legacy, enabled),
+        policies.getAllValues().stream().map(CleanupPolicyDao.CleanupPolicy::criteria).toList());
+    assertEquals(List.of("ACTIVE", "ACTIVE", "PAUSED", "ACTIVE", "PAUSED", "ACTIVE"),
+        policies.getAllValues().stream().map(CleanupPolicyDao.CleanupPolicy::state).toList());
+  }
+
+  @Test
+  void fallbackRequiresADownloadAgeAndBooleanAndDoesNotApplyInsideSnapshotRules() {
+    assertThrows(CleanupValidationException.class, () -> CleanupCriteria.parse(
+        Map.of("publishedOlderThanDays", 30, "useLastUpdatedForMissingDownloads", true)));
+    assertThrows(CleanupValidationException.class, () -> CleanupCriteria.parse(
+        Map.of("lastDownloadedOlderThanDays", 7, "useLastUpdatedForMissingDownloads", "true")));
+    assertThrows(CleanupValidationException.class, () -> CleanupCriteria.parse(
+        Map.of("mode", "MAVEN_SNAPSHOT_BUILDS", "snapshot", Map.of("retainCount", 2,
+            "lastDownloadedOlderThanDays", 7, "useLastUpdatedForMissingDownloads", true))));
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = RepositoryFormat.class, mode = EnumSource.Mode.EXCLUDE, names = {"GITLFS", "OHPM"})
+  void newDownloadRulesDefaultToTheFallbackForEverySupportedFormat(RepositoryFormat format) {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);
     when(repositoryDao.findById(2)).thenReturn(Optional.of(repository(
-        2, "npm", RepositoryFormat.NPM)));
+        2, format.id(), format)));
     CleanupPolicyService service = new CleanupPolicyService(
         cleanupDao,
         repositoryDao,
@@ -196,7 +242,7 @@ class CleanupPolicyServiceTest {
         new CleanupPolicyDao.CleanupPolicy(
             9L,
             "inactive packages",
-            RepositoryFormat.NPM,
+            format,
             null,
             Map.of("lastDownloadedOlderThanDays", 30),
             1,
@@ -208,7 +254,7 @@ class CleanupPolicyServiceTest {
 
     service.create(new PolicyCommand(
         "inactive packages",
-        RepositoryFormat.NPM,
+        format,
         null,
         Map.of("lastDownloadedOlderThanDays", 30),
         List.of(2L),
@@ -218,6 +264,14 @@ class CleanupPolicyServiceTest {
         null));
 
     verify(cleanupDao).replaceTargets(9L, List.of(2L));
+    service.create(new PolicyCommand("strict downloads", format, null,
+        Map.of("lastDownloadedOlderThanDays", 30, "useLastUpdatedForMissingDownloads", false),
+        List.of(2L), 100, 10, null, null));
+    var policies = ArgumentCaptor.forClass(CleanupPolicyDao.CleanupPolicy.class);
+    verify(cleanupDao, times(2)).createPolicy(policies.capture());
+    assertEquals(Map.of("lastDownloadedOlderThanDays", 30, "useLastUpdatedForMissingDownloads", true),
+        policies.getAllValues().getFirst().criteria());
+    assertEquals(Map.of("lastDownloadedOlderThanDays", 30), policies.getValue().criteria());
   }
 
   @Test
@@ -347,6 +401,40 @@ class CleanupPolicyServiceTest {
     assertNull(schedule.getValue().nextRunAt());
     verify(scheduleManager).reconcileAfterCommit(7);
     verify(usageTracking).reconcileAfterCommit();
+  }
+
+  @Test
+  void namedRepositoryAssignmentsUseTheSameRevisionAndPauseRulesAsManualEdits() {
+    var dao = mock(CleanupPolicyDao.class);
+    var repositories = mock(RepositoryDao.class);
+    Instant now = Instant.parse("2026-08-01T00:00:00Z");
+    var service = new CleanupPolicyService(dao, repositories, new CleanupPolicyCapabilities(),
+        Clock.fixed(now, ZoneOffset.UTC));
+    var policy = new CleanupPolicyDao.CleanupPolicy(7L, "shared", RepositoryFormat.MAVEN2, "original",
+        Map.of("publishedOlderThanDays", 30), 4, "ACTIVE", 100, 10, now, now);
+    when(dao.listPolicies()).thenReturn(List.of(policy));
+    when(dao.findPolicy(7)).thenReturn(Optional.of(policy));
+    when(dao.listTargets(7)).thenReturn(List.of(new CleanupPolicyDao.TargetRepository(
+        1L, "first", RepositoryFormat.MAVEN2, RepositoryType.HOSTED, true)));
+    when(dao.findSchedule(7)).thenReturn(Optional.of(
+        new CleanupPolicyDao.CleanupSchedule(7, "0 0 2 * * ?", "UTC", true, null, now, now)));
+    when(repositories.findById(1)).thenReturn(Optional.of(repository(1, "first", RepositoryFormat.MAVEN2)));
+    when(repositories.findById(2)).thenReturn(Optional.of(repository(2, "second", RepositoryFormat.MAVEN2)));
+    when(dao.updatePolicy(any(), eq(4L))).thenReturn(true, false);
+    var invalid = com.github.klboke.kkrepo.server.runtime.RepositoryValidationException.class;
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("unknown")));
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.RAW, List.of("shared")));
+    assertThrows(invalid, () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared", "shared")));
+    service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared"));
+    verify(dao).replaceTargets(7L, List.of(1L, 2L));
+    verify(dao).upsertSchedule(org.mockito.ArgumentMatchers.argThat(s -> !s.enabled()));
+    when(dao.repositoryPolicyNames(2L)).thenReturn(Map.of(2L, List.of("shared")));
+    service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of("shared"));
+    verify(dao, times(1)).updatePolicy(any(), eq(4L));
+    assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.replacePolicies(2, RepositoryFormat.MAVEN2, List.of()));
+    when(dao.repositoryPolicyNames(1L)).thenReturn(Map.of(1L, List.of("shared")));
+    assertThrows(invalid, () -> service.replacePolicies(1, RepositoryFormat.MAVEN2, List.of()));
   }
 
   @Test

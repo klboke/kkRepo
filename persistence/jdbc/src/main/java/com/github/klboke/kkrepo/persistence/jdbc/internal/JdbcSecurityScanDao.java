@@ -32,6 +32,7 @@ import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -94,6 +95,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   private static final List<Integer> AUTOMATIC_CLAIM_ROTATION =
       List.of(ScanTaskPriorities.CONTENT, ScanTaskPriorities.VULNERABILITY_DATABASE,
           ScanTaskPriorities.POLICY);
+  private static final Duration FAILED_REMATCH_COOLDOWN = Duration.ofHours(1);
   private static final int PREFERRED_AUTOMATIC_SORT_PRIORITY =
       ScanTaskPriorities.VULNERABILITY_DATABASE + 1;
   private static final Comparator<ClaimCandidate> CLAIM_TIME_ORDER =
@@ -1022,6 +1024,31 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     return new BackfillPage(rows.size(), marked, nextAssetId, rows.size() < limit);
   }
 
+  private static final String CANCELLED_NPM_SCAN = """
+       AND scan_state = 'PENDING' AND policy_reason_code = 'SCAN_PENDING'
+       AND EXISTS (
+         SELECT 1
+         FROM security_scan_candidate candidate
+         JOIN asset ON asset.id = candidate.asset_id
+          AND asset.asset_blob_id = candidate.asset_blob_id
+         WHERE candidate.asset_id = asset_security_state.asset_id
+           AND candidate.content_generation = asset_security_state.content_generation
+           AND candidate.enqueued_generation >= candidate.content_generation
+           AND asset.format = ?)
+       AND EXISTS (
+         SELECT 1 FROM security_scan_task task
+         WHERE task.asset_id = asset_security_state.asset_id
+           AND task.profile_id = asset_security_state.profile_id
+           AND task.content_generation = asset_security_state.content_generation
+           AND task.status = 'CANCELLED')
+       AND NOT EXISTS (
+         SELECT 1 FROM security_scan_task task
+         WHERE task.asset_id = asset_security_state.asset_id
+           AND task.profile_id = asset_security_state.profile_id
+           AND task.content_generation = asset_security_state.content_generation
+           AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT'))
+      """;
+
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public ReconciliationPage reconcileArtifactChanges(
@@ -1073,7 +1100,41 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         marked += foldContentChange(binding.assetId(), false);
       }
     }
-    return marked;
+    return marked + requeueCancelledNpmScans(bindings);
+  }
+
+  // Replicas that disagree on the npm subject key cancel each other's queued scans during an
+  // upgrade. The candidate is already marked enqueued, so nothing else would schedule it again.
+  // An operator's cancellation moves the state out of PENDING and is left alone. The reason code
+  // makes each recovery one-shot, even if the asset is no longer in scope for scanning.
+  private int requeueCancelledNpmScans(List<ArtifactBinding> bindings) {
+    if (bindings.isEmpty()) return 0;
+    String npm = EnumColumns.write(RepositoryFormat.NPM);
+    List<Object> args = new ArrayList<>(
+        bindings.stream().map(ArtifactBinding::assetId).toList());
+    args.add(npm);
+    List<Long> assetIds = jdbc.queryForList(
+        "SELECT DISTINCT asset_id FROM asset_security_state WHERE asset_id IN ("
+            + String.join(", ", Collections.nCopies(bindings.size(), "?")) + ")"
+            + CANCELLED_NPM_SCAN + " ORDER BY asset_id",
+        Long.class, args.toArray());
+    int requeued = 0;
+    for (long assetId : assetIds) {
+      // Enqueueing holds this lock, so the update sees its task. A busy row waits for the next pass.
+      List<Long> blobIds = jdbc.queryForList("""
+          SELECT asset_blob_id FROM security_scan_candidate
+          WHERE asset_id = ?
+          FOR UPDATE SKIP LOCKED
+          """, Long.class, assetId);
+      if (!blobIds.isEmpty() && jdbc.update("""
+          UPDATE asset_security_state
+          SET policy_reason_code = 'SCAN_REQUEUED', version = version + 1
+          WHERE asset_id = ?
+          """ + CANCELLED_NPM_SCAN, assetId, npm) > 0) {
+        requeued += markUnchangedCandidatePending(assetId, blobIds.getFirst());
+      }
+    }
+    return requeued;
   }
 
   private static ArtifactBinding artifactBinding(ResultSet rs, int rowNumber)
@@ -2613,7 +2674,33 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
   @Override
   @Transactional
   public ScanRun insertRunOrFindExisting(ScanRun run) {
-    OptionalLong inserted = databaseDialect.security().insertScanRun(jdbc, """
+    return storeRun(run, null);
+  }
+
+  @Override
+  @Transactional
+  public ScanRun publishRun(ScanRun run, List<ScanFinding> findings) {
+    return storeRun(run, Objects.requireNonNull(findings));
+  }
+
+  private ScanRun storeRun(ScanRun run, List<ScanFinding> findings) {
+    // A reused run carries no proposed findings. Never recreate it from a stale snapshot.
+    OptionalLong inserted = run.id() == null ? tryInsertRun(run) : OptionalLong.empty();
+    ScanRun stored = inserted.isPresent()
+        ? findRun(inserted.getAsLong()).orElseThrow()
+        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
+    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
+    // Only the database insert result establishes ownership across concurrent publishers.
+    if (inserted.isPresent() && findings != null
+        && (findings.size() != stored.findingCount()
+            || insertFindings(stored.id(), findings) != stored.findingCount())) {
+      throw new IllegalStateException("Scan finding count does not match the published run");
+    }
+    return stored;
+  }
+
+  private OptionalLong tryInsertRun(ScanRun run) {
+    return databaseDialect.security().insertScanRun(jdbc, """
         INSERT INTO security_scan_run
           (task_id, sbom_id, scanner_snapshot_id, match_configuration_digest,
            match_fingerprint, status, scan_completeness, raw_report_blob_id,
@@ -2647,11 +2734,6 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
       ps.setTimestamp(22, nullableTimestamp(run.createdAt()));
       ps.setTimestamp(23, nullableTimestamp(run.createdAt()));
     });
-    ScanRun stored = inserted.isPresent()
-        ? findRun(inserted.getAsLong()).orElseThrow()
-        : findRunByMatchFingerprint(run.matchFingerprint()).orElseThrow();
-    ensureBlobReference(SCAN_REPORT_BLOB_OWNER, stored.id(), stored.rawReportBlobId());
-    return stored;
   }
 
   private void ensureBlobReference(String ownerType, long ownerId, long blobId) {
@@ -3066,49 +3148,104 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, Long.class, sbomId);
   }
 
+  // Bound both statement size and the amount of serialized text held while binding a batch.
+  // One unusually large finding still travels alone, with its original column limits.
+  private static final int FINDING_BATCH_ROWS = 128;
+  private static final int FINDING_BATCH_CHARS = 256 * 1024;
+  private static final String FINDING_INSERT = """
+      INSERT INTO security_scan_finding
+        (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
+         data_source, package_url, package_name, installed_version, fixed_versions_json,
+         severity, severity_source, cvss_vector, cvss_score, title, description,
+         primary_url, locations_json, source_status, created_at)
+      VALUES
+      """;
+  private static final String FINDING_VALUES =
+      "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+  private record FindingRow(
+      ScanFinding finding, String aliases, String fixedVersions, String locations) {
+    long textLength() {
+      return (long) aliases.length() + fixedVersions.length() + locations.length()
+          + length(finding.findingKey()) + length(finding.advisoryId())
+          + length(finding.dataSource()) + length(finding.packageUrl())
+          + length(finding.packageName()) + length(finding.installedVersion())
+          + finding.severity().name().length() + length(finding.severitySource())
+          + length(finding.cvssVector()) + length(finding.title()) + length(finding.description())
+          + length(finding.primaryUrl()) + length(finding.sourceStatus());
+    }
+
+    private static int length(String value) {
+      return value == null ? 0 : value.length();
+    }
+  }
+
   @Override
   @Transactional
   public int insertFindings(long scanRunId, List<ScanFinding> findings) {
+    if (findings == null || findings.isEmpty()) return 0;
+    List<FindingRow> batch = new ArrayList<>(Math.min(findings.size(), FINDING_BATCH_ROWS));
     int inserted = 0;
-    for (ScanFinding finding : findings == null ? List.<ScanFinding>of() : findings) {
-      byte[] keyHash = finding.findingKeyHash() == null
-          ? PersistenceHashes.sha256(finding.findingKey()) : finding.findingKeyHash();
-      OptionalLong row = JdbcInserts.tryInsert(jdbc, """
-          INSERT INTO security_scan_finding
-            (scan_run_id, finding_key, finding_key_hash, advisory_id, aliases_json,
-             data_source, package_url, package_name, installed_version, fixed_versions_json,
-             severity, severity_source, cvss_vector, cvss_score, title, description,
-             primary_url, locations_json, source_status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          """, ps -> {
-        ps.setLong(1, scanRunId);
-        ps.setString(2, finding.findingKey());
-        ps.setBytes(3, keyHash);
-        ps.setString(4, finding.advisoryId());
-        json.bindSerialized(ps, 5, json.writeValue(finding.aliases()));
-        ps.setString(6, finding.dataSource());
-        ps.setString(7, finding.packageUrl());
-        ps.setString(8, finding.packageName());
-        ps.setString(9, finding.installedVersion());
-        json.bindSerialized(ps, 10, json.writeValue(finding.fixedVersions()));
-        ps.setString(11, finding.severity().name());
-        ps.setString(12, finding.severitySource());
-        ps.setString(13, finding.cvssVector());
-        if (finding.cvssScore() == null) {
-          ps.setNull(14, java.sql.Types.NUMERIC);
-        } else {
-          ps.setDouble(14, finding.cvssScore());
-        }
-        ps.setString(15, truncate(finding.title(), 1024));
-        ps.setString(16, truncate(finding.description(), 65535));
-        ps.setString(17, safeUrl(finding.primaryUrl()));
-        json.bindSerialized(ps, 18, json.writeValue(finding.locations()));
-        ps.setString(19, finding.sourceStatus());
-        ps.setTimestamp(20, nullableTimestamp(finding.createdAt()));
-      });
-      if (row.isPresent()) inserted++;
+    long chars = 0;
+    for (ScanFinding finding : findings) {
+      FindingRow row = new FindingRow(finding, json.writeValue(finding.aliases()),
+          json.writeValue(finding.fixedVersions()), json.writeValue(finding.locations()));
+      long size = row.textLength();
+      if (!batch.isEmpty()
+          && (batch.size() == FINDING_BATCH_ROWS || chars + size > FINDING_BATCH_CHARS)) {
+        inserted += insertFindingBatch(scanRunId, batch);
+        batch.clear();
+        chars = 0;
+      }
+      batch.add(row);
+      chars += size;
     }
-    return inserted;
+    return inserted + insertFindingBatch(scanRunId, batch);
+  }
+
+  private int insertFindingBatch(long runId, List<FindingRow> batch) {
+    String sql = FINDING_INSERT + String.join(",", Collections.nCopies(batch.size(), FINDING_VALUES));
+    var inserted = databaseDialect.security().insertScanFindings(jdbc, sql, ps -> {
+      int index = 1;
+      for (FindingRow row : batch) index = bindFinding(ps, index, runId, row);
+    });
+    if (inserted.isPresent()) return inserted.getAsInt();
+    if (batch.size() == 1) return 0;
+    // MySQL rejected a mixed replay. Preserve new rows without masking non-duplicate errors.
+    int count = 0;
+    for (FindingRow row : batch) count += insertFindingBatch(runId, List.of(row));
+    return count;
+  }
+
+  private int bindFinding(PreparedStatement ps, int index, long runId, FindingRow row)
+      throws SQLException {
+    ScanFinding finding = row.finding();
+    byte[] keyHash = finding.findingKeyHash();
+    ps.setLong(index++, runId);
+    ps.setString(index++, finding.findingKey());
+    ps.setBytes(index++, keyHash == null ? PersistenceHashes.sha256(finding.findingKey()) : keyHash);
+    ps.setString(index++, finding.advisoryId());
+    json.bindSerialized(ps, index++, row.aliases());
+    ps.setString(index++, finding.dataSource());
+    ps.setString(index++, finding.packageUrl());
+    ps.setString(index++, finding.packageName());
+    ps.setString(index++, finding.installedVersion());
+    json.bindSerialized(ps, index++, row.fixedVersions());
+    ps.setString(index++, finding.severity().name());
+    ps.setString(index++, finding.severitySource());
+    ps.setString(index++, finding.cvssVector());
+    if (finding.cvssScore() == null) {
+      ps.setNull(index++, java.sql.Types.NUMERIC);
+    } else {
+      ps.setDouble(index++, finding.cvssScore());
+    }
+    ps.setString(index++, truncate(finding.title(), 1024));
+    ps.setString(index++, truncate(finding.description(), 65535));
+    ps.setString(index++, safeUrl(finding.primaryUrl()));
+    json.bindSerialized(ps, index++, row.locations());
+    ps.setString(index++, finding.sourceStatus());
+    ps.setTimestamp(index++, nullableTimestamp(finding.createdAt()));
+    return index;
   }
 
   @Override
@@ -3724,7 +3861,7 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
     // (asset_id, profile_id, content_generation).
     return jdbc.query("""
         SELECT s.asset_id, s.content_generation, s.latest_scan_run_id,
-               s.scan_state = 'STALE' AND (
+               s.scan_state IN ('STALE', 'FAILED') AND (
                  SELECT 1 FROM security_scan_task task
                  WHERE task.asset_id = s.asset_id
                    AND task.profile_id = s.profile_id
@@ -3733,7 +3870,12 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
                    AND COALESCE(task.requested_scanner_snapshot_id = ?, FALSE)
                    AND task.stage = 'MATCH_ONLY'
                    AND task.request_reason = 'VULNERABILITY_DB_CHANGED'
-                   AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT')
+                   AND (
+                     (s.scan_state = 'STALE'
+                       AND task.status IN ('PENDING', 'RUNNING', 'RETRY_WAIT'))
+                     OR (s.scan_state = 'FAILED'
+                       AND task.status = 'FAILED' AND task.finished_at > ?)
+                   )
                  LIMIT 1
                ) IS NOT NULL AS already_scheduled
         FROM asset_security_state s
@@ -3777,7 +3919,9 @@ public class JdbcSecurityScanDao implements SecurityScanDao {
         """, (rs, rowNum) -> new SnapshotRematchCandidate(
             rs.getLong("asset_id"), rs.getLong("content_generation"),
             nullableLong(rs, "latest_scan_run_id"), rs.getBoolean("already_scheduled")),
-        profileRevision, scannerSnapshotId, profileId, Math.max(0, afterAssetId),
+        profileRevision, scannerSnapshotId,
+        nullableTimestamp(Instant.now().minus(FAILED_REMATCH_COOLDOWN)),
+        profileId, Math.max(0, afterAssetId),
         scannerSnapshotId, SCANNER_OBSERVATION_UNAVAILABLE, safeLimit(maxItems));
   }
 

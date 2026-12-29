@@ -26,6 +26,14 @@ public interface AssetDao {
 
   Optional<AssetBlobRecord> findReusableBlobBySha256(long blobStoreId, String sha256, long size);
 
+  /** A small group of related files, keyed by SHA-256 with the expected length. */
+  default Map<String, AssetBlobRecord> findReusableBlobsBySha256(long storeId, Map<String, Long> sizes) {
+    Map<String, AssetBlobRecord> found = new java.util.LinkedHashMap<>();
+    sizes.forEach((hash, size) -> findReusableBlobBySha256(storeId, hash, size)
+        .ifPresent(blob -> found.put(hash, blob)));
+    return found;
+  }
+
   Optional<AssetBlobRecord> recoverDeletedBlobBySha256(long blobStoreId, String sha256, long size);
 
   /**
@@ -99,6 +107,19 @@ public interface AssetDao {
         .toList();
   }
 
+  /** A cleanup scan needs a size estimate, not storage keys, checksums or blob attributes. */
+  record CleanupAsset(AssetRecord asset, long estimatedBytes) {
+    public static CleanupAsset from(AssetWithBlob row) {
+      Long size = row.asset().size();
+      return new CleanupAsset(row.asset(), size != null ? size : row.blob() == null ? 0 : row.blob().size());
+    }
+  }
+
+  default List<CleanupAsset> listUnboundCleanupAssets(long repositoryId, long afterAssetId, int maxItems) {
+    return listUnboundAssetWithBlobPage(repositoryId, afterAssetId, maxItems).stream()
+        .map(CleanupAsset::from).toList();
+  }
+
   /**
    * Returns a stable keyset page of assets whose owning component has exactly the requested name,
    * compared case-sensitively.
@@ -113,6 +134,9 @@ public interface AssetDao {
   }
 
   Optional<AssetRecord> findDockerBlobAssetBySha256(long repositoryId, String sha256);
+
+  /** A live blob per checksum, restricted to Docker BLOB assets of this repository. */
+  Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums);
 
   /**
    * Returns existing paths in one backend-specific batch when available. The default keeps
@@ -241,6 +265,12 @@ public interface AssetDao {
   default List<AssetRecord> listAssetsByComponentForUpdate(long componentId) {
     return listAssetsByComponent(componentId);
   }
+
+  /** Lock a sorted, distinct selection for subsequent revalidation in the same transaction. */
+  boolean lockAssetsForDeletion(long repositoryId, List<Long> assetIds);
+
+  /** Delete verified, locked Raw assets and mark only unreferenced blobs for collection. */
+  void deleteLockedRawAssets(long repositoryId, List<AssetRecord> assets);
 
   int deleteAssetById(long assetId);
 

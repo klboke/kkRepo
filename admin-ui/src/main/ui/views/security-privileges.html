@@ -17,7 +17,7 @@
             <div class="form-grid">
               <label><span>Privilege ID <span class="required-mark">*</span></span><input id="security-privilege-id" type="text" required></label>
               <label><span>Name</span><input id="security-privilege-name" type="text"></label>
-              <label><span>Type</span><select id="security-privilege-type"><option value="wildcard">wildcard</option><option value="application">application</option><option value="repository-view">repository-view</option><option value="repository-admin">repository-admin</option><option value="repository-content-selector">repository-content-selector</option></select></label>
+              <label><span>Type</span><kk-picker><select id="security-privilege-type" hidden><option value="wildcard">wildcard</option><option value="application">application</option><option value="repository-view">repository-view</option><option value="repository-admin">repository-admin</option><option value="repository-content-selector">repository-content-selector</option></select></kk-picker></label>
               <label><span>Description</span><input id="security-privilege-description" type="text"></label>
               <label class="checkbox-field"><input id="security-privilege-readonly" type="checkbox"><span>Read only</span></label>
               <label class="full-width"><span>Properties JSON</span><textarea id="security-privilege-properties" rows="5" spellcheck="false">{"pattern":"nexus:*"}</textarea></label>

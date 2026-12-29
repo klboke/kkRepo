@@ -8,9 +8,9 @@
             <button class="create-button" id="create-security-user-button" type="button"><span class="lucide-icon icon-plus" aria-hidden="true"></span> Create user</button>
             <label class="select-filter">
               <span>Source</span>
-              <select id="security-user-source-filter">
+              <kk-picker><select id="security-user-source-filter" hidden>
                 <option value="">All sources</option>
-              </select>
+              </select></kk-picker>
             </label>
             <label class="filter-box">
               <span class="filter-icon lucide-icon icon-list-filter" aria-hidden="true"></span>
@@ -24,12 +24,12 @@
           <form class="blobstore-form modal-form" id="security-user-form" hidden novalidate>
             <div class="form-title" id="security-user-form-title">Create user</div>
             <div class="form-grid">
-              <label><span>Source</span><select id="security-user-source"><option value="Local">Local</option><option value="OIDC">OIDC</option><option value="LDAP">LDAP</option></select></label>
+              <label><span>Source</span><kk-picker><select id="security-user-source" hidden><option value="Local">Local</option><option value="OIDC">OIDC</option><option value="LDAP">LDAP</option></select></kk-picker></label>
               <label><span>User ID <span class="required-mark">*</span></span><input id="security-user-id" type="text" autocomplete="off" required></label>
               <label><span>First name</span><input id="security-user-first-name" type="text"></label>
               <label><span>Last name</span><input id="security-user-last-name" type="text"></label>
               <label><span>Email</span><input id="security-user-email" type="email"></label>
-              <label><span>Status</span><select id="security-user-status"><option value="ACTIVE">ACTIVE</option><option value="DISABLED">DISABLED</option></select></label>
+              <label><span>Status</span><kk-picker><select id="security-user-status" hidden><option value="ACTIVE">ACTIVE</option><option value="DISABLED">DISABLED</option></select></kk-picker></label>
               <label><span>Password</span><input id="security-user-password" type="password" autocomplete="new-password" placeholder="Leave blank to keep existing"></label>
               <section id="security-user-external-section" class="full-width role-transfer-section" hidden>
                 <div class="role-transfer-title">External roles <span class="state-badge compact">read-only</span></div>

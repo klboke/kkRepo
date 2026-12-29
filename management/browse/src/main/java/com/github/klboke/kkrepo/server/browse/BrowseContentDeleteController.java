@@ -66,6 +66,7 @@ import java.util.stream.Collectors;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -224,6 +225,33 @@ public class BrowseContentDeleteController {
         ? deleteAuthorized(repository, path, sourceRepository, subject.userId())
         : transactionRetry.executeIfNoTransaction("browse-content-delete",
             () -> deleteAuthorized(repository, path, sourceRepository, subject.userId()));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean deleteFlatRawDirectory(long repositoryId, long directoryId,
+      List<AssetRecord> files, List<Long> componentIds) {
+    List<Long> assetIds = files.stream().map(AssetRecord::id).toList();
+    if (!browseNodeDao.deleteFlatLeaves(repositoryId, directoryId, assetIds)) return false;
+    assetDao.deleteLockedRawAssets(repositoryId, files);
+    componentDao.deleteEmptyComponents(repositoryId, componentIds);
+    for (AssetRecord file : files) assetMetadataCache.evictAfterCommit(repositoryId, file.path());
+    return true;
+  }
+
+  /**
+   * Deletes exactly this asset. The row is locked first, so of 2 requests with the same ID only one
+   * deletes, and the other one gives 0.
+   */
+  public int deleteAsset(String repository, long assetId, String path, String actorId) {
+    RepositoryRecord target = repositoryByName(repository);
+    return transactionRetry.executeIfNoTransaction("asset-delete-by-id", () -> {
+      // Uploads lock the snapshot family before the asset. Use the same order.
+      assetDao.prepareWrite(target.id(), target.format(), path);
+      return assetDao.findAssetByIdForUpdate(assetId)
+          .filter(row -> row.repositoryId() == target.id() && row.path().equals(path))
+          .map(row -> deleteForCleanup(repository, "ASSET", assetId, path, actorId))
+          .orElse(0);
+    });
   }
 
   @Transactional
@@ -701,13 +729,15 @@ public class BrowseContentDeleteController {
         && assets.stream().anyMatch(asset ->
             HelmAssetKind.INDEX.name().equalsIgnoreCase(asset.kind())
                 || "index.yaml".equals(asset.path()));
+    // The rebuild worker holds the marker while updating Browse. Take locks in the same
+    // order here. The marker and the deletion become visible together at commit.
+    enqueueMavenMetadataRebuild(target, storagePath);
     for (AssetRecord asset : assets) {
       deleteAsset(asset);
     }
     for (Long componentId : componentIds) {
       componentDao.deleteIfNoAssets(componentId);
     }
-    enqueueMavenMetadataRebuild(target, storagePath);
     enqueueRepositoryIndexRebuild(target, storagePath);
     if (target.format() == RepositoryFormat.HELM) {
       if (helmIndexDeleted) {

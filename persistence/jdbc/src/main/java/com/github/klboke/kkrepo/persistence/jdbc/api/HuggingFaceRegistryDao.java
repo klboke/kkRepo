@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.persistence.jdbc.api;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /** Durable Hugging Face Models identities, projections, cache bindings, and fetch leases. */
 public interface HuggingFaceRegistryDao {
@@ -56,10 +57,9 @@ public interface HuggingFaceRegistryDao {
   List<ModelFile> listRevisionFiles(long revisionId, long afterId, int limit);
 
   /**
-   * Returns whether cleanup must retain a projected revision because a mutable ref still points at
-   * it or one of its files is being filled by another replica.
+   * Returns component ids with a live revision ref or a file being filled by another replica.
    */
-  boolean isRevisionProtected(long repositoryId, long componentId);
+  Set<Long> protectedRevisionComponentIds(long repositoryId, List<Long> componentIds);
 
   Optional<FetchLease> tryAcquireLease(
       long repositoryId, String fetchKey, String owner, Instant expiresAt);

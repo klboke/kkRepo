@@ -8,6 +8,28 @@ import java.util.Optional;
 public interface BrowseNodeDao {
   void upsertPathAncestors(long repositoryId, String fullPath, Long assetId, Long componentId);
 
+  /** Link a migrated asset, coordinating creation of shared subdirectories across replicas. */
+  default void upsertMigratedPath(long repositoryId, String fullPath, long assetId, Long componentId) {
+    upsertPathAncestors(repositoryId, fullPath, assetId, componentId);
+  }
+
+  /** Coordinate the first inserts under a new root before taking asset foreign-key locks. */
+  default void guardRootCreation(long repositoryId, String fullPath) {}
+
+  default void upsertSiblingAssets(long repositoryId, Map<String, Long> paths, Long componentId) {
+    paths.forEach((path, assetId) -> upsertPathAncestors(repositoryId, path, assetId, componentId));
+  }
+
+  /**
+   * Lock the parents that pruning this node could touch, highest first. Include the
+   * first ancestor with other content and stop there.
+   * Call in the deletion transaction before pruning any files in a multi-file directory.
+   */
+  void lockPrunableAncestors(long nodeId);
+
+  /** Delete only locked direct leaves and prune once. False means no changes, use per-asset pruning. */
+  boolean deleteFlatLeaves(long repositoryId, long directoryId, List<Long> assetIds);
+
   int deleteByAssetId(long assetId);
 
   int deleteAllForRepository(long repositoryId);

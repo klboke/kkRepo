@@ -45,6 +45,16 @@ public class AssetDaoAdapter implements AssetDao {
   }
 
   @Override
+  public boolean lockAssetsForDeletion(long repositoryId, List<Long> assetIds) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public void deleteLockedRawAssets(long repositoryId, List<AssetRecord> assets) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
   public int deleteAssetById(long arg0) {
     throw new UnsupportedOperationException();
   }
@@ -96,6 +106,11 @@ public class AssetDaoAdapter implements AssetDao {
 
   @Override
   public Map<Long, AssetBlobRecord> findBlobsByIds(Collection<Long> arg0) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public Map<String, AssetBlobRecord> findDockerBlobsBySha256(long repositoryId, Collection<String> checksums) {
     throw new UnsupportedOperationException();
   }
 

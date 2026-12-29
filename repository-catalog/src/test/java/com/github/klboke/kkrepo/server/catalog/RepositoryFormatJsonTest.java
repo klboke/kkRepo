@@ -6,10 +6,26 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCommands.GroupSettings;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class RepositoryFormatJsonTest {
   private final ObjectMapper mapper = new ObjectMapper();
+
+  @Test
+  void legacyGroupPayloadsStayReadOnlyUntilAWriterIsSelected() throws Exception {
+    var readOnly = new GroupSettings(List.of("hosted"));
+    assertEquals(readOnly, mapper.readValue("""
+        {"memberNames":["hosted"]}
+        """, GroupSettings.class));
+    assertEquals(readOnly, new GroupSettings(List.of("hosted"), "  "));
+    var writable = mapper.readValue("""
+        {"memberNames":["hosted"],"writableMember":" hosted "}
+        """, GroupSettings.class);
+    assertEquals("hosted", writable.writableMember());
+    assertEquals(writable, mapper.readValue(mapper.writeValueAsBytes(writable), GroupSettings.class));
+  }
 
   @Test
   void repositoryFormatUsesNexusWireIds() throws Exception {

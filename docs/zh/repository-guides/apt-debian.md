@@ -26,7 +26,16 @@ index。英文版见 [APT / Debian Repository Guide](../../en/repository-guides/
 | Valid Until days | 可选，范围 `0`-`3650` | 只作用于本地重签名的 Release metadata |
 | Origin / Label | 默认 `kkRepo` | 只作用于本地重签名的 Release metadata |
 
-Distribution、component 和 architecture 都按安全 path segment 校验。Hosted 上传包的 control
+Nexus 的 APT hosted 仓库可以将 Distribution 配置为 `*`。迁移后，管理界面和 REST API
+会保留原值。已迁移的仓库升级后即可查看，无需修改数据库或重新迁移。导入或上传软件包、
+重建元数据前，请先将 Distribution 改为实际发行版名称，例如 `bookworm`。kkRepo 不会
+生成名为 `*` 的发行版索引。新建 hosted 仓库仍需使用具体的发行版名称。
+
+从 Nexus 迁移或通过 REST 更新 APT proxy 时，Distribution 字段中的单独一个 `*` 会原样保留。
+要代理多个发行版，请关闭 **Enforce distribution**。开启后会按字面值匹配，配置为 `*` 时，
+对具体发行版的请求都会返回 404。重建元数据时请指定具体的发行版名称，例如 `bookworm`。
+
+发行版名称、component 和 architecture 都按安全 path segment 校验。Hosted 上传包的 control
 archive architecture 既不是 `all`、也不在已配置列表中时，请求会被拒绝。
 
 ## 签名密钥
@@ -51,9 +60,25 @@ curl -u "admin:$KKREPO_PASSWORD" \
 `passphrase`。不要把 private key JSON 或 passphrase 留在 shell history。Private material 使用
 kkrepo credential secret 加密落库，API 永不回显；恢复后必须使用相同 secret 才能解密。
 
-轮换会先保存新 key，再同步重建签名 metadata。Rebuild 提交前，客户端继续读取上一套完整 snapshot。
-`/gpg.key` 会返回保留的当前与前一个 public key，允许客户端平稳经历轮换；旧信任锚退役前应先分发
-更新后的 keyring。
+内部轮换接口会先保存新密钥，再同步重建签名元数据。重建提交前，客户端继续读取上一套完整快照。
+`/gpg.key` 会返回当前和上一把公钥。请在停用旧密钥前分发更新后的密钥环。
+
+### Nexus REST 与 Terraform
+
+创建或更新 Hosted 仓库时，可在 `POST /service/rest/v1/repositories/apt/hosted` 或
+`PUT /service/rest/v1/repositories/apt/hosted/{name}` 的请求中使用 `aptSigning.keypair`
+传入 ASCII 装甲格式的 OpenPGP 私钥，并按需提供 `aptSigning.passphrase`。密钥或口令无效时，
+接口返回 `400` 并回滚仓库变更。省略整个签名配置时，创建仓库仍可按需自动生成密钥，更新仓库则保留现有密钥。
+
+读取仓库配置时，接口将密钥显示为 `****`，并省略口令。更新时原样回传该占位符会保留现有密钥。
+重复提交相同密钥和配置不会增加密钥版本或重新发布元数据。更换密钥后，后台任务会在事务提交后
+重新签发受影响的发行版元数据。停用旧密钥前，可通过 `GET /internal/repositories/{name}/apt/status`
+确认当前密钥及各发行版的签名版本。
+
+非扁平 Proxy 仓库在 `POST /service/rest/v1/repositories/apt/proxy` 或对应的具名 `PUT` 请求中
+提交 `aptSigning` 后会启用 `RESIGN`，客户端需要信任本地签名公钥。首次请求发布本地元数据前
+需要校验上游索引和软件包，可能耗时较长，容量限制见下文代理模式说明。
+创建 Proxy 时省略该字段默认使用 `PASSTHROUGH`。扁平仓库仅支持透传，提交签名配置会被拒绝。
 
 ## 配置 APT 客户端
 

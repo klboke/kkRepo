@@ -56,7 +56,7 @@ class HelmProxyServiceTest {
       when(fixture.cache.find(eq(runtime.id()), eq("index.yaml"), any())).thenReturn(Optional.of(index));
       respond(fixture.fetcher, new HttpRemoteFetcher.Result(status, Map.of(), new ByteArrayInputStream(new byte[0])));
       assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, "demo.tgz", false));
-      verify(fixture.negativeCache, status == 404 ? times(1) : never()).rememberNotFound(runtime, "demo.tgz");
+      verify(fixture.negativeCache, status == 404 ? times(1) : never()).rememberNotFound(eq(runtime), eq("demo.tgz"), any());
     }
   }
 
@@ -67,7 +67,7 @@ class HelmProxyServiceTest {
     when(fixture.proxyStateDao.isBlocked(eq(runtime.id()), any())).thenReturn(false, true);
     assertThrows(RepositoryExceptions.BadUpstreamException.class,
         () -> fixture.service.get(runtime, "demo.tgz", false));
-    verify(fixture.negativeCache, never()).rememberNotFound(runtime, "demo.tgz");
+    verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq("demo.tgz"), any());
   }
 
   @Test
@@ -97,7 +97,7 @@ class HelmProxyServiceTest {
       when(fixture.reader.serveSnapshot(stale, true, path)).thenReturn(RepositoryResponse.noBody(200));
       assertEquals(200, fixture.service.get(runtime, path, true).status());
       assertThrows(RepositoryExceptions.NotFoundException.class, () -> fixture.service.get(runtime, path, true));
-      verify(fixture.negativeCache, never()).rememberNotFound(runtime, path);
+      verify(fixture.negativeCache, never()).rememberNotFound(eq(runtime), eq(path), any());
     }
     verify(fixture.proxyStateDao, never()).recordFailure(eq(runtime.id()), anyLong(), anyString(), any());
   }
@@ -549,7 +549,7 @@ class HelmProxyServiceTest {
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
     assertThrows(RepositoryExceptions.NotFoundException.class,
         () -> missing.service.get(runtime, "index.yaml", false));
-    verify(missing.negativeCache).rememberNotFound(runtime, "index.yaml");
+    verify(missing.negativeCache).rememberNotFound(eq(runtime), eq("index.yaml"), any());
   }
 
   @Test

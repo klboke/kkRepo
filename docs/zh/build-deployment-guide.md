@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quicksta
   | KKREPO_RUNTIME=native KKREPO_DATABASE_TYPE=postgresql bash
 ```
 
-`KKREPO_RUNTIME=jvm` 选择 `ghcr.io/klboke/kkrepo:1.6.0`，`KKREPO_RUNTIME=native` 选择 `ghcr.io/klboke/kkrepo:1.6.0-native`。两种镜像均发布 Linux `amd64` 和 `arm64` 架构。显式设置 `KKREPO_IMAGE_TAG` 时，会覆盖对应运行时的默认 tag。
+`KKREPO_RUNTIME=jvm` 选择 `ghcr.io/klboke/kkrepo:1.9.0`，`KKREPO_RUNTIME=native` 选择 `ghcr.io/klboke/kkrepo:1.9.0-native`。两种镜像均发布 Linux `amd64` 和 `arm64` 架构。显式设置 `KKREPO_IMAGE_TAG` 时，会覆盖对应运行时的默认 tag。
 
 该脚本会逐步打印日志并执行：
 
@@ -59,9 +59,11 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+MySQL 和 PostgreSQL 部署都可以在首次安装时执行 `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` 关闭 GitHub 版本检查。Quickstart 会将该设置保存到 `.env`，默认值为 `true`。已有部署请修改 `.env`，使用支持该设置的镜像重新运行 Quickstart。已有 `.env` 时，命令行传入的环境变量只对本次运行生效。
+
 默认会启动：
 
-- `ghcr.io/klboke/kkrepo:1.6.0` 中的 JVM 运行时
+- `ghcr.io/klboke/kkrepo:1.9.0` 中的 JVM 运行时
 - MySQL 8.0
 - 持续探测应用就绪状态的 `kkrepo-health` sidecar
 - 用于本地试用的持久化 MySQL volume 和 File blob storage volume
@@ -164,7 +166,7 @@ server/target/kkrepo-server-<version>.jar
 拉取最新公开发行镜像：
 
 ```bash
-docker pull ghcr.io/klboke/kkrepo:1.6.0
+docker pull ghcr.io/klboke/kkrepo:1.9.0
 ```
 
 也可以使用 `latest` 跟随最新公开发行版本：
@@ -176,7 +178,7 @@ docker pull ghcr.io/klboke/kkrepo:latest
 Native 镜像使用独立 tag：
 
 ```bash
-docker pull ghcr.io/klboke/kkrepo:1.6.0-native
+docker pull ghcr.io/klboke/kkrepo:1.9.0-native
 docker pull ghcr.io/klboke/kkrepo:native-latest
 ```
 
@@ -289,10 +291,15 @@ kkrepo-<release-version>/
     stop.sh
     restart.sh
     status.sh
+    start.cmd
+    stop.cmd
+    restart.cmd
+    status.cmd
   conf/
     application.properties
   lib/
     kkrepo.jar        # JVM 压缩包
+    kkrepo-launcher.jar  # Windows JVM 启停工具
     # 或 kkrepo       # Native 压缩包
   logs/
   data/
@@ -359,6 +366,25 @@ export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
 
+### Windows
+
+使用包含 `bin\start.cmd` 的 JVM 发行包 `kkrepo-<版本>.zip`。Windows 脚本需要 JDK 25 和可访问的 MySQL 或 PostgreSQL。解压到当前用户可写的本地目录，保留 `bin`、`lib` 和 `conf` 的相对位置。脚本优先使用 `JAVA_HOME`，未设置时从 `PATH` 查找 `java.exe`。
+
+1. 在解压目录打开 PowerShell 或 CMD。运行 `notepad .\conf\application.properties`，按上文设置数据库连接、两个独立的加密密钥和端口。
+   如果 `JAVA_OPTS` 中包含带空格的路径，请用双引号包住路径。PowerShell 示例为 `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`。
+2. 运行以下命令启动并检查状态。
+
+```powershell
+.\bin\start.cmd
+.\bin\status.cmd
+```
+
+启动命令返回时服务可能仍在初始化。等到状态显示 `health=UP` 后，打开 [管理控制台](http://127.0.0.1:8080/admin/) 设置管理员密码。若持续显示 `health=UNKNOWN`，检查 `logs\console.log`、`logs\kkrepo.log` 和管理端口（默认 `8081`）。
+
+修改配置后运行 `.\bin\restart.cmd`，停止时运行 `.\bin\stop.cmd`。重复启动会保留当前进程。停止命令默认等待 30 秒，超时会报错并取消后续启动。可通过 `KKREPO_STOP_TIMEOUT_SECONDS` 调整等待时间。
+
+这些脚本管理本机后台进程，不会注册 Windows 服务。每个实例使用独立的本地日志目录和 PID 文件，避免在多台主机间共享进程控制文件。
+
 ## systemd 示例
 
 可以用 systemd 托管压缩包部署：
@@ -388,7 +414,7 @@ WantedBy=multi-user.target
 
 HTTPS S3/MinIO 或上游仓库使用内部 CA 时，请参考[自定义 CA 证书](outbound-tls.md)。JVM 和 Native 均可通过 `KKREPO_TLS_CA_CERTIFICATES` 指定 PEM 证书包。
 
-如需使用 EC2 实例角色、EKS Pod Identity 或 IRSA，而不配置静态密钥，请参阅 [S3 凭据与 IAM 角色](s3-credentials.md)。该指南包含 IAM 权限、信任策略、ServiceAccount 配置，以及将已有 Blob Store 切换到 AWS 默认凭据链的方法。
+如需免静态密钥访问存储，请参阅 [S3 与 OSS 凭据](s3-credentials.md)。该指南覆盖 EC2 实例角色、EKS Pod Identity、IRSA、阿里云 ECS RAM 角色和 ACK RRSA。
 
 ## Azure Blob Storage
 

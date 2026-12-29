@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quicksta
   | KKREPO_RUNTIME=native KKREPO_DATABASE_TYPE=postgresql bash
 ```
 
-`KKREPO_RUNTIME=jvm` selects `ghcr.io/klboke/kkrepo:1.6.0`, while `KKREPO_RUNTIME=native` selects `ghcr.io/klboke/kkrepo:1.6.0-native`. Both are published for Linux `amd64` and `arm64`. An explicit `KKREPO_IMAGE_TAG` overrides the runtime's default tag.
+`KKREPO_RUNTIME=jvm` selects `ghcr.io/klboke/kkrepo:1.9.0`, while `KKREPO_RUNTIME=native` selects `ghcr.io/klboke/kkrepo:1.9.0-native`. Both are published for Linux `amd64` and `arm64`. An explicit `KKREPO_IMAGE_TAG` overrides the runtime's default tag.
 
 The script prints each step and:
 
@@ -59,9 +59,11 @@ curl -fsSLO https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickst
 bash quickstart.sh
 ```
 
+To disable GitHub version checks on MySQL or PostgreSQL, run `KKREPO_VERSION_UPDATE_ENABLED=false bash quickstart.sh` on first setup. Quickstart saves the setting in `.env` and defaults to `true`. For an existing installation, edit `.env` and rerun Quickstart with an image that supports the setting. A shell override applies only to that run.
+
 By default, it starts:
 
-- The JVM runtime from `ghcr.io/klboke/kkrepo:1.6.0`
+- The JVM runtime from `ghcr.io/klboke/kkrepo:1.9.0`
 - MySQL 8.0
 - A `kkrepo-health` sidecar that continuously probes application readiness
 - Persistent MySQL and File blob storage volumes for local trials
@@ -164,7 +166,7 @@ Note: a normal `server` module jar does not contain a Spring Boot executable ent
 Pull the latest public release image:
 
 ```bash
-docker pull ghcr.io/klboke/kkrepo:1.6.0
+docker pull ghcr.io/klboke/kkrepo:1.9.0
 ```
 
 You can also use `latest` to follow the latest public release:
@@ -176,7 +178,7 @@ docker pull ghcr.io/klboke/kkrepo:latest
 The Native image is published separately:
 
 ```bash
-docker pull ghcr.io/klboke/kkrepo:1.6.0-native
+docker pull ghcr.io/klboke/kkrepo:1.9.0-native
 docker pull ghcr.io/klboke/kkrepo:native-latest
 ```
 
@@ -289,10 +291,15 @@ kkrepo-<release-version>/
     stop.sh
     restart.sh
     status.sh
+    start.cmd
+    stop.cmd
+    restart.cmd
+    status.cmd
   conf/
     application.properties
   lib/
     kkrepo.jar        # JVM archive
+    kkrepo-launcher.jar  # Windows JVM launchers
     # or kkrepo       # Native archive
   logs/
   data/
@@ -359,6 +366,25 @@ export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
 
+### Windows
+
+Use a JVM ZIP archive (`kkrepo-<version>.zip`) that includes `bin\start.cmd`. Install JDK 25 and prepare a MySQL or PostgreSQL database. Extract the ZIP into a writable local folder, keeping `bin`, `lib` and `conf` together. The scripts use `JAVA_HOME` when set and otherwise look up `java.exe` on `PATH`.
+
+1. Open PowerShell or Command Prompt in the extracted directory. Run `notepad .\conf\application.properties` and set the database connection, two independent encryption secrets and ports as described above.
+   Double-quote paths with spaces in `JAVA_OPTS`. For example, in PowerShell use `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`.
+2. Start the server and check its status.
+
+```powershell
+.\bin\start.cmd
+.\bin\status.cmd
+```
+
+The server may still be initializing when the start command returns. Once the status shows `health=UP`, open the [admin console](http://127.0.0.1:8080/admin/) to set the administrator password. If `health=UNKNOWN` persists, check `logs\console.log`, `logs\kkrepo.log` and the management port (default `8081`).
+
+Use `.\bin\restart.cmd` after configuration changes and `.\bin\stop.cmd` to shut down. Repeating the start command keeps the existing process. Stop waits up to 30 seconds by default. A timeout returns an error and prevents a restart from starting another process. Set `KKREPO_STOP_TIMEOUT_SECONDS` to adjust the timeout.
+
+The scripts manage a local background process without registering a Windows service. Give each instance its own local log directory and PID file so replicas never share process control files.
+
 ## systemd Example
 
 You can manage archive deployments with systemd:
@@ -388,7 +414,7 @@ WantedBy=multi-user.target
 
 For internal CA certificates on HTTPS S3/MinIO or upstream repositories, see [Custom CA certificates](outbound-tls.md). Set `KKREPO_TLS_CA_CERTIFICATES` to a PEM bundle in either JVM or Native deployments.
 
-For EC2 instance profiles, EKS Pod Identity, and IRSA without static access keys, see [S3 credentials and IAM roles](s3-credentials.md). The guide includes IAM permissions, trust policies, ServiceAccount configuration, and switching existing blob stores to the default AWS credentials chain.
+For keyless storage, see [S3 and OSS credentials](s3-credentials.md). The guide covers EC2 instance profiles, EKS Pod Identity, IRSA, Alibaba Cloud ECS RAM roles and ACK RRSA.
 
 ## Azure Blob Storage
 

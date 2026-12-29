@@ -7,5 +7,5 @@ import java.util.Optional;
 public interface RepositorySessionAuthentication extends RepositoryAuthentication, StoredSubjectAuthenticator {
   Optional<AuthenticatedSubject> authenticate(HttpServletRequest request);
 
-  Optional<AuthenticatedSubject> authenticateAnonymous();
+  Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request);
 }

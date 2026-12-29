@@ -245,7 +245,7 @@ class PypiProxyServiceTest {
         () -> fixture.service.getIndex(runtime, "torch", false));
 
     assertEquals("https://pypi.example.test/torch/", upstreamUrl.get());
-    verify(fixture.negativeCache).rememberNotFound(runtime, "simple/torch/");
+    verify(fixture.negativeCache).rememberNotFound(eq(runtime), eq("simple/torch/"), any());
   }
 
   @Test
@@ -355,7 +355,7 @@ class PypiProxyServiceTest {
         404, Map.of(), new ByteArrayInputStream(new byte[0])));
     assertThrows(PypiExceptions.PypiNotFoundException.class,
         () -> missing.service.getIndex(runtime, "demo", false));
-    verify(missing.negativeCache).rememberNotFound(runtime, "simple/demo/");
+    verify(missing.negativeCache).rememberNotFound(eq(runtime), eq("simple/demo/"), any());
 
     Fixture failed = fixture();
     when(failed.cache.find(eq(10L), eq("simple/"), any())).thenReturn(Optional.empty());

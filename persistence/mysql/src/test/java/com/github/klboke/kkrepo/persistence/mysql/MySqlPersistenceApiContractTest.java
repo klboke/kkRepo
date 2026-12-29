@@ -13,6 +13,8 @@ import org.junit.jupiter.api.TestInfo;
 /** Runs the reusable public persistence contract against a real MySQL 8 database. */
 class MySqlPersistenceApiContractTest extends PersistenceApiContract {
   private static final Set<String> STATE_SENSITIVE_CONTRACTS = Set.of(
+      "migrationJsonBindingExtractionAndBooleanUpdateUsePublicContracts",
+      "repositoryMigrationMergesRangesAcrossRepositoriesInAssetOrder",
       "cleanupPoliciesPersistTargetsSchedulesAndBoundedRunResults",
       "securityScanPolicyDeletionRemovesOnlyUnusedFamiliesAndFencesRevisions",
       "securityScanPolicyDeletionProtectsEveryReferenceIncludingOlderRevisions",
@@ -26,6 +28,8 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
       "securityScanningReconcilesWritesThatMissedAnAlreadyAdvancedEventCursor",
       "securityScanningSupersedesQueuedRematchesWithoutTakingActiveLeases",
       "securityScanningBatchesOnlyCurrentRematchesAndRecoversTerminalTasks",
+      "securityScanningPausesExhaustedRematchesForOneHour",
+      "securityScanningRequeuesNpmScansCancelledForAnOldIdentity",
       "securityScanningRotatesAllAutomaticPrioritiesUnderBacklog",
       "securityScanningUsesIdlePolicyTurnsForNewUploads",
       "securityScanningPrioritizesContentEventsDuringRecentBackfill",
@@ -60,6 +64,11 @@ class MySqlPersistenceApiContractTest extends PersistenceApiContract {
   @Override
   protected <T> T inReadCommittedTransaction(Supplier<T> action) {
     return backend.readCommittedTransaction(action);
+  }
+
+  @Override
+  protected Set<String> backendSpecificTables() {
+    return Set.of("migration_browse_guard");
   }
 
   @Override

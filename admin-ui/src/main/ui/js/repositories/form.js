@@ -109,7 +109,7 @@ function refreshRepositoryBlobStoreOptions() {
   }
   const options = names
     .map((name) =>
-      `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`)
     .join("");
   select.innerHTML = options || '<option value="">No blob stores</option>';
   if (previous && names.includes(previous)) {
@@ -145,6 +145,7 @@ function refreshRepositoryRecipeControls() {
   document.getElementById("repository-outbound-proxy-fields").hidden = type !== "PROXY";
   proxySettings?.refreshRepositoryForm();
   document.getElementById("repository-group-fields").hidden = type !== "GROUP";
+  document.getElementById("repository-writable-member-field").hidden = type !== "GROUP" || format !== "docker";
   document.getElementById("repository-raw-fields").hidden = format !== "raw";
   document.getElementById("repository-docker-fields").hidden = format !== "docker";
   document.getElementById("repository-cargo-fields").hidden =
@@ -156,7 +157,10 @@ function refreshRepositoryRecipeControls() {
   document.getElementById("repository-alpine-fields").hidden = format !== "alpine";
   document.getElementById("repository-swift-proxy-help").hidden =
     !(format === "swift" && type === "PROXY");
-  document.getElementById("repository-yum-depth-field").hidden = format !== "yum" || type !== "HOSTED";
+  const yumHosted = format === "yum" && type === "HOSTED";
+  document.getElementById("repository-yum-depth-field").hidden = !yumHosted;
+  document.getElementById("repository-yum-deploy-policy-field").hidden = !yumHosted;
+  document.getElementById("repository-yum-deploy-policy").disabled = !yumHosted;
   const pypiIndexPathVisible = format === "pypi" && type === "PROXY";
   document.getElementById("repository-pypi-index-path-field").hidden =
     !pypiIndexPathVisible;
@@ -261,13 +265,19 @@ function repositoryFormPayload() {
     payload.group = {
       memberNames: [...memberTransfer.selected]
     };
+    if (recipe.format === "docker") {
+      payload.group.writableMember = document.getElementById("repository-writable-member").value || null;
+    }
   }
   if (recipe?.format === "conan" && type !== "GROUP") {
     // Display values and durable nullable overrides are deliberately separate.
     if (conanManifestDefaults) payload.conan = { ...repositoryConanOverrides };
   }
   if (recipe?.format === "yum" && type === "HOSTED") {
-    payload.yum = { repodataDepth: Number(document.getElementById("repository-yum-depth").value) };
+    payload.yum = {
+      repodataDepth: Number(document.getElementById("repository-yum-depth").value),
+      deployPolicy: document.getElementById("repository-yum-deploy-policy").value
+    };
   }
   if (recipe?.format === "raw") {
     payload.raw = { contentDisposition: document.getElementById("repository-raw-content-disposition").value };
@@ -338,6 +348,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-layout-policy").value = "STRICT";
   document.getElementById("repository-remote-url").value = "";
   document.getElementById("repository-yum-depth").value = "0";
+  document.getElementById("repository-yum-deploy-policy").value = "STRICT";
   document.getElementById("repository-pypi-index-path").value = "/simple";
   document.getElementById("repository-allowed-redirect-hosts").value = "";
   document.getElementById("repository-remote-authentication-type").value = "auto";
@@ -390,6 +401,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-alpine-private-key").value = "";
   document.getElementById("repository-alpine-status").textContent = "Alpine status not loaded.";
   memberTransfer.selected = [];
+  document.getElementById("repository-writable-member").value = "";
   memberTransfer.highlight.available.clear();
   memberTransfer.highlight.selected.clear();
   memberTransfer.filter = "";
@@ -491,11 +503,13 @@ function showEditRepositoryForm(name) {
     document.getElementById("repository-streaming-enabled").checked = fields.streamingEnabled;
   }
   document.getElementById("repository-yum-depth").value = repo.yum?.repodataDepth ?? 0;
+  document.getElementById("repository-yum-deploy-policy").value = repo.yum?.deployPolicy ?? "PERMISSIVE";
   setConanManifestSettings(repo.conan);
   document.getElementById("repository-pypi-index-path").value =
     repo.pypi?.indexPath ?? "/simple";
   if (repo.type === "GROUP" && repo.group && Array.isArray(repo.group.memberNames)) {
     memberTransfer.selected = [...repo.group.memberNames];
+    document.getElementById("repository-writable-member").value = repo.group.writableMember || "";
   }
   if (repo.docker) {
     document.getElementById("repository-docker-https-enabled").checked = Boolean(repo.docker.httpsConnectorEnabled);

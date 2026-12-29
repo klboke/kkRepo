@@ -42,7 +42,7 @@ class NexusAssetAuthorizerTest {
     RepositoryRecord repository = repository();
     MockHttpServletRequest request = new MockHttpServletRequest();
     when(authentication.authenticate(request)).thenReturn(Optional.empty());
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(anonymous));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(anonymous));
     when(security.decide(any(PermissionSubject.class), any(RepositoryPermission.class)))
         .thenReturn(AccessDecision.allow());
 
@@ -50,6 +50,7 @@ class NexusAssetAuthorizerTest {
         request, repository, "file.zip", PermissionAction.READ);
 
     assertSame(anonymous, request.getAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE));
+    assertEquals("anonymous", authorizer.requireUserId(request));
     assertSame(repository, request.getAttribute(RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE));
     assertEquals(
         "nexus:repository-view:raw:raw-hosted:read",
@@ -68,7 +69,7 @@ class NexusAssetAuthorizerTest {
     RepositoryRecord repository = repository();
     MockHttpServletRequest request = new MockHttpServletRequest();
     AuthenticatedSubject anonymous = subject("scoped-user");
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(anonymous));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(anonymous));
     RepositoryPermission browse = new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "", PermissionAction.BROWSE);
     RepositoryPermission read = new RepositoryPermission("raw-hosted", RepositoryFormat.RAW, "", PermissionAction.READ);
     when(security.repositoryAccessModes(anonymous.permissionSubject(), List.of(browse, read)))
@@ -101,7 +102,7 @@ class NexusAssetAuthorizerTest {
     SecurityManagementService security = mock(SecurityManagementService.class);
     NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
     MockHttpServletRequest request = new MockHttpServletRequest();
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(subject("anonymous")));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(subject("anonymous")));
 
     ResponseStatusException failure = assertThrows(ResponseStatusException.class,
         () -> authorizer.checkAssetRepositoryAccess(request, repository(), PermissionAction.READ));
@@ -156,7 +157,7 @@ class NexusAssetAuthorizerTest {
     NexusAssetAuthorizer authorizer = new NexusAssetAuthorizer(authentication, security);
     AuthenticatedSubject anonymous = subject("anonymous");
     MockHttpServletRequest request = new MockHttpServletRequest();
-    when(authentication.authenticateAnonymous()).thenReturn(Optional.of(anonymous));
+    when(authentication.authenticateAnonymous(any())).thenReturn(Optional.of(anonymous));
     RepositoryRecord raw = repository();
     RepositoryRecord releases = new RepositoryRecord(
         9L, "maven-releases", RepositoryFormat.MAVEN2, RepositoryType.HOSTED,

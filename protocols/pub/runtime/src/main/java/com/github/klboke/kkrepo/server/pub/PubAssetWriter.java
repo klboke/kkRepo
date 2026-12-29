@@ -61,6 +61,8 @@ class PubAssetWriter {
   record StagedArchive(BlobReference reference, Digests digests, PubPackageMetadata metadata) {
   }
 
+  private enum ArchiveOwner { WRITER, UPLOAD_SESSION }
+
   record Stored(AssetRecord asset, AssetBlobRecord blob, Digests digests, boolean created, Path responseFile) {
     InputStream openBody() {
       return TempBlobFiles.openDeleteOnClose(responseFile);
@@ -161,7 +163,7 @@ class PubAssetWriter {
         ref = storage.putFile(runtime.name(), PubPaths.archivePath(metadata.packageName(), metadata.version()),
             tmp, digests.sha256());
       }
-      Stored stored = persistArchive(runtime, storage, blobStoreId, ref, digests, metadata,
+      Stored stored = persistArchive(ArchiveOwner.WRITER, runtime, storage, blobStoreId, ref, digests, metadata,
           archiveAttributes, remoteAttributes, createdBy, createdByIp, keepResponseFile ? tmp : null,
           publishedAt, allowReplace, reusable.orElse(null));
       if (!keepResponseFile) {
@@ -187,7 +189,7 @@ class PubAssetWriter {
       Map<String, Object> archiveAttributes,
       String createdBy,
       String createdByIp) {
-    return persistArchive(runtime, storage, blobStoreId, reference, digests, metadata,
+    return persistArchive(ArchiveOwner.UPLOAD_SESSION, runtime, storage, blobStoreId, reference, digests, metadata,
         archiveAttributes, Map.of(), createdBy, createdByIp, null, null, false, null);
   }
 
@@ -206,6 +208,7 @@ class PubAssetWriter {
   }
 
   private Stored persistArchive(
+      ArchiveOwner owner,
       RepositoryRuntime runtime,
       BlobStorage storage,
       long blobStoreId,
@@ -227,8 +230,12 @@ class PubAssetWriter {
               archiveAttributes, remoteAttributes, createdBy, createdByIp, responseFile, publishedAt, allowReplace,
               reusableBlob));
     } catch (RuntimeException e) {
-      BlobTransactionCleanup.deleteIfUnreferenced(
-          assetDao, storage, blobStoreId, reference, "Pub archive metadata persist failure");
+      // A rolled-back finalize leaves the session UPLOADED. Any replica can retry it
+      // until PubUploadSessionCleanupWorker locks and expires the session.
+      if (owner == ArchiveOwner.WRITER) {
+        BlobTransactionCleanup.deleteIfUnreferenced(
+            assetDao, storage, blobStoreId, reference, "Pub archive metadata persist failure");
+      }
       throw e;
     }
   }

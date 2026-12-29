@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 /** Test-only base class for focused DockerRegistryDao fakes. */
 public class DockerRegistryDaoAdapter implements DockerRegistryDao {
@@ -176,6 +177,12 @@ public class DockerRegistryDaoAdapter implements DockerRegistryDao {
 
   @Override
   public boolean referencedDigestExists(long arg0, String arg1, String arg2) {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public Set<String> findMissingReferencedDigests(
+      long repositoryId, String imageName, List<String> digests) {
     throw new UnsupportedOperationException();
   }
 

@@ -308,6 +308,38 @@ class DockerManifestStoreTest {
   }
 
   @Test
+  void groupImportMustResolveEveryMissingDigestBeforeManifestStorage() {
+    var runtime = runtime("ALLOW");
+    var dao = mock(DockerRegistryDao.class);
+    var parser = mock(DockerManifestParser.class);
+    var blobs = mock(DockerBlobStore.class);
+    var store = new DockerManifestStore(mock(AssetDao.class), dao, blobs, parser, null, null);
+    var hosted = new DockerHostedService(blobs, store, mock(DockerUploadService.class));
+    byte[] body = {1};
+    String digest = "sha256:" + "a".repeat(64);
+    String present = "sha256:" + "b".repeat(64);
+    var layer = new DockerManifestDescriptor("LAYER", digest, null, 1L, Map.of(), Map.of());
+    var metadata = new DockerManifestMetadata("type", null, null, Map.of(), List.of(
+        new DockerManifestDescriptor("CONFIG", present, null, 1L, Map.of(), Map.of()), layer));
+    when(parser.parse(body, "type")).thenReturn(metadata);
+    when(dao.findMissingReferencedDigests(runtime.id(), "team/app", List.of(present, digest)))
+        .thenReturn(java.util.Set.of(digest));
+    when(dao.findMissingReferencedDigest(runtime.id(), "team/app", List.of(present, digest)))
+        .thenReturn(Optional.of(digest));
+
+    var imports = new java.util.ArrayList<DockerManifestDescriptor>();
+    var error = assertThrows(DockerProtocolException.class, () -> hosted.putManifest(runtime, "team/app", "v1",
+        new java.io.ByteArrayInputStream(body), "type", List.of(), "ci", "local", imports::addAll));
+    assertEquals(List.of(layer), imports);
+    assertEquals(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, error.code());
+    verify(dao).findMissingReferencedDigest(runtime.id(), "team/app", List.of(present, digest));
+    var direct = assertThrows(DockerProtocolException.class, () -> hosted.putManifest(runtime, "team/app", "v1",
+        new java.io.ByteArrayInputStream(body), "type", List.of(), "ci", "local"));
+    assertEquals(DockerErrorCode.MANIFEST_BLOB_UNKNOWN, direct.code());
+    verify(blobs, never()).storage(any());
+  }
+
+  @Test
   void allowOnceRejectsExistingTagBeforeUploadingManifestBytes() {
     AssetDao assetDao = mock(AssetDao.class);
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);

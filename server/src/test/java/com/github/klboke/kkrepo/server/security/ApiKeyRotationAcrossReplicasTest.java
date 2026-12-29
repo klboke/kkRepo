@@ -104,14 +104,14 @@ class ApiKeyRotationAcrossReplicasTest {
     String staleDocker = nodeB.dockerBearer(oldCredential);
     String staleConan = nodeB.conanBearer(oldCredential);
     for (Node node : List.of(nodeA, nodeB)) {
-      assertTrue(node.docker.authenticateBearer(staleDocker).isEmpty());
+      assertTrue(node.docker.authenticateBearer(new MockHttpServletRequest(), staleDocker).isEmpty());
       assertTrue(node.conan.authenticate(conanRequest(staleConan), CONAN_REPOSITORY).isEmpty());
     }
 
     String freshDocker = nodeB.dockerBearer(newCredential);
     String freshConan = nodeB.conanBearer(newCredential);
     for (Node node : List.of(nodeA, nodeB)) {
-      AuthenticatedSubject docker = node.docker.authenticateBearer(freshDocker).orElseThrow();
+      AuthenticatedSubject docker = node.docker.authenticateBearer(new MockHttpServletRequest(), freshDocker).orElseThrow();
       assertEquals("alice", docker.userId());
       assertNotNull(docker.apiKeyGeneration());
       assertEquals("alice", node.conan.authenticate(conanRequest(freshConan), CONAN_REPOSITORY)

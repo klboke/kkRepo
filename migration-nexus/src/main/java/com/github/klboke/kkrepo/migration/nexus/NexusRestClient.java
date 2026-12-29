@@ -23,9 +23,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-public class NexusRestClient {
+public class NexusRestClient implements AutoCloseable {
   private static final TypeReference<List<Map<String, Object>>> LIST_OF_MAPS =
       new TypeReference<>() {
       };
@@ -596,13 +600,24 @@ public class NexusRestClient {
         // Always bound name, even on the first page, so OrientDB walks asset_bucket_name_idx in
         // byte order. Without it, the first page sorts the whole bucket and is not in index order.
         def query = 'select from asset where bucket = ? and name > ? order by name limit ' + pageSize
-        def rows = db.query(queryClass.getConstructor(String.class).newInstance(query), bucket.getIdentity(), afterPath)
-        rows = rows ?: []
+        def rows = []
+        def nextAfterPath = afterPath
+        def complete = false
+        // Keep Orient's index walk and timestamp conversions. Drain up to four
+        // sparse windows per request, stopping at the last examined name.
+        for (int window = 0; window < 4; window++) {
+          def batch = db.query(queryClass.getConstructor(String.class).newInstance(query), bucket.getIdentity(), nextAfterPath) ?: []
+          for (def asset : batch) {
+            nextAfterPath = text(asset.field('name'))
+            if (changedSinceOrient(asset)) rows << asset
+            if (rows.size() == pageSize) break
+          }
+          if (rows.size() == pageSize) break
+          complete = batch.size() < pageSize
+          if (complete) break
+        }
         def assets = []
         rows.each { asset ->
-          if (!changedSinceOrient(asset)) {
-            return
-          }
           def component = asset.field('component')
           if (component != null && component.getClass().name.contains('orient.core.id')) {
             component = db.load(component)
@@ -632,13 +647,12 @@ public class NexusRestClient {
             componentAttributes: componentAttributes
           ]
         }
-        def nextAfterPath = rows.isEmpty() ? afterPath : text(rows[-1].field('name'))
         return JsonOutput.toJson([
           repositoryName: repositoryName,
           afterPath: afterPath,
           since: since,
           nextAfterPath: nextAfterPath,
-          complete: rows.size() < pageSize,
+          complete: complete,
           assets: assets,
           warnings: []
         ])
@@ -701,6 +715,51 @@ public class NexusRestClient {
           // H2 needs a path range even on the first page and the full index order to stop
           // at LIMIT without joining and sorting every remaining asset in the repository.
           def pathOperator = datastoreAfterPath == null ? '>=' : '>'
+          // Sparse incremental exports walk only IDs, paths and timestamps. Avoid
+          // transferring attributes or joining component rows for unchanged assets.
+          // Bound both the scan and the details query, including empty windows.
+          def selectedIds = []
+          def scannedThrough = null
+          def scanComplete = false
+          def detailsFilter = ''
+          if (sinceInstant != null) {
+            def scanLimit = pageSize > 1250 ? 5000 : pageSize * 4
+            def scan = connection.prepareStatement('''
+                select a.asset_id, a.path, a.last_updated, b.added_to_repository, b.blob_created
+                from ''' + prefix + '''_ASSET a
+                left join ''' + prefix + '''_ASSET_BLOB b on a.asset_blob_id = b.asset_blob_id
+                where a.repository_id = ? and a.path ''' + pathOperator + ''' ?
+                order by a.repository_id, a.path
+                limit ''' + scanLimit)
+            try {
+              scan.setObject(1, contentRepositoryId)
+              scan.setString(2, datastoreAfterPath ?: '')
+              def candidates = scan.executeQuery()
+              try {
+                int examined = 0
+                while (candidates.next()) {
+                  examined++
+                  scannedThrough = text(candidates.getObject('path'))
+                  if (changedSinceDatastore([blobUpdated: candidates.getObject('added_to_repository'),
+                      blobCreated: candidates.getObject('blob_created'), lastUpdated: candidates.getObject('last_updated')])) {
+                    selectedIds << candidates.getObject('asset_id')
+                    if (selectedIds.size() == pageSize) break
+                  }
+                }
+                scanComplete = examined < scanLimit && selectedIds.size() < pageSize
+              } finally {
+                candidates.close()
+              }
+            } finally {
+              scan.close()
+            }
+            if (selectedIds.isEmpty()) {
+              return JsonOutput.toJson([repositoryName: repositoryName, afterPath: afterPath, since: since,
+                  nextAfterPath: repositoryRelativePath(scannedThrough ?: afterPath), complete: scanComplete,
+                  assets: [], warnings: []])
+            }
+            detailsFilter = ' and a.path <= ? and a.asset_id in (' + selectedIds.collect { '?' }.join(',') + ')'
+          }
           def sql = '''
               select
                 a.asset_id as asset_id,
@@ -731,13 +790,17 @@ public class NexusRestClient {
               from ''' + prefix + '''_ASSET a
               left join ''' + prefix + '''_ASSET_BLOB b on a.asset_blob_id = b.asset_blob_id
               left join ''' + prefix + '''_COMPONENT c on a.component_id = c.component_id
-              where a.repository_id = ? and a.path ''' + pathOperator + ''' ?
+              where a.repository_id = ? and a.path ''' + pathOperator + ' ?' + detailsFilter + '''
               order by a.repository_id, a.path
               limit ''' + pageSize
           def statement = connection.prepareStatement(sql)
           try {
             statement.setObject(1, contentRepositoryId)
             statement.setString(2, datastoreAfterPath ?: '')
+            if (sinceInstant != null) {
+              statement.setString(3, scannedThrough)
+              selectedIds.eachWithIndex { id, i -> statement.setObject(4 + i, id) }
+            }
             def rows = statement.executeQuery()
             try {
               def assets = []
@@ -782,12 +845,13 @@ public class NexusRestClient {
                   componentAttributes: normalize(rows.getObject('component_attributes') ?: [:])
                 ]
               }
+              if (scannedThrough != null) lastPath = scannedThrough
               return JsonOutput.toJson([
                 repositoryName: repositoryName,
                 afterPath: afterPath,
                 since: since,
                 nextAfterPath: repositoryRelativePath(lastPath),
-                complete: rowCount < pageSize,
+                complete: sinceInstant == null ? rowCount < pageSize : scanComplete,
                 assets: assets,
                 warnings: []
               ])
@@ -1811,7 +1875,7 @@ public class NexusRestClient {
       String password,
       ObjectMapper objectMapper,
       boolean dockerLocalhostFallback) {
-    this(baseUrl, username, password, objectMapper, dockerLocalhostFallback, defaultTransport());
+    this(baseUrl, username, password, objectMapper, dockerLocalhostFallback, null);
   }
 
   NexusRestClient(
@@ -1825,18 +1889,19 @@ public class NexusRestClient {
     this.baseUris = dockerLocalhostFallback ? candidateBaseUris(baseUri) : List.of(baseUri);
     this.authorization = basic(username, password);
     this.objectMapper = objectMapper;
-    this.transport = transport == null ? defaultTransport() : transport;
     this.binaryClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build();
+    this.transport = transport == null ? defaultTransport(binaryClient) : transport;
   }
 
-  private static HttpTransport defaultTransport() {
-    HttpClient client = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(10))
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build();
+  @Override
+  public void close() {
+    binaryClient.shutdown();
+  }
+
+  private static HttpTransport defaultTransport(HttpClient client) {
     return request -> {
       HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
       return new HttpTextResponse(response.statusCode(), response.body(), response.headers().map());
@@ -1844,24 +1909,14 @@ public class NexusRestClient {
   }
 
   public NexusInventory readInventory() throws IOException, InterruptedException {
+    return readInventory(List.of());
+  }
+
+  /** Retain all summaries for planning. Only selected repositories need their detailed configuration. */
+  public NexusInventory readInventory(List<String> selection) throws IOException, InterruptedException {
     SourceProbe probe = probeSource();
     List<Map<String, Object>> repositories = getList("/service/rest/v1/repositories");
-    List<RepositoryDocument> repositoryDocuments = new ArrayList<>(repositories.size());
-    for (Map<String, Object> repository : repositories) {
-      String name = string(repository.get("name"));
-      String format = string(repository.get("format"));
-      String type = string(repository.get("type"));
-      Map<String, Object> detail = Map.of();
-      if (NexusRepositorySupport.supportedRecipe(format, type)) {
-        detail = getMap("/service/rest/v1/repositories/"
-            + endpointFormat(format)
-            + "/"
-            + lower(type)
-            + "/"
-            + encodePathSegment(name));
-      }
-      repositoryDocuments.add(new RepositoryDocument(repository, detail));
-    }
+    List<RepositoryDocument> repositoryDocuments = readRepositories(repositories, Set.copyOf(selection));
     List<Map<String, Object>> routingRules = List.of();
     String routingRulesError = null;
     try { routingRules = getList("/service/rest/v1/routing-rules"); }
@@ -1876,6 +1931,40 @@ public class NexusRestClient {
         security.export(),
         mergeWarnings(security.warnings(), probe == null ? List.of() : probe.warnings()),
         probe, routingRules, routingRulesError);
+  }
+
+  private List<RepositoryDocument> readRepositories(List<Map<String, Object>> repositories, Set<String> selected)
+      throws IOException, InterruptedException {
+    // Limit load on a live source and preserve inventory order even if requests finish out of order.
+    try (var pool = Executors.newFixedThreadPool(4)) {
+      List<Future<RepositoryDocument>> details = new ArrayList<>(repositories.size());
+      for (var repository : repositories) {
+        details.add(pool.submit(() -> {
+          String name = string(repository.get("name"));
+          String format = string(repository.get("format"));
+          String type = string(repository.get("type"));
+          if ((!selected.isEmpty() && !selected.contains(name)) || !NexusRepositorySupport.supportedRecipe(format, type)) {
+            return new RepositoryDocument(repository, Map.of());
+          }
+          return new RepositoryDocument(repository, getMap("/service/rest/v1/repositories/"
+              + endpointFormat(format) + "/" + lower(type) + "/" + encodePathSegment(name)));
+        }));
+      }
+      try {
+        List<RepositoryDocument> documents = new ArrayList<>(repositories.size());
+        for (var detail : details) {
+          documents.add(detail.get());
+        }
+        return documents;
+      } catch (ExecutionException failure) {
+        Throwable cause = failure.getCause();
+        if (cause instanceof InterruptedException interrupted) throw interrupted;
+        if (cause instanceof IOException io) throw io;
+        throw new IOException("Failed to read Nexus repository details", cause);
+      } finally {
+        pool.shutdownNow();
+      }
+    }
   }
 
   private SourceProbe probeSource() throws IOException, InterruptedException {

@@ -121,10 +121,6 @@
   border-color: var(--danger);
 }
 
-.search-form .search-criterion-add {
-  width: 150px;
-}
-
 .search-format-field[hidden] {
   display: none;
 }
@@ -193,6 +189,67 @@
 
 .search-format-trigger[aria-expanded="true"] .search-format-caret {
   transform: rotate(180deg);
+}
+
+.search-criterion-add {
+  width: auto;
+  max-width: 100%;
+  gap: 8px;
+  font-weight: var(--fw-semibold);
+}
+
+.search-criterion-add .icon-plus {
+  color: var(--active);
+  font-size: 16px;
+}
+
+.search-criterion-menu {
+  position: fixed;
+  inset: auto;
+  z-index: 80;
+  width: max-content;
+  min-width: min(190px, calc(100vw - 20px));
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.search-criterion-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: start;
+}
+
+.search-criterion-menu .lucide-icon {
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.search-criterion-menu .icon-check {
+  margin-inline-start: auto;
+  color: var(--active);
+}
+
+.search-criterion-menu button:is(:hover, :focus-visible) {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+.search-criterion-menu button:is(:hover, :focus-visible) .lucide-icon {
+  color: inherit;
 }
 
 .search-format-popover {

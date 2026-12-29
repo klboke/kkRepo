@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.server.cache;
 
 import com.github.klboke.kkrepo.cache.LocalCache;
 import com.github.klboke.kkrepo.cache.LocalCacheFactory;
+import com.github.klboke.kkrepo.server.runtime.RepositoryContentToken;
 import java.time.Duration;
 import java.time.Instant;
 import org.slf4j.Logger;
@@ -12,7 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
-public class NexusLikeCacheController {
+public class NexusLikeCacheController implements RepositoryContentToken {
   private static final Logger log = LoggerFactory.getLogger(NexusLikeCacheController.class);
   private static final String TOKEN_VERSION_PREFIX = "repo:";
   private static final String DEFAULT_TOKEN = "0";
@@ -95,6 +96,11 @@ public class NexusLikeCacheController {
       return false;
     }
     return !cacheInfo.lastVerified().plusSeconds(maxAgeMinutes * 60L).isAfter(now);
+  }
+
+  @Override
+  public String currentContentToken(long repositoryId) {
+    return currentToken(repositoryId, NexusCacheType.CONTENT);
   }
 
   public String currentToken(long repositoryId, NexusCacheType type) {

@@ -21,14 +21,14 @@
             <div class="form-grid">
               <label>
                 <span>Domain</span>
-                <select id="security-api-key-domain">
+                <kk-picker><select id="security-api-key-domain" hidden>
                   <option value="NpmToken">NpmToken</option>
                   <option value="NuGetApiKey">NuGetApiKey</option>
                   <option value="CargoToken">CargoToken</option>
                   <option value="PubToken">PubToken</option>
                   <option value="RubyGemsApiKey">RubyGemsApiKey</option>
                   <option value="GenericToken">GenericToken</option>
-                </select>
+                </select></kk-picker>
               </label>
               <label><span>Display name</span><input id="security-api-key-display-name" type="text"></label>
               <label><span>Owner source</span><input id="security-api-key-owner-source" type="text" required aria-label="Owner source"></label>

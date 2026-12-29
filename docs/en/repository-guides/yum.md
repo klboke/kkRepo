@@ -39,6 +39,20 @@ dnf makecache --disablerepo='*' --enablerepo=kkrepo
 dnf install --enablerepo=kkrepo demo-package
 ```
 
+## Sign Repository Metadata
+
+For proxy and group repositories, send the ASCII-armored OpenPGP private key as
+`yumSigning.keypair` and optional `yumSigning.passphrase` to
+`POST /service/rest/v1/repositories/yum/{type}` or the named `PUT` endpoint.
+Settings reads mask the key as `****` and omit the passphrase. Updates that omit the
+block or return the mask preserve the key. Hosted repositories do not accept this block.
+
+Distribute the public key to clients through a trusted channel, configure `gpgkey`
+and set `repo_gpgcheck=1`. DNF checks `repodata/repomd.xml.asc` against the exact XML
+at the repository root or release subdirectory. The signature covers only repository
+metadata. Keep the separate `gpgcheck` policy for RPM packages. All replicas and restores
+must use the same `KKREPO_CREDENTIAL_SECRET` to decrypt the signing key.
+
 ## Publish An RPM
 
 Upload directly to hosted or use the Admin UI/component upload:
@@ -51,6 +65,22 @@ curl -u alice:"$KKREPO_PASSWORD" \
 
 Only hosted accepts publication. Keep package paths stable so external scripts and repository
 metadata refer to the same asset.
+
+## Hosted layout policy
+
+Choose **Strict** in **Layout policy** for RPM uploads and group definitions such as
+`repodata/comps.xml` or `repodata/comps.xml.gz`. This is the default in the new repository
+form. A rejected path returns HTTP 400 before kkRepo stores the upload. Changing the policy
+does not remove existing files or rebuild repository metadata.
+
+For `mvn deploy:deploy-file`, choose **Permissive** so Maven can also publish the POM,
+`maven-metadata.xml` and its checksums. With **Disable redeploy**, Maven can refresh
+the metadata and checksums while existing RPMs and POMs remain protected.
+
+The hosted repository API accepts `yum.deployPolicy` values `STRICT` and `PERMISSIVE`.
+New API requests without a policy and existing repositories without a saved policy keep
+permissive uploads. Omitting the field on update preserves the current setting. Nexus
+configuration migration copies an explicit source policy.
 
 ## Release Subdirectories
 

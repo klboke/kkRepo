@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.nativeimage;
 
+import com.github.klboke.kkrepo.server.security.LdapsSocketFactory;
 import java.util.List;
 import javax.net.ssl.SSLSocketFactory;
 import org.springframework.aot.hint.ExecutableMode;
@@ -23,5 +24,7 @@ public final class LdapRuntimeHints implements RuntimeHintsRegistrar {
     // ldaps:// makes com.sun.jndi.ldap.Connection call SSLSocketFactory.getDefault() reflectively.
     hints.reflection().registerMethod(
         ReflectionUtils.findMethod(SSLSocketFactory.class, "getDefault"), ExecutableMode.INVOKE);
+    hints.reflection().registerMethod(
+        ReflectionUtils.findMethod(LdapsSocketFactory.class, "getDefault"), ExecutableMode.INVOKE);
   }
 }

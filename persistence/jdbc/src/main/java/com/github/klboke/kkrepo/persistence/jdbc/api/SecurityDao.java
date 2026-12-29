@@ -12,6 +12,20 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SecurityDao {
+  enum ObjectType { USER, ROLE, PRIVILEGE, API_KEY }
+
+  /** Natural keys only. Migration validation never needs a password hash or token material. */
+  record ObjectKey(ObjectType type, String id, String source, String domain) {}
+
+  default List<ObjectKey> missingObjects(List<ObjectKey> keys) {
+    return keys.stream().filter(key -> switch (key.type()) {
+      case USER -> findUser(key.source(), key.id()).isEmpty();
+      case ROLE -> findRole(key.id()).isEmpty();
+      case PRIVILEGE -> findPrivilege(key.id()).isEmpty();
+      case API_KEY -> findApiKey(key.domain(), key.source(), key.id()).isEmpty();
+    }).toList();
+  }
+
   long insertUser(SecurityUserRecord record);
 
   void updateUser(SecurityUserRecord record);
@@ -80,9 +94,18 @@ public interface SecurityDao {
 
   Optional<SecurityAnonymousConfigRecord> findAnonymousConfig();
 
+  /** Recheck the live anonymous identity and user without reloading the catalog's source rules. */
+  default Optional<SecurityUserRecord> findUserForAnonymousAccount(
+      String source, String userId, SecurityAnonymousConfigRecord expected) {
+    return findAnonymousConfig()
+        .filter(SecurityAnonymousConfigRecord::enabled)
+        .filter(row -> expected.matchesEnabledAccount(row.userSource(), row.userId(), row.realmName()))
+        .flatMap(ignored -> findUser(source, userId));
+  }
+
   void upsertAnonymousConfig(SecurityAnonymousConfigRecord record);
 
-  /** Update activation and user ID only. Source and realm are defaults for a missing row. */
+  /** Update activation, user ID and optional networks. Preserve the existing source and realm. */
   void upsertAnonymousAccount(SecurityAnonymousConfigRecord record);
 
   List<SecurityRepositoryTargetRecord> listRepositoryTargets();

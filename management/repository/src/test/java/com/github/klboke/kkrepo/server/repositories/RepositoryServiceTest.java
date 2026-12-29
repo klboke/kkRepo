@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doReturn;
@@ -338,17 +342,21 @@ class RepositoryServiceTest {
         "yum-default", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null));
     assertEquals(0, defaulted.yum().repodataDepth());
+    assertEquals("PERMISSIVE", defaulted.yum().deployPolicy());
     RepositoryView nested = service.create(new CreateCommand(
         "yum-nested", "yum-hosted", true, "default", true,
         new HostedSettings("ALLOW", null, null), null, null, null, null, null, null, null, null,
         new YumSettings(1)));
     assertEquals(1, nested.yum().repodataDepth());
+    RepositoryView strict = service.update("yum-nested", new UpdateCommand(
+        null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(null, "strict")));
+    assertEquals(new YumSettings(1, "STRICT"), strict.yum());
     service.update("yum-default", new UpdateCommand(
         false, null, null, new HostedSettings("ALLOW_ONCE", null, null), null, null, null, null, null));
     org.mockito.Mockito.verifyNoInteractions(queue);
     RepositoryView updated = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null, null, null, null, new YumSettings(2)));
-    assertEquals(2, updated.yum().repodataDepth());
+    assertEquals(new YumSettings(2, "STRICT"), updated.yum());
     RepositoryView preserved = service.update("yum-nested", new UpdateCommand(
         null, null, null, null, null, null, null, null, null));
     assertEquals(2, preserved.yum().repodataDepth());
@@ -376,7 +384,7 @@ class RepositoryServiceTest {
 
       int expectedDepth = attributes.isEmpty() ? 0 : 1;
       assertEquals(expectedDepth, service.update("yum-legacy", unchanged).yum().repodataDepth());
-      assertEquals(Map.of("repodataDepth", expectedDepth),
+      assertEquals(Map.of("repodataDepth", expectedDepth, "deployPolicy", "PERMISSIVE"),
           repositories.findByName("yum-legacy").orElseThrow().attributes().get("yum"));
       // A second service represents another replica reading the persisted initialization.
       RepositoryService sibling = service(repositories);
@@ -798,6 +806,81 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void aptProxyWildcardSurvivesListingAndUpdatesWithoutRegisteringALiteralSuite() {
+    StubRepositoryDao repositories = new StubRepositoryDao(repository(1L));
+    AptRegistryDao registry = mock(AptRegistryDao.class);
+    RepositoryService service = service(repositories);
+    service.setAptRegistry(registry);
+    RepositoryView created = service.create(new CreateCommand(
+        "apt-proxy", "apt-proxy", true, "default", true, null,
+        new ProxySettings("https://deb.debian.org/debian/", 60, 30, true),
+        null, null, null, null,
+        new AptSettings(" * ", null, null, false, null, null, null, null, null)));
+    assertEquals("*", created.apt().distribution());
+    assertFalse(created.apt().enforceDistribution());
+
+    RepositoryService replica = service(repositories);
+    replica.setAptRegistry(registry);
+    assertEquals(2, replica.list().size());
+    assertEquals(2, replica.settings().size());
+    assertEquals(created.apt(), replica.get("apt-proxy").apt());
+    RepositoryView updated = replica.update("apt-proxy", new UpdateCommand(
+        true, null, null, null, null, null, null, null, null,
+        new AptSettings(null, null, null, null, true, "RESIGN", null, null, null)));
+    assertEquals("*", updated.apt().distribution());
+    assertTrue(updated.apt().enforceDistribution());
+    org.mockito.Mockito.verifyNoInteractions(registry);
+  }
+
+  @Test
+  void migratedHostedWildcardStaysVisibleAndCanBeRepairedWithoutCreatingAStarSuite() {
+    StubRepositoryDao repositories = new StubRepositoryDao(repository(1L), importedAptHosted("*"));
+    AptRegistryDao registry = mock(AptRegistryDao.class);
+    RepositoryService service = service(repositories);
+    service.setAptRegistry(registry);
+
+    assertEquals(2, service.list().size());
+    assertEquals(2, service.summaries().size());
+    assertEquals(2, service.settings().size());
+    assertFalse(service.get("imported").online());
+    assertEquals("*", service.get("imported").apt().distribution());
+    RepositoryView saved = service.update("imported", new UpdateCommand(
+        false, null, null, null, null, null, null, null, null,
+        new AptSettings("*", null, null, null, null, null, null, "archive", null)));
+    assertEquals("archive", saved.apt().origin());
+    assertEquals("*", service(repositories).get("imported").apt().distribution());
+    org.mockito.Mockito.verifyNoInteractions(registry);
+
+    service.update("imported", aptDistribution("bookworm"));
+    assertEquals("bookworm", service(repositories).get("imported").apt().distribution());
+    verify(registry).ensureSuite(eq(63L), eq("bookworm"), any());
+    verify(registry).markSuiteDirty(eq(63L), eq("bookworm"), any());
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution("*")));
+  }
+
+  @Test
+  void invalidImportedDistributionDoesNotBlockOtherRepositoriesOrBypassWriteValidation() {
+    RepositoryService service = service(new StubRepositoryDao(repository(1L), importedAptHosted("bad/suite")));
+    assertEquals(2, service.list().size());
+    assertEquals("bad/suite", service.get("imported").apt().distribution());
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution(null)));
+    assertThrows(RepositoryValidationException.class, () -> service.update("imported", aptDistribution("book*")));
+    assertEquals("stable", service.update("imported", aptDistribution("stable")).apt().distribution());
+  }
+
+  private static RepositoryRecord importedAptHosted(String distribution) {
+    return new RepositoryRecord(
+        63L, "imported", RepositoryFormat.APT, RepositoryType.HOSTED, "apt-hosted",
+        false, 1L, null, null, null, null, "ALLOW", true,
+        Map.of("apt", Map.of("distribution", distribution, "enforceDistribution", true)));
+  }
+
+  private static UpdateCommand aptDistribution(String distribution) {
+    return new UpdateCommand(false, null, null, null, null, null, null, null, null,
+        new AptSettings(distribution, null, null, null, null, null, null, null, null));
+  }
+
+  @Test
   void aptUpdatesMergeSettingsAndMarkOnlyLocallySignedSuitesDirty() {
     StubRepositoryDao hostedRepositories = new StubRepositoryDao(
         aptRepository(60L, "apt-hosted", RepositoryType.HOSTED, "RESIGN", true));
@@ -837,6 +920,12 @@ class RepositoryServiceTest {
 
   @Test
   void aptSettingsRejectUnsafeOrIncompatibleConfigurations() {
+    assertInvalidApt(RepositoryType.HOSTED,
+        new AptSettings("*", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("book*", "main", List.of("amd64"), false, false, null, null, "o", "l"));
+    assertInvalidApt(RepositoryType.PROXY,
+        new AptSettings("*", "*", List.of("amd64"), false, false, null, null, "o", "l"));
     assertInvalidApt(RepositoryType.HOSTED,
         new AptSettings(" ", "main", List.of("amd64"), false, true, "RESIGN", 1, "o", "l"));
     assertInvalidApt(RepositoryType.PROXY,
@@ -915,6 +1004,34 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void invalidatingAGroupReachesNestedAndSharedProxiesOnceWithoutFlushingUnrelatedMembers() {
+    var repositories = new StubRepositoryDao(
+        helmRepository(61L, "local", RepositoryType.HOSTED),
+        helmRepository(62L, "shared", RepositoryType.PROXY),
+        helmRepository(63L, "nested", RepositoryType.GROUP),
+        helmRepository(64L, "all", RepositoryType.GROUP),
+        helmRepository(65L, "other", RepositoryType.GROUP),
+        helmRepository(66L, "unrelated", RepositoryType.PROXY),
+        helmRepository(67L, "nested-only", RepositoryType.PROXY));
+    repositories.replaceMembers(63L, List.of(61L, 62L, 67L));
+    repositories.replaceMembers(64L, List.of(63L, 62L));
+    repositories.replaceMembers(65L, List.of(62L, 66L));
+    var watermark = new InMemoryVersionWatermark();
+    var service = new RepositoryService(repositories, new StubBlobStoreDao(), null,
+        new RepositoryRuntimeRegistry(repositories, 0), new NexusLikeCacheController(watermark, 60), "/repository");
+
+    service.invalidateCache(service.get("all"));
+
+    for (String type : List.of("CONTENT", "METADATA")) {
+      for (long id : List.of(62L, 63L, 64L, 65L, 67L)) {
+        assertEquals(1, watermark.current("repo:" + id + ":" + type), "repository " + id);
+      }
+      assertEquals(0, watermark.current("repo:61:" + type));
+      assertEquals(0, watermark.current("repo:66:" + type));
+    }
+  }
+
+  @Test
   void updateBumpsRepositoryCacheTokens() {
     StubRepositoryDao repositories = new StubRepositoryDao(repository(1L));
     InMemoryVersionWatermark watermark = new InMemoryVersionWatermark();
@@ -968,6 +1085,57 @@ class RepositoryServiceTest {
           "docker-tls", "docker-hosted", true, "default", true,
           new HostedSettings("ALLOW", null, null), null, null, settings, null, null)));
     }
+  }
+
+  @Test
+  void dockerWritesRequireExplicitFirstHostedMemberAndNeverFollowReordering() {
+    var repositories = new StubRepositoryDao(
+        dockerRepository(11L, "one", 15001), dockerRepository(12L, "two", 15002),
+        new RepositoryRecord(13L, "upstream", RepositoryFormat.DOCKER, RepositoryType.PROXY,
+            "docker-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of()));
+    var service = service(repositories);
+    var runtimes = new RepositoryRuntimeRegistry(repositories, 0);
+    var members = List.of("one", "two", "upstream");
+    var created = service.create(new CreateCommand("images", "docker-group", true, "default", true,
+        null, null, null, null, null, new GroupSettings(members)));
+    assertNull(created.group().writableMember());
+    assertNull(runtimes.resolve("images").orElseThrow().dockerWritableMember());
+
+    var configured = service.update("images", new UpdateCommand(null, null, null, null, null, null,
+        null, null, new GroupSettings(members, "one")));
+    assertEquals("one", configured.group().writableMember());
+    var fresh = runtimes.resolveFreshById(created.id()).orElseThrow();
+    assertEquals("one", fresh.dockerWritableMember());
+    assertEquals("one", fresh.withMembers(fresh.members()).dockerWritableMember());
+    assertThrows(RepositoryValidationException.class,
+        () -> service.replaceMembers("images", List.of("two", "one")));
+    assertThrows(RepositoryValidationException.class,
+        () -> service.replaceMembers("images", List.of("two")));
+    assertEquals("one", service.replaceMembers("images", List.of("one", "two")).group().writableMember());
+    assertEquals("one", service.update("images",
+        new UpdateCommand(true, null, null, null, null, null, null, null, null)).group().writableMember());
+    assertNull(service.update("images", new UpdateCommand(null, null, null, null, null, null,
+        null, null, new GroupSettings(List.of("two", "one"), ""))).group().writableMember());
+    assertNull(runtimes.resolveFreshById(created.id()).orElseThrow().dockerWritableMember());
+  }
+
+  @Test
+  void rejectsInvalidDockerDeploymentTargets() {
+    for (var settings : List.of(
+        new GroupSettings(List.of(), "one"),
+        new GroupSettings(List.of("proxy", "one"), "proxy"),
+        new GroupSettings(List.of("proxy", "one"), "one"),
+        new GroupSettings(List.of("one"), "missing"))) {
+      var service = service(new StubRepositoryDao(dockerRepository(11L, "one", 15001),
+          new RepositoryRecord(12L, "proxy", RepositoryFormat.DOCKER, RepositoryType.PROXY,
+              "docker-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of())));
+      assertThrows(RepositoryValidationException.class, () -> service.create(new CreateCommand(
+          "images", "docker-group", true, "default", true, null, null, null, null, null, settings)));
+    }
+    var service = service(new StubRepositoryDao(helmRepository(15L, "helm", RepositoryType.HOSTED)));
+    assertThrows(RepositoryValidationException.class, () -> service.create(new CreateCommand(
+        "charts", "helm-group", true, "default", true, null, null, null, null, null,
+        new GroupSettings(List.of("helm"), "helm"))));
   }
 
   @Test
@@ -1517,6 +1685,26 @@ class RepositoryServiceTest {
   }
 
   @Test
+  void proxyBackoffIsReadOncePerListAndNeverCopiedOntoHostedRepositories() {
+    var first = new RepositoryRecord(11L, "first", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.org", null, null, null, true, Map.of());
+    var second = new RepositoryRecord(12L, "second", RepositoryFormat.RAW, RepositoryType.PROXY,
+        "raw-proxy", true, 1L, null, "https://example.com", null, null, null, true, Map.of());
+    var service = service(new StubRepositoryDao(repository(1L), first, second));
+    var states = mock(ProxyStateDao.class);
+    service.setOutboundProxySettings(mock(OutboundProxySettings.class), states);
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of(10L, 11L));
+    assertEquals(List.of("first"), service.list().stream()
+        .filter(RepositoryView::remoteAutoBlocked).map(RepositoryView::name).toList());
+    verify(states).blockedRepositoryIds(any());
+    verify(states, never()).isBlocked(anyLong(), any());
+    when(states.isBlocked(eq(11L), any())).thenReturn(true);
+    assertTrue(service.get("first").remoteAutoBlocked());
+    when(states.blockedRepositoryIds(any())).thenReturn(Set.of());
+    assertFalse(service.list().stream().anyMatch(RepositoryView::remoteAutoBlocked));
+  }
+
+  @Test
   void npmProxyCanBeCreatedWithManualBlock() throws Exception {
     var service = service(new StubRepositoryDao(repository(1L)));
     var block = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
@@ -1562,6 +1750,49 @@ class RepositoryServiceTest {
     service.updateOutboundProxy("maven-proxy", new OutboundProxyCommand(
         Mode.OVERRIDE, null, null, null, null, null, false, Mode.INHERIT));
     assertEquals(Mode.OVERRIDE, service.get("maven-proxy").proxy().outboundProxyMode());
+  }
+
+  @Test
+  void internalProxyCreationKeepsLegacyRoutesIncludingPublicHttpsRedirects() throws Exception {
+    var service = service(new StubRepositoryDao(repository(1L)));
+    var settings = mock(OutboundProxySettings.class);
+    service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
+    var json = new com.fasterxml.jackson.databind.ObjectMapper();
+    String remote = "\"remoteUrl\":\"https://repo.maven.apache.org/maven2/\"";
+    var enabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 3128, null, null);
+    var disabled = new OutboundProxyConfig(OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 0, null, null);
+    record Case(OutboundProxyConfig system, String extra, Mode expected) {}
+    int index = 0;
+    for (var test : List.of(
+        new Case(enabled, "", Mode.DIRECT),
+        new Case(enabled, ",\"allowedRedirectHosts\":[\"*\"]", Mode.DIRECT),
+        new Case(enabled, ",\"outboundProxyMode\":\"INHERIT\"", Mode.INHERIT),
+        new Case(enabled, ",\"outboundProxyMode\":\"DIRECT\"", Mode.DIRECT),
+        new Case(enabled, ",\"outboundProxyType\":\"HTTP\",\"outboundProxyHost\":\"own.example\",\"outboundProxyPort\":3128",
+            Mode.OVERRIDE),
+        new Case(disabled, "", Mode.DIRECT))) {
+      when(settings.runtimeProxy()).thenReturn(test.system());
+      var created = service.create(new CreateCommand("route-" + index++, "maven2-proxy", true, "default",
+          true, null, json.readValue("{" + remote + test.extra() + "}", ProxySettings.class),
+          null, null, null, null));
+      assertEquals(test.expected(), created.proxy().outboundProxyMode(), test.toString());
+    }
+    verify(settings).runtimeProxy();
+  }
+
+  @Test
+  void explicitInheritanceCannotBypassTheStandaloneStarRestriction() throws Exception {
+    var service = service(new StubRepositoryDao(repository(1L)));
+    var settings = mock(OutboundProxySettings.class);
+    service.setOutboundProxySettings(settings, mock(ProxyStateDao.class));
+    when(settings.runtimeProxy()).thenReturn(new OutboundProxyConfig(
+        OutboundProxyConfig.Type.HTTP, "shared-proxy.example", 3128, null, null));
+    var proxy = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
+        {"remoteUrl":"https://registry.npmjs.org","outboundProxyMode":"INHERIT","allowedRedirectHosts":["*"]}
+        """, ProxySettings.class);
+    var failure = assertThrows(RepositoryValidationException.class, () -> service.create(
+        new CreateCommand("conflict", "npm-proxy", true, "default", true, null, proxy, null, null, null, null)));
+    assertEquals("Standalone * requires direct outbound transport", failure.getMessage());
   }
 
   @Test
@@ -2697,6 +2928,10 @@ class RepositoryServiceTest {
         attributes);
   }
 
+  static RepositoryService emptyService() {
+    return service(new StubRepositoryDao());
+  }
+
   private static RepositoryService service(StubRepositoryDao repositories) {
     return new RepositoryService(
         repositories,
@@ -3221,6 +3456,11 @@ class RepositoryServiceTest {
             .toList());
       }
       return result;
+    }
+
+    @Override
+    public void clearMembers(long groupRepositoryId) {
+      membersByGroupId.remove(groupRepositoryId);
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.migration.nexus;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryRecipe;
 import com.github.klboke.kkrepo.core.RepositoryType;
@@ -19,10 +20,8 @@ import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationB
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationResult;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationService;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper;
-import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusApiKey;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusContentSelector;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusRole;
-import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusUser;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityRecordMapper.NexusUserRoleMapping;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusSecurityMigrationWriter;
 import com.github.klboke.kkrepo.migration.nexus.security.NexusUserTokenReport;
@@ -31,6 +30,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.MigrationJobDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RoutingRuleDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectKey;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -44,7 +45,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import org.bouncycastle.bcpg.ArmoredOutputStream;
 import org.bouncycastle.openpgp.PGPSecretKey;
@@ -62,6 +63,7 @@ public class NexusApiMigrationService {
 
   private final ObjectMapper objectMapper;
   private final BlobStoreDao blobStoreDao;
+  private final BiPredicate<BlobStoreRecord, BlobStoreRecord> sameBackend;
   private final RepositoryDao repositoryDao;
   private final SecurityDao securityDao;
   private final MigrationJobDao migrationJobDao;
@@ -119,6 +121,16 @@ public class NexusApiMigrationService {
       ObjectMapper objectMapper, BlobStoreDao blobStoreDao, RepositoryDao repositoryDao,
       SecurityDao securityDao, MigrationJobDao migrationJobDao, NexusSecurityMigrationWriter securityWriter,
       TerraformRegistryDao terraformRegistry, PlatformTransactionManager transactionManager, RoutingRuleDao ruleDao) {
+    this(objectMapper, blobStoreDao, repositoryDao, securityDao, migrationJobDao, securityWriter,
+        terraformRegistry, transactionManager, ruleDao, BlobStoreRecord::hasSameBackend);
+  }
+
+  public NexusApiMigrationService(
+      ObjectMapper objectMapper, BlobStoreDao blobStoreDao, RepositoryDao repositoryDao,
+      SecurityDao securityDao, MigrationJobDao migrationJobDao, NexusSecurityMigrationWriter securityWriter,
+      TerraformRegistryDao terraformRegistry, PlatformTransactionManager transactionManager, RoutingRuleDao ruleDao,
+      BiPredicate<BlobStoreRecord, BlobStoreRecord> sameBackend) {
+    this.sameBackend = sameBackend;
     this.routingRules = new NexusRoutingRuleMigration(ruleDao, repositoryDao);
     this.objectMapper = objectMapper;
     this.blobStoreDao = blobStoreDao;
@@ -146,7 +158,8 @@ public class NexusApiMigrationService {
   }
 
   NexusMigrationResult migrate(NexusInventory inventory, NexusMigrationRequest request) {
-    NexusMigrationPreflight preflight = preflight(inventory, request.targetBlobStore(), request.sourceNexusVersion());
+    var targets = prepareBlobStores(inventory, request.targetBlobStore());
+    NexusMigrationPreflight preflight = describeMigration(inventory, request.sourceNexusVersion(), targets);
     NexusMigrationPlan plan = preflight.migrationPlan();
     long jobId = inJobTransaction(() -> migrationJobDao.create(
         defaultString(preflight.sourceProfile().nexusVersion(),
@@ -162,7 +175,7 @@ public class NexusApiMigrationService {
             "sourceAdapter", plan.adapter())));
     try {
       return inMigrationTransaction(() -> {
-        ConfigMigrationCounts configCounts = migrateConfig(inventory, request);
+        ConfigMigrationCounts configCounts = migrateConfig(inventory, request.dryRun(), targets);
         NexusSecurityMigrationResult apiSecurity = migrateSecurity(inventory.securityExport(), request.dryRun());
         List<String> passwordResetRequired = passwordResetRequiredUsers(inventory.securityExport());
         NexusMigrationValidation validation =
@@ -208,11 +221,13 @@ public class NexusApiMigrationService {
   }
 
   private NexusInventory inventory(NexusMigrationRequest request) throws Exception {
-    return new NexusRestClient(
+    try (var client = new NexusRestClient(
         request.sourceBaseUrl(),
         request.sourceUsername(),
         request.sourcePassword(),
-        objectMapper).readInventory();
+        objectMapper)) {
+      return client.readInventory();
+    }
   }
 
   NexusMigrationPreflight preflight(
@@ -225,10 +240,17 @@ public class NexusApiMigrationService {
       NexusInventory inventory,
       NexusMigrationTargetBlobStore targetBlobStore,
       String requestedVersion) {
+    return describeMigration(inventory, requestedVersion, prepareBlobStores(inventory, targetBlobStore));
+  }
+
+  private NexusMigrationPreflight describeMigration(
+      NexusInventory inventory, String requestedVersion, List<PreparedBlobStore> targets) {
     NexusSourceProfile sourceProfile = NexusSourceProfile.fromInventory(inventory, requestedVersion);
     NexusMigrationPlan migrationPlan = withRepositoryManualActions(
         new MigrationPlanBuilder().build(sourceProfile, new MigrationScope(List.of(), true, false)),
         inventory);
+    List<String> warnings = new ArrayList<>(inventory.warnings());
+    warnings.addAll(sourceProfile.warnings());
     List<UnsupportedRepository> unsupported = new ArrayList<>();
     List<RepositoryMigrationPlan> repositoriesToMigrate = new ArrayList<>();
     List<GroupRepositoryMigrationPlan> groupRepositories = new ArrayList<>();
@@ -256,6 +278,11 @@ public class NexusApiMigrationService {
         continue;
       }
       supported++;
+      if ("apt".equalsIgnoreCase(format) && "hosted".equalsIgnoreCase(type)
+          && "*".equals(string(nested(aptSettings(document), "distribution")))) {
+        warnings.add("APT hosted repository " + name
+            + " uses '*'. Set a named distribution before importing packages or publishing metadata.");
+      }
       String credentialRisk = "proxy".equalsIgnoreCase(type) ? proxyCredentialRisk(document) : null;
       String manualActionRisk = repositoryManualActionRisk(document);
       repositoriesToMigrate.add(new RepositoryMigrationPlan(
@@ -286,8 +313,6 @@ public class NexusApiMigrationService {
     }
     NexusSecurityPreflight security = securityPreflight(inventory.securityExport());
     List<String> missingPasswordUsers = passwordResetRequiredUsers(inventory.securityExport());
-    List<String> warnings = new ArrayList<>(inventory.warnings());
-    warnings.addAll(sourceProfile.warnings());
     if (!unsupported.isEmpty()) {
       warnings.add("Unsupported repositories will be skipped.");
     }
@@ -327,7 +352,7 @@ public class NexusApiMigrationService {
         inventory.repositories().size(),
         supported,
         unsupported.size(),
-        blobStorePlans(inventory, targetBlobStore),
+        targets.stream().map(PreparedBlobStore::plan).toList(),
         repositoriesToMigrate,
         unsupported,
         groupRepositories,
@@ -340,37 +365,38 @@ public class NexusApiMigrationService {
         migrationPlan, routingPlan);
   }
 
-  private List<BlobStoreMigrationPlan> blobStorePlans(
-      NexusInventory inventory,
-      NexusMigrationTargetBlobStore targetBlobStore) {
-    NexusMigrationTargetBlobStore template = targetBlobStore == null
-        ? NexusMigrationTargetBlobStore.defaultS3()
-        : targetBlobStore;
-    if (inventory.blobStores().isEmpty()) {
-      return List.of(new BlobStoreMigrationPlan(
-          template.name(),
-          "implicit",
-          template.name(),
-          defaultString(template.type(), "s3"),
-          template.endpoint(),
-          template.region(),
-          template.bucket(),
-          defaultString(template.prefix(), "")));
+  // Only the public plan is returned to the client. The prepared row also contains credentials.
+  private record PreparedBlobStore(String sourceName, String sourceType, BlobStoreRecord target) {
+    BlobStoreMigrationPlan plan() {
+      return new BlobStoreMigrationPlan(sourceName, sourceType, target.name(), target.type(),
+          target.endpoint(), target.region(), target.bucket(), target.prefix());
     }
-    return inventory.blobStores().stream()
-        .map(source -> {
-          String sourceName = defaultString(string(source.get("name")), template.name());
-          return new BlobStoreMigrationPlan(
-              sourceName,
-              defaultString(firstString(source, "type", "blobStoreType"), "unknown"),
-              sourceName,
-              defaultString(template.type(), "s3"),
-              template.endpoint(),
-              template.region(),
-              template.bucket(),
-              prefixFor(template.prefix(), sourceName, template.name()));
-        })
-        .toList();
+  }
+
+  private List<PreparedBlobStore> prepareBlobStores(
+      NexusInventory inventory, NexusMigrationTargetBlobStore targetBlobStore) {
+    var template = targetBlobStore == null ? NexusMigrationTargetBlobStore.defaultS3() : targetBlobStore;
+    boolean implicit = inventory.blobStores().isEmpty();
+    List<Map<String, Object>> sources = implicit ? List.of(Map.of()) : inventory.blobStores();
+    List<PreparedBlobStore> stores = new ArrayList<>();
+    for (var source : sources) {
+      String name = defaultString(string(source.get("name")), template.name());
+      String type = implicit ? "implicit" : defaultString(firstString(source, "type", "blobStoreType"), "unknown");
+      var proposed = blobStoreRecord(name, source, template);
+      var existing = blobStoreDao.findByName(name).orElse(null);
+      if (existing != null) {
+        // Compare kkRepo targets, never the source Nexus backend. Keep the literal selectors
+        // for the conditional SQL update, even when the template uses another spelling.
+        if (!sameBackend.test(existing, proposed)) {
+          throw new IllegalArgumentException("Existing target blob store '" + existing.name()
+              + "' uses a different type or engine. Migration cannot change its backend.");
+        }
+        proposed = existing.withSettings(proposed.endpoint(), proposed.region(), proposed.bucket(),
+            proposed.prefix(), proposed.attributes());
+      }
+      stores.add(new PreparedBlobStore(name, type, proposed));
+    }
+    return stores;
   }
 
   private NexusSecurityPreflight securityPreflight(NexusSecurityExport export) {
@@ -452,16 +478,24 @@ public class NexusApiMigrationService {
   }
 
   ConfigMigrationCounts migrateConfig(NexusInventory inventory, NexusMigrationRequest request) {
+    return migrateConfig(inventory, request.dryRun(), prepareBlobStores(inventory, request.targetBlobStore()));
+  }
+
+  private ConfigMigrationCounts migrateConfig(
+      NexusInventory inventory, boolean dryRun, List<PreparedBlobStore> targets) {
     NexusRoutingRuleMigration.Plan routingPlan = routingPlan(inventory);
     routingPlan.requireValid();
     ConfigMigrationCounts counts = configCountsOnly(inventory);
-    if (request.dryRun()) {
+    if (dryRun) {
       return counts;
     }
     Map<String, Long> ruleIds = routingRules.apply(routingPlan);
     Map<String, String> assignments = new LinkedHashMap<>();
     routingPlan.bindings().forEach(binding -> assignments.put(binding.repository(), binding.rule()));
-    Map<String, BlobStoreRecord> targetBlobStores = migrateBlobStores(inventory, request.targetBlobStore());
+    Map<String, BlobStoreRecord> targetBlobStores = new LinkedHashMap<>();
+    for (var store : targets) {
+      targetBlobStores.put(store.sourceName(), blobStoreDao.upsertByName(store.target()));
+    }
     Map<String, RepositoryRecord> migrated = new LinkedHashMap<>();
     List<RepositoryDocument> supported = inventory.repositories().stream()
         .filter(NexusApiMigrationService::migratableRepository)
@@ -531,25 +565,6 @@ public class NexusApiMigrationService {
         inventory.routingRules().size(), routingPlan(inventory).bindings().size());
   }
 
-  private Map<String, BlobStoreRecord> migrateBlobStores(
-      NexusInventory inventory,
-      NexusMigrationTargetBlobStore targetBlobStore) {
-    NexusMigrationTargetBlobStore template = targetBlobStore == null
-        ? NexusMigrationTargetBlobStore.defaultS3()
-        : targetBlobStore;
-    Map<String, BlobStoreRecord> stores = new LinkedHashMap<>();
-    for (Map<String, Object> source : inventory.blobStores()) {
-      String sourceName = defaultString(string(source.get("name")), template.name());
-      BlobStoreRecord stored = blobStoreDao.upsertByName(blobStoreRecord(sourceName, source, template));
-      stores.put(sourceName, stored);
-    }
-    if (stores.isEmpty()) {
-      BlobStoreRecord stored = blobStoreDao.upsertByName(blobStoreRecord(template.name(), Map.of(), template));
-      stores.put(template.name(), stored);
-    }
-    return stores;
-  }
-
   private BlobStoreRecord blobStoreRecord(
       String sourceName,
       Map<String, Object> source,
@@ -594,7 +609,8 @@ public class NexusApiMigrationService {
       Object yum = value(document, "yum");
       if (!(yum instanceof Map<?, ?>)) yum = nested(value(document, "attributes"), "yum");
       Object depth = nested(yum, "repodataDepth");
-      attributes.put("yum", Map.of("repodataDepth", depth == null ? 0 : depth));
+      attributes.put("yum", Map.of("repodataDepth", depth == null ? 0 : depth,
+          "deployPolicy", RepositoryAttributes.normalizeYumDeployPolicy(nested(yum, "deployPolicy"))));
     }
     if (recipe.format().name().equals("RAW")) {
       attributes.put("raw", Map.of("contentDisposition", "ATTACHMENT"));
@@ -744,8 +760,19 @@ public class NexusApiMigrationService {
           List.of()));
     } else {
       checks.add(validateBlobStores(inventory, request.targetBlobStore()));
-      checks.add(validateRepositories(inventory));
-      checks.add(validateGroupMembers(inventory));
+      var expected = expectedRepositoryNames(inventory);
+      var names = new LinkedHashSet<>(expected);
+      var groups = inventory.repositories().stream()
+          .filter(document -> NexusRepositorySupport.supportedRecipe(repositoryFormat(document), repositoryType(document))
+              && repositoryTypeEnum(document) == RepositoryType.GROUP)
+          .toList();
+      for (var group : groups) {
+        names.add(repositoryName(group));
+        names.addAll(groupMembers(group));
+      }
+      var targets = names.isEmpty() ? Map.<String, RepositoryRecord>of() : repositoryDao.findByNames(List.copyOf(names));
+      checks.add(validateRepositories(expected, targets));
+      checks.add(validateGroupMembers(groups, targets));
       List<String> routingFailures = routingRules.validate(preflight.routingRules());
       checks.add(new ValidationCheck("routing-rules", "rules and repository bindings",
           routingFailures.isEmpty() ? "PASS" : "FAIL",
@@ -823,10 +850,9 @@ public class NexusApiMigrationService {
             missing);
   }
 
-  private ValidationCheck validateRepositories(NexusInventory inventory) {
-    List<String> expectedNames = expectedRepositoryNames(inventory);
+  private ValidationCheck validateRepositories(List<String> expectedNames, Map<String, RepositoryRecord> targets) {
     List<String> missing = expectedNames.stream()
-        .filter(name -> repositoryDao.findByName(name).isEmpty())
+        .filter(name -> !targets.containsKey(name))
         .toList();
     return missing.isEmpty()
         ? new ValidationCheck(
@@ -843,25 +869,18 @@ public class NexusApiMigrationService {
             missing);
   }
 
-  private ValidationCheck validateGroupMembers(NexusInventory inventory) {
+  private ValidationCheck validateGroupMembers(List<RepositoryDocument> groups, Map<String, RepositoryRecord> targets) {
     List<String> mismatches = new ArrayList<>();
-    for (RepositoryDocument document : inventory.repositories()) {
-      if (!NexusRepositorySupport.supportedRecipe(repositoryFormat(document), repositoryType(document))
-          || repositoryTypeEnum(document) != RepositoryType.GROUP) {
-        continue;
-      }
+    var members = groups.isEmpty() ? Map.<Long, List<String>>of() : repositoryDao.listAllGroupMembers();
+    for (RepositoryDocument document : groups) {
       String groupName = repositoryName(document);
-      Optional<RepositoryRecord> group = repositoryDao.findByName(groupName);
-      if (group.isEmpty() || group.get().id() == null) {
+      RepositoryRecord group = targets.get(groupName);
+      if (group == null || group.id() == null) {
         mismatches.add(groupName + ": group repository is missing");
         continue;
       }
-      List<String> expected = groupMembers(document).stream()
-          .filter(name -> repositoryDao.findByName(name).isPresent())
-          .toList();
-      List<String> actual = repositoryDao.listMembers(group.get().id()).stream()
-          .map(RepositoryRecord::name)
-          .toList();
+      List<String> expected = groupMembers(document).stream().filter(targets::containsKey).toList();
+      List<String> actual = members.getOrDefault(group.id(), List.of());
       if (!expected.equals(actual)) {
         mismatches.add(groupName + ": expected " + expected + " but found " + actual);
       }
@@ -883,29 +902,19 @@ public class NexusApiMigrationService {
 
   private ValidationCheck validateSecurityObjects(NexusSecurityExport export) {
     NexusSecurityMigrationBatch batch = new NexusSecurityExportReader().read(export);
-    List<String> missing = new ArrayList<>();
-    for (NexusUser user : batch.users()) {
-      if (securityDao.findUser(user.source(), user.id()).isEmpty()) {
-        missing.add("user:" + user.source() + "/" + user.id());
-      }
-    }
-    batch.roles().forEach(role -> {
-      if (securityDao.findRole(role.id()).isEmpty()) {
-        missing.add("role:" + role.id());
-      }
-    });
-    batch.privileges().forEach(privilege -> {
-      if (securityDao.findPrivilege(privilege.id()).isEmpty()) {
-        missing.add("privilege:" + privilege.id());
-      }
-    });
-    // Every source key counts, so keys that were deliberately not migrated (e.g. Nexus Pro user tokens)
-    // stay visible as missing in addition to the dedicated user token check.
-    for (NexusApiKey apiKey : batch.apiKeys()) {
-      if (securityDao.findApiKey(apiKey.domain(), apiKey.ownerSource(), apiKey.ownerUserId()).isEmpty()) {
-        missing.add("api-key:" + apiKey.domain() + "/" + apiKey.ownerSource() + "/" + apiKey.ownerUserId());
-      }
-    }
+    List<ObjectKey> keys = new ArrayList<>();
+    batch.users().forEach(user -> keys.add(new ObjectKey(ObjectType.USER, user.id(), user.source(), null)));
+    batch.roles().forEach(role -> keys.add(new ObjectKey(ObjectType.ROLE, role.id(), null, null)));
+    batch.privileges().forEach(privilege -> keys.add(new ObjectKey(ObjectType.PRIVILEGE, privilege.id(), null, null)));
+    // Include deliberately skipped keys such as Nexus Pro user tokens in the missing report.
+    batch.apiKeys().forEach(key -> keys.add(new ObjectKey(
+        ObjectType.API_KEY, key.ownerUserId(), key.ownerSource(), key.domain())));
+    List<String> missing = keys.isEmpty() ? List.of() : securityDao.missingObjects(keys).stream().map(key -> switch (key.type()) {
+      case USER -> "user:" + key.source() + "/" + key.id();
+      case ROLE -> "role:" + key.id();
+      case PRIVILEGE -> "privilege:" + key.id();
+      case API_KEY -> "api-key:" + key.domain() + "/" + key.source() + "/" + key.id();
+    }).toList();
     return missing.isEmpty()
         ? new ValidationCheck(
             "security",
@@ -1208,12 +1217,14 @@ public class NexusApiMigrationService {
     return Map.of("indexPath", indexPath);
   }
 
+  private static Object aptSettings(RepositoryDocument document) {
+    Object raw = value(document, "apt");
+    return raw instanceof Map<?, ?> ? raw : nested(value(document, "attributes"), "apt");
+  }
+
   private static Map<String, Object> aptAttributes(
       RepositoryDocument document, RepositoryRecipe recipe) {
-    Object raw = value(document, "apt");
-    if (!(raw instanceof Map<?, ?>)) {
-      raw = nested(value(document, "attributes"), "apt");
-    }
+    Object raw = aptSettings(document);
     String distribution = string(nested(raw, "distribution"));
     boolean flat = bool(nested(raw, "flat"), false);
     boolean hosted = recipe.type() == RepositoryType.HOSTED;
@@ -1229,7 +1240,8 @@ public class NexusApiMigrationService {
     attributes.put("flat", !hosted && flat);
     attributes.put(
         "enforceDistribution",
-        hosted || bool(nested(raw, "enforceDistribution"), distribution != null));
+        hosted || bool(nested(raw, "enforceDistribution"),
+            distribution != null && !"*".equals(distribution)));
     attributes.put("metadataMode", hosted || aptSigningConfigured(document)
         ? "RESIGN" : "PASSTHROUGH");
     if (hosted) {

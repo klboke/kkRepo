@@ -100,6 +100,16 @@ class DockerRetentionTest {
   }
 
   @Test
+  void aMissingAssetRowCannotBeMistakenForAnAssetWithoutDownloads() {
+    add(1, "team/api", OLD, "v1");
+    var download = Map.<String, Object>of("lastDownloadedOlderThanDays", 7,
+        "useLastUpdatedForMissingDownloads", true);
+    assertTrue(scanner.scan(repository, download, 10, NOW).candidates().isEmpty());
+    assertEquals(1, scanner.scan(repository, Map.of("publishedOlderThanDays", 7), 10, NOW)
+        .candidates().size());
+  }
+
+  @Test
   void ciAliasCanBeRemovedWithoutDeletingTheProductionAliasOrSharedDigest() {
     add(1, "team/api", OLD, "ci-1", "prod");
     var asset = mock(com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord.class);

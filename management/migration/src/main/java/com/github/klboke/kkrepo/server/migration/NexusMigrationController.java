@@ -139,6 +139,14 @@ public class NexusMigrationController {
     this.groupMemberAssetCache = groupMemberAssetCache;
   }
 
+  @GetMapping("/target-blob-store")
+  public Map<String, Object> targetBlobStoreStatus(HttpServletRequest request) {
+    requireAdmin(request);
+    return Map.of(
+        "name", REQUIRED_TARGET_BLOB_STORE,
+        "exists", blobStoreDao.findByName(REQUIRED_TARGET_BLOB_STORE).isPresent());
+  }
+
   @PostMapping("/preflight")
   public NexusMigrationPreflight preflight(
       @RequestBody NexusMigrationCommand command,
@@ -265,10 +273,9 @@ public class NexusMigrationController {
       @PathVariable("jobId") long jobId,
       HttpServletRequest request) {
     requireAdmin(request);
-    RepositoryDataMigrationService.RepositoryDataMigrationStatus status =
-        repositoryDataMigrationService.enablePackageMigration(jobId);
+    repositoryDataMigrationService.enablePackageMigration(jobId);
     repositoryDataMigrationWorker.triggerPackages(jobId);
-    return status;
+    return repositoryDataMigrationService.status(jobId);
   }
 
   @PostMapping("/repository-data/jobs/{jobId}/packages/retry-failed")
@@ -276,10 +283,9 @@ public class NexusMigrationController {
       @PathVariable("jobId") long jobId,
       HttpServletRequest request) {
     requireAdmin(request);
-    RepositoryDataMigrationService.RepositoryDataMigrationStatus status =
-        repositoryDataMigrationService.retryFailedPackages(jobId);
+    repositoryDataMigrationService.retryFailedPackages(jobId);
     repositoryDataMigrationWorker.triggerPackages(jobId);
-    return status;
+    return repositoryDataMigrationService.status(jobId);
   }
 
   @GetMapping("/repository-data/jobs/{jobId}")
@@ -330,7 +336,8 @@ public class NexusMigrationController {
         migrationJobDao,
         new SecurityDaoMigrationWriter(securityDao),
         terraformRegistry,
-        transactionManager, routingRules);
+        transactionManager, routingRules,
+        blobStorageRegistry == null ? BlobStoreRecord::hasSameBackend : blobStorageRegistry::sameBackend);
   }
 
   private NexusMigrationRequest toRequest(NexusMigrationCommand command, boolean dryRun) {
@@ -349,7 +356,8 @@ public class NexusMigrationController {
   NexusMigrationTargetBlobStore targetBlobStore() {
     BlobStoreRecord record = blobStoreDao.findByName(REQUIRED_TARGET_BLOB_STORE)
         .orElseThrow(() -> new IllegalArgumentException(
-            "target blob store 'default' must exist before Nexus migration"));
+            "Create a blob store named 'default' in Repository > Blob Stores before migrating. "
+                + "kkRepo uses its settings for every blob store migrated from Nexus."));
     LinkedHashMap<String, Object> attributes = new LinkedHashMap<>(
         record.attributes() == null ? Map.of() : record.attributes());
     attributes.put("source", "existing-target-default");

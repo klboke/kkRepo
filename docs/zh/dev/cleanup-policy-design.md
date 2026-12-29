@@ -31,7 +31,7 @@ Blob GC，不在本文中把尚未实现的恢复窗口标记为已交付。
   Try Run 另受服务端 50,000 subject 总硬上限约束；被截断的 family 不给出删除结论。
 - Maven、Cargo、Pub、Terraform、Swift、Ansible Galaxy、Conda 和 APT 复用现有版本比较器支持
   `retainCount`；其他格式在比较器完成协议验证前不展示该规则。
-- `lastDownloadedOlderThanDays` 对全部格式开放。各协议已有的 `ArtifactDownloadPolicy` 读取关口
+- `lastDownloadedOlderThanDays` 对所有支持自动清理的格式开放。各协议已有的 `ArtifactDownloadPolicy` 读取关口
   在成功授权的外部 GET 上更新具体 source asset 水位；Hosted、Proxy 以及通过 Group 访问时解析出的
   实际 source repository 都能正确归属。HEAD、内部扫描器请求和策略拒绝请求不更新；body 打开后的网络中断可能保守地保留一次
   使用记录。Docker 以 manifest GET 作为镜像 subject 的使用水位；共享 layer GET 不向所有引用
@@ -317,8 +317,13 @@ usageIdentity, contentToken, adapterMetadata
 对 subject 的 simple name/display name 做 full match。下文的多字段 include/exclude、版本范围和
 其他协议的 release type 是目标扩展。npm、PyPI、NuGet、Helm 已支持正式版和预发布版筛选；Docker 已支持按标签清理及标签保护。
 
-`lastDownloadedOlderThanDays` 只比较已经存在的最后下载时间。没有下载时间的 subject 不命中
-该条件并直接跳过，不使用发布时间或其他时间字段回退。
+新建带 `lastDownloadedOlderThanDays` 的普通策略时，默认保存
+`criteria.useLastUpdatedForMissingDownloads=true`。编辑时省略该字段会沿用已保存的开关，
+显式传 `false` 可关闭。旧策略及旧 run snapshot 缺少该字段时只比较已有下载记录。废弃的
+`includeNeverDownloaded` 不参与判断。Maven 时间戳快照的嵌套规则不接受这个开关。
+开启时普通组件先对每个文件取下载时间或最后更新时间，再取最大值。任一文件缺少两种时间时
+保留整个组件。命中原因中的 `downloadAgeSource` 与 `downloadAgeAt` 记录实际参与比较的来源和时间。
+原始 `lastDownloadedAt` 始终保留真实下载语义。
 
 ### 策略作用域
 
@@ -394,9 +399,8 @@ matcher 也能用于 npm package、Helm chart、Docker image 等 NAME，但 fami
 - `lastDownloadedAt` 是 subject 任一可下载主内容最近一次成功授权 GET 的持久水位。HEAD、
   metadata-only 请求、失败或拒绝请求不计；checksum/signature GET 是否归属主 subject 由
   adapter 按官方协议、kkRepo 的响应路径和真实客户端测试决定。
-- 从未下载或历史记录无法 backfill 时，effective usage time 取
-  `max(publishedAt, usageTrackingStartedAt)`。默认等待完整 usage days，避免首次启用 tracking
-  时因 null usage 立即误删；这是 kkRepo 自己的安全规则。
+- 仓库跟踪未启用或尚未经过完整下载观察期和安全延迟时，跳过整页读取和游标推进。
+  下载时间和回退时间使用相同的安全延迟。
 
 临界比较统一为 `effectiveTime < cutoff - days`；等于边界的 subject 保留到下一轮。
 

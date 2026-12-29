@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.security.scan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
+import com.github.klboke.kkrepo.security.scan.ScanEnums.Severity;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.TargetClassification;
 import java.time.Instant;
@@ -47,6 +48,45 @@ class ScanFingerprintsTest {
     assertNotEquals(
         ScanFingerprints.sha256("ab", "c"),
         ScanFingerprints.sha256("a", "bc"));
+  }
+
+  @Test
+  void newMatchesCannotReuseAPreLocationProjection() {
+    var at = Instant.parse("2026-07-29T00:00:00Z");
+    String legacy = ScanFingerprints.sha256(
+        "sbom", "true", "grype", "1", "db", at.toString(), "config", "", "");
+    assertNotEquals(legacy, ScanFingerprints.match("sbom", true, "grype", "1", "db", at, "config"));
+  }
+
+  @Test
+  void preservesThePublishedFindingFingerprintAcrossTheAdapterOptimization() {
+    var row = evidence(Severity.HIGH, List.of("2"), List.of("GHSA-B", "GHSA-A", "GHSA-B"));
+    // Captured from the pre-batching projection (finding-projection-v2).
+    assertEquals("116f4651e1ab161c15d9f91e96a7e07a6b7424d72c87305d670cd45bae315ab4",
+        ScanFingerprints.finding(row));
+  }
+
+  @Test
+  void duplicateKeysCannotHidePolicyOrWaiverEvidence() {
+    var base = evidence(Severity.LOW, List.of(), List.of("GHSA-A", "GHSA-B"));
+    var reordered = evidence(Severity.LOW, List.of(), List.of("GHSA-B", "GHSA-A"));
+    var high = evidence(Severity.HIGH, List.of(), base.aliases());
+    var fixable = evidence(Severity.HIGH, List.of("2"), base.aliases());
+    var otherAlias = evidence(Severity.HIGH, List.of("2"), List.of("GHSA-C"));
+    var input = List.of(base, reordered, high, fixable, otherAlias);
+    var projection = FindingProjection.collect(input);
+    var adapter = FindingProjection.forAdapter(input, finding -> finding);
+
+    var expected = List.of(base, high, fixable, otherAlias);
+    assertEquals(expected, List.copyOf(projection.byKey().values()));
+    assertEquals(expected, List.copyOf(adapter.byKey().values()));
+  }
+
+  private static ScannerContract.Finding evidence(
+      Severity severity, List<String> fixes, List<String> aliases) {
+    return new ScannerContract.Finding(
+        "same-key", "CVE-1", aliases, "fixture", null, "demo", "1", fixes, severity, "fixture",
+        null, null, null, null, null, List.of("app.jar"), "active");
   }
 
   @Test

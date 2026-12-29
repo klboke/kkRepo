@@ -544,8 +544,11 @@ function refreshCleanupCapabilityHelp() {
   if (downloadedInput.disabled) {
     downloadedInput.value = "";
   }
+  const fallback = document.getElementById("cleanup-policy-download-fallback");
+  fallback.disabled = snapshot || downloadedInput.disabled || downloadedInput.value === "";
+  document.getElementById("cleanup-policy-download-fallback-field").hidden = fallback.disabled;
   setCleanupFieldHelp("cleanup-policy-downloaded-help", capability?.lastDownloadedSupported
-    ? (snapshot ? "Successful artifact GET requests count as downloads. Never-downloaded builds use their publication time. A full observation window is required after enabling usage tracking." : "Successful authorized GET requests persist a shared download watermark; HEAD requests do not count. Artifacts without a download timestamp are skipped.")
+    ? (snapshot ? "Successful artifact GET requests count as downloads. Never-downloaded builds use their publication time. A full observation window is required after enabling usage tracking." : "Only successful authorized GET requests count. HEAD requests do not count. Cleanup waits for the full observation period and safety lag.")
     : "Last-download retention is disabled until this format records a validated shared download watermark.");
   document.getElementById("cleanup-policy-execute-help").textContent = capability?.executeSupported
     ? editingCleanupPolicyId == null
@@ -710,6 +713,7 @@ function showEditCleanupPolicyForm(policyId) {
   document.getElementById("cleanup-policy-protected-tag").value = criteria.protectedTagPattern || "";
   document.getElementById("cleanup-policy-published-days").value = criteria.publishedOlderThanDays ?? "";
   document.getElementById("cleanup-policy-downloaded-days").value = criteria.lastDownloadedOlderThanDays ?? "";
+  document.getElementById("cleanup-policy-download-fallback").checked = criteria.useLastUpdatedForMissingDownloads === true;
   document.getElementById("cleanup-policy-retain-count").value = criteria.retainCount ?? "";
   document.getElementById("cleanup-policy-scan-limit").value = policy.scanLimitPerRepository ?? 1000;
   document.getElementById("cleanup-policy-delete-limit").value = policy.deleteLimitPerRepository ?? 100;
@@ -762,11 +766,14 @@ function cleanupPolicyPayload() {
     if (protect) criteria.protectedTagPattern = protect;
   }
   if (publishedDays != null) criteria.publishedOlderThanDays = publishedDays;
+  const snapshot = document.getElementById("cleanup-policy-mode").value === "MAVEN_SNAPSHOT_BUILDS";
   if (downloadedDays != null) {
     criteria.lastDownloadedOlderThanDays = downloadedDays;
+    if (!snapshot) {
+      criteria.useLastUpdatedForMissingDownloads = document.getElementById("cleanup-policy-download-fallback").checked;
+    }
   }
   if (retainCount != null) criteria.retainCount = retainCount;
-  const snapshot = document.getElementById("cleanup-policy-mode").value === "MAVEN_SNAPSHOT_BUILDS";
   if (snapshot) {
     criteria.metadataScanLimitPerRepository = document.getElementById("cleanup-policy-metadata-limit").valueAsNumber;
   }

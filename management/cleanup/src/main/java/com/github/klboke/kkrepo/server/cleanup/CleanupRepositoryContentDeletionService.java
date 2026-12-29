@@ -2,6 +2,8 @@ package com.github.klboke.kkrepo.server.cleanup;
 
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.server.apt.AptService;
 import com.github.klboke.kkrepo.server.alpine.AlpineService;
 import com.github.klboke.kkrepo.server.browse.BrowseContentDeleteController;
@@ -114,6 +116,27 @@ public class CleanupRepositoryContentDeletionService
     }
     return dockerManifests.deleteReference(
         runtime, path.substring(0, separator), path.substring(separator + 1));
+  }
+
+  @Override
+  public int deleteAsset(String repository, long assetId, String path, String actorId) {
+    RepositoryRuntime runtime = runtimes.resolve(repository)
+        .orElseThrow(() -> new CleanupValidationException(
+            "cleanup repository runtime was not found: " + repository));
+    if (runtime.format() == RepositoryFormat.NPM && runtime.type() == RepositoryType.HOSTED) {
+      return npmHosted.deleteTarballAsset(runtime, assetId, path, actorId);
+    }
+    return browseDeletion.deleteAsset(repository, assetId, path, actorId);
+  }
+
+  @Override
+  public boolean deleteFlatRawDirectory(RepositoryRecord repository, long directoryId,
+      List<AssetRecord> files, List<Long> componentIds) {
+    RepositoryRuntime runtime = runtimes.resolve(repository.name())
+        .filter(row -> row.id() == repository.id() && row.format() == RepositoryFormat.RAW
+            && row.type() == RepositoryType.HOSTED)
+        .orElseThrow(() -> new IllegalStateException("Raw repository runtime changed during deletion"));
+    return browseDeletion.deleteFlatRawDirectory(runtime.id(), directoryId, files, componentIds);
   }
 
   @Override

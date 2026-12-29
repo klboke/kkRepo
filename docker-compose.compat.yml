@@ -78,8 +78,13 @@ services:
     image: busybox:1.37
     command:
       - sh
-      - -c
-      - mkdir -p /mysql/default /postgresql/default && chmod 0777 /mysql/default /postgresql/default
+      - -ec
+      - |
+        # The management API creates sibling stores next to default.
+        # Give the JVM user (999) and Native group (1001) access to both test volumes.
+        mkdir -p /mysql/default /postgresql/default
+        chown 999:1001 /mysql /mysql/default /postgresql /postgresql/default
+        chmod 0770 /mysql /mysql/default /postgresql /postgresql/default
     restart: "no"
     volumes:
       - kkrepo-blobs:/mysql

@@ -56,10 +56,10 @@
                     <label><span>Response header name</span><input id="offload-response" maxlength="128" spellcheck="false"></label>
                     <label>
                       <span>File location format</span>
-                      <select id="offload-target" aria-describedby="offload-response-preview">
+                      <kk-picker><select id="offload-target" aria-describedby="offload-response-preview" hidden>
                         <option value="internal-uri">Internal URI</option>
                         <option value="absolute-path">Proxy-side absolute path</option>
-                      </select>
+                      </select></kk-picker>
                     </label>
                   </div>
                   <output class="offload-request" id="offload-response-preview">

@@ -592,11 +592,11 @@ function addSecurityRoleMapping(mapping = {}, readOnly = false) {
   const row = document.createElement("div");
   row.className = "security-role-mapping";
   row.innerHTML = `
-    <label><span>Identity provider</span><select required>
+    <label><span>Identity provider</span><kk-picker><select required hidden>
       <option value="">Select a provider</option>
       <option value="oidc">OIDC</option>
       <option value="ldap">LDAP</option>
-    </select></label>
+    </select></kk-picker></label>
     <label><span>External role or group</span><input type="text" maxlength="255" required></label>
     <button type="button" class="row-action">Remove mapping</button>`;
   const provider = row.querySelector("select");

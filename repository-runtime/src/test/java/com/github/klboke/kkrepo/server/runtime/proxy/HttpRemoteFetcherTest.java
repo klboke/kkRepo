@@ -225,6 +225,19 @@ class HttpRemoteFetcherTest {
   }
 
   @Test
+  void metadataSelectedTarballsKeepRepositoryTimeoutUnlessTheCallerOverridesIt() {
+    var runtime = org.mockito.Mockito.spy(runtime(
+        "https://repo.example.com/npm", null, null, null, Set.of("cdn.example.org")));
+    when(runtime.proxyTimeoutSeconds()).thenReturn(60);
+    String url = "https://cdn.example.org/demo.tgz";
+    var request = HttpRemoteFetcher.Request.get(url).withRepositoryRedirectBoundary(runtime)
+        .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT);
+    assertEquals(Duration.ofSeconds(60), request.timeout());
+    var explicit = new HttpRemoteFetcher.Request(url, null, null, Duration.ofSeconds(8), false);
+    assertEquals(Duration.ofSeconds(8), explicit.withRepositoryRedirectBoundary(runtime).timeout());
+  }
+
+  @Test
   void metadataRedirectsTrustOnlyTheConfiguredOriginAndApprovedCdnHosts() {
     var runtime = runtime("https://repo.example.com/npm", "robot", "secret", null, Set.of("cdn.example.org"));
     var request = HttpRemoteFetcher.Request.get("https://cdn.example.org/demo.tgz")

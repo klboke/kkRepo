@@ -104,6 +104,40 @@ class SecurityScanExecutorTest {
   }
 
   @Test
+  void countsAndPersistsTheSameDistinctFindingsWithLegacyOrMissingKeys() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.ASSET_BLOB);
+    when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());
+    var first = locatedFinding("old-key", "app.jar");
+    var second = locatedFinding("old-key", "other.jar");
+    var fallback = locatedFinding(null, "bin/a", "bin/b");
+    var reordered = locatedFinding("", "bin/b", "bin/a", "bin/a");
+    when(fixture.adapter.match(any(), any())).thenReturn(new MatchResponse(
+        "adapter", "1", "grype", "2.0", "db-1", NOW, "cap",
+        ScanCompleteness.COMPLETE, "{}".getBytes(),
+        List.of(first, second, first, fallback, reordered), null));
+
+    ScanRun run = fixture.executor.execute(fixture.task);
+
+    assertEquals(ScanState.COMPLETE, run.status());
+    assertEquals(3, run.findingCount());
+    assertEquals(3, run.highCount());
+    assertEquals(3, run.fixableFindingCount());
+    ArgumentCaptor<List<SecurityScanDao.ScanFinding>> stored = ArgumentCaptor.captor();
+    verify(fixture.finalizer).finalizeRun(any(), any(), any(), anyString(), any(), stored.capture());
+    assertEquals(run.findingCount(), stored.getValue().size());
+    assertEquals(3, stored.getValue().stream()
+        .map(SecurityScanDao.ScanFinding::findingKey).distinct().count());
+    assertEquals(List.of(first.locations(), second.locations(), fallback.locations()),
+        stored.getValue().stream().map(SecurityScanDao.ScanFinding::locations).toList());
+  }
+
+  private static Finding locatedFinding(String key, String... paths) {
+    return new Finding(
+        key, "CVE-1", List.of(), "fixture", "pkg:maven/acme/app@1", "app", "1", List.of("2"),
+        Severity.HIGH, "fixture", null, null, null, null, null, List.of(paths), "active");
+  }
+
+  @Test
   void isolatesCondaCatalogAndSbomReuseFromGenericArchives() throws Exception {
     Fixture fixture = new Fixture(ScanStage.CATALOG_AND_MATCH, SubjectKind.CONDA_PACKAGE);
     when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());
@@ -308,6 +342,48 @@ class SecurityScanExecutorTest {
     when(fixture.scans.findRun(prior.id())).thenReturn(Optional.of(prior));
 
     assertEquals(prior, fixture.executor.execute(fixture.task));
+  }
+
+  @Test
+  void rematchesAStoredOciSbomWithoutPullingTheImage() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.MATCH_ONLY, SubjectKind.OCI_MANIFEST);
+    Sbom sbom = storedSbom();
+    ScanRun prior = mock(ScanRun.class);
+    when(prior.sbomId()).thenReturn(sbom.id());
+    when(prior.scannedPlatforms()).thenReturn(List.of("linux/amd64"));
+    when(prior.missingPlatforms()).thenReturn(List.of("linux/arm64"));
+    AssetSecurityState state = mock(AssetSecurityState.class);
+    when(state.latestScanRunId()).thenReturn(88L);
+    when(fixture.scans.findAssetState(10L, 1L)).thenReturn(Optional.of(state));
+    when(fixture.scans.findRun(88L)).thenReturn(Optional.of(prior));
+    when(fixture.scans.findSbom(sbom.id())).thenReturn(Optional.of(sbom));
+    when(fixture.adapter.match(any(), any())).thenReturn(matchResponse());
+
+    ScanRun run = fixture.executor.execute(fixture.task);
+
+    verify(fixture.adapter, never()).scanOci(any());
+    assertEquals(ScanCompleteness.PARTIAL, run.scanCompleteness());
+    assertEquals(List.of("linux/amd64"), run.scannedPlatforms());
+    assertEquals(List.of("linux/arm64"), run.missingPlatforms());
+  }
+
+  @Test
+  void catalogsAgainWhenTheStoredSbomHasAnotherSubjectIdentity() throws Exception {
+    Fixture fixture = new Fixture(ScanStage.MATCH_ONLY, SubjectKind.ASSET_BLOB);
+    Sbom outdated = mock(Sbom.class);
+    when(outdated.subjectIdentity()).thenReturn("previous-identity");
+    ScanRun prior = storedRun(88L, 20L);
+    AssetSecurityState state = mock(AssetSecurityState.class);
+    when(state.latestScanRunId()).thenReturn(prior.id());
+    when(fixture.scans.findAssetState(10L, 1L)).thenReturn(Optional.of(state));
+    when(fixture.scans.findRun(prior.id())).thenReturn(Optional.of(prior));
+    when(fixture.scans.findSbom(20L)).thenReturn(Optional.of(outdated));
+    when(fixture.adapter.catalog(any(), any())).thenReturn(catalogResponse());
+    when(fixture.adapter.match(any(), any())).thenReturn(matchResponse());
+
+    fixture.executor.execute(fixture.task);
+
+    verify(fixture.adapter).catalog(any(), any());
   }
 
   @Test

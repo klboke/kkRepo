@@ -25,6 +25,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.docker.DockerManifestRecord;
+import com.github.klboke.kkrepo.security.scan.FindingProjection;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.RequestReason;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanCompleteness;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.ScanStage;
@@ -50,6 +51,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -196,12 +198,38 @@ public class SecurityScanExecutor {
 
     if (classification.subjectKind()
         == com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind.OCI_MANIFEST) {
+      if (task.stage() == ScanStage.MATCH_ONLY) {
+        ScanRun previous = previousRun(asset, profile);
+        Sbom stored = storedSbom(previous, subject);
+        // Required platforms are part of the configuration, so a changed profile needs a new scan.
+        if (stored != null
+            && profile.configurationDigest().equals(stored.catalogConfigurationDigest())) {
+          return matchAndFinalize(
+              task, profile, config, subject, stored, limits, executionSnapshot,
+              previous.scannedPlatforms(), previous.missingPlatforms());
+        }
+      }
       return executeOci(
           task, repository, asset, blob, profile, config, subject, limits, executionSnapshot);
     }
     Sbom sbom = resolveSbom(
         task, asset, blob, profile, subject, limits, executionSnapshot);
-    return matchAndFinalize(task, profile, config, subject, sbom, limits, executionSnapshot);
+    return matchAndFinalize(
+        task, profile, config, subject, sbom, limits, executionSnapshot, List.of(), List.of());
+  }
+
+  private ScanRun previousRun(AssetRecord asset, ScanProfile profile) {
+    return scans.findAssetState(asset.id(), profile.id())
+        .flatMap(state -> state.latestScanRunId() == null
+            ? java.util.Optional.empty() : scans.findRun(state.latestScanRunId()))
+        .orElse(null);
+  }
+
+  /** A changed subject identity means the catalog input or method changed since that run. */
+  private Sbom storedSbom(ScanRun run, ScanSubject subject) {
+    return run == null ? null : scans.findSbom(run.sbomId())
+        .filter(sbom -> subject.identity().equals(sbom.subjectIdentity()))
+        .orElse(null);
   }
 
   private ScanRun executeOci(
@@ -282,11 +310,7 @@ public class SecurityScanExecutor {
       ResourceLimits limits,
       ScannerSnapshot snapshot) {
     if (task.stage() == ScanStage.MATCH_ONLY) {
-      Sbom previous = scans.findAssetState(asset.id(), profile.id())
-          .flatMap(state -> state.latestScanRunId() == null
-              ? java.util.Optional.empty() : scans.findRun(state.latestScanRunId()))
-          .flatMap(run -> scans.findSbom(run.sbomId()))
-          .orElse(null);
+      Sbom previous = storedSbom(previousRun(asset, profile), subject);
       if (previous != null) return previous;
     }
 
@@ -438,7 +462,9 @@ public class SecurityScanExecutor {
       ScanSubject subject,
       Sbom sbom,
       ResourceLimits limits,
-      ScannerSnapshot snapshot) {
+      ScannerSnapshot snapshot,
+      List<String> scannedPlatforms,
+      List<String> missingPlatforms) {
     String expectedFingerprint = ScanFingerprints.match(
         sbom.documentSha256(),
         sbom.inventoryComplete(),
@@ -446,7 +472,9 @@ public class SecurityScanExecutor {
         snapshot.engineVersion(),
         snapshot.vulnerabilityDatabaseRevision(),
         snapshot.vulnerabilityDatabaseUpdatedAt(),
-        profile.configurationDigest());
+        profile.configurationDigest(),
+        scannedPlatforms,
+        missingPlatforms);
     String reusableFingerprint = matchFingerprint(task, expectedFingerprint);
     ScanRun reusable = reusableRun(task, reusableFingerprint);
     if (reusable != null) {
@@ -475,28 +503,16 @@ public class SecurityScanExecutor {
       throw e;
     }
     return persistAndFinalizeMatch(
-        task, profile, config, subject, sbom, response, snapshot);
-  }
-
-  private ScanRun persistAndFinalizeMatch(
-      ScanTask task,
-      ScanProfile profile,
-      RepositoryScanConfig config,
-      ScanSubject subject,
-      Sbom sbom,
-      MatchResponse response,
-      ScannerSnapshot readinessSnapshot) {
-    return persistAndFinalizeMatch(
         task,
         profile,
         config,
         subject,
         sbom,
         response,
-        readinessSnapshot,
-        stringList(response.summary().get("scannedPlatforms")),
-        stringList(response.summary().get("missingPlatforms")),
-        response.completeness());
+        snapshot,
+        scannedPlatforms,
+        missingPlatforms,
+        missingPlatforms.isEmpty() ? response.completeness() : ScanCompleteness.PARTIAL);
   }
 
   private ScanRun persistAndFinalizeMatch(
@@ -537,12 +553,10 @@ public class SecurityScanExecutor {
         "vulnerability-report",
         response.reportJson(),
         "application/json");
-    List<ScannerContract.Finding> normalizedFindings = response.findings().stream()
-        .limit(ScannerContract.MAX_FINDING_PROJECTION_COUNT)
-        .toList();
-    boolean truncated = response.findings().size() > normalizedFindings.size();
+    var projection = FindingProjection.collect(response.findings());
+    var normalizedFindings = projection.byKey().values();
     ScanCompleteness completeness =
-        combinedCompleteness(responseCompleteness, sbom.inventoryComplete(), truncated);
+        combinedCompleteness(responseCompleteness, sbom.inventoryComplete(), projection.truncated());
     ScanState status = completeness == ScanCompleteness.COMPLETE
         ? ScanState.COMPLETE : ScanState.PARTIAL;
     Map<Severity, Integer> counts = severityCounts(normalizedFindings);
@@ -574,8 +588,8 @@ public class SecurityScanExecutor {
         task.startedAt() == null ? now : task.startedAt(),
         now,
         now);
-    List<ScanFinding> findings = normalizedFindings.stream()
-        .map(finding -> toFinding(finding, now))
+    List<ScanFinding> findings = projection.byKey().entrySet().stream()
+        .map(entry -> toFinding(entry.getKey(), entry.getValue(), now))
         .toList();
     return finalizer.finalizeRun(
         task, profile, config, subject.identity(), proposed, findings);
@@ -654,18 +668,6 @@ public class SecurityScanExecutor {
         "Scanner returned snapshot " + actualSnapshot.id()
             + " while task requested snapshot " + requestedId,
         true);
-  }
-
-  private static List<String> stringList(Object value) {
-    if (!(value instanceof List<?> values)) {
-      return List.of();
-    }
-    return values.stream()
-        .filter(String.class::isInstance)
-        .map(String.class::cast)
-        .filter(item -> !item.isBlank())
-        .distinct()
-        .toList();
   }
 
   private static ScanCompleteness combinedCompleteness(
@@ -767,14 +769,7 @@ public class SecurityScanExecutor {
     return new ScannerAdapterException(code, "Scanner document schema is invalid", false);
   }
 
-  private static ScanFinding toFinding(ScannerContract.Finding finding, Instant now) {
-    String packageIdentity = !blank(finding.packageUrl())
-        ? finding.packageUrl() : finding.packageName();
-    String locationIdentity = String.join("\n", finding.locations());
-    String key = blank(finding.findingKey())
-        ? ScanFingerprints.finding(
-            finding.advisoryId(), packageIdentity, finding.installedVersion(), locationIdentity)
-        : finding.findingKey();
+  private static ScanFinding toFinding(String key, ScannerContract.Finding finding, Instant now) {
     return new ScanFinding(
         null,
         0,
@@ -800,7 +795,7 @@ public class SecurityScanExecutor {
   }
 
   private static Map<Severity, Integer> severityCounts(
-      List<ScannerContract.Finding> findings) {
+      Collection<ScannerContract.Finding> findings) {
     Map<Severity, Integer> counts = new EnumMap<>(Severity.class);
     for (Severity severity : Severity.values()) counts.put(severity, 0);
     for (var finding : findings) {
@@ -810,7 +805,7 @@ public class SecurityScanExecutor {
     return counts;
   }
 
-  private static Severity maxSeverity(List<ScannerContract.Finding> findings) {
+  private static Severity maxSeverity(Collection<ScannerContract.Finding> findings) {
     Severity maximum = Severity.UNKNOWN;
     for (var finding : findings) {
       Severity severity = finding.severity() == null ? Severity.UNKNOWN : finding.severity();

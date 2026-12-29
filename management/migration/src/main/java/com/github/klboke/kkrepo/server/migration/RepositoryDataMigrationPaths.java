@@ -1,5 +1,7 @@
 package com.github.klboke.kkrepo.server.migration;
 
+import static com.github.klboke.kkrepo.protocol.maven.MavenConstants.METADATA_FILENAME;
+
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.npm.NpmPath;
 import com.github.klboke.kkrepo.protocol.npm.NpmPathParser;
@@ -15,12 +17,11 @@ import com.github.klboke.kkrepo.server.conda.CondaRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.conan.ConanRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.swift.SwiftRepositoryDataMigrationWriter;
 import com.github.klboke.kkrepo.server.terraform.TerraformRepositoryDataMigrationWriter;
+import java.util.List;
 import java.util.Locale;
 
 final class RepositoryDataMigrationPaths {
-  private static final String[] MAVEN_CHECKSUM_SUFFIXES = {
-      ".md5", ".sha1", ".sha256", ".sha512"
-  };
+  private static final List<String> MAVEN_CHECKSUM_SUFFIXES = List.of(".md5", ".sha1", ".sha256", ".sha512");
 
   private RepositoryDataMigrationPaths() {
   }
@@ -28,8 +29,35 @@ final class RepositoryDataMigrationPaths {
   static boolean requiresRefresh(RepositoryFormat format, String path) {
     // A packument has a stable path but changes whenever versions or dist-tags change.
     // Source blob checksums/lengths cannot identify its generated HTTP representation.
-    return format == RepositoryFormat.NPM
-        && new NpmPathParser().parse(path).kind() == NpmPath.Kind.PACKAGE_ROOT;
+    // The Maven and Yum indexes have the same property: a later run must copy them again, or the
+    // packages that it adds stay invisible to version ranges, snapshots and dnf.
+    return switch (format) {
+      case NPM -> new NpmPathParser().parse(path).kind() == NpmPath.Kind.PACKAGE_ROOT;
+      case MAVEN2 -> path.endsWith("/" + METADATA_FILENAME);
+      case YUM -> path.startsWith("repodata/") || path.contains("/repodata/") || isYumMavenMetadata(path);
+      default -> false;
+    };
+  }
+
+  /** The maven-metadata.xml that a Yum path is, or that it is a checksum file of. Null for all other paths. */
+  static String yumMavenMetadataDocument(String path) {
+    String document = path;
+    for (String suffix : MAVEN_CHECKSUM_SUFFIXES) {
+      if (path.endsWith(suffix)) document = path.substring(0, path.length() - suffix.length());
+    }
+    return document.substring(document.lastIndexOf('/') + 1).equals(METADATA_FILENAME) ? document : null;
+  }
+
+  // Permissive Yum repositories store the source checksum files verbatim. The source can publish between two
+  // downloads, thus RepositoryDataMigrationWriter.repairYumChecksums examines them after the last download.
+  private static boolean isYumMavenMetadata(String path) {
+    int nameStart = path.lastIndexOf('/') + 1;
+    if (!path.startsWith(METADATA_FILENAME, nameStart)) {
+      return false;
+    }
+    int suffixStart = nameStart + METADATA_FILENAME.length();
+    return path.length() == suffixStart
+        || MAVEN_CHECKSUM_SUFFIXES.contains(path.substring(suffixStart).toLowerCase(Locale.ROOT));
   }
 
   static boolean shouldDiscoverAsset(RepositoryFormat format, String path) {

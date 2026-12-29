@@ -161,6 +161,7 @@ public class PubProxyService {
             runtime,
             sameOrigin(runtime.proxyRemoteUrl(), archiveUrl),
             PUB_ARCHIVE_REDIRECT_HOSTS);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
           streaming, fetcher, req, path, runtime, !headOnly && cached.isEmpty(),
@@ -194,7 +195,7 @@ public class PubProxyService {
               stored.asset().contentType(), stored.digests().sha1(), stored.asset().lastUpdatedAt());
         }
         if (isNegative(status)) {
-          negativeCache.rememberNotFound(runtime, path);
+          negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new PubExceptions.PubNotFoundException(path);
         }
         recordFailure(runtime, status, now);
@@ -263,6 +264,7 @@ public class PubProxyService {
         false)
         .withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.METADATA)
         .withRepositoryForContent(runtime);
+    String negativeToken = negativeCache.captureToken(runtime);
     try {
       return fetcher.fetchWithBodyRetry(req, path, result -> {
         int status = result.status();
@@ -291,7 +293,7 @@ public class PubProxyService {
           return new CachedMetadata(parsed, stored.digests().sha1(), stored.asset().lastUpdatedAt());
         }
         if (isNegative(status)) {
-          negativeCache.rememberNotFound(runtime, path);
+          negativeCache.rememberNotFound(runtime, path, negativeToken);
           throw new PubExceptions.PubNotFoundException(packageName);
         }
         recordFailure(runtime, status, now);

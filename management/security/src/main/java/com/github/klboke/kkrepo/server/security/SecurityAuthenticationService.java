@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.cache.SharedCache;
+import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
@@ -15,10 +16,12 @@ import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory.ProxiedResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
 import java.io.Serializable;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.AlgorithmParameters;
+import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -51,6 +54,7 @@ import javax.naming.directory.Attributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
 import javax.naming.ldap.InitialLdapContext;
+import javax.net.SocketFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,10 +94,18 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   private final SecurityCatalogCache securityCatalogCache;
   private final TransactionTemplate authenticationTransactions;
   private OhpmLoginTokenPolicy ohpmLoginTokens;
+  private OutboundTlsTrust ldapsTrust;
+  private volatile SocketFactory ldapsSocketFactory;
 
   @Autowired
   void configureOhpmLoginTokens(OhpmLoginTokenPolicy policy) {
     this.ohpmLoginTokens = policy;
+  }
+
+  @Autowired(required = false)
+  void configureOutboundTlsTrust(OutboundTlsTrust trust) {
+    ldapsTrust = trust.configured() ? trust : null;
+    ldapsSocketFactory = null;
   }
 
   public SecurityAuthenticationService(
@@ -458,30 +470,35 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
   }
 
   @Override
-  public Optional<AuthenticatedSubject> authenticateAnonymous() {
-    if (securityCatalogCache != null) {
-      Optional<SecurityCatalogCache.SecurityCatalog> catalog = securityCatalogCache.current();
-      if (catalog.isPresent()) {
-        return authenticateAnonymous(catalog.get());
-      }
-    }
-    return authenticateAnonymousFromDatabase();
+  public Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request) {
+    return authenticateAnonymous(request, false);
   }
 
-  /** Public actions must observe disabled anonymous access and revoked memberships on any replica. */
+  /** Source rules follow catalog refresh. Public actions still recheck account and role revocation. */
   @Override
-  public Optional<AuthenticatedSubject> authenticateAnonymousFresh() {
-    return inAuthenticationTransaction(this::authenticateAnonymousFromDatabase);
+  public Optional<AuthenticatedSubject> authenticateAnonymousFresh(HttpServletRequest request) {
+    return authenticateAnonymous(request, true);
   }
 
-  private Optional<AuthenticatedSubject> authenticateAnonymous(
-      SecurityCatalogCache.SecurityCatalog catalog) {
-    SecurityAnonymousConfigRecord config = catalog.anonymousConfig();
-    if (config == null || !config.enabled()) {
+  private Optional<AuthenticatedSubject> authenticateAnonymous(HttpServletRequest request, boolean fresh) {
+    var catalog = securityCatalogCache == null ? null : securityCatalogCache.current().orElse(null);
+    SecurityAnonymousConfigRecord config = catalog == null ? null : catalog.anonymousConfig();
+    // A sibling can enable anonymous access before our next refresh. Fresh operations must
+    // read the enabled account together with its source restrictions in that case.
+    if (fresh && (config == null || !config.enabled())) {
+      return inAuthenticationTransaction(() -> authenticateAnonymousFromDatabase(request));
+    }
+    if (catalog == null) return authenticateAnonymousFromDatabase(request);
+    if (config == null || !config.enabled() || !catalog.anonymousSources().allows(request)) {
       return Optional.empty();
     }
     String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
     String userId = defaultString(config.userId(), DEFAULT_ANONYMOUS_USER_ID);
+    if (fresh) {
+      return inAuthenticationTransaction(() -> securityDao.findUserForAnonymousAccount(DEFAULT_SOURCE, userId, config)
+          .filter(this::activeUser)
+          .map(user -> toSubject(user, realmName, null, null, false)));
+    }
     SecurityUserRecord user = catalog.anonymousUser();
     if (user == null || !userId.equals(user.userId()) || !activeUser(user)) {
       return Optional.empty();
@@ -495,9 +512,10 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
         catalog.userRoleIds(DEFAULT_SOURCE, userId)));
   }
 
-  private Optional<AuthenticatedSubject> authenticateAnonymousFromDatabase() {
+  private Optional<AuthenticatedSubject> authenticateAnonymousFromDatabase(HttpServletRequest request) {
     return securityDao.findAnonymousConfig()
         .filter(SecurityAnonymousConfigRecord::enabled)
+        .filter(config -> AnonymousSources.compile(config).allows(request))
         .flatMap(config -> {
           String realmName = defaultString(config.realmName(), DEFAULT_ANONYMOUS_REALM_NAME);
           String userId = defaultString(config.userId(), DEFAULT_ANONYMOUS_USER_ID);
@@ -871,6 +889,9 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     InitialLdapContext lookupContext = null;
     InitialLdapContext userContext = null;
     try {
+      if (usesLdapsTrust(url)) {
+        LdapsSocketFactory.use(ldapsSocketFactory());
+      }
       lookupContext = lookupContext(url, config, timeoutMs);
       LdapProfile profile = resolveLdapProfile(lookupContext, config, login.userId());
       userContext = ldapContext(url, profile.dn(), password, timeoutMs);
@@ -892,7 +913,25 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     } finally {
       closeQuietly(userContext);
       closeQuietly(lookupContext);
+      LdapsSocketFactory.clear();
     }
+  }
+
+  private SocketFactory ldapsSocketFactory() {
+    SocketFactory factory = ldapsSocketFactory;
+    if (factory == null) {
+      try {
+        factory = LdapsSocketFactory.create(ldapsTrust);
+      } catch (GeneralSecurityException | IOException e) {
+        throw new SecurityValidationException("Cannot load the javax.net.ssl.keyStore client certificate for LDAPS", e);
+      }
+      ldapsSocketFactory = factory;
+    }
+    return factory;
+  }
+
+  private boolean usesLdapsTrust(String url) {
+    return ldapsTrust != null && isLdapsOnly(url);
   }
 
   private LdapProfile resolveLdapProfile(
@@ -997,6 +1036,9 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
     env.put(Context.PROVIDER_URL, url);
     env.put("com.sun.jndi.ldap.connect.timeout", String.valueOf(timeoutMs));
     env.put("com.sun.jndi.ldap.read.timeout", String.valueOf(timeoutMs));
+    if (usesLdapsTrust(url)) {
+      env.put("java.naming.ldap.factory.socket", LdapsSocketFactory.class.getName());
+    }
     if (principal == null || principal.isBlank()) {
       env.put(Context.SECURITY_AUTHENTICATION, "none");
     } else {
@@ -1005,6 +1047,11 @@ public class SecurityAuthenticationService implements OhpmAuthentication, Reposi
       env.put(Context.SECURITY_CREDENTIALS, credential == null ? "" : credential);
     }
     return new InitialLdapContext(env, null);
+  }
+
+  private static boolean isLdapsOnly(String url) {
+    return java.util.Arrays.stream(url.trim().split("\\s+"))
+        .allMatch(value -> value.regionMatches(true, 0, "ldaps://", 0, 8));
   }
 
   private Optional<OidcProfile> validateOidcToken(SecurityRealmRecord realm, String token) {

@@ -16,7 +16,8 @@ import org.junit.jupiter.api.Test;
 /** Same client lifetime rules as {@link S3ClientFactory}, for the native OSS client. */
 class OssClientFactoryLifecycleTest {
   private static OssClientFactory factory(Duration closeGrace) {
-    return new OssClientFactory(OutboundTlsTrust.defaults(), config -> mock(OSSClient.class), closeGrace);
+    return new OssClientFactory(OutboundTlsTrust.defaults(), config -> mock(OSSClient.class),
+        closeGrace, new OssRoleCredentials());
   }
 
   @Test

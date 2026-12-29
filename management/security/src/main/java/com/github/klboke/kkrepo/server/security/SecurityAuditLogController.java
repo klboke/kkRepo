@@ -3,7 +3,9 @@ package com.github.klboke.kkrepo.server.security;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao.AuditLogPage;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao.AuditLogQuery;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,7 +37,10 @@ public class SecurityAuditLogController {
       @RequestParam(name = "to", required = false)
       @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
       @RequestParam(name = "page", defaultValue = "0") int page,
-      @RequestParam(name = "size", defaultValue = "50") int size) {
+      @RequestParam(name = "size", defaultValue = "50") int size,
+      HttpServletResponse response) {
+    // Audit timestamps are recorded as server-local wall times, including on remote clients.
+    response.setHeader("X-kkRepo-Audit-Time-Zone", ZoneId.systemDefault().getId());
     return auditDao.search(new AuditLogQuery(
         query,
         actorSource,

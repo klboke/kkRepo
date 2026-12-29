@@ -25,10 +25,13 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerR
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.ScannerTokenResource;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerAuthTokenDao.TokenKind;
 import com.github.klboke.kkrepo.persistence.jdbc.api.DockerRegistryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.DockerUploadDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceStores;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PubUploadSessionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDataMigrationDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectKey;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao.ObjectType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryIndexRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
@@ -45,6 +48,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationCheckpointRe
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.PubUploadSessionRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityAnonymousConfigRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityPrivilegeRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRealmRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.SecurityRoleRecord;
@@ -65,6 +69,7 @@ import com.github.klboke.kkrepo.security.scan.ScanEnums.SubjectKind;
 import com.github.klboke.kkrepo.security.scan.ScanEnums.TaskStatus;
 import com.github.klboke.kkrepo.security.scan.ScanTaskPriorities;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -75,7 +80,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -88,6 +95,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.Test;
@@ -120,6 +128,44 @@ public abstract class PersistenceApiContract {
     assertEquals(Optional.of(refreshed), times.find(id, hash));
     assertEquals(1, repository.deleteById(id));
     assertTrue(times.find(id, hash).isEmpty());
+  }
+
+  @Test
+  void anonymousAccountProjectionRechecksIdentityAndActivationIndependentlyOfSourceChanges() {
+    var dao = stores().security();
+    dao.insertUser(new SecurityUserRecord(null, "Local", "reader", "Guest", "Reader",
+        "reader@example.com", "hash", "active", null, Map.of()));
+    var expected = new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", List.of("192.0.2.1"));
+    assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isEmpty());
+    dao.upsertAnonymousConfig(expected);
+    assertEquals("reader", dao.findUserForAnonymousAccount("Local", "reader", expected).orElseThrow().userId());
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", List.of("::1")));
+    assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isPresent());
+    for (var changed : List.of(
+        new SecurityAnonymousConfigRecord(false, "Local", "reader", "local"),
+        new SecurityAnonymousConfigRecord(true, "Local", "READER", "local"),
+        new SecurityAnonymousConfigRecord(true, "Local", "reader", "other"),
+        new SecurityAnonymousConfigRecord(true, "LDAP", "reader", "local"))) {
+      dao.upsertAnonymousConfig(changed);
+      assertTrue(dao.findUserForAnonymousAccount("Local", "reader", expected).isEmpty());
+    }
+  }
+
+  @Test
+  void anonymousSourceRestrictionsSurviveLegacyEditsUntilExplicitlyCleared() {
+    var dao = stores().security();
+    var sources = List.of("192.0.2.0/24", "2001:db8::1");
+    var restricted = new SecurityAnonymousConfigRecord(true, "Local", "reader", "local", sources);
+    dao.upsertAnonymousConfig(restricted);
+    assertEquals(restricted, dao.findAnonymousConfig().orElseThrow());
+    dao.upsertAnonymousConfig(new SecurityAnonymousConfigRecord(false, "Local", "guest", "ImportedRealm"));
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "reader", "local"));
+    assertEquals(new SecurityAnonymousConfigRecord(true, "Local", "reader", "ImportedRealm", sources),
+        dao.findAnonymousConfig().orElseThrow());
+    dao.upsertAnonymousAccount(new SecurityAnonymousConfigRecord(true, "Local", "guest", "local", List.of()));
+    assertEquals(List.of(), dao.findAnonymousConfig().orElseThrow().allowedSources());
+    dao.upsertAnonymousAccount(restricted);
+    assertEquals(sources, dao.findAnonymousConfig().orElseThrow().allowedSources());
   }
 
   @Test
@@ -314,6 +360,40 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void blobStoreBackendIsImmutableEvenForEmptyStoresAndImports() {
+    var dao = stores().blobStores();
+    String name = "immutable-store";
+    long id = dao.insert(new BlobStoreRecord(null, name, "s3", "https://s3.example.org", "us-east-1",
+        "bucket", "", Map.of("engine", "aws-s3")));
+    var before = dao.findById(id).orElseThrow();
+    var file = new BlobStoreRecord(id, name, "file", null, null, null, "",
+        Map.of("engine", "file", "path", "local"));
+    var oss = new BlobStoreRecord(id, name, "s3", "https://oss-cn-hangzhou.aliyuncs.com",
+        "cn-hangzhou", "other", "", Map.of("engine", "oss-native"));
+    for (var change : List.of(file, oss)) {
+      assertThrows(IllegalArgumentException.class, () -> dao.updateById(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.update(change));
+      assertThrows(IllegalArgumentException.class, () -> dao.upsertByName(change));
+      assertEquals(before, dao.findById(id).orElseThrow());
+    }
+    dao.upsertByName(before.withSettings(before.endpoint(), before.region(), before.bucket(), "team", Map.of()));
+    assertEquals("team", dao.findById(id).orElseThrow().prefix());
+    assertEquals("aws-s3", dao.findById(id).orElseThrow().storedEngine());
+  }
+
+  @Test
+  void blobStoreSettingsKeepLegacyRowsWithoutAnEngineEditable() {
+    var dao = stores().blobStores();
+    long id = dao.insert(new BlobStoreRecord(null, "legacy-file", "file", null, null, null, "",
+        Map.of("path", "local")));
+    var store = dao.findById(id).orElseThrow();
+    var edit = store.withSettings(null, null, null, "", Map.of("engine", "file", "path", "data"));
+    dao.updateById(edit);
+    dao.updateById(edit);
+    assertEquals(Map.of("path", "data"), dao.findById(id).orElseThrow().attributes());
+  }
+
+  @Test
   void blobStoreCredentialsRoundTripFromStaticToEmptyAndNull() {
     var dao = stores().blobStores();
     long id = dao.insert(new BlobStoreRecord(null, "s3-credentials-contract", "s3",
@@ -332,6 +412,20 @@ public abstract class PersistenceApiContract {
       assertTrue(reread.attributes().containsKey("secretKey"));
       assertEquals(empty, reread.attributes().get("accessKey"));
       assertEquals(empty, reread.attributes().get("secretKey"));
+    }
+  }
+
+  @Test
+  void ossRoleSelectionRoundTripsWithoutThePreviousStaticCredentials() {
+    var dao = stores().blobStores();
+    String endpoint = "https://oss-cn-hangzhou.aliyuncs.com";
+    long id = dao.insert(new BlobStoreRecord(null, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "",
+        Map.of("engine", "oss-native", "accessKey", "test-ak", "secretKey", "test-sk")));
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      Map<String, Object> attributes = Map.of("engine", "oss-native", "credentialSource", role,
+          "accessKey", "", "secretKey", "");
+      dao.updateById(new BlobStoreRecord(id, "oss-roles", "s3", endpoint, "cn-hangzhou", "bucket", "", attributes));
+      assertEquals(attributes, dao.findById(id).orElseThrow().attributes());
     }
   }
 
@@ -524,6 +618,8 @@ public abstract class PersistenceApiContract {
     states.recordFailure(changed, 60, "upstream unavailable", now);
     states.recordFailure(unchanged, 60, "other upstream unavailable", now);
     assertTrue(states.isBlocked(changed, now));
+    assertTrue(states.blockedRepositoryIds(now).containsAll(Set.of(changed, unchanged)));
+    assertFalse(states.blockedRepositoryIds(now.plusSeconds(60)).contains(changed));
 
     states.clearBackoff(changed);
     states.clearBackoff(changed);
@@ -535,11 +631,17 @@ public abstract class PersistenceApiContract {
     assertNull(state.lastError());
     assertFalse(states.isBlocked(changed, now));
     assertTrue(states.isBlocked(unchanged, now));
+    assertFalse(states.blockedRepositoryIds(now).contains(changed));
+    assertTrue(states.blockedRepositoryIds(now).contains(unchanged));
+  }
+
+  protected Set<String> backendSpecificTables() {
+    return Set.of();
   }
 
   @Test
   void baselineContainsTheCompleteSharedLogicalSchema() {
-    assertEquals(Set.of(
+    var expected = new HashSet<>(Set.of(
         "gitlfs_object",
         "gitlfs_upload",
         "ohpm_import_job",
@@ -712,8 +814,11 @@ public abstract class PersistenceApiContract {
         "terraform_signing_key",
         "terraform_source_binding",
         "ui_settings",
+        "yum_signing_key",
         "outbound_proxy_settings",
-        "download_offload_settings"), databaseTables());
+        "download_offload_settings"));
+    expected.addAll(backendSpecificTables());
+    assertEquals(expected, databaseTables());
   }
 
   @Test
@@ -1463,7 +1568,7 @@ public abstract class PersistenceApiContract {
         boundPath, PersistenceHashes.pathHash(boundPath), "bound.bin", "FILE",
         "application/octet-stream", 42L, null, now, Map.of()));
     long unboundBlobId = stores().assets().insertBlob(
-        blob(blobStoreId, "cleanup/unbound.bin", "cleanup-unbound-blob"));
+        blob(blobStoreId, "cleanup/unbound.bin", "cleanup-unbound-blob", 47));
     String unboundPath = "unbound.bin";
     long unboundAssetId = stores().assets().insertAsset(new AssetRecord(
         null, repositoryId, null, unboundBlobId, RepositoryFormat.RAW,
@@ -1474,6 +1579,21 @@ public abstract class PersistenceApiContract {
     assertEquals(List.of(unboundAssetId),
         unboundPage.stream().map(row -> row.asset().id()).toList());
     assertEquals(unboundBlobId, unboundPage.getFirst().blob().id());
+    var cleanupPage = stores().assets().listUnboundCleanupAssets(repositoryId, 0, 1);
+    assertEquals(1, cleanupPage.size());
+    assertEquals(unboundAssetId, cleanupPage.getFirst().asset().id());
+    assertEquals(42L, cleanupPage.getFirst().estimatedBytes());
+    String unknownSizePath = "size-from-blob.bin";
+    long unknownSizeId = stores().assets().insertAsset(new AssetRecord(
+        null, repositoryId, null, unboundBlobId, RepositoryFormat.RAW,
+        unknownSizePath, PersistenceHashes.pathHash(unknownSizePath), unknownSizePath, "FILE",
+        "application/octet-stream", null, now, now, Map.of()));
+    var withBlobSize = stores().assets().listUnboundCleanupAssets(repositoryId, unboundAssetId, 10);
+    assertEquals(1, withBlobSize.size());
+    assertEquals(unknownSizeId, withBlobSize.getFirst().asset().id());
+    assertNull(withBlobSize.getFirst().asset().size());
+    assertEquals(now, withBlobSize.getFirst().asset().lastDownloadedAt());
+    assertEquals(47L, withBlobSize.getFirst().estimatedBytes());
     assertEquals(List.of(boundAssetId), stores().assets()
         .listAssetsByComponents(List.of(componentId, componentId, -1L)).stream()
         .map(AssetRecord::id).toList());
@@ -3029,11 +3149,36 @@ public abstract class PersistenceApiContract {
         1, 1, 0, 1, 0, 0, 0, Severity.HIGH,
         List.of("linux/amd64"), List.of("linux/arm64"),
         now, now.plusSeconds(2), now.plusSeconds(2));
+    SecurityScanDao.ScanFinding finding = new SecurityScanDao.ScanFinding(
+        null, 0, "GHSA-fixture|pkg:maven/com.acme/app@1.0", null,
+        "GHSA-fixture", List.of("CVE-2026-0001"), "fixture",
+        "pkg:maven/com.acme/app@1.0", "app", "1.0", List.of("1.1"),
+        Severity.HIGH, "fixture", "CVSS:3.1/AV:N", 8.1,
+        "<script>fixture</script>", "details", "javascript:alert(1)",
+        List.of("app.jar"), "active", now.plusSeconds(2));
+    assertThrows(
+        IllegalStateException.class,
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of())),
+        "a missing detail must roll back the new run and its blob reference");
+    assertTrue(scans.findRunByMatchFingerprint(runDraft.matchFingerprint()).isEmpty());
+
     List<Long> runIds = invokeConcurrently(List.of(
-        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id()),
-        () -> inTransaction(() -> replays.insertRunOrFindExisting(runDraft).id())), 2);
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of(finding)).id()),
+        () -> inTransaction(() -> replays.publishRun(runDraft, List.of(finding)).id())), 2);
     assertEquals(1, new HashSet<>(runIds).size());
     long runId = runIds.getFirst();
+    var lateFinding = new SecurityScanDao.ScanFinding(
+        null, 0, "late-key", null, "late-advisory", List.of(), "fixture", null, "other", "1.0",
+        List.of(), Severity.HIGH, "fixture", null, null, null, null, null, List.of(), "active", now);
+    var winningRun = inTransaction(() -> replays.publishRun(runDraft, List.of(lateFinding)));
+    assertEquals(runId, winningRun.id());
+    assertEquals(runId, inTransaction(() -> replays.publishRun(winningRun, List.of())).id());
+    var published = scans.listFindings(null, runId, null, 0, 10);
+    assertEquals(winningRun.findingCount(), published.size());
+    assertEquals(
+        List.of(finding.findingKey()),
+        published.stream().map(SecurityScanDao.ScanFinding::findingKey).toList(),
+        "a losing publisher cannot append different findings to an immutable run");
     assertEquals(List.of("linux/amd64"), scans.findRun(runId).orElseThrow().scannedPlatforms());
     assertEquals(List.of("linux/arm64"), scans.findRun(runId).orElseThrow().missingPlatforms());
     long groupRepositoryId =
@@ -3065,15 +3210,8 @@ public abstract class PersistenceApiContract {
             .id(),
         "global run pages must search names inside the visible repository relation");
 
-    SecurityScanDao.ScanFinding finding = new SecurityScanDao.ScanFinding(
-        null, runId, "GHSA-fixture|pkg:maven/com.acme/app@1.0", null,
-        "GHSA-fixture", List.of("CVE-2026-0001"), "fixture",
-        "pkg:maven/com.acme/app@1.0", "app", "1.0", List.of("1.1"),
-        Severity.HIGH, "fixture", "CVSS:3.1/AV:N", 8.1,
-        "<script>fixture</script>", "details", "javascript:alert(1)",
-        List.of("app.jar"), "active", now.plusSeconds(2));
-    assertEquals(1, inTransaction(() -> scans.insertFindings(runId, List.of(finding))));
-    assertEquals(0, inTransaction(() -> scans.insertFindings(runId, List.of(finding))));
+    assertEquals(0, inTransaction(() -> replays.insertFindings(runId, List.of(finding))),
+        "expected duplicate findings must not raise a database error");
     SecurityScanDao.ScanFinding storedFinding =
         scans.listFindings(repositoryId, runId, Severity.HIGH, 0, 10).getFirst();
     assertNull(storedFinding.primaryUrl(), "unsafe finding URLs must not reach the UI projection");
@@ -4623,6 +4761,79 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void securityScanningBatchesFindingsAtomicallyAndReplaysMixedKeys() {
+    var scans = scanReplayDao();
+    long store = stores().blobStores().insert(blobStore("batch-findings"));
+    long document = stores().assets().insertBlob(blob(store, "batch/sbom", "batch-sbom"));
+    long report = stores().assets().insertBlob(blob(store, "batch/report", "batch-report"));
+    Instant now = Instant.parse("2026-10-24T12:00:00Z");
+    var snapshot = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "contract-adapter", "v1", "grype", "1", "batch-db",
+        now, "ba01".repeat(16), "ba02".repeat(16), now, true, Map.of()));
+    var sbom = scans.insertSbomOrFindExisting(new SecurityScanDao.Sbom(
+        null, SubjectKind.ASSET_BLOB, "sha256:" + "ba03".repeat(16), null,
+        "syft", "1", "ba04".repeat(16), "ba05".repeat(16), document,
+        "ba06".repeat(16), "CycloneDX", "1.6", 1, 0, true, now));
+    int count = 259;
+    var draft = new SecurityScanDao.ScanRun(
+        null, null, sbom.id(), snapshot.id(), "ba07".repeat(16), "ba08".repeat(16),
+        ScanState.COMPLETE, ScanCompleteness.COMPLETE, report, "ba09".repeat(16),
+        count, count, 0, count, 0, 0, 0, Severity.HIGH, now, now, now);
+    List<SecurityScanDao.ScanFinding> rows = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      rows.add(new SecurityScanDao.ScanFinding(
+          null, 0, "batch-" + i, i % 2 == 0 ? null : PersistenceHashes.sha256("batch-" + i),
+          "CVE-" + i, List.of("GHSA-" + i), "fixture", null, "app-" + i, "1",
+          List.of("2"), Severity.HIGH, "fixture", null, i % 2 == 0 ? null : 8.1,
+          "title", "description", "https://example.org/" + i, List.of("app-" + i + ".jar"),
+          "active", now));
+    }
+
+    // A conflict or integrity violation in the tail must roll back earlier batches and ownership.
+    var last = rows.set(count - 1, rows.getFirst());
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> scans.publishRun(draft, rows)));
+    assertTrue(scans.findRunByMatchFingerprint(draft.matchFingerprint()).isEmpty());
+    assertFalse(stores().blobReferences().isReferenced(report));
+    rows.set(count - 1, new SecurityScanDao.ScanFinding(
+        null, 0, "invalid", null, "CVE-bad", List.of(), null, null, null, null,
+        List.of(), Severity.HIGH, null, null, null, null, null, null, List.of(), null, now));
+    assertThrows(DataIntegrityViolationException.class,
+        () -> inTransaction(() -> scans.publishRun(draft, rows)));
+    assertTrue(scans.findRunByMatchFingerprint(draft.matchFingerprint()).isEmpty());
+    assertFalse(stores().blobReferences().isReferenced(report));
+
+    rows.set(count - 1, last);
+    var run = inTransaction(() -> scans.publishRun(draft, rows));
+    var stored = scans.listFindings(null, run.id(), null, 0, count);
+    assertEquals(count, stored.size());
+    for (int i : List.of(0, 127, 128, 255, 256, count - 1)) {
+      var row = stored.get(i);
+      assertEquals(rows.get(i).findingKey(), row.findingKey());
+      assertArrayEquals(PersistenceHashes.sha256(row.findingKey()), row.findingKeyHash());
+      assertEquals(rows.get(i).aliases(), row.aliases());
+      assertEquals(rows.get(i).locations(), row.locations());
+      assertEquals(rows.get(i).cvssScore(), row.cvssScore());
+      assertEquals(rows.get(i).primaryUrl(), row.primaryUrl());
+    }
+    assertEquals(0, inTransaction(() -> scans.insertFindings(run.id(), rows.subList(0, 2))));
+
+    // Exercise the low-level replay contract separately from immutable publication.
+    var replay = inTransaction(() -> {
+      var target = scans.insertRunOrFindExisting(new SecurityScanDao.ScanRun(
+          null, null, sbom.id(), snapshot.id(), "ba07".repeat(16), "ba10".repeat(16),
+          ScanState.COMPLETE, ScanCompleteness.COMPLETE, report, "ba09".repeat(16),
+          2, 2, 0, 2, 0, 0, 0, Severity.HIGH, now, now, now));
+      var first = rows.getFirst();
+      assertEquals(1, scans.insertFindings(target.id(), List.of(first)));
+      assertEquals(1, scans.insertFindings(target.id(), List.of(first, last, last)));
+      return target;
+    });
+    assertEquals(List.of(rows.getFirst().findingKey(), last.findingKey()),
+        scans.listFindings(null, replay.id(), null, 0, 10).stream()
+            .map(SecurityScanDao.ScanFinding::findingKey).toList());
+  }
+
+  @Test
   void securityScanningFiltersCurrentFindingsBeforePaginationWithinVisibleSubjects() {
     SecurityScanDao scans = stores().securityScanning();
     long repositoryId = createRepository("current-findings", RepositoryFormat.MAVEN2);
@@ -5498,6 +5709,120 @@ public abstract class PersistenceApiContract {
     assertEquals(TaskStatus.CANCELLED, scans.findTask(running.id()).orElseThrow().status());
     assertEquals(TaskStatus.PENDING, scans.findTask(failed.id()).orElseThrow().status(),
         "another asset sharing this blob still needs its own rematch");
+  }
+
+  @Test
+  void securityScanningPausesExhaustedRematchesForOneHour() {
+    SecurityScanDao scans = stores().securityScanning();
+    long repo = createRepository("rematch-pause", RepositoryFormat.MAVEN2);
+    long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    long blob = stores().assets().insertBlob(blob(store, "scan/pause.jar", "pause"));
+    long asset = insertPendingScanAsset(repo, blob, "pause.jar", now);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "pause-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    var snapshot = scans.insertSnapshotOrFindExisting(new SecurityScanDao.ScannerSnapshot(
+        null, "adapter", "v1", "grype", "1", "new", now.minusSeconds(10),
+        "1".repeat(64), "2".repeat(64), now, true, Map.of()));
+    long run = seedRematchResult(repo, store, profile.id(), now, asset);
+    var rematch = new SecurityScanDao.SnapshotRematch(new SecurityScanDao.TaskDraft(
+        repo, asset, SubjectKind.ASSET_BLOB, "sha256:" + "1".repeat(64),
+        1, profile.id(), 1, snapshot.id(), ScanStage.MATCH_ONLY,
+        RequestReason.VULNERABILITY_DB_CHANGED, ScanTaskPriorities.VULNERABILITY_DATABASE,
+        3, "worker", "pause", "snapshot:pause", now), blob, run);
+    Supplier<Boolean> scheduled = () -> scans.listSnapshotRematchCandidates(
+        profile.id(), 1, snapshot.id(), 0, 1).getFirst().alreadyScheduled();
+
+    for (var expected : Map.of(now, true, now.minusSeconds(7200), false).entrySet()) {
+      inReadCommittedTransaction(() -> scans.enqueueSnapshotRematches(List.of(rematch), snapshot));
+      var task = inTransaction(() -> scans.claimTasks("replica", now, now.plusSeconds(60), 1))
+          .getFirst();
+      var state = scans.findAssetState(asset, profile.id()).orElseThrow();
+      scans.upsertAssetStateIfCurrent(new SecurityScanDao.AssetSecurityState(
+          asset, profile.id(), 1, state.subjectIdentityHash(), run, ScanState.FAILED,
+          ScanCompleteness.COMPLETE, false, Severity.UNKNOWN, Map.of(), null, null,
+          PolicyDecision.ALLOW, "BROKEN", null, now, state.version()));
+      assertTrue(scans.failTask(
+          task.id(), task.leaseToken(), "BROKEN", "broken", expected.getKey()));
+      assertEquals(expected.getValue(), scheduled.get());
+    }
+  }
+
+  @Test
+  void securityScanningRequeuesNpmScansCancelledForAnOldIdentity() {
+    SecurityScanDao scans = stores().securityScanning();
+    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    var profile = scans.createProfile(new SecurityScanDao.ScanProfile(
+        null, "identity-profile", true, "syft", "grype", List.of("vuln"), Map.of(),
+        1048576, 1000, 10485760, 1048576, 2, 60, OciPlatformPolicy.REQUIRED_SET,
+        List.of(), "8".repeat(64), 1, now, now));
+    Map<Long, SecurityScanDao.RepositoryScanConfig> configs = new HashMap<>();
+    Map<String, Long> assets = new LinkedHashMap<>();
+    for (String name : List.of("legacy", "operator", "maven")) {
+      var format = name.equals("maven") ? RepositoryFormat.MAVEN2 : RepositoryFormat.NPM;
+      long repo = createRepository("identity-" + name, format);
+      long store = stores().repositories().findById(repo).orElseThrow().blobStoreId();
+      long blob = stores().assets().insertBlob(blob(store, "identity/" + name, name));
+      long asset = stores().assets().insertAsset(new AssetRecord(
+          null, repo, null, blob, format, name, PersistenceHashes.pathHash(name), name,
+          "tarball", "application/gzip", 42L, null, now, Map.of()));
+      configs.put(asset, scans.upsertRepositoryConfig(new SecurityScanDao.RepositoryScanConfig(
+          repo, true, profile.id(), true, true, EnforcementMode.ENFORCE, PolicyAction.BLOCK,
+          PolicyAction.BLOCK, PolicyAction.ALLOW, null, null, 1, now, now)));
+      assertEquals(1, scans.recordArtifactContentChange(asset));
+      assets.put(name, asset);
+    }
+    Function<String, List<Long>> enqueue = key -> inTransaction(() -> {
+      List<Long> ids = new ArrayList<>();
+      for (var candidate : scans.claimCandidates(10)) {
+        var config = configs.get(candidate.assetId());
+        ids.add(scans.enqueueCandidateTask(new SecurityScanDao.TaskDraft(
+            config.repositoryId(), candidate.assetId(), SubjectKind.ASSET_BLOB, key,
+            candidate.contentGeneration(), profile.id(), 1, null, ScanStage.CATALOG_AND_MATCH,
+            RequestReason.CONTENT_CHANGED, ScanTaskPriorities.CONTENT, 3, "system",
+            UUID.randomUUID().toString(), null, now), config));
+        assertTrue(scans.markCandidateEnqueued(
+            candidate.assetId(), candidate.contentGeneration()));
+      }
+      return ids;
+    });
+    Supplier<Integer> reconcile = () -> inTransaction(
+        () -> scans.reconcileArtifactChanges(0, now.minusSeconds(60), 10, 10)).markedAssets();
+
+    long operatorTask = enqueue.apply("sha256:old").stream()
+        .filter(id -> scans.findTask(id).orElseThrow().assetId().equals(assets.get("operator")))
+        .findFirst().orElseThrow();
+    assertTrue(scans.cancelTask(operatorTask, now));
+    assertEquals(0, reconcile.get(), "live tasks and operator cancellations stay as they are");
+    var claimed = inTransaction(() -> scans.claimTasks("upgraded", now, now.plusSeconds(60), 10));
+    assertEquals(2, claimed.size());
+    assertEquals(0, reconcile.get());
+    claimed.forEach(task ->
+        assertTrue(scans.cancelClaimedTask(task.id(), task.leaseToken(), now)));
+
+    assertEquals(1, reconcile.get());
+    assertEquals(0, reconcile.get());
+    long legacy = assets.get("legacy");
+    assertEquals(PolicyDecision.BLOCK_PENDING,
+        scans.findAssetState(legacy, profile.id()).orElseThrow().policyDecision());
+    long replacement = enqueue.apply("npm-package-v2:sha256:old").getFirst();
+    assertEquals(0, reconcile.get());
+    assertTrue(enqueue.apply("npm-package-v2:sha256:old").isEmpty());
+    var runnable = inTransaction(
+        () -> scans.claimTasks("upgraded", now, now.plusSeconds(60), 10));
+    assertEquals(List.of(replacement), runnable.stream().map(SecurityScanDao.ScanTask::id).toList());
+    assertEquals(legacy, runnable.getFirst().assetId());
+    assertEquals(1, runnable.getFirst().contentGeneration());
+
+    // An older replica can still cancel the replacement. If the asset then left the scan scope,
+    // the recovery must not repeat on every pass.
+    assertTrue(scans.cancelClaimedTask(
+        replacement, runnable.getFirst().leaseToken(), now));
+    assertEquals(1, reconcile.get());
+    assertTrue(scans.markCandidateEnqueued(legacy, 1));
+    assertEquals(0, reconcile.get());
   }
 
   private long seedRematchResult(
@@ -7247,6 +7572,14 @@ public abstract class PersistenceApiContract {
         Map.of("actions", List.of("read")));
     security.insertPrivilegeIfAbsent(privilege);
     security.insertPrivilegeIfAbsent(privilege);
+    var keys = new ArrayList<>(java.util.Collections.nCopies(99,
+        new ObjectKey(ObjectType.USER, "alice", "Local", null)));
+    var absent = new ObjectKey(ObjectType.ROLE, "missing-role", null, null);
+    var token = new ObjectKey(ObjectType.API_KEY, "alice", "Local", "npm");
+    var differentSource = new ObjectKey(ObjectType.USER, "alice", "LDAP", null);
+    keys.addAll(List.of(absent, new ObjectKey(ObjectType.ROLE, "developers", null, null),
+        new ObjectKey(ObjectType.PRIVILEGE, "repository-read", null, null), token, differentSource, absent));
+    assertEquals(List.of(absent, token, differentSource, absent), security.missingObjects(keys));
     security.assignRole(userId, "developers");
     security.assignRole(userId, "developers");
     security.grantPrivilege("developers", privilege.privilegeId());
@@ -7571,6 +7904,19 @@ public abstract class PersistenceApiContract {
       assertFalse(registry.referencedDigestExists(repo, "acme/other", child.digest()));
       assertFalse(registry.referencedDigestExists(repo, image, differentDigest));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of()));
+      var assets = stores().assets();
+      assertEquals(id, assets.findDockerBlobsBySha256(repo, List.of(blob.sha256(), blob.sha256()))
+          .get(blob.sha256()).id());
+      assertTrue(assets.findDockerBlobsBySha256(other, List.of(blob.sha256())).isEmpty());
+      assertTrue(assets.findDockerBlobsBySha256(repo, List.of()).isEmpty());
+      String missing = "sha256:" + "f".repeat(64);
+      assertEquals(Set.of(differentDigest, missing), registry.findMissingReferencedDigests(
+          repo, image, List.of(checksum, child.digest(), legacyDigest, differentDigest, missing, missing)));
+      assertEquals(Set.of(child.digest()), registry.findMissingReferencedDigests(
+          repo, "acme/other", List.of(checksum, child.digest(), legacyDigest)));
+      var large = java.util.stream.IntStream.range(0, 502)
+          .mapToObj(i -> "sha256:%064x".formatted(i)).toList();
+      assertEquals(Set.copyOf(large), registry.findMissingReferencedDigests(repo, image, large));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(checksum)));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(repo, image, List.of(child.digest())));
       assertEquals(Optional.empty(), registry.findMissingReferencedDigest(
@@ -7583,6 +7929,9 @@ public abstract class PersistenceApiContract {
           other, image, List.of(checksum, legacyDigest)));
 
       stores().assets().markBlobDeletedById(id, "digest-lookup-test");
+      assertTrue(assets.findDockerBlobsBySha256(repo, List.of(blob.sha256())).isEmpty());
+      assertEquals(Set.of(checksum, legacyDigest), registry.findMissingReferencedDigests(
+          repo, image, List.of(child.digest(), checksum, legacyDigest)));
       assertFalse(registry.referencedDigestExists(repo, image, checksum));
       assertFalse(registry.referencedDigestExists(repo, image, legacyDigest));
       assertEquals(Optional.of(checksum), registry.findMissingReferencedDigest(
@@ -7870,6 +8219,46 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void rawDirectoryBatchesRespectRepositoryParentAndSurvivingComponentReferences() {
+    long repo = createRepository("browse-flat", RepositoryFormat.RAW);
+    long other = createRepository("browse-other", RepositoryFormat.RAW);
+    var assets = stores().assets();
+    var nodes = stores().browseNodes();
+    var components = stores().components();
+    long shared = components.upsertReturningId(component(repo,
+        RepositoryFormat.RAW, "", "shared", "1", Map.of(), Instant.EPOCH));
+    var ids = new ArrayList<Long>();
+    for (String path : List.of("flat/a", "flat/b", "keep/c")) {
+      long id = assets.insertAsset(new AssetRecord(null, repo, shared, null, RepositoryFormat.RAW,
+          path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+      nodes.upsertPathAncestors(repo, path, id, shared);
+      ids.add(id);
+    }
+    long directory = nodes.findNode(repo, "flat").orElseThrow().id();
+    var selected = ids.subList(0, 2);
+    inReadCommittedTransaction(() -> {
+      assertFalse(components.lockComponentsForDeletion(other, List.of(shared)));
+      assertFalse(assets.lockAssetsForDeletion(other, selected));
+      assertTrue(components.lockComponentsForDeletion(repo, List.of(shared)));
+      assertTrue(assets.lockAssetsForDeletion(repo, selected));
+      nodes.lockPrunableAncestors(directory);
+      assertFalse(nodes.deleteFlatLeaves(other, directory, selected));
+      assertFalse(nodes.deleteFlatLeaves(repo, directory, ids), "one leaf belongs to another parent");
+      assertEquals(2, nodes.listChildren(repo, "flat").size());
+      assertTrue(nodes.deleteFlatLeaves(repo, directory, selected));
+      var files = selected.stream().map(id -> assets.findAssetById(id).orElseThrow()).toList();
+      assertThrows(IllegalArgumentException.class, () -> assets.deleteLockedRawAssets(other, files));
+      assets.deleteLockedRawAssets(repo, files);
+      components.deleteEmptyComponents(repo, List.of(shared));
+      return null;
+    });
+    assertTrue(assets.findAssetsByIds(selected).isEmpty());
+    assertTrue(nodes.findNode(repo, "flat").isEmpty());
+    assertEquals(ids.getLast(), nodes.findNode(repo, "keep/c").orElseThrow().assetId());
+    assertTrue(components.findById(shared).isPresent());
+  }
+
+  @Test
   void browseSubtreeFlagsSupportBooleanReactivationAndPruning() {
     long repositoryId = createRepository("browse-boolean", RepositoryFormat.MAVEN2);
     String path = "com/acme/app/1.0/app-1.0.jar";
@@ -8139,6 +8528,41 @@ public abstract class PersistenceApiContract {
   }
 
   @Test
+  void dockerChunkOwnershipTransfersOnlyOnCommit() {
+    var uploads = stores().dockerUploads();
+    long repo = createRepository("upload-transfer", RepositoryFormat.DOCKER);
+    uploads.insertSession(new DockerUploadSessionRecord(
+        "transfer", repo, "acme/app", sha256("acme/app"), "STARTED", 0,
+        null, null, "alice", "127.0.0.1", Instant.now().plusSeconds(600), null, null,
+        Map.of("node", "one"), null, null));
+    var first = inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.appendChunk("transfer", 0, 0, 3, "blob://bucket/key", "key", "abcd", 4, 4);
+      return uploads.listChunks("transfer").getFirst();
+    });
+    var attributes = uploads.findSession("transfer").orElseThrow().attributes();
+    assertEquals("one", attributes.get("node"));
+    assertEquals("key", attributes.get(DockerUploadDao.PROMOTABLE_CHUNK));
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.releaseChunk("transfer", first.id(), "key");
+      uploads.releaseChunk("transfer", first.id(), "key");
+      return null;
+    }));
+    assertEquals(first, uploads.listChunks("transfer").getFirst());
+    inTransaction(() -> {
+      uploads.lockSession("transfer").orElseThrow();
+      uploads.releaseChunk("transfer", first.id(), "key");
+      uploads.completeSession("transfer", "sha256:abcd", "sha256", 4);
+      return null;
+    });
+    var published = uploads.listChunks("transfer").getFirst();
+    assertNull(published.blobRef());
+    assertEquals("key", published.objectKey());
+    assertEquals(1, uploads.deleteSession("transfer"));
+  }
+
+  @Test
   void blobGcDockerAndPubUploadCoordinationRoundTrip() throws Exception {
     long repositoryId = createRepository("upload-coordination", RepositoryFormat.DOCKER);
     long blobStoreId = stores().repositories().findById(repositoryId).orElseThrow().blobStoreId();
@@ -8203,42 +8627,21 @@ public abstract class PersistenceApiContract {
   @Test
   void repositoryMigrationAssetsCanBeClaimedFailedRetriedAndCompleted() throws Exception {
     long repositoryId = createRepository("migration-target", RepositoryFormat.MAVEN2);
-    long migrationJobId = stores().migrationJobs().create(
-        "3.70.1", "/nexus-data", Map.of(
-            "scope", "repository-data", "packageMigrationEnabled", true));
-    long repositoryJobId = stores().repositoryDataMigrations().createRepositoryJob(
-        migrationJobId, "maven-releases", "migration-target", repositoryId,
-        RepositoryFormat.MAVEN2, 100, Map.of("sourceType", "hosted"));
-    List<RepositoryDataMigrationAssetRecord> discovered = new ArrayList<>();
-    for (int index = 0; index < 8; index++) {
-      String path = "com/acme/app/1.0/app-1.0-" + index + ".jar";
-      discovered.add(new RepositoryDataMigrationAssetRecord(
-          null, repositoryJobId, "source-asset-" + index, "source-component", path, sha256(path),
-          RepositoryFormat.MAVEN2, "com.acme", "app", "1.0", "ARTIFACT",
-          "application/java-archive", 1024L, "default@abc-" + index,
-          Instant.parse("2026-07-13T08:00:00Z"), null,
-          Instant.parse("2026-07-13T08:00:00Z"), Instant.parse("2026-07-13T08:00:00Z"),
-          "admin", "127.0.0.1", "pending", 0, null, null, null, null, null, null,
-          Map.of("sourceRepositoryType", "hosted"), null));
-    }
-    stores().repositoryDataMigrations().upsertDiscoveredAssets(
-        repositoryJobId, discovered, Map.of());
-    stores().repositoryDataMigrations().finishDiscoveryPage(repositoryJobId, null, true);
+    long migrationJobId = createMigrationJob(true);
+    long repositoryJobId = migrationRepository(migrationJobId, repositoryId, "migration-target", 8);
 
     Set<Long> concurrentlyClaimedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     List<Callable<List<RepositoryDataMigrationDao.AssetClaim>>> workerClaims = new ArrayList<>();
     for (int index = 0; index < 4; index++) {
       workerClaims.add(() -> {
         List<RepositoryDataMigrationDao.AssetClaim> workerClaimsResult = new ArrayList<>();
-        // MySQL also locks the joined repository row, so competing replicas may briefly receive
-        // an empty batch. A real worker polls again after the winning transaction commits.
         for (int attempt = 0; attempt < 100; attempt++) {
-          if (concurrentlyClaimedIds.size() == discovered.size()) {
+          if (concurrentlyClaimedIds.size() == 8) {
             return workerClaimsResult;
           }
           List<RepositoryDataMigrationDao.AssetClaim> claims = inTransaction(() ->
               stores().repositoryDataMigrations().claimAssetsForMigration(
-                  migrationJobId, 2, 3, Instant.now().minusSeconds(60)));
+                  migrationJobId, 2, 3, 60));
           for (RepositoryDataMigrationDao.AssetClaim claim : claims) {
             assertTrue(concurrentlyClaimedIds.add(claim.asset().id()),
                 () -> "Asset was claimed by more than one worker: " + claim.asset().id());
@@ -8256,26 +8659,508 @@ public abstract class PersistenceApiContract {
     assertEquals(8, claimed.size());
     assertEquals(8, concurrentlyClaimedIds.size());
 
-    var firstClaim = claimed.getFirst();
-    stores().repositoryDataMigrations().markAssetFailed(
-        firstClaim.asset().id(), repositoryJobId, 1, "upstream failed");
-    for (var successfulClaim : claimed.subList(1, claimed.size())) {
-      stores().repositoryDataMigrations().markAssetMigrated(
-          successfulClaim.asset().id(), repositoryJobId, null, null, null);
+    var dao = stores().repositoryDataMigrations();
+    List<Callable<Void>> completions = new ArrayList<>();
+    for (var claim : claimed) {
+      completions.add(() -> inReadCommittedTransaction(() -> {
+        if (claim.equals(claimed.getFirst())) {
+          dao.markAssetFailed(claim, 1, "upstream failed");
+        } else {
+          dao.markAssetMigrated(claim, null, null, null);
+        }
+        return null;
+      }));
     }
-    stores().repositoryDataMigrations().refreshRepositoryProgress(repositoryJobId);
-    assertEquals(1, stores().repositoryDataMigrations().retryFailedAssets(migrationJobId));
+    invokeConcurrently(completions, 4);
+    // Check the concurrent increments before the final recount could mask a lost update.
+    var batch = dao.jobProgress(migrationJobId);
+    assertEquals(7, batch.migratedAssets());
+    assertEquals(1, batch.failedAssets());
+    assertEquals(0, batch.pendingAssets());
+    dao.refreshRepositoryProgress(repositoryJobId);
+    assertEquals(1, dao.retryFailedAssets(migrationJobId));
 
-    var retried = inTransaction(() -> stores().repositoryDataMigrations()
-        .claimAssetsForMigration(migrationJobId, 10, 3, Instant.now().plusSeconds(1)))
+    var retried = inTransaction(() -> dao
+        .claimAssetsForMigration(migrationJobId, 10, 3, -1))
         .getFirst();
-    stores().repositoryDataMigrations().markAssetMigrated(
-        retried.asset().id(), repositoryJobId, null, null, null);
-    stores().repositoryDataMigrations().refreshRepositoryProgress(repositoryJobId);
-    var progress = stores().repositoryDataMigrations().jobProgress(migrationJobId);
+    dao.markAssetMigrated(retried, null, null, null);
+    dao.refreshRepositoryProgress(repositoryJobId);
+    var progress = dao.jobProgress(migrationJobId);
     assertEquals(8, progress.migratedAssets());
     assertEquals(0, progress.failedAssets());
     assertFalse(progress.active());
+
+    var ids = List.of(repositoryJobId);
+    String path = claimed.getFirst().asset().sourcePath();
+    // A check starts only on an active repository.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(List.of(), 300));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
+
+    // Only one of the workers that start at the same time gets the check.
+    List<Callable<Optional<Instant>>> starts =
+        java.util.Collections.nCopies(4, () -> inReadCommittedTransaction(
+            () -> dao.claimVerification(repositoryJobId, 300)));
+    var owners = invokeConcurrently(starts, 4).stream().flatMap(Optional::stream).toList();
+    assertEquals(1, owners.size());
+    Instant stopped = owners.getFirst();
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(List.of(repositoryJobId, -1L), 300));
+    // The lease uses the database clock. An expired one is a check that stopped, and another worker can start.
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, -60));
+    pauseForNextClaim();
+    Instant current = dao.claimVerification(repositoryJobId, -60).orElseThrow();
+    assertNotEquals(stopped, current);
+
+    // The old check fails while the new one runs: nothing changes.
+    assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, stopped));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), "The final check was interrupted"));
+    assertFalse(dao.endVerification(repositoryJobId, stopped, Map.of(path, "old"), null));
+    assertEquals(Set.of(repositoryJobId), dao.findVerifyingRepositories(ids, 300));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+
+    // The renewal replaces the claim of the owner.
+    pauseForNextClaim();
+    Instant renewed = dao.renewVerification(repositoryJobId, current).orElseThrow();
+    assertNotEquals(current, renewed);
+    assertFalse(dao.endVerification(repositoryJobId, current, Map.of(), null));
+    assertTrue(dao.endVerification(repositoryJobId, renewed, Map.of(), null));
+
+    // The old check fails after the new one finished the repository: nothing changes.
+    for (Instant old : List.of(stopped, current, renewed)) {
+      assertEquals(Optional.empty(), dao.renewVerification(repositoryJobId, old));
+      assertFalse(dao.endVerification(repositoryJobId, old, Map.of(path, "old"), "The final check was interrupted"));
+    }
+    var finished = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED, finished.status());
+    assertNull(finished.lastError());
+    assertNull(finished.claimedAt());
+    assertEquals(8, dao.jobProgress(migrationJobId).migratedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+
+    // The owner fails: the repository stays active with the cause, and the next check can start immediately.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    Instant failing = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, failing, Map.of(), "the check stopped"));
+    assertEquals(Set.of(), dao.findVerifyingRepositories(ids, 300));
+    assertEquals("the check stopped", dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertTrue(dao.jobProgress(migrationJobId).active());
+
+    // A file that cannot be repaired is a failed asset. The first error is the error of the repository.
+    pauseForNextClaim();
+    Instant last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "not correct on the target"), "one more error"));
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertEquals(7, dao.jobProgress(migrationJobId).migratedAssets());
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertTrue(dao.endVerification(repositoryJobId, last, Map.of(path, "already failed"), null));
+    var failed = dao.findRepositoryJob(repositoryJobId).orElseThrow();
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_FINISHED_WITH_FAILURES, failed.status());
+    assertEquals(path + ": not correct on the target", failed.lastError());
+    assertEquals(1, dao.jobProgress(migrationJobId).failedAssets());
+    assertFalse(dao.jobProgress(migrationJobId).active());
+
+    // A retry ends a check that runs, because the check did not see the new files.
+    assertTrue(dao.reopenFinishedRepository(repositoryJobId));
+    pauseForNextClaim();
+    last = dao.claimVerification(repositoryJobId, 300).orElseThrow();
+    assertEquals(1, dao.retryFailedAssets(migrationJobId));
+    assertNull(dao.findRepositoryJob(repositoryJobId).orElseThrow().lastError());
+    assertFalse(dao.endVerification(repositoryJobId, last, Map.of(), null));
+    // A check cannot start before all files are imported.
+    assertEquals(Optional.empty(), dao.claimVerification(repositoryJobId, 300));
+    assertTrue(dao.jobProgress(migrationJobId).active());
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of()));
+    assertEquals(0, dao.retargetYumMavenMetadata(repositoryJobId, List.of("a/maven-metadata.xml", "b/maven-metadata.xml")));
+    // Only a finished repository is opened again.
+    assertFalse(dao.reopenFinishedRepository(repositoryJobId));
+  }
+
+  /** A claim has a precision of one millisecond. */
+  private static void pauseForNextClaim() throws InterruptedException {
+    Thread.sleep(5);
+  }
+
+  @Test
+  void repositoryMigrationPageReplaysAndHandoffsKeepCountsAndCursorConsistent() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-sparse", RepositoryFormat.MAVEN2);
+    var targets = stores().repositories().findByNames(List.of("migration-sparse", "missing-repository"));
+    assertEquals(Set.of("migration-sparse"), targets.keySet());
+    assertEquals(repository, targets.get("migration-sparse").id());
+    long repo = dao.createRepositoryJob(job, "sparse", "migration-sparse", repository,
+        RepositoryFormat.MAVEN2, 100, Map.of());
+    // A package run must not take or change a repository whose discovery is not complete.
+    assertEquals(Optional.empty(), dao.claimVerification(repo, 300));
+    assertEquals(RepositoryDataMigrationDao.REPOSITORY_DISCOVERING, dao.findRepositoryJob(repo).orElseThrow().status());
+    var first = migrationAsset(repo, 1);
+    var second = migrationAsset(repo, 2);
+    assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isPresent());
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, null, "one", false, false, List.of(first), Map.of())));
+    assertTrue(inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).isEmpty());
+    assertFalse(inTransaction(() -> dao.storeDiscoveryPage(repo, null, "old", false, true, List.of(second), Map.of())));
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "one", "two", false, true, List.of(first), Map.of())));
+    assertEquals(1, dao.jobProgress(job).discoveredAssets());
+    assertEquals("two", inTransaction(() -> dao.claimRepositoryForDiscovery(job, 300)).orElseThrow().cursorPath());
+    inTransaction(() -> {
+      dao.markDiscoveryFailure(repo, "one", "stale");
+      assertNull(dao.findRepositoryJob(repo).orElseThrow().lastError());
+      dao.markDiscoveryFailure(repo, "two", "retry");
+      assertEquals("retry", dao.findRepositoryJob(repo).orElseThrow().lastError());
+      return null;
+    });
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "two", "three", false, false, List.of(), Map.of())));
+    assertTrue(inTransaction(() -> dao.storeDiscoveryPage(repo, "three", "four", true, true, List.of(second), Map.of())));
+    assertFalse(inTransaction(() -> dao.storeDiscoveryPage(repo, "four", "older", true, true, List.of(first), Map.of())));
+    assertEquals(2, dao.jobProgress(job).totalAssets());
+    assertEquals("ready", dao.findRepositoryJob(repo).orElseThrow().status());
+    assertTrue(dao.listRepositoriesForJobs(List.of()).isEmpty());
+    assertEquals(1, dao.listRepositoriesForJobs(List.of(job, createMigrationJob(false))).size());
+    var firstAttempt = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, 300));
+    dao.renewAssetClaims(firstAttempt);
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, 300)).isEmpty());
+    var replacement = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, -1));
+    dao.renewAssetClaims(firstAttempt);
+    inTransaction(() -> {
+      dao.markAssetMigrated(firstAttempt.getFirst(), null, null, null);
+      assertEquals(0, dao.jobProgress(job).migratedAssets());
+      dao.markAssetMigrated(replacement.getFirst(), null, null, null);
+      assertEquals(1, dao.jobProgress(job).migratedAssets());
+      return null;
+    });
+  }
+
+  @Test
+  void browseUploadRecreatesAncestorsPrunedAfterItsPathLookup() throws Exception {
+    long repo = createRepository("browse-parent-pruned", RepositoryFormat.RAW);
+    var nodes = stores().browseNodes();
+    String oldPath = "keep/rebuild/dir/old";
+    String newPath = "keep/rebuild/dir/new";
+    long oldAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        oldPath, sha256(oldPath), "old", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    long newAsset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        newPath, sha256(newPath), "new", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    String sibling = "keep/sibling";
+    long kept = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+        sibling, sha256(sibling), "sibling", "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+    nodes.upsertPathAncestors(repo, sibling, kept, null);
+    nodes.upsertPathAncestors(repo, oldPath, oldAsset, null);
+    var pruned = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var uploading = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var deletion = executor.submit(() -> inTransaction(() -> {
+        int removed = nodes.deleteByAssetId(oldAsset);
+        pruned.countDown();
+        await(commit);
+        return removed;
+      }));
+      await(pruned);
+      var upload = executor.submit(() -> inTransaction(() -> {
+        assertTrue(nodes.findNode(repo, "keep/rebuild/dir").isPresent());
+        uploading.countDown();
+        nodes.upsertPathAncestors(repo, newPath, newAsset, null);
+        return null;
+      }));
+      try {
+        await(uploading);
+        // The directory still appears in the reader's snapshot, but the prune owns its lock.
+        assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> upload.get(150, java.util.concurrent.TimeUnit.MILLISECONDS));
+      } finally {
+        commit.countDown();
+      }
+      assertEquals(1, deletion.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      upload.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertTrue(nodes.findNode(repo, oldPath).isEmpty());
+    assertEquals(kept, nodes.findNode(repo, sibling).orElseThrow().assetId());
+    assertEquals(newAsset, nodes.findNode(repo, newPath).orElseThrow().assetId());
+    assertEquals(List.of(newPath), nodes.listChildPaths(repo, "keep/rebuild/dir"));
+  }
+
+  @Test
+  void repositoryMigrationCreatesOneSharedBrowseTreeAcrossConcurrentPublishers() throws Exception {
+    long repo = createRepository("migration-shared-directories", RepositoryFormat.RAW);
+    publishMigratedSiblings(repo, "common/parent");
+    publishMigratedSiblings(repo, "common/parent/new/nested");
+  }
+
+  private void publishMigratedSiblings(long repo, String directory) throws Exception {
+    var nodes = stores().browseNodes();
+    var barrier = new CyclicBarrier(6);
+    List<Callable<Long>> publishers = new ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      String path = directory + "/file-" + i;
+      publishers.add(() -> {
+        barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        return inReadCommittedTransaction(() -> {
+          nodes.guardRootCreation(repo, path);
+          long asset = stores().assets().insertAsset(new AssetRecord(null, repo, null, null, RepositoryFormat.RAW,
+              path, sha256(path), path, "FILE", "text/plain", 1L, null, Instant.EPOCH, Map.of()));
+          nodes.upsertMigratedPath(repo, path, asset, null);
+          return asset;
+        });
+      });
+    }
+    var ids = invokeConcurrently(publishers, 6);
+    assertEquals(6, nodes.listChildren(repo, directory).size());
+    var siblings = new java.util.LinkedHashMap<String, Long>();
+    for (int i = 0; i < ids.size(); i++) {
+      String path = directory + "/file-" + i;
+      assertEquals(ids.get(i), nodes.findNode(repo, path).orElseThrow().assetId());
+      siblings.put(path, ids.get(i));
+    }
+    inReadCommittedTransaction(() -> {
+      nodes.upsertSiblingAssets(repo, siblings, null);
+      return null;
+    });
+    assertEquals(6, nodes.listChildPaths(repo, directory).size());
+  }
+
+  @Test
+  void repositoryMigrationFindsYumDocumentsAndStandaloneChecksumsOnlyInTheRequestedJob() {
+    long target = createRepository("yum-index", RepositoryFormat.YUM);
+    var dao = stores().repositoryDataMigrations();
+    long job = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    long other = dao.createRepositoryJob(createMigrationJob(true), "yum", "yum-index", target,
+        RepositoryFormat.YUM, 100, Map.of("sourceType", "hosted"));
+    String document = "maven-metadata.xml";
+    String checksum = "org/acme/maven-metadata.xml.sha512";
+    var page = List.of(migrationAsset(job, 1, RepositoryFormat.YUM, document),
+        migrationAsset(job, 2, RepositoryFormat.YUM, document + ".md5"),
+        migrationAsset(job, 3, RepositoryFormat.YUM, "packages/acme-1.0.rpm"));
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(job, page, Map.of());
+    dao.upsertDiscoveredAssets(other, List.of(migrationAsset(other, 4, RepositoryFormat.YUM, checksum)), Map.of());
+
+    assertEquals(List.of(document, document + ".md5"), dao.listYumMavenMetadataPaths(job).stream().sorted().toList());
+    assertEquals(List.of(checksum), dao.listYumMavenMetadataPaths(other));
+  }
+
+  @Test
+  void repositoryMigrationMatchesMutableFilesByRepositoryPathDigestAndLength() {
+    long store = stores().blobStores().insert(blobStore("mutable-store"));
+    long repo = insertRepository("mutable-target", RepositoryFormat.YUM, store);
+    long other = insertRepository("mutable-other", RepositoryFormat.YUM, store);
+    var dao = stores().repositoryDataMigrations();
+    var assets = stores().assets();
+    long blob = assets.insertBlob(blob(store, "index", "index-ref"));
+    String path = "repodata/repomd.xml";
+    var key = ByteBuffer.wrap(PersistenceHashes.pathHash(path));
+    long id = assets.insertAsset(new AssetRecord(null, repo, null, blob, RepositoryFormat.YUM,
+        path, key.array(), "repomd.xml", "METADATA", "application/xml", 42L, null, Instant.EPOCH, Map.of()));
+    String hash = "2".repeat(64);
+    var matching = new RepositoryDataMigrationDao.ExpectedContent(hash, 42);
+    var absent = ByteBuffer.wrap(PersistenceHashes.pathHash(path + ".sha256"));
+    inTransaction(() -> {
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of()).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(other, Map.of(key, matching)).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent(hash, 41))).isEmpty());
+      assertTrue(dao.findMatchingTargetAssets(repo, Map.of(key,
+          new RepositoryDataMigrationDao.ExpectedContent("3".repeat(64), 42))).isEmpty());
+      assertEquals(Map.of(key, new RepositoryDataMigrationDao.TargetAssetRef(null, id, blob)),
+          dao.findMatchingTargetAssets(repo, Map.of(key, matching, absent, matching)));
+      return null;
+    });
+  }
+
+  @Test
+  void repositoryMigrationReusesOnlyLiveBlobsWithMatchingStoreDigestAndSize() {
+    long store = stores().blobStores().insert(blobStore("migration-digests"));
+    long other = stores().blobStores().insert(blobStore("migration-digests-other"));
+    var assets = stores().assets();
+    long id = assets.insertBlob(blob(store, "primary", "migrated"));
+    String hash = "2".repeat(64);
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of()).isEmpty());
+    assertTrue(assets.findReusableBlobsBySha256(other, Map.of(hash, 42L)).isEmpty());
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of(hash, 41L)).isEmpty());
+    var hits = inTransaction(() -> assets.findReusableBlobsBySha256(store, Map.of(hash, 42L, "a".repeat(64), 42L)));
+    assertEquals(Set.of(hash), hits.keySet());
+    assertEquals(id, hits.get(hash).id());
+    assets.markBlobDeletedIfUnreferenced(id, "test");
+    assertTrue(assets.findReusableBlobsBySha256(store, Map.of(hash, 42L)).isEmpty());
+  }
+
+  @Test
+  void repositoryMigrationExpiredFinalAttemptCanBeRetriedInsteadOfStayingInFlight() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-recovery", RepositoryFormat.MAVEN2);
+    long repo = migrationRepository(job, repository, "migration-recovery", 2);
+    var last = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, 300)).getFirst();
+    var next = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, -1)).getFirst();
+    assertNotEquals(last.asset().id(), next.asset().id());
+    inTransaction(() -> {
+      dao.markAssetMigrated(last, null, null, null);
+      dao.markAssetMigrated(next, null, null, null);
+      dao.refreshRepositoryProgress(repo);
+      return null;
+    });
+    assertEquals(1, dao.jobProgress(job).failedAssets());
+    assertEquals(1, dao.jobProgress(job).migratedAssets());
+    assertEquals(1, inTransaction(() -> dao.retryFailedAssets(job)));
+    assertEquals(last.asset().id(), inTransaction(() -> dao.claimAssetsForMigration(job, 1, 1, 300))
+        .getFirst().asset().id());
+  }
+
+  @Test
+  void repositoryMigrationMergesRangesAcrossRepositoriesInAssetOrder() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-ranges", RepositoryFormat.MAVEN2);
+    migrationRepository(createMigrationJob(false), repository, "disabled", 2);
+    List<Long> repos = new ArrayList<>();
+    for (int i = 0; i < 33; i++) {
+      repos.add(migrationRepository(job, repository, "repo-" + (33 - i), 1));
+    }
+    int leaseSeconds = 300;
+    var first = inTransaction(() -> dao.claimAssetsForMigration(2, 3, leaseSeconds));
+    assertEquals(repos.subList(0, 2), first.stream().map(c -> c.asset().repositoryJobId()).toList());
+    var rest = inTransaction(() -> dao.claimAssetsForMigration(job, 64, 3, leaseSeconds));
+    assertEquals(repos.subList(2, 33), rest.stream().map(c -> c.asset().repositoryJobId()).toList());
+  }
+
+  @Test
+  void repositoryMigrationClaimsDoNotBlockJobWritesOrOtherWorkers() throws Exception {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(true);
+    long repository = createRepository("migration-parallel", RepositoryFormat.MAVEN2);
+    long repo = migrationRepository(job, repository, "migration-parallel", 5);
+    int leaseSeconds = 300;
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      var first = inReadCommittedTransaction(() -> {
+        var held = dao.claimAssetsForMigration(job, 2, 3, leaseSeconds);
+        assertEquals(2, held.size());
+        // The first transaction is intentionally open. Both the admin update and a
+        // disjoint batch must finish before it releases its two asset locks.
+        var other = executor.submit(() -> {
+          dao.setPackageMigrationEnabled(job, true);
+          dao.updateMigrationJobSummary(job, "running", Map.of("probe", true));
+          return inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds));
+        });
+        try {
+          var next = other.get(10, java.util.concurrent.TimeUnit.SECONDS);
+          assertEquals(2, next.size());
+          assertTrue(held.getLast().asset().id() < next.getFirst().asset().id());
+        } catch (Exception e) {
+          throw new AssertionError("Claim locked a parent row or hid other eligible assets", e);
+        }
+        return held;
+      });
+      assertEquals(1, inReadCommittedTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).size());
+      assertEquals("migrating", dao.findRepositoryJob(repo).orElseThrow().status());
+      assertEquals(true, stores().migrationJobs().findById(job).orElseThrow().summary().get("probe"));
+      assertEquals(0, first.getFirst().asset().attempts());
+    }
+  }
+
+  @Test
+  void repositoryMigrationProgressCountsOnlyCommittedCurrentAttempts() {
+    var dao = stores().repositoryDataMigrations();
+    long job = createMigrationJob(false);
+    long repository = createRepository("migration-progress", RepositoryFormat.MAVEN2);
+    long repo = migrationRepository(job, repository, "migration-progress", 2);
+    int leaseSeconds = 300;
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).isEmpty());
+    dao.setPackageMigrationEnabled(job, true);
+    var first = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 3, leaseSeconds)).getFirst();
+    // An expired lease and a pending asset must share one ID-ordered batch.
+    var next = inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, -60));
+    assertEquals(2, next.size());
+    assertEquals(first.asset().id(), next.getFirst().asset().id());
+    assertEquals(1, next.getFirst().asset().attempts());
+    inTransaction(() -> {
+      dao.markAssetFailed(first, 1, "stale");
+      dao.markAssetMigrated(first, null, null, null);
+      return null;
+    });
+    assertEquals(2, dao.jobProgress(job).pendingAssets());
+    assertThrows(IllegalStateException.class, () -> inTransaction(() -> {
+      dao.markAssetMigrated(next.getFirst(), null, null, null);
+      assertEquals(1, dao.jobProgress(job).migratedAssets());
+      throw new IllegalStateException("rollback");
+    }));
+    assertEquals(0, dao.jobProgress(job).migratedAssets());
+    inTransaction(() -> {
+      dao.markAssetMigrated(next.getFirst(), null, null, null);
+      dao.markAssetMigrated(next.getFirst(), null, null, null);
+      dao.markAssetFailed(next.getLast(), 2, "transient");
+      return null;
+    });
+    assertEquals(1, dao.jobProgress(job).migratedAssets());
+    assertEquals(0, dao.jobProgress(job).failedAssets());
+    assertTrue(inTransaction(() -> dao.claimAssetsForMigration(job, 2, 3, leaseSeconds)).isEmpty());
+    dao.refreshRepositoryProgress(repo);
+    assertTrue(dao.jobProgress(job).active());
+    var retry = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, -60)).getFirst();
+    inTransaction(() -> {
+      dao.markAssetFailed(retry, 2, "terminal");
+      dao.markAssetFailed(retry, 2, "duplicate");
+      return null;
+    });
+    assertEquals(1, dao.jobProgress(job).failedAssets());
+    dao.refreshRepositoryProgress(repo);
+    assertTrue(dao.jobProgress(job).failedRepositories());
+    assertEquals(1, inTransaction(() -> dao.retryFailedAssets(job)));
+    assertEquals(0, dao.jobProgress(job).failedAssets());
+    assertEquals(1, dao.jobProgress(job).pendingAssets());
+    var reset = inTransaction(() -> dao.claimAssetsForMigration(job, 1, 2, leaseSeconds)).getFirst();
+    // A manual retry reuses the same attempt number. A delayed result from the
+    // original claim must not be accepted on behalf of the new lease.
+    assertEquals(next.getLast().asset().attempts(), reset.asset().attempts());
+    inTransaction(() -> {
+      dao.markAssetMigrated(next.getLast(), null, null, null);
+      assertEquals(1, dao.jobProgress(job).pendingAssets());
+      dao.refreshRepositoryProgress(repo);
+      assertTrue(dao.jobProgress(job).active());
+      dao.markAssetMigrated(reset, null, null, null);
+      dao.refreshRepositoryProgress(repo);
+      return null;
+    });
+    assertEquals(2, dao.jobProgress(job).migratedAssets());
+    assertFalse(dao.jobProgress(job).active());
+  }
+
+  private long createMigrationJob(boolean enabled) {
+    return stores().migrationJobs().create("3.70.1", "/nexus-data",
+        Map.of("scope", "repository-data", "packageMigrationEnabled", enabled));
+  }
+
+  private static RepositoryDataMigrationAssetRecord migrationAsset(long repo, int index) {
+    return migrationAsset(repo, index, RepositoryFormat.MAVEN2, "com/acme/app/1.0/app-1.0-" + index + ".jar");
+  }
+
+  private static RepositoryDataMigrationAssetRecord migrationAsset(
+      long repo, int index, RepositoryFormat format, String path) {
+    return new RepositoryDataMigrationAssetRecord(
+          null, repo, "source-asset-" + index, "source-component", path,
+          com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes.pathHash(path),
+          format, "com.acme", "app", "1.0", "ARTIFACT",
+          "application/java-archive", 1024L, "default@abc-" + index,
+          Instant.parse("2026-07-13T08:00:00Z"), null,
+          Instant.parse("2026-07-13T08:00:00Z"), Instant.parse("2026-07-13T08:00:00Z"),
+          "admin", "127.0.0.1", "pending", 0, null, null, null, null, null, null,
+          Map.of("sourceRepositoryType", "hosted"), null);
+  }
+
+  private long migrationRepository(long job, long repository, String name, int count) {
+    var dao = stores().repositoryDataMigrations();
+    long repo = dao.createRepositoryJob(job, name, name, repository, RepositoryFormat.MAVEN2, 100,
+        Map.of("sourceType", "hosted"));
+    List<RepositoryDataMigrationAssetRecord> discovered = new ArrayList<>();
+    for (int index = 0; index < count; index++) {
+      discovered.add(migrationAsset(repo, index));
+    }
+    dao.upsertDiscoveredAssets(repo, discovered, Map.of());
+    dao.finishDiscoveryPage(repo, null, true);
+    return repo;
   }
 
   @Test

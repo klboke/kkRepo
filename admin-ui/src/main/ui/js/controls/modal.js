@@ -35,7 +35,8 @@ function modalFocusCandidates(modal) {
 
 function focusFormModal(formId, preferredFocusId = null) {
   const modal = formModalElement(formId);
-  const preferred = preferredFocusId ? document.getElementById(preferredFocusId) : null;
+  const field = preferredFocusId ? document.getElementById(preferredFocusId) : null;
+  const preferred = field?.closest("kk-picker")?.querySelector(".picker-trigger") || field;
   const target = isFocusableModalElement(preferred)
     ? preferred
     : modalFocusCandidates(modal)[0];

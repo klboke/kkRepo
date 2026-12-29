@@ -73,8 +73,10 @@ class RRegistryDaoMySqlIntegrationTest extends MySqlIntegrationTestSupport {
     assertTrue(dao.renewLease(
         leaseKey, "owner-1", lease.fencingToken(), now, now.plusSeconds(120)));
     dao.releaseLease(leaseKey, "owner-1", lease.fencingToken());
+    // releaseLease records wall-clock time, which can be later than the fixture's initial timestamp.
+    Instant afterRelease = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     assertTrue(dao.tryAcquireLease(
-            leaseKey, "owner-2", now.plusSeconds(1), now.plusSeconds(120))
+            leaseKey, "owner-2", afterRelease, afterRelease.plusSeconds(120))
         .orElseThrow().fencingToken() > lease.fencingToken());
 
     dao.ensureSuite(groupId, NAMESPACE, now);

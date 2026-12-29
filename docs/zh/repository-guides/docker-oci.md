@@ -10,7 +10,7 @@ kkRepo 支持 Docker Registry HTTP API V2 和 OCI Distribution 的 `hosted`、`p
 | --- | --- | --- |
 | 私有 image/artifact | `docker-hosted` | Blob store、write policy、connector/routing 配置 |
 | 上游 pull-through cache | `docker-proxy` | Remote registry、凭据、缓存 TTL |
-| 统一 pull 入口 | `docker-group` | Hosted 排在 proxy 前面 |
+| 统一拉取入口，可选推送 | `docker-group` | 将接收推送的 Hosted 排在首位 |
 
 Docker Hub 使用 `https://registry-1.docker.io/` 这类 registry endpoint；kkRepo 会处理官方
 image 的客户端可见 `library` namespace 行为。
@@ -93,7 +93,7 @@ docker push nexus.example.com/docker-hosted/team/alpine:3.20
 docker pull nexus.example.com/docker-group/team/alpine:3.20
 ```
 
-只向 hosted push；即使调用者已认证，proxy 和 group 仍是读取入口。
+Proxy 只读。Group 默认只读，管理员指定可写仓库前，推送返回 `405`。
 
 CLI 和 CI 登录建议使用 user token，尤其是没有本地或 LDAP 密码的用户（OIDC 单点登录）。在 Browse 的 **My Token** 中选择 `UserToken` 域生成。与 Nexus user token 一样，它由 user code 和 passcode 组成，显示为 `<user code>:<passcode>`。用户名填写 user code，密码填写 passcode：
 
@@ -110,13 +110,45 @@ Browse 中复制的镜像引用只包含 registry 主机、可选端口、仓库
 前缀 `/v2/`。全局搜索从共享数据库读取当前 Docker tag，已有镜像无需重新推送；仓库权限和
 内容选择器权限仍然生效。支持按镜像名、tag 或 manifest digest 搜索，删除 tag 后搜索结果同步更新。
 
+## 使用一个 Group 连接器推送和拉取
+
+在「组成员」中将直属 Docker 托管仓库移到首位，再从「可写仓库」中选中它。只需给 Group 开启 5000 端口，
+成员仓库无需额外开端口。也可以在创建或更新仓库时提交以下配置。
+
+```json
+{
+  "group": {
+    "memberNames": ["docker-hosted", "docker-proxy"],
+    "writableMember": "docker-hosted"
+  }
+}
+```
+
+```bash
+docker login reg.example.com:5000
+docker tag team/app:v1 reg.example.com:5000/team/app:v1
+docker push reg.example.com:5000/team/app:v1
+docker pull reg.example.com:5000/team/app:v1
+docker pull reg.example.com:5000/library/alpine:3.20
+```
+
+- 关闭推送时，提交成员列表并将 `group.writableMember` 设为 `null`。排序不会自动改选写入目标。
+  单独更新成员列表时，不能移除已指定的写入目标或将其移出首位。
+- 推送需要同时拥有 Group 和目标 Hosted 的写入权限，遵循 Hosted 的写入策略。跨镜像挂载还会检查
+  来源读取权限。建议将推送权限限定在私有镜像路径，避免覆盖上游同名标签的读取结果。
+- 每个副本都根据共享上传会话校验当前写入目标。切换目标后需要重新上传。客户端始终使用 Group 地址。
+- 客户端跳过 Group 中已存在的镜像层时，发布 manifest 会在目标仓库建立有效引用。跨存储时会复制并校验内容。
+  此操作需要 Group 读取权限和添加 blob 的权限。引用缺失时发布失败。
+- Group 的 Registry `DELETE` 仅用于取消上传。删除已发布的引用时，请在 Browse 中选择对应 Hosted。
+  删除后，Group 可能从其他成员读到同名 tag。
+
 ## 仓库行为
 
 - Hosted 支持 blob upload session、manifest、tag、cross-repository blob mount 和 OCI referrer。
 - Blob 按 content address 安全共享，repository-level reference 仍是鉴权与生命周期状态的事实
   来源。
 - Proxy 缓存上游 manifest/blob，并保持 digest 校验。
-- Group 按成员顺序解析 manifest，并让后续 blob read 绑定选中的同一来源。
+- Group 按成员顺序解析 manifest。可写 Group 始终优先查询指定的 Hosted，即使当前副本之前在 Proxy 命中过同名 tag。
 - Browse 与 Search 展示 manifest、tag、media type、platform、blob 和 referrer metadata。
 
 ## 清理与安全

@@ -32,6 +32,8 @@ import com.github.klboke.kkrepo.storage.file.admin.FileBlobStoreAdmin;
 import com.github.klboke.kkrepo.storage.file.config.FileStorageProperties;
 import com.github.klboke.kkrepo.storage.s3.config.S3StorageProperties;
 import com.github.klboke.kkrepo.storage.s3.admin.S3BlobStoreAdmin;
+import com.github.klboke.kkrepo.storage.s3.admin.S3BucketSummary;
+import com.github.klboke.kkrepo.storage.s3.admin.S3ProbeResult;
 import org.springframework.test.web.servlet.ResultMatcher;
 import java.math.BigInteger;
 import java.nio.file.Files;
@@ -52,6 +54,110 @@ import org.springframework.web.server.ResponseStatusException;
 class BlobStoresControllerTest {
   @TempDir
   Path tempDir;
+
+  @Test
+  void nexusFileLifecycleUsesNamesKeepsQuotaOnInternalEditAndHonorsDeleteGuards() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var files = new FileStorageProperties();
+    files.setBaseDir(tempDir.toString());
+    var factory = new FileBlobStorageFactory(files);
+    var validator = new FileBlobStorePathValidator();
+    var controller = new BlobStoresController(dao, null, new FileBlobStoreAdmin(validator, factory),
+        factory, validator, new S3StorageProperties(), null, new MockEnvironment());
+    var deletion = mock(BlobStoreDeletionService.class);
+    controller.setBlobStoreDeletionService(deletion);
+    var stats = mock(StorageStatisticsDao.class);
+    controller.setStorageStatistics(new StorageStatisticsService(stats));
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    String path = "/service/rest/v1/blobstores";
+    String body = """
+        {"name":"data","path":"artifacts","softQuota":{"type":"spaceUsedQuota","limit":5000000000}}
+        """;
+    mvc.perform(post(path + "/file").contentType(MediaType.APPLICATION_JSON).content(body))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(path + "/file").contentType(MediaType.APPLICATION_JSON).content(body))
+        .andExpect(status().isBadRequest());
+    var record = dao.findByName("data").orElseThrow();
+    org.mockito.Mockito.when(stats.blobStoreUsage()).thenReturn(
+        Map.of(record.id(), new BlobStoreUsage(1, 6000000000L, 0, 0)));
+    assertEquals("artifacts", controller.nexusStore("file", "data").get("path"));
+    assertEquals(true, controller.quotaStatus("data").get("isViolation"));
+    assertEquals("File", controller.nexusStores().getFirst().get("type"));
+    assertEquals(BigInteger.ONE, controller.nexusStores().getFirst().get("blobCount"));
+    controller.update(record.id(), fileRequest("data", "artifacts"));
+    assertEquals(Map.of("type", "spaceUsedQuota", "limit", 5000000000L),
+        controller.nexusStore("file", "data").get("softQuota"));
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+        () -> controller.nexusStore("s3", "data")).getStatusCode());
+    assertEquals(HttpStatus.NOT_IMPLEMENTED, assertThrows(ResponseStatusException.class,
+        () -> controller.nexusStore("google", "data")).getStatusCode());
+    assertThrows(ResponseStatusException.class,
+        () -> controller.updateNexusStore("file", "data", Map.of("name", "different", "path", "artifacts")));
+    for (var quota : List.of(Map.of("type", "unknown", "limit", 10), Map.of("type", "spaceUsedQuota", "limit", -1))) {
+      assertThrows(ResponseStatusException.class, () -> controller.updateNexusStore(
+          "file", "data", Map.of("path", "artifacts", "softQuota", quota)));
+    }
+    controller.updateNexusStore("file", "data", Map.of("path", "artifacts",
+        "softQuota", Map.of("type", "spaceRemainingQuota", "limit", 1)));
+    assertEquals(false, controller.quotaStatus("data").get("isViolation"));
+    controller.updateNexusStore("file", "data", Map.of("path", "artifacts"));
+    assertTrue(controller.quotaStatus("data").get("message").toString().contains("no quota"));
+    org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "in use"))
+        .doNothing().when(deletion).deleteEmpty(record.id());
+    mvc.perform(delete(path + "/data")).andExpect(status().isBadRequest());
+    mvc.perform(delete(path + "/data")).andExpect(status().isNoContent());
+    mvc.perform(delete(path + "/missing")).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void nexusS3SettingsAreNameBasedAndDoNotProbeOrExposeCredentials() {
+    var dao = new InMemoryBlobStoreDao();
+    var admin = mock(S3BlobStoreAdmin.class);
+    var controller = s3Controller(dao, new S3StorageProperties(), admin);
+    var bucket = Map.of("name", "artifacts", "region", "eu-west-1", "prefix", "packages");
+    var advanced = Map.of("endpoint", "https://s3.example.org", "forcePathStyle", true);
+    var config = new LinkedHashMap<String, Object>();
+    config.put("bucket", bucket);
+    config.put("advancedConnection", advanced);
+    config.put("security", Map.of("accessKeyId", "access-id", "secretAccessKey", "test-key"));
+    assertEquals(HttpStatus.CREATED, controller.createNexusStore("s3",
+        Map.of("name", "store", "bucketConfiguration", config)).getStatusCode());
+    var result = controller.nexusStore("s3", "store");
+    assertEquals("S3", result.get("type"));
+    assertEquals(Map.of("bucket", bucket, "advancedConnection", advanced), result.get("bucketConfiguration"));
+    assertFalse(result.toString().contains("test-key"));
+    controller.updateNexusStore("s3", "store", result);
+    assertEquals("test-key", dao.findByName("store").orElseThrow().attributes().get("secretKey"));
+    config.put("security", Map.of("accessKeyId", "access-id", "secretAccessKey", "****"));
+    controller.updateNexusStore("s3", "store", Map.of("bucketConfiguration", config));
+    assertEquals("test-key", dao.findByName("store").orElseThrow().attributes().get("secretKey"));
+    config.put("security", Map.of("role", "unknown"));
+    assertThrows(ResponseStatusException.class, () -> controller.updateNexusStore("s3", "store",
+        Map.of("bucketConfiguration", config)));
+    assertThrows(ResponseStatusException.class, () -> controller.createNexusStore("group", Map.of("name", "x")));
+    org.mockito.Mockito.verifyNoInteractions(admin);
+  }
+
+  @Test
+  void nexusAzureAuthenticationUsesTheExistingCredentialModes() {
+    var dao = new InMemoryBlobStoreDao();
+    var controller = azureController(dao);
+    var config = new LinkedHashMap<String, Object>();
+    config.put("accountName", "testaccount");
+    config.put("containerName", "testcontainer");
+    config.put("authentication", Map.of("authenticationMethod", "ACCOUNTKEY", "accountKey", "private-key"));
+    assertEquals(HttpStatus.CREATED, controller.createNexusStore("azure", Map.of(
+        "name", "cloud", "bucketConfiguration", config)).getStatusCode());
+    assertFalse(controller.nexusStore("azure", "cloud").toString().contains("private-key"));
+    for (String mode : List.of("MANAGEDIDENTITY", "ENVIRONMENTVARIABLE")) {
+      config.put("authentication", Map.of("method", mode));
+      controller.updateNexusStore("azure", "cloud", Map.of("bucketConfiguration", config));
+      assertTrue(controller.nexusStore("azure", "cloud").toString().contains(mode));
+    }
+    config.put("authentication", Map.of("method", "unsupported"));
+    assertThrows(ResponseStatusException.class,
+        () -> controller.updateNexusStore("azure", "cloud", Map.of("bucketConfiguration", config)));
+  }
 
   @Test
   void deleteEndpointReturnsNoContentOrAUsefulConflict() throws Exception {
@@ -229,6 +335,64 @@ class BlobStoresControllerTest {
   }
 
   @Test
+  void rejectsEveryBackendChangeBeforeValidatingSettingsEvenOnEmptyStores() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var mvc = MockMvcBuilders.standaloneSetup(azureController(dao)).build();
+    var engines = Map.of("file", "file", "azure", "azure", "aws-s3", "s3", "oss-native", "s3");
+    for (var from : engines.entrySet()) {
+      long id = dao.insert(new BlobStoreRecord(null, from.getKey(), from.getValue(), null, null,
+          null, "", Map.of("engine", from.getKey())));
+      var original = dao.findById(id).orElseThrow();
+      for (var to : engines.entrySet()) {
+        if (from.equals(to)) continue;
+        mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"type":"%s","engine":"%s"}
+                """.formatted(to.getValue(), to.getKey())))
+            .andExpect(status().isConflict())
+            .andExpect(jsonField("message",
+                "Blob store type and engine cannot be changed after creation. Create a new blob store instead."));
+        assertEquals(original, dao.findById(id).orElseThrow());
+      }
+    }
+  }
+
+  @Test
+  void validatesBothSelectorsAndKeepsTheStoredEngineForSettingsOnlyEdits() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var admin = mock(S3BlobStoreAdmin.class);
+    var controller = s3Controller(dao, new S3StorageProperties(), admin);
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    long id = dao.insert(new BlobStoreRecord(null, "oss", "s3", "https://oss.example.org", "cn-hangzhou",
+        "bucket", "", Map.of("engine", "oss", "accessKey", "ak", "secretKey", "sk")));
+    String path = "/internal/blob-stores/" + id;
+    for (String change : List.of(
+        "{\"type\":\"file\"}",
+        "{\"engine\":\"aws-s3\"}",
+        "{\"type\":\"s3\",\"engine\":\"azure\"}",
+        "{\"type\":\"azure\",\"engine\":\"oss-native\"}")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(change))
+          .andExpect(status().isConflict());
+    }
+    mvc.perform(put("/service/rest/v1/blobstores/file/oss").contentType(MediaType.APPLICATION_JSON)
+        .content("{\"path\":\"other\"}")).andExpect(status().isNotFound());
+    long awsId = dao.insert(new BlobStoreRecord(null, "aws", "s3", null, null, null, "",
+        Map.of("engine", "aws-s3")));
+    mvc.perform(put("/internal/blob-stores/" + awsId).contentType(MediaType.APPLICATION_JSON)
+        .content("{\"engine\":\"unknown\"}")).andExpect(status().isConflict());
+    org.mockito.Mockito.verifyNoInteractions(admin);
+    for (String selector : List.of("", "\"engine\":\"oss-native\",")) {
+      mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("""
+          {%s"endpoint":"https://oss.example.org","region":"cn-hangzhou","bucket":"bucket","prefix":"updated"}
+          """.formatted(selector))).andExpect(status().isOk()).andExpect(jsonField("engine", "oss-native"));
+      var saved = dao.findById(id).orElseThrow();
+      assertEquals("oss", saved.storedEngine());
+      assertEquals("sk", saved.attributes().get("secretKey"));
+      assertEquals("updated", saved.prefix());
+    }
+  }
+
+  @Test
   void awsCreateAcceptsAbsentEmptyAndBlankCredentialsAndRejectsPartialPairs() throws Exception {
     InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
     var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, new S3StorageProperties(), null)).build();
@@ -253,6 +417,68 @@ class BlobStoresControllerTest {
         .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"default\"")))
         .andExpect(status().isBadRequest());
     assertEquals(2, dao.list().size());
+  }
+
+  @Test
+  void ossRolesRequireAnExplicitOssSourceAndRejectKeyMaterial() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, new S3StorageProperties(), null)).build();
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      String source = ", \"credentialSource\":\"" + role + "\"";
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("bad", "aws-s3", source))).andExpect(status().isBadRequest());
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("bad", "oss-native", source + ", \"accessKey\":\"ak\", \"secretKey\":\"sk\"")))
+          .andExpect(status().isBadRequest());
+      mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request(role, "oss-native", source)))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role))
+          .andExpect(jsonField("accessKeyConfigured", false)).andExpect(jsonField("secretConfigured", false));
+      assertEquals(role, dao.findByName(role).orElseThrow().attributes().get("credentialSource"));
+    }
+    assertEquals(2, dao.list().size());
+  }
+
+  @Test
+  void ossRoleEditsClearKeysSurviveSettingsUpdatesAndReachTheProbe() throws Exception {
+    var dao = new InMemoryBlobStoreDao();
+    var defaults = new S3StorageProperties();
+    defaults.setAccessKey("global-ak");
+    defaults.setSecretKey("global-sk");
+    var admin = mock(S3BlobStoreAdmin.class);
+    var summary = new S3BucketSummary("oss", "", "cn-hangzhou", "bucket", "Started", true, 0, 0, "");
+    org.mockito.Mockito.when(admin.summary(org.mockito.ArgumentMatchers.any())).thenReturn(summary);
+    org.mockito.Mockito.when(admin.probeReadWrite(org.mockito.ArgumentMatchers.any()))
+        .thenReturn(new S3ProbeResult(true, "dev/probe", "OK", summary));
+    var mvc = MockMvcBuilders.standaloneSetup(s3Controller(dao, defaults, admin)).build();
+    mvc.perform(post("/internal/blob-stores").contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native", ", \"accessKey\":\"ak\", \"secretKey\":\"sk\"")))
+        .andExpect(status().isOk()).andExpect(jsonField("credentialSource", "static"));
+    long id = dao.findByName("oss").orElseThrow().id();
+    for (String role : List.of("ecs-ram-role", "oidc-role-arn")) {
+      mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"" + role + "\"")))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role));
+      mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+          .content(s3Request("oss", "oss-native", ", \"prefix\":\"team\", \"secretKey\":\"\"")))
+          .andExpect(status().isOk()).andExpect(jsonField("credentialSource", role))
+          .andExpect(jsonField("secretConfigured", false));
+      var attributes = dao.findById(id).orElseThrow().attributes();
+      assertEquals("", attributes.get("accessKey"));
+      assertEquals("", attributes.get("secretKey"));
+      mvc.perform(post("/internal/blob-stores/" + id + "/check"))
+          .andExpect(status().isOk()).andExpect(jsonField("ok", true));
+      verify(admin).probeReadWrite(argThat(config -> config.credentialSource().id().equals(role)
+          && config.accessKey().isEmpty() && config.secretKey().isEmpty()));
+    }
+    mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native", ", \"credentialSource\":\"static\"")))
+        .andExpect(status().isBadRequest());
+    mvc.perform(put("/internal/blob-stores/" + id).contentType(MediaType.APPLICATION_JSON)
+        .content(s3Request("oss", "oss-native",
+            ", \"credentialSource\":\"static\", \"accessKey\":\"new-ak\", \"secretKey\":\"new-sk\"")))
+        .andExpect(status().isOk()).andExpect(jsonField("credentialSource", "static"));
+    assertEquals("new-sk", dao.findById(id).orElseThrow().attributes().get("secretKey"));
   }
 
   @Test

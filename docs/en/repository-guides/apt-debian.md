@@ -28,7 +28,18 @@ semantics:
 | Valid Until days | Optional, `0`-`3650` | Applies to locally re-signed Release metadata |
 | Origin / Label | Defaults to `kkRepo` | Applies to locally re-signed Release metadata |
 
-Distribution, component, and architecture values are validated path segments. A hosted upload whose
+Nexus can store `*` as the Distribution of a hosted repository. After migration, Admin and
+REST show the original value. An upgrade needs no database edits or repeat migration. Choose
+the actual distribution (for example, `bookworm`) before importing packages, uploading, or
+rebuilding metadata. kkRepo never creates a suite named `*`. New hosted repositories still
+require a named distribution.
+
+APT proxies preserve a standalone `*` in the Distribution field during Nexus migration and REST
+updates. Leave **Enforce distribution** off to serve multiple distributions. With enforcement on,
+the configured value is matched literally, so `*` blocks requests for named distributions.
+Specify a concrete distribution such as `bookworm` when rebuilding metadata.
+
+Distribution names, components, and architectures must be safe path segments. A hosted upload whose
 control archive architecture is neither `all` nor one of the configured architectures is rejected.
 
 ## Signing Keys
@@ -54,10 +65,30 @@ endpoint. Do not put private key JSON or passphrases in shell history. Private m
 with the configured kkrepo credential secret, never returned by the API, and must be recoverable
 with the same secret after a restore.
 
-Rotation stores the new key and synchronously rebuilds signed metadata. Until that rebuild commits,
-clients continue to receive the previous complete snapshot. `/gpg.key` returns the retained current
-and previous public keys so clients can survive an orderly rotation; distribute the refreshed
-keyring before retiring the old trust anchor.
+The internal rotation endpoint stores the new key and rebuilds signed metadata synchronously.
+Until that rebuild commits, clients continue to receive the previous complete snapshot.
+`/gpg.key` returns the current and previous public keys. Distribute the refreshed keyring
+before retiring the old trust anchor.
+
+### Nexus REST and Terraform
+
+For a hosted repository, include the ASCII-armored OpenPGP private key in `aptSigning.keypair`
+and its optional passphrase in `aptSigning.passphrase` on `POST /service/rest/v1/repositories/apt/hosted`
+or `PUT /service/rest/v1/repositories/apt/hosted/{name}`. An invalid key or passphrase returns
+`400` and rolls back the repository change. Omitting the block preserves the current key on
+update and keeps automatic key generation available on creation.
+
+The settings response masks the key as `****` and omits the passphrase. Sending the mask back
+on an update keeps the key. Reapplying the same key and settings leaves the signing revision
+and published metadata unchanged. A new signing key queues the affected distributions for
+background publication after commit. Check the active key and each suite's signing revision
+at `GET /internal/repositories/{name}/apt/status` before retiring the previous key.
+
+For a non-flat proxy, sending `aptSigning` to `POST /service/rest/v1/repositories/apt/proxy`
+or its named `PUT` endpoint enables `RESIGN`. Clients must trust the local signing key.
+The first request can take longer because it validates the upstream indexes and packages
+before publishing the local archive. See [Proxy Modes](#proxy-modes) for size limits.
+A proxy created without this block defaults to `PASSTHROUGH`. Flat proxies reject signing.
 
 ## Configure APT Clients
 

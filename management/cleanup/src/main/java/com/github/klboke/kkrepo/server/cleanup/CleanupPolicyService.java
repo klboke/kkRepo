@@ -7,7 +7,9 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.CleanupSch
 import com.github.klboke.kkrepo.persistence.jdbc.api.CleanupPolicyDao.TargetRepository;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.cleanup.CleanupPolicyCapabilities.FormatCapability;
+import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -27,7 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class CleanupPolicyService {
+public class CleanupPolicyService implements RepositoryCleanupBindings {
   static final int DEFAULT_SCAN_LIMIT = 1_000;
   static final int DEFAULT_DELETE_LIMIT = 100;
   static final int MAX_SCAN_LIMIT = 10_000;
@@ -81,6 +83,43 @@ public class CleanupPolicyService {
     this.scheduleManager = scheduleManager;
     this.usageTracking = usageTracking;
     this.clock = clock;
+  }
+
+  @Override
+  @Transactional
+  public void replacePolicies(long repositoryId, RepositoryFormat format, List<String> names) {
+    var wanted = new LinkedHashSet<>(names);
+    if (wanted.size() != names.size()) throw new RepositoryValidationException("Duplicate cleanup policy");
+    var current = cleanupDao.repositoryPolicyNames(repositoryId).getOrDefault(repositoryId, List.of());
+    if (wanted.equals(Set.copyOf(current))) return;
+    var changed = cleanupDao.listPolicies().stream()
+        .filter(p -> p.format() == format && wanted.contains(p.name()) != current.contains(p.name()))
+        .sorted(Comparator.comparing(CleanupPolicy::id)).toList();
+    var resolved = new LinkedHashSet<>(current);
+    for (var policy : changed) {
+      if (wanted.contains(policy.name())) resolved.add(policy.name());
+      else resolved.remove(policy.name());
+    }
+    if (!resolved.equals(wanted)) throw new RepositoryValidationException("Unknown cleanup policy for " + format);
+    for (var policy : changed) {
+      var targets = new LinkedHashSet<Long>();
+      cleanupDao.listTargets(policy.id()).forEach(t -> targets.add(t.id()));
+      if (wanted.contains(policy.name())) targets.add(repositoryId);
+      else targets.remove(repositoryId);
+      var schedule = cleanupDao.findSchedule(policy.id())
+          .map(s -> new ScheduleCommand(s.cronExpression(), s.timeZone(), s.enabled())).orElse(null);
+      try {
+        // A target change must pause scheduled deletion, just as an edit in the UI does.
+        update(policy.id(), new PolicyCommand(policy.name(), format, policy.notes(), policy.criteria(),
+            List.copyOf(targets), policy.scanLimitPerRepository(), policy.deleteLimitPerRepository(),
+            schedule, policy.revision()));
+      } catch (CleanupValidationException error) {
+        throw new RepositoryValidationException(error.getMessage());
+      } catch (CleanupRevisionConflictException | CleanupNotFoundException conflict) {
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.CONFLICT, "Cleanup policy changed. Refresh before retrying.");
+      }
+    }
   }
 
   public List<PolicyView> list() {
@@ -158,7 +197,7 @@ public class CleanupPolicyService {
     if (command.revision() != existing.revision()) {
       throw new CleanupRevisionConflictException(policyId, existing.revision());
     }
-    ValidatedCommand validated = validate(command, policyId);
+    ValidatedCommand validated = validate(command, existing);
     List<Long> previousTargets = cleanupDao.listTargets(policyId).stream()
         .map(TargetRepository::id).sorted().toList();
     List<Long> nextTargets = validated.repositoryIds().stream().sorted().toList();
@@ -292,7 +331,7 @@ public class CleanupPolicyService {
     return value == null ? clock.instant() : value;
   }
 
-  private ValidatedCommand validate(PolicyCommand command, Long policyId) {
+  private ValidatedCommand validate(PolicyCommand command, CleanupPolicy existing) {
     if (command == null) {
       throw new CleanupValidationException("request body is required");
     }
@@ -306,13 +345,22 @@ public class CleanupPolicyService {
     if (!capabilities.supportsExecute(command.format())) {
       throw new CleanupValidationException("Automatic cleanup is not supported for format " + command.format());
     }
-    Map<String, Object> criteria = command.criteria() == null
-        ? Map.of()
-        : Collections.unmodifiableMap(new java.util.LinkedHashMap<>(command.criteria()));
+    Map<String, Object> criteria = new LinkedHashMap<>(
+        command.criteria() == null ? Map.of() : command.criteria());
     if (criteria.containsKey("includeNeverDownloaded")) {
       throw new CleanupValidationException("unsupported cleanup criterion: includeNeverDownloaded");
     }
-    criteria = CleanupCriteria.forFormat(criteria, command.format(), capabilities).storedRules(criteria);
+    // Only new policies default to the fallback. An omitted flag on edit preserves the saved
+    // behavior, including legacy policies and requests from an older admin console.
+    if (criteria.get("lastDownloadedOlderThanDays") != null
+        && !criteria.containsKey(CleanupCriteria.DOWNLOAD_FALLBACK)
+        && (existing == null || Boolean.TRUE.equals(existing.criteria().get(CleanupCriteria.DOWNLOAD_FALLBACK)))) {
+      criteria.put(CleanupCriteria.DOWNLOAD_FALLBACK, true);
+    }
+    CleanupCriteria parsed = CleanupCriteria.forFormat(criteria, command.format(), capabilities);
+    // Preserve the exact representation of unchanged legacy policies so their schedules stay active.
+    criteria.remove(CleanupCriteria.DOWNLOAD_FALLBACK, false);
+    criteria = parsed.storedRules(Collections.unmodifiableMap(criteria));
     int scanLimit = command.scanLimitPerRepository() == null
         ? DEFAULT_SCAN_LIMIT
         : CleanupCriteria.executionLimit(command.scanLimitPerRepository(), MAX_SCAN_LIMIT, "scanLimitPerRepository");
@@ -357,7 +405,7 @@ public class CleanupPolicyService {
         scanLimit,
         deleteLimit,
         schedule,
-        policyId);
+        existing == null ? null : existing.id());
   }
 
   private ScheduleCommand validateSchedule(ScheduleCommand schedule) {

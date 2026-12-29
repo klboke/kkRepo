@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.blob.BlobTransactionCleanup;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
@@ -542,14 +543,19 @@ class RawAssetWriter {
         if (key != null && value != null) mergedAssetAttributes.put(key, value);
       });
     }
-    Map<String, Object> assetAttrs = Map.copyOf(mergedAssetAttributes);
+    // Verification is per repository and path. Never attach it to a deduplicated blob.
+    NexusLikeCacheInfo verification = extraBlobAttributes != null
+        && extraBlobAttributes.get(NexusLikeCacheInfo.ATTR_CACHE) instanceof NexusLikeCacheInfo info ? info : null;
+    Map<String, Object> assetAttrs = verification == null ? Map.copyOf(mergedAssetAttributes)
+        : NexusLikeCacheInfo.applyToAttributes(mergedAssetAttributes, verification);
 
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path);
     if (existing.isPresent() && onConflict != OnConflict.REPLACE) {
       onConflict.check(path);
       AssetRecord prior = existing.orElseThrow();
-      if (!assetAttrs.equals(prior.attributes())) {
+      if (!sameAssetAttributes(assetAttrs, prior.attributes())) {
         assetDao.updateAssetAttributes(prior.id(), assetAttrs);
+        assetMetadataCache.evictAfterCommit(runtime.id(), path);
         prior = new AssetRecord(
             prior.id(), prior.repositoryId(), prior.componentId(), prior.assetBlobId(),
             prior.format(), prior.path(), prior.pathHash(), prior.name(), prior.kind(),
@@ -570,7 +576,7 @@ class RawAssetWriter {
     }
     if (extraBlobAttributes != null) {
       extraBlobAttributes.forEach((key, value) -> {
-        if (value != null) blobAttrs.put(key, value);
+        if (value != null && value != verification) blobAttrs.put(key, value);
       });
     }
     AssetBlobRecord persistedBlob = reusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes)
@@ -668,6 +674,21 @@ class RawAssetWriter {
     }
     assetMetadataCache.evictAfterCommit(runtime.id(), path);
     return new Stored(persistedAsset, persistedBlob, digests, created, responseFile);
+  }
+
+  private static boolean sameAssetAttributes(
+      Map<String, Object> incoming, Map<String, Object> persisted) {
+    if (persisted == null || incoming.size() != persisted.size()) return false;
+    for (var entry : incoming.entrySet()) {
+      Object value = entry.getValue();
+      Object stored = persisted.get(entry.getKey());
+      if (value.equals(stored)) continue;
+      // JSON can round-trip a small Long (e.g. expectedSize) as an Integer.
+      if (value instanceof Long l && stored instanceof Integer i && l.longValue() == i.longValue()) continue;
+      if (value instanceof Integer i && stored instanceof Long l && i.longValue() == l.longValue()) continue;
+      return false;
+    }
+    return true;
   }
 
   private Stored existingAsset(

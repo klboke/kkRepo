@@ -108,6 +108,8 @@ public interface SecurityScanDao {
    * <p>The recent window gives rolling-upgrade writes from an older binary a fast path even after
    * the cyclic primary-key cursor passed their assets. The bounded cyclic page is the
    * correctness backstop for long transactions, null timestamps, and any other missed event.
+   *
+   * <p>Also requeues npm scans that replicas with a different subject identity cancelled.
    */
   ReconciliationPage reconcileArtifactChanges(
       long afterAssetId, Instant recentSince, int maxRecentItems, int maxPageItems);
@@ -261,6 +263,9 @@ public interface SecurityScanDao {
   List<SbomComponent> listSbomComponents(long sbomId, long afterId, int maxItems);
 
   ScanRun insertRunOrFindExisting(ScanRun run);
+
+  /** Publishes the immutable run and its findings together. Replays only read the winning result. */
+  ScanRun publishRun(ScanRun run, List<ScanFinding> findings);
 
   Optional<ScanRun> findRun(long runId);
 
@@ -459,7 +464,9 @@ public interface SecurityScanDao {
 
   /**
    * Pages through snapshot mismatches and first-scan observation failures. Already scheduled
-   * rows count towards the page limit so the cursor can advance through a large backlog.
+   * rows count towards the page limit so the cursor can advance through a large backlog. A rematch
+   * that exhausted its attempts also counts as scheduled for one hour, so a permanently broken
+   * artifact cannot occupy the scanner while a transient outage still recovers.
    */
   List<SnapshotRematchCandidate> listSnapshotRematchCandidates(
       long profileId, long profileRevision, long scannerSnapshotId, long afterAssetId, int maxItems);

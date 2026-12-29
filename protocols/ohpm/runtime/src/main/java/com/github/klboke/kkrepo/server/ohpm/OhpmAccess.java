@@ -87,7 +87,7 @@ public class OhpmAccess implements OhpmAuthorization {
       } : request;
       var subject = authentication.authenticateOhpmFresh(credentials);
       if (subject.isEmpty() && !explicit && action == PermissionAction.READ) {
-        subject = authentication.authenticateAnonymousFresh();
+        subject = authentication.authenticateAnonymousFresh(request);
       }
       if (subject.isEmpty()) throw new OhpmException(401, "Authentication required");
       request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject.get());

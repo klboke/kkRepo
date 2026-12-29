@@ -1,3 +1,4 @@
+import { invalidTime, localDateTime, setDateTime } from "#ui-shared/date-time.js";
 import { escapeHtml } from "../controls/display.js";
 import { showToast } from "../controls/toast.js";
 import { displaySource } from "../security/access.js";
@@ -14,23 +15,47 @@ function auditLogParams(page = auditLogPage.page) {
   const fields = [
     ["q", "audit-log-query"],
     ["actorUserId", "audit-log-actor"],
-    ["outcome", "audit-log-outcome"],
-    ["from", "audit-log-from"],
-    ["to", "audit-log-to"]
+    ["outcome", "audit-log-outcome"]
   ];
   fields.forEach(([name, id]) => {
     const value = document.getElementById(id).value.trim();
     if (value) params.set(name, value);
   });
+  const from = document.getElementById("audit-log-from");
+  const to = document.getElementById("audit-log-to");
+  const start = localDateTime(from.value);
+  const end = localDateTime(to.value);
+  if (start === null || end === null) {
+    invalidTime(start === null ? from : to);
+    return null;
+  }
+  if (start && end && Date.parse(start + "Z") > Date.parse(end + "Z")) {
+    invalidTime(to, "End time must be at or after start time");
+    return null;
+  }
+  if (start) params.set("from", start);
+  if (end) params.set("to", end);
   return params;
 }
 
 async function loadAuditLogs(page = 0) {
+  const params = auditLogParams(page);
+  if (!params) return;
   try {
-    const response = await fetch(`/internal/security/audit-log?${auditLogParams(page).toString()}`, {
+    const response = await fetch(`/internal/security/audit-log?${params}`, {
       cache: "no-store"
     });
     if (!response.ok) throw new Error(await responseErrorMessage(response));
+    const zone = response.headers.get("X-kkRepo-Audit-Time-Zone");
+    if (zone) {
+      // Older replicas may omit the header. Keep a known zone until the next valid one.
+      try {
+        document.getElementById("audit-log-filter-form").dataset.timeZone =
+          new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+      }
+    }
     const payload = await response.json();
     auditLogPage = {
       total: Number(payload.total) || 0,
@@ -117,12 +142,12 @@ function resetAuditLogFilters() {
   [
     "audit-log-query",
     "audit-log-actor",
-    "audit-log-outcome",
-    "audit-log-from",
-    "audit-log-to"
+    "audit-log-outcome"
   ].forEach((id) => {
     document.getElementById(id).value = "";
   });
+  setDateTime(document.getElementById("audit-log-from"), "");
+  setDateTime(document.getElementById("audit-log-to"), "");
   loadAuditLogs(0);
 }
 

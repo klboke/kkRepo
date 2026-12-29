@@ -69,6 +69,8 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
     return uri.startsWith("/internal/")
         || legacyUi.csrfProtectedPath(uri)
         || uri.startsWith("/service/rest/v1/security/")
+        || SecurityRequestPath.repositories(uri)
+        || SecurityRequestPath.blobStores(uri)
         || uri.equals("/service/rest/v1/routing-rules")
         || uri.startsWith("/service/rest/v1/routing-rules/");
   }

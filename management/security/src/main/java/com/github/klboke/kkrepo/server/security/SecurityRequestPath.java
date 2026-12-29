@@ -22,6 +22,17 @@ final class SecurityRequestPath {
     return path.toString();
   }
 
+  static boolean repositories(String uri) {
+    return uri.equals("/service/rest/v1/repositories")
+        || uri.startsWith("/service/rest/v1/repositories/")
+        || uri.equals("/service/rest/v1/repositorySettings");
+  }
+
+  static boolean blobStores(String uri) {
+    return uri.equals("/service/rest/v1/blobstores")
+        || uri.startsWith("/service/rest/v1/blobstores/");
+  }
+
   static String rawPath(HttpServletRequest request) {
     String uri = request.getRequestURI();
     String contextPath = request.getContextPath();

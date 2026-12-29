@@ -228,6 +228,8 @@ async function loadBlobStores(options = {}) {
 function blobStoreFormPayload() {
   const engine = document.getElementById("blobstore-engine").value;
   if (engine === "azure") return azureBlobStoreFormPayload();
+  const credentialSource = blobStoreCredentialSource();
+  const sendKeys = engine !== "file" && credentialSource === "static";
   return {
     name: document.getElementById("blobstore-name").value.trim(),
     type: engine === "file" ? "file" : "s3",
@@ -237,9 +239,9 @@ function blobStoreFormPayload() {
     bucket: document.getElementById("blobstore-bucket").value.trim(),
     prefix: document.getElementById("blobstore-prefix").value.trim(),
     path: document.getElementById("blobstore-path").value.trim(),
-    credentialSource: blobStoreCredentialSource(),
-    accessKey: blobStoreCredentialSource() === "default" ? "" : document.getElementById("blobstore-access-key").value.trim(),
-    secretKey: blobStoreCredentialSource() === "default" ? "" : document.getElementById("blobstore-secret-key").value,
+    credentialSource,
+    accessKey: sendKeys ? document.getElementById("blobstore-access-key").value.trim() : "",
+    secretKey: sendKeys ? document.getElementById("blobstore-secret-key").value : "",
     pathStyleAccess: document.getElementById("blobstore-path-style").checked
   };
 }
@@ -287,8 +289,11 @@ function azureTokenFileVisible(credentialType) {
 }
 
 function blobStoreCredentialSource() {
-  return document.getElementById("blobstore-engine").value === "aws-s3"
-    ? document.getElementById("blobstore-credential-source").value : "static";
+  const engine = document.getElementById("blobstore-engine").value;
+  const source = document.getElementById("blobstore-credential-source").value;
+  if (engine === "aws-s3" && source === "default") return source;
+  if (engine === "oss-native" && (source === "ecs-ram-role" || source === "oidc-role-arn")) return source;
+  return "static";
 }
 
 function activeBlobStoreRequiredFields() {
@@ -298,7 +303,7 @@ function activeBlobStoreRequiredFields() {
   return (fileMode ? blobStoreFileRequiredFields : blobStoreS3RequiredFields)
     .filter((field) => !(
       (field.id === "blobstore-access-key" || field.id === "blobstore-secret-key")
-      && (blobStoreCredentialSource() === "default"
+      && (blobStoreCredentialSource() !== "static"
         || (blobStoreFormMode === "edit" && document.getElementById(field.id).dataset.configured === "true"))
     ));
 }
@@ -413,9 +418,12 @@ function refreshBlobStoreEngineControls() {
   const fileMode = engine === "file";
   const azureMode = engine === "azure";
   const source = document.getElementById("blobstore-credential-source");
-  source.disabled = engine !== "aws-s3";
-  if (engine === "oss-native") source.value = "static";
-  const defaultCredentials = blobStoreCredentialSource() === "default";
+  source.disabled = fileMode || azureMode;
+  document.querySelectorAll("#blobstore-credential-source option[data-engine]").forEach((option) => {
+    option.hidden = option.dataset.engine !== engine;
+  });
+  if (!source.disabled) source.value = blobStoreCredentialSource();
+  const hideKeys = fileMode || azureMode || source.value !== "static";
   const credentialType = blobStoreAzureCredentialType();
   const pathStyle = document.getElementById("blobstore-path-style");
   const pathInput = document.getElementById("blobstore-path");
@@ -450,15 +458,15 @@ function refreshBlobStoreEngineControls() {
   ["blobstore-endpoint", "blobstore-bucket", "blobstore-prefix"].forEach((id) => {
     document.getElementById(id).disabled = fileMode;
   });
-  ["blobstore-region", "blobstore-access-key", "blobstore-secret-key", "blobstore-path-style"].forEach((id) => {
+  ["blobstore-region", "blobstore-path-style"].forEach((id) => {
     document.getElementById(id).disabled = fileMode || azureMode;
   });
   document.querySelectorAll(".static-credentials").forEach((element) => {
-    element.hidden = fileMode || azureMode || defaultCredentials;
+    element.hidden = hideKeys;
   });
   ["blobstore-access-key", "blobstore-secret-key"].forEach((id) => {
     const input = document.getElementById(id);
-    input.disabled = fileMode || azureMode || defaultCredentials;
+    input.disabled = hideKeys;
     input.classList.remove("is-invalid");
     input.setAttribute("aria-invalid", "false");
   });
@@ -509,14 +517,15 @@ function setBlobStoreFieldLabel(id, label) {
   if (element) element.textContent = label;
 }
 
-function showCreateBlobStoreForm() {
+function showCreateBlobStoreForm({ fixedName = "" } = {}) {
   blobStoreFormMode = "create";
   editingBlobStoreId = null;
   setBlobStoreFormTitle("Create blob store", "Create blob store");
   setAccessFieldMode(true);
   setSecretFieldMode(true);
-  document.getElementById("blobstore-name").disabled = false;
-  document.getElementById("blobstore-name").value = "";
+  document.getElementById("blobstore-name").disabled = Boolean(fixedName);
+  document.getElementById("blobstore-name").value = fixedName;
+  document.getElementById("blobstore-engine").disabled = false;
   document.getElementById("blobstore-engine").value = "aws-s3";
   document.getElementById("blobstore-credential-source").value = "default";
   document.getElementById("blobstore-access-key").dataset.configured = "false";
@@ -539,7 +548,7 @@ function showCreateBlobStoreForm() {
   });
   refreshBlobStoreEngineControls();
   clearBlobStoreFormErrors();
-  openFormModal("blobstore-form", "blobstore-name");
+  openFormModal("blobstore-form", fixedName ? "blobstore-engine" : "blobstore-name");
 }
 
 function showEditBlobStoreForm(id) {
@@ -556,6 +565,7 @@ function showEditBlobStoreForm(id) {
   document.getElementById("blobstore-name").disabled = true;
   document.getElementById("blobstore-name").value = store.name || "";
   document.getElementById("blobstore-engine").value = normalizeBlobStoreEngine(store.engine);
+  document.getElementById("blobstore-engine").disabled = true;
   document.getElementById("blobstore-credential-source").value = store.credentialSource || "static";
   document.getElementById("blobstore-access-key").dataset.configured = String(!!store.accessKeyConfigured);
   document.getElementById("blobstore-secret-key").dataset.configured = String(!!store.secretConfigured);
@@ -606,6 +616,7 @@ function hideBlobStoreForm() {
   editingBlobStoreId = null;
   clearBlobStoreFormErrors();
   document.getElementById("blobstore-name").disabled = false;
+  document.getElementById("blobstore-engine").disabled = false;
   setAccessFieldMode(true);
   setSecretFieldMode(true);
   document.getElementById("blobstore-path-style").disabled = false;
@@ -630,7 +641,7 @@ async function postBlobStoreAction(path, options, pendingMessage, successFallbac
     actionMessage = `Operation failed: ${error.message}`;
     tone = "error";
   }
-  await loadBlobStores({ autoCheck: true });
+  await loadBlobStores({ autoCheck: document.getElementById("blobstores-view").classList.contains("is-active") });
   showToast(actionMessage, tone);
   return tone === "ok";
 }
@@ -715,11 +726,13 @@ async function saveBlobStore(event) {
     return;
   }
   const payload = blobStoreFormPayload();
-  if (creating && blobStores.some((store) => store.name === payload.name)) {
+  // The migration dialog checks the required name independently of the cached grid.
+  const nameField = document.getElementById("blobstore-name");
+  if (creating && !nameField.disabled && blobStores.some((store) => store.name === payload.name)) {
     showToast("Blob store name already exists.", "error");
-    document.getElementById("blobstore-name").classList.add("is-invalid");
-    document.getElementById("blobstore-name").setAttribute("aria-invalid", "true");
-    document.getElementById("blobstore-name").focus();
+    nameField.classList.add("is-invalid");
+    nameField.setAttribute("aria-invalid", "true");
+    nameField.focus();
     return;
   }
   const path = creating
@@ -736,6 +749,10 @@ async function saveBlobStore(event) {
     creating ? "Blob store created." : "Blob store updated.");
   if (saved) {
     hideBlobStoreForm();
+    if (creating) {
+      document.getElementById("blobstore-form").dispatchEvent(
+        new CustomEvent("kkrepo:blob-store-created", { detail: { name: payload.name } }));
+    }
   }
 }
 
@@ -764,7 +781,7 @@ async function deleteBlobStore(id) {
 
 function showBlobStoreRepositories(name) {
   const select = document.getElementById("repository-store-filter");
-  select.innerHTML = `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
+  select.innerHTML = `<option value="${escapeHtml(name)}" data-i18n-skip>${escapeHtml(name)}</option>`;
   select.value = name;
   document.getElementById("repository-filter").value = "";
   listState.repositorySort = { key: "totalBytes", direction: "desc" };

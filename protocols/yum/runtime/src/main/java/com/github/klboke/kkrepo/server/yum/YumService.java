@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.protocol.yum.RpmFile;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadata;
 import com.github.klboke.kkrepo.protocol.yum.RpmMetadataParser;
 import com.github.klboke.kkrepo.protocol.yum.YumMetadataDepth;
+import com.github.klboke.kkrepo.protocol.yum.YumPaths;
 import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -56,6 +58,13 @@ public class YumService {
   private final AssetDao assetDao;
   private final BlobStorageRegistry blobStorageRegistry;
   private final RepositoryIndexRebuildDao indexRebuildDao;
+
+  private YumSigningService signing;
+
+  @Autowired
+  void setSigning(YumSigningService signing) {
+    this.signing = signing;
+  }
 
   public YumService(
       RawHostedService hosted,
@@ -77,6 +86,14 @@ public class YumService {
     if (path.isEmpty()) {
       return repositoryInfo(headOnly);
     }
+    if (signing != null && !runtime.isHosted() && path.endsWith("repodata/repomd.xml.asc")) {
+      String root = YumMetadataDepth.metadataRoot(path);
+      if (root != null && path.equals(root + "repodata/repomd.xml.asc")) {
+        var signature = signing.signature(runtime.id(), headOnly,
+            () -> get(runtime, root + "repodata/repomd.xml", false));
+        if (signature.isPresent()) return signature.get();
+      }
+    }
     if (runtime.type() == RepositoryType.GROUP && YumMetadataDepth.metadataRoot(path) != null
         && canAggregateGroupMetadata(runtime)) {
       return groupMetadata(runtime, path, headOnly);
@@ -93,8 +110,9 @@ public class YumService {
       String createdByIp) {
     ensureHosted(runtime);
     String path = normalize(rawPath);
+    boolean rpm = YumPaths.isRpm(path);
     RepositoryResponse response;
-    if (path.endsWith(".rpm")) {
+    if (rpm) {
       if (YumMetadataDepth.root(path, runtime.yumRepodataDepth()) == null) {
         throw new RepositoryExceptions.BadRequestException("RPM path is above the configured Yum repodata depth");
       }
@@ -102,10 +120,13 @@ public class YumService {
           blankToDefault(contentType, contentType(path)), createdBy, createdByIp,
           file -> rpmComponent(runtime, path, file));
     } else {
+      if ("STRICT".equals(runtime.layoutPolicy()) && !YumPaths.isComps(path)) {
+        throw new RepositoryExceptions.LayoutPolicyViolation("Invalid path for a Yum repository: " + path);
+      }
       response = hosted.put(runtime, path, body,
           blankToDefault(contentType, contentType(path)), createdBy, createdByIp);
     }
-    if (path.endsWith(".rpm") || YumMetadataDepth.metadataRoot(path) != null) {
+    if (rpm || YumMetadataDepth.metadataRoot(path) != null) {
       enqueueMetadataRebuild(runtime, path);
     }
     return normalizeHostedPutResponse(response);
@@ -138,7 +159,7 @@ public class YumService {
     ensureHosted(runtime);
     String path = normalize(rawPath);
     RepositoryResponse response = hosted.delete(runtime, path);
-    if (response.status() == 204 && (path.endsWith(".rpm") || YumMetadataDepth.metadataRoot(path) != null)) {
+    if (response.status() == 204 && (YumPaths.isRpm(path) || YumMetadataDepth.metadataRoot(path) != null)) {
       enqueueMetadataRebuild(runtime, path);
     }
     return response;
@@ -232,7 +253,10 @@ public class YumService {
         new RepomdEntry("filelists", "repodata/" + filelists.fileName(), filelists),
         new RepomdEntry("other", "repodata/" + other.fileName(), other));
     if ("repodata/repomd.xml".equals(path)) {
-      byte[] bytes = repomdXml(entries).getBytes(StandardCharsets.UTF_8);
+      // The client fetches the XML and its detached signature in separate requests, possibly
+      // from different replicas. Identical group contents must produce identical XML bytes.
+      long timestamp = rpms.stream().mapToLong(RpmAsset::unixTime).max().orElse(0);
+      byte[] bytes = repomdXml(entries, timestamp).getBytes(StandardCharsets.UTF_8);
       return bytes(bytes, XML_CONTENT_TYPE, headOnly);
     }
     for (RepomdEntry entry : entries) {
@@ -277,11 +301,11 @@ public class YumService {
     List<RpmAsset> assets = new ArrayList<>();
     Map<Long, AssetBlobRecord> blobs = blobsByAssetId(records);
     for (AssetRecord asset : records) {
-      if (!asset.path().endsWith(".rpm") || asset.assetBlobId() == null) continue;
+      if (!YumPaths.isRpm(asset.path()) || asset.assetBlobId() == null) continue;
       AssetBlobRecord blob = blobs.get(asset.assetBlobId());
       if (blob == null) continue;
       RpmCoordinate coordinate = rpmCoordinate(asset.path());
-      Instant lastUpdated = asset.lastUpdatedAt() == null ? Instant.now() : asset.lastUpdatedAt();
+      Instant lastUpdated = asset.lastUpdatedAt() == null ? Instant.EPOCH : asset.lastUpdatedAt();
       RpmMetadata metadata = rpmMetadata(blob, coordinate, lastUpdated);
       assets.add(new RpmAsset(asset.path(), metadata, blob.sha256(), blob.size(), lastUpdated));
     }
@@ -291,7 +315,7 @@ public class YumService {
 
   private Map<Long, AssetBlobRecord> blobsByAssetId(List<AssetRecord> assets) {
     List<Long> blobIds = assets.stream()
-        .filter(asset -> asset.path().endsWith(".rpm"))
+        .filter(asset -> YumPaths.isRpm(asset.path()))
         .map(AssetRecord::assetBlobId)
         .filter(id -> id != null)
         .toList();
@@ -408,7 +432,10 @@ public class YumService {
   }
 
   static String repomdXml(List<RepomdEntry> entries) {
-    long now = Instant.now().getEpochSecond();
+    return repomdXml(entries, Instant.now().getEpochSecond());
+  }
+
+  private static String repomdXml(List<RepomdEntry> entries, long now) {
     StringBuilder xml = new StringBuilder();
     xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.append("<repomd xmlns=\"http://linux.duke.edu/metadata/repo\">\n");
@@ -466,7 +493,7 @@ public class YumService {
 
   static RpmCoordinate rpmCoordinate(String path) {
     String file = path.substring(path.lastIndexOf('/') + 1);
-    if (file.endsWith(".rpm")) file = file.substring(0, file.length() - 4);
+    if (YumPaths.isRpm(file)) file = file.substring(0, file.lastIndexOf('.'));
     int archSep = file.lastIndexOf('.');
     String arch = archSep > 0 && archSep < file.length() - 1 ? file.substring(archSep + 1) : "noarch";
     String nameVersionRelease = archSep > 0 ? file.substring(0, archSep) : file;
@@ -484,7 +511,7 @@ public class YumService {
 
   private static String contentType(String path) {
     String lower = path.toLowerCase(Locale.ROOT);
-    if (lower.endsWith(".rpm")) return RPM_CONTENT_TYPE;
+    if (YumPaths.isRpm(path)) return RPM_CONTENT_TYPE;
     if (lower.endsWith(".xml")) return XML_CONTENT_TYPE;
     if (lower.endsWith(".gz")) return GZIP_CONTENT_TYPE;
     return "application/octet-stream";
@@ -566,7 +593,7 @@ public class YumService {
     return escape(value).replace("\"", "&quot;");
   }
 
-  private static String sha256(byte[] bytes) {
+  static String sha256(byte[] bytes) {
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
       return HexFormat.of().formatHex(digest.digest(bytes));

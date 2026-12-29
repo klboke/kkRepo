@@ -26,6 +26,12 @@ final class NexusRepositorySecurityContributor {
   private NexusRepositorySecurityContributor() {
   }
 
+  static String adminPermission(RepositoryFormat format, String repository, String action) {
+    return "nexus:repository-admin:" + (format == null ? "*" : nexusFormat(format)) + ":"
+        + (repository == null || repository.isBlank() ? "*" : repository) + ":"
+        + (action == null || action.isBlank() ? "*" : action);
+  }
+
   static void ensureRepositoryPrivileges(SecurityDao securityDao, RepositoryFormat format, String repositoryName) {
     for (SecurityPrivilegeRecord record : formatViewPrivileges(format)) {
       securityDao.insertPrivilegeIfAbsent(record);

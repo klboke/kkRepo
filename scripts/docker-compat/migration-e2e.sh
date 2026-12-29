@@ -113,9 +113,10 @@ ANSIBLE_NAMESPACE="${ANSIBLE_MIGRATION_NAMESPACE:-kkrepo}"
 ANSIBLE_COLLECTION="${ANSIBLE_MIGRATION_COLLECTION:-migration_${TAG_SAFE_LC}}"
 ANSIBLE_COLLECTION="${ANSIBLE_COLLECTION:0:64}"
 ANSIBLE_VERSION="${ANSIBLE_MIGRATION_VERSION:-1.2.3}"
-ANSIBLE_PROXY_NAMESPACE="${ANSIBLE_PROXY_MIGRATION_NAMESPACE:-community}"
-ANSIBLE_PROXY_COLLECTION="${ANSIBLE_PROXY_MIGRATION_COLLECTION:-general}"
-ANSIBLE_PROXY_VERSION="${ANSIBLE_PROXY_MIGRATION_VERSION:-10.4.0}"
+ANSIBLE_PROXY_UPSTREAM="${ANSIBLE_COMPAT_UPSTREAM_URL:-https://galaxy.ansible.com/}"
+ANSIBLE_PROXY_NAMESPACE="${ANSIBLE_PROXY_MIGRATION_NAMESPACE:-${ANSIBLE_COMPAT_PROXY_NAMESPACE:-community}}"
+ANSIBLE_PROXY_COLLECTION="${ANSIBLE_PROXY_MIGRATION_COLLECTION:-${ANSIBLE_COMPAT_PROXY_COLLECTION:-general}}"
+ANSIBLE_PROXY_VERSION="${ANSIBLE_PROXY_MIGRATION_VERSION:-${ANSIBLE_COMPAT_PROXY_VERSION:-10.4.0}}"
 ANSIBLE_SECRET_PROXY_USERNAME="${ANSIBLE_SECRET_PROXY_MIGRATION_USERNAME:-ansible-migration-user}"
 ANSIBLE_SECRET_PROXY_SECRET="${ANSIBLE_SECRET_PROXY_MIGRATION_SECRET:-ansible-migration-password-not-for-production}"
 ANSIBLE_FIXTURE_WORKDIR=""
@@ -154,6 +155,11 @@ ALPINE_VERSION="${ALPINE_MIGRATION_VERSION:-1.2.3-r0}"
 ALPINE_DISTRIBUTION="${ALPINE_MIGRATION_DISTRIBUTION:-v3.23}"
 ALPINE_CHANNEL="${ALPINE_MIGRATION_CHANNEL:-main}"
 ALPINE_ARCHITECTURE="${ALPINE_MIGRATION_ARCHITECTURE:-x86_64}"
+ALPINE_SOURCE_URL="${ALPINE_MIGRATION_SOURCE_URL:-http://nexus:8081}"
+ALPINE_SIGNED_UPSTREAM=""
+ALPINE_UPSTREAM_REPOSITORY=""
+ALPINE_PROXY_PACKAGE="kkrepo-alpine-upstream-$TAG_SAFE_LC"
+ALPINE_PROXY_KEY_FILENAME=""
 ALPINE_CLIENT_IMAGE="${ALPINE_MIGRATION_CLIENT_IMAGE:-alpine:3.23}"
 ALPINE_FIXTURE_WORKDIR=""
 ALPINE_FIXTURE_PRIVATE_KEY=""
@@ -362,6 +368,10 @@ cleanup() {
     rmdir "$APT_FIXTURE_WORKDIR" >/dev/null 2>&1 || true
   fi
   if [[ -n "$ALPINE_FIXTURE_WORKDIR" ]]; then
+    if [[ -n "$ALPINE_UPSTREAM_REPOSITORY" ]]; then
+      curl -m 20 -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" -X DELETE \
+        "$NEXUS_URL/service/rest/v1/repositories/$ALPINE_UPSTREAM_REPOSITORY" >/dev/null || true
+    fi
     rm -rf "$ALPINE_FIXTURE_WORKDIR"
   fi
   if [[ -n "$R_FIXTURE_WORKDIR" ]]; then
@@ -1063,10 +1073,14 @@ wait_for_alpine_index() {
   local username="$3"
   local password="$4"
   local output="$5"
+  shift 5
+  if [[ "$#" == 0 ]]; then
+    set -- "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE"
+  fi
   local index_url="$target_url/repository/$repository/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/APKINDEX.tar.gz"
   for ((i = 1; i <= WAIT_TIMEOUT_SECONDS; i++)); do
     if curl -m 30 -fsS -u "$username:$password" "$index_url" -o "$output" 2>/dev/null \
-        && python3 - "$output" "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE" <<'PY'
+        && python3 - "$output" "$@" <<'PY'
 import gzip
 import io
 import pathlib
@@ -1080,7 +1094,7 @@ with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         raise SystemExit(1)
     text = member.read().decode("utf-8")
 names = {line[2:] for line in text.splitlines() if line.startswith("P:")}
-raise SystemExit(0 if set(sys.argv[2:4]) <= names else 1)
+raise SystemExit(0 if set(sys.argv[2:]) <= names else 1)
 PY
     then
       return 0
@@ -1210,7 +1224,7 @@ verify_alpine_repository_definitions() {
   python3 - \
     "$hosted" "$proxy" "$group" "$expected_online" \
     "$ALPINE_KKREPO_REPOSITORY" "$ALPINE_PROXY_KKREPO_REPOSITORY" \
-    "$ALPINE_GROUP_KKREPO_REPOSITORY" <<'PY'
+    "$ALPINE_GROUP_KKREPO_REPOSITORY" "$ALPINE_SIGNED_UPSTREAM" <<'PY'
 import json
 import pathlib
 import sys
@@ -1234,8 +1248,8 @@ for repository, recipe in (
         )
     if (repository.get("alpine") or {}).get("metadataMode") != "RESIGN":
         raise SystemExit(f"migrated Alpine signing mode is invalid: {repository}")
-if (proxy.get("proxy") or {}).get("remoteUrl", "").rstrip("/") != \
-        "https://dl-cdn.alpinelinux.org/alpine":
+expected_remote = sys.argv[8] if expected_online else "https://dl-cdn.alpinelinux.org/alpine/"
+if (proxy.get("proxy") or {}).get("remoteUrl", "").rstrip("/") != expected_remote.rstrip("/"):
     raise SystemExit(f"migrated Alpine proxy remote URL changed: {proxy}")
 upstream_keys = (proxy.get("alpine") or {}).get("upstreamPublicKeys") or []
 if expected_online and not upstream_keys:
@@ -1261,6 +1275,33 @@ alpine_signing_key_count() {
     WHERE r.name IN ($hosted, $proxy, $group)"
 }
 
+# Provision a separate signed origin after migration. The hosted dependency graph
+# must come from the migrated data, and the proxy must contribute a distinct APK.
+prepare_alpine_proxy_upstream() {
+  local name="alpine-upstream-$TAG_SAFE_LC"
+  local payload="$ALPINE_FIXTURE_WORKDIR/upstream.json"
+  local archive="$ALPINE_FIXTURE_WORKDIR/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk"
+  local index="$ALPINE_FIXTURE_WORKDIR/upstream-APKINDEX.tar.gz"
+  python3 - "$ALPINE_FIXTURE_WORKDIR/hosted.json" "$name" >"$payload" <<'PY'
+import json, pathlib, sys
+hosted = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(json.dumps({**hosted, "name": sys.argv[2]}))
+PY
+  create_nexus_alpine_repository hosted "$payload"
+  ALPINE_UPSTREAM_REPOSITORY="$name"
+  ALPINE_SIGNED_UPSTREAM="${ALPINE_SOURCE_URL%/}/repository/$name/"
+  python3 "$PROJECT_ROOT/scripts/ci/create-alpine-e2e-fixture.py" \
+    --output "$archive" --package "$ALPINE_PROXY_PACKAGE" --version "$ALPINE_VERSION" \
+    --architecture noarch --message "Alpine proxy migration $TAG_SAFE_LC" \
+    --signing-key "$ALPINE_FIXTURE_PRIVATE_KEY" --signature-key-name "$ALPINE_PACKAGE_KEY_FILENAME" \
+    >"$ALPINE_FIXTURE_WORKDIR/upstream-package.json"
+  curl -m 90 -fsS -u "$NEXUS_USER:$NEXUS_PASSWORD" \
+    -X PUT -H 'Content-Type: application/vnd.alpine.apk' --data-binary "@$archive" \
+    "$NEXUS_URL/repository/$name/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$(basename "$archive")" >/dev/null
+  wait_for_alpine_index "$NEXUS_URL" "$name" "$NEXUS_USER" "$NEXUS_PASSWORD" "$index" "$ALPINE_PROXY_PACKAGE"
+  ALPINE_PROXY_KEY_FILENAME="$(alpine_index_key_filename "$index")"
+}
+
 import_alpine_signing_key() {
   local repository="$1"
   local payload="$ALPINE_FIXTURE_WORKDIR/key-$repository.json"
@@ -1281,14 +1322,21 @@ PY
     -X PUT -H 'Content-Type: application/json' --data-binary "@$payload" \
     "$KKREPO_URL/internal/repositories/$repository/alpine/signing-key" >/dev/null
   if [[ "$repository" == "$ALPINE_PROXY_KKREPO_REPOSITORY" ]]; then
-    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" <<'PY'
+    # After checking the migrated CDN URL, use the disposable Nexus repository
+    # whose index is signed by the fixture key.
+    python3 - "$ALPINE_FIXTURE_PUBLIC_KEY" "$payload" "$ALPINE_SIGNED_UPSTREAM" \
+      "$ALPINE_PROXY_KEY_FILENAME" <<'PY'
 import json
 import pathlib
 import sys
 
 public_key = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 pathlib.Path(sys.argv[2]).write_text(json.dumps({
-    "alpine": {"upstreamPublicKeys": [public_key]},
+    "alpine": {
+        "verifyUpstreamSignatures": True,
+        "upstreamPublicKeys": [f"filename={sys.argv[4]}\n{public_key}"],
+    },
+    "proxy": {"remoteUrl": sys.argv[3]},
     "online": True,
 }), encoding="utf-8")
 PY
@@ -1301,8 +1349,13 @@ PY
 }
 
 activate_migrated_alpine_repositories() {
+  prepare_alpine_proxy_upstream
   import_alpine_signing_key "$ALPINE_KKREPO_REPOSITORY"
   import_alpine_signing_key "$ALPINE_PROXY_KKREPO_REPOSITORY"
+  # A RESIGN member needs a verified upstream projection before group publication.
+  wait_for_alpine_index \
+    "$KKREPO_URL" "$ALPINE_PROXY_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" \
+    "$ALPINE_FIXTURE_WORKDIR/proxy-APKINDEX.tar.gz" "$ALPINE_PROXY_PACKAGE"
   import_alpine_signing_key "$ALPINE_GROUP_KKREPO_REPOSITORY"
   local namespace="$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE"
   local repository
@@ -1353,7 +1406,12 @@ PY
     activate_migrated_alpine_repositories
   fi
   wait_for_alpine_index \
-    "$target_url" "$ALPINE_GROUP_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" "$index"
+    "$target_url" "$ALPINE_GROUP_KKREPO_REPOSITORY" "$KKREPO_USER" "$KKREPO_PASSWORD" "$index" \
+    "$ALPINE_BASE_PACKAGE" "$ALPINE_APP_PACKAGE" "$ALPINE_PROXY_PACKAGE"
+  curl -m 60 -fsS -u "$(auth)" \
+    "$target_url/repository/$ALPINE_GROUP_KKREPO_REPOSITORY/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk" \
+    -o "$workdir/proxy.apk"
+  cmp "$ALPINE_FIXTURE_WORKDIR/$ALPINE_PROXY_PACKAGE-$ALPINE_VERSION.apk" "$workdir/proxy.apk"
   curl -m 60 -fsS -u "$(auth)" \
     "$target_url/repository/$ALPINE_KKREPO_REPOSITORY/$ALPINE_DISTRIBUTION/$ALPINE_CHANNEL/$ALPINE_ARCHITECTURE/$(basename "$ALPINE_APP_ARCHIVE")" \
     -o "$downloaded"
@@ -4149,7 +4207,7 @@ verify_ansible_repository_definitions() {
   python3 - \
     "$hosted" "$proxy" "$group" "$secret_proxy" \
     "$ANSIBLE_KKREPO_REPOSITORY" "$ANSIBLE_PROXY_KKREPO_REPOSITORY" \
-    "$ANSIBLE_SECRET_PROXY_USERNAME" "$ANSIBLE_SECRET_PROXY_SECRET" <<'PY'
+    "$ANSIBLE_SECRET_PROXY_USERNAME" "$ANSIBLE_SECRET_PROXY_SECRET" "$ANSIBLE_PROXY_UPSTREAM" <<'PY'
 import json
 import pathlib
 import sys
@@ -4163,7 +4221,8 @@ import sys
     expected_proxy,
     expected_secret_username,
     forbidden_secret,
-) = sys.argv[1:9]
+    expected_proxy_upstream,
+) = sys.argv[1:10]
 hosted = json.loads(pathlib.Path(hosted_path).read_text(encoding="utf-8"))
 proxy = json.loads(pathlib.Path(proxy_path).read_text(encoding="utf-8"))
 group = json.loads(pathlib.Path(group_path).read_text(encoding="utf-8"))
@@ -4178,7 +4237,7 @@ if proxy.get("recipe") != "ansiblegalaxy-proxy" or proxy.get("type") != "PROXY":
 if proxy.get("online") is not True:
     raise SystemExit(f"migrated unauthenticated Ansible proxy is offline: {proxy}")
 proxy_settings = proxy.get("proxy") or {}
-if proxy_settings.get("remoteUrl") != "https://galaxy.ansible.com/":
+if proxy_settings.get("remoteUrl") != expected_proxy_upstream:
     raise SystemExit(f"migrated Ansible proxy remote changed: {proxy_settings}")
 if group.get("recipe") != "ansiblegalaxy-group" or group.get("type") != "GROUP":
     raise SystemExit(f"migrated Ansible group definition is invalid: {group}")
@@ -4420,7 +4479,7 @@ PY
     --token "$token" \
     --collections-path "$workdir/proxy" --force --no-deps >/dev/null
   test -f "$workdir/proxy/ansible_collections/$ANSIBLE_PROXY_NAMESPACE/$ANSIBLE_PROXY_COLLECTION/MANIFEST.json"
-  set_ansible_proxy_remote "https://galaxy.ansible.com/"
+  set_ansible_proxy_remote "$ANSIBLE_PROXY_UPSTREAM"
   rm -rf "$workdir"
   log "ansible-galaxy installed migrated hosted and explicit proxy-cache collections without proxy upstream access"
 }

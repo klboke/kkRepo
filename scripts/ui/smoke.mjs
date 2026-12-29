@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
 const origin = process.env.KKREPO_UI_URL || "http://127.0.0.1:18090";
@@ -54,20 +57,120 @@ async function verifyPageAlignment(view, fullWidthBlocks, leftAlignedControls) {
   }
 }
 
+async function verifyOhpmDirectoryPicker(page) {
+  const root = await mkdtemp(join(tmpdir(), "kkrepo-ohpm-"));
+  try {
+    const packages = join(root, "packages");
+    const nested = join(packages, "nested");
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, "ui.har"), "har");
+    await writeFile(join(nested, "ui.hsp"), "hsp");
+    const picker = page.locator("#ohpm-import-picker");
+    const input = picker.locator('input[webkitdirectory]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(packages);
+    await expect(picker.locator(".file-picker-name")).toHaveText("packages");
+    await expect(picker.locator(".file-picker-count")).toHaveText("2");
+    await expect(picker.locator(".file-picker-size")).toHaveText("6 B");
+    const paths = await input.evaluate(node => Array.from(node.files, file => file.webkitRelativePath));
+    assert.deepEqual(paths.sort(), ["packages/nested/ui.har", "packages/nested/ui.hsp"]);
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#ohpm-import-plan")).toBeDisabled();
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+}
+
+async function verifyUploadFilePicker(page) {
+  // Use the real format definitions without requiring a writable hosted repository.
+  const endpoint = "**/internal/repositories/uploadable";
+  await page.route(endpoint, route => route.fulfill({ json: [
+    { name: "a-files", format: "raw", type: "hosted", online: true },
+    { name: "b-releases", format: "maven2", type: "hosted", online: true },
+  ] }));
+  try {
+    await page.goto(origin + "/browse/#browse/upload");
+    await expect(page.locator("#upload-view")).toBeVisible();
+    const picker = page.locator(".upload-file").first();
+    const input = picker.locator('input[type="file"]');
+    const file = { name: "example.zip", mimeType: "application/zip", buffer: Buffer.from("test") };
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await input.press("Space");
+    await (await chooser).setFiles(file);
+    await expect(picker.locator(".file-picker-name")).toHaveText(file.name);
+    await expect(picker.locator(".file-picker-size")).toHaveText("4 B");
+    await expect(page.locator("#upload-path")).toHaveValue("/example.zip");
+    await page.locator('[data-upload-asset-field="filename"]').fill("custom.zip");
+    await picker.locator(".file-picker-clear").click();
+    await expect(input).toBeFocused();
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+    await expect(page.locator("#upload-path")).toHaveValue("/custom.zip");
+    assert.ok(await input.evaluate(node => node.validity.valueMissing));
+
+    await page.locator("#upload-repository-trigger").click();
+    await page.getByRole("option", { name: /b-releases/ }).click();
+    await input.setInputFiles(file);
+    await page.locator("#upload-add-asset").click();
+    await page.locator(".upload-remove-asset").last().click();
+    assert.equal(await input.evaluate(node => node.files[0].name), file.name);
+    await page.locator("#upload-form").evaluate(form => form.reset());
+    await expect(picker.locator(".file-picker-prompt")).toBeVisible();
+  } finally {
+    await page.unroute(endpoint);
+  }
+}
+
+async function verifyAuditDates(page) {
+  const from = page.locator("#audit-log-from");
+  const to = page.locator("#audit-log-to");
+  const calendar = page.locator(".date-time-panel");
+  await from.fill("2024-02-28 12:34");
+  await from.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(calendar.locator('[data-day="2024-02-29"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
+  await expect(from).toHaveValue("2024-02-28 12:34");
+  await to.click();
+  const query = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
+  });
+  await calendar.locator('[data-hours="24"]').click();
+  const bounds = new URL((await query).url()).searchParams;
+  await expect(from).toHaveValue(bounds.get("from").replace("T", " "));
+  await expect(to).toHaveValue(bounds.get("to").replace("T", " "));
+  await page.locator("#audit-log-reset-button").click();
+  await expect(from).toHaveValue("");
+  await expect(to).toHaveValue("");
+}
+
 async function verifyCleanupPolicyEditor(page) {
   await page.locator("#cleanup-tab-policies").click();
   await page.locator("#create-cleanup-policy-button").click();
-  const format = page.locator("#cleanup-policy-format");
-  await format.selectOption("maven2");
+  const format = page.locator("#cleanup-policy-format-trigger");
+  await format.click();
+  await page.getByRole("option", { name: "Maven", exact: true }).click();
+  await expect(page.locator("#cleanup-policy-format")).toHaveValue("maven2");
   await expect(page.locator("#cleanup-policy-scan-limit")).toBeVisible();
   await expect(page.locator("#cleanup-policy-delete-limit")).toBeVisible();
   const metadata = page.locator("#cleanup-policy-metadata-limit");
-  const mode = page.locator("#cleanup-policy-mode");
+  const mode = page.locator("#cleanup-policy-mode-trigger");
   const snapshotHelp = page.locator("#cleanup-policy-snapshot-help");
   const tooltip = page.locator("#field-help-popover");
   await expect(metadata).toBeHidden();
   await expect(snapshotHelp).toBeHidden();
-  await mode.selectOption("MAVEN_SNAPSHOT_BUILDS");
+  await mode.click();
+  await mode.press("End");
+  await mode.press("Escape");
+  await expect(mode).toBeFocused();
+  await expect(metadata).toBeHidden();
+  await mode.press("End");
+  await mode.press("Enter");
+  await expect(page.locator("#cleanup-policy-mode")).toHaveValue("MAVEN_SNAPSHOT_BUILDS");
   await expect(metadata).toBeVisible();
   await expect(snapshotHelp).toBeVisible();
   await expect(mode).toHaveAccessibleDescription(/Keep at least one build per SNAPSHOT version/);
@@ -96,7 +199,8 @@ async function verifyCleanupPolicyEditor(page) {
     await expect(tooltip).toBeHidden();
     await expect(input).toBeVisible();
   }
-  await format.selectOption("raw");
+  await format.click();
+  await page.getByRole("option", { name: "Raw", exact: true }).click();
   await expect(snapshotHelp).toBeHidden();
   await expect(metadata).toBeHidden();
   await expect(limits.locator("#cleanup-policy-metadata-help")).toBeHidden();
@@ -119,6 +223,14 @@ async function verifyCleanupPolicyEditor(page) {
   await expect(option.locator("input")).toBeChecked();
   await page.locator("#cleanup-policy-name").click();
   await expect(search).toBeHidden();
+  const zone = page.locator("#cleanup-policy-time-zone");
+  await page.locator("#cleanup-policy-cron-expression").fill("0 0 2 * * ?");
+  await zone.fill("utc");
+  await page.getByRole("option", { name: "UTC", exact: true }).click();
+  await expect(zone).toHaveValue("UTC");
+  await zone.fill("Asia/Tokyo");
+  await zone.press("Tab");
+  await expect(zone).toHaveValue("Asia/Tokyo");
   await picker.locator(".cleanup-repository-chip").click();
   await expect(search).toBeVisible();
   await page.locator("#cancel-cleanup-policy-button").click();
@@ -127,7 +239,8 @@ async function verifyCleanupPolicyEditor(page) {
 async function verifyAnonymousEditor(page) {
   const endpoint = "**/internal/security/anonymous";
   const accountEndpoint = "**/internal/security/anonymous/account";
-  let settings = { enabled: true, userSource: "Local", userId: "guest-reader", realmName: "ImportedRealm" };
+  let settings = { enabled: true, userSource: "Local", userId: "guest-reader", realmName: "ImportedRealm",
+    allowedSources: ["192.0.2.0/24"] };
   let settingsUnavailable = true;
   const writes = [];
   let finishSave;
@@ -165,15 +278,21 @@ async function verifyAnonymousEditor(page) {
     await expect(user).toHaveValue("guest-reader");
     await expect(realm).toHaveText("ImportedRealm");
     await expect(view.getByRole("combobox")).toHaveCount(0);
-    await expect(view.getByRole("textbox")).toHaveCount(1);
+    const sources = view.getByRole("textbox", { name: "Allowed IPs and CIDRs" });
+    await expect(view.getByRole("textbox")).toHaveCount(2);
+    await expect(sources).toHaveText("192.0.2.0/24");
     await expect(save).toBeDisabled();
     await toggle.press("Space");
     await expect(status).toHaveText("Save to apply changes.");
+    await expect(sources).toHaveAttribute("aria-multiline", "true");
+    await expect(sources).toHaveAttribute("contenteditable", "plaintext-only");
+    await sources.fill("::1");
     await user.fill(" ");
     await save.click();
     await expect(user).toHaveAttribute("aria-invalid", "true");
     await expect(user).toBeFocused();
     await discard.click();
+    await expect(sources).toHaveText("192.0.2.0/24");
     await expect(user).toHaveValue("guest-reader");
     await expect(toggle).toBeChecked();
     await expect(save).toBeDisabled();
@@ -188,6 +307,7 @@ async function verifyAnonymousEditor(page) {
     await user.fill("guest-preview");
     await save.click();
     await expect(toggle).toBeDisabled();
+    await expect(sources).toHaveAttribute("aria-disabled", "true");
     await expect.poll(() => writes.length).toBe(2);
     await view.locator("form").evaluate(form => form.requestSubmit());
     assert.equal(writes.length, 2);
@@ -196,7 +316,27 @@ async function verifyAnonymousEditor(page) {
     await expect(save).toBeDisabled();
     assert.deepEqual(writes[1], { enabled: false, userId: "guest-preview" });
     await expect(realm).toHaveText("LdapRealm");
-    assert.deepEqual(settings, { enabled: false, userSource: "Local", userId: "guest-preview", realmName: "LdapRealm" });
+    assert.deepEqual(settings, { enabled: false, userSource: "Local", userId: "guest-preview",
+      realmName: "LdapRealm", allowedSources: ["192.0.2.0/24"] });
+    await sources.fill(" 127.0.0.1 ");
+    await sources.press("End");
+    await sources.press("Enter");
+    await sources.press("Enter");
+    await sources.pressSequentially("2001:db8::/48");
+    await expect(view.locator("#security-anonymous-source-count")).toHaveText("2 / 256");
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect(sources).toHaveText("127.0.0.1\n2001:db8::/48");
+    assert.deepEqual(writes[2].allowedSources, ["127.0.0.1", "2001:db8::/48"]);
+    await sources.fill("");
+    await save.click();
+    const dialog = page.getByRole("dialog", { name: "Remove all source restrictions?" });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(writes.length, 3);
+    await save.click();
+    await dialog.getByRole("button", { name: "Remove all" }).click();
+    await expect.poll(() => writes.length).toBe(4);
+    assert.deepEqual(writes[3].allowedSources, []);
     await page.reload();
     await expect(toggle).not.toBeChecked();
     await expect(user).toHaveValue("guest-preview");
@@ -295,6 +435,30 @@ async function verifyControlIcons(page) {
     buttons.filter(button => button.textContent.trim().startsWith("Create ") && !button.querySelector(".icon-plus"))
       .map(button => button.id));
   assert.deepEqual(missingCreateIcons, [], "Create actions have a plus icon");
+}
+
+async function verifyYumLayoutPolicy(page) {
+  const chooseRecipe = async (recipe) => {
+    await page.locator("#repository-recipe-trigger").click();
+    await page.locator(`#repository-recipe-options [data-recipe="${recipe}"]`).click();
+  };
+  const policy = page.locator("#repository-yum-deploy-policy");
+  const picker = page.locator("#repository-yum-deploy-policy-trigger");
+  await page.locator("#create-repository-button").click();
+  await chooseRecipe("yum-hosted");
+  await expect(policy).toHaveValue("STRICT");
+  await picker.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(policy).toHaveValue("PERMISSIVE");
+  await chooseRecipe("maven2-hosted");
+  await expect(picker).toBeHidden();
+  await expect(policy).toBeDisabled();
+  await expect(page.locator("#repository-layout-policy")).toHaveValue("STRICT");
+  await chooseRecipe("yum-hosted");
+  await expect(policy).toHaveValue("PERMISSIVE");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#create-repository-button")).toBeFocused();
 }
 
 async function login(page, user, secret, target) {
@@ -448,6 +612,7 @@ try {
   await expect(page.locator("#repository-recipe-trigger")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#create-repository-button")).toBeFocused();
+  await verifyYumLayoutPolicy(page);
   await edit.click();
   const age = page.locator("#repository-content-max-age");
   await expect(age).toHaveValue("60");
@@ -462,12 +627,15 @@ try {
   await expect(page.locator("#repository-form-modal")).toBeHidden();
 
   for (const [hash, view] of [
+    ["security/audit-log", "security-audit-log"],
     ["repository/cleanup/runs", "cleanup-policies"], ["security/artifact-scanning/tasks", "security-scanning"],
     ["repository/blobstores", "blobstores"], ["migration/repository-data", "repository-data-migration"],
     ["migration/ohpm", "ohpm-import"], ["system/ui-settings", "ui-settings"],
   ]) {
     await page.goto(origin + "/admin/#admin/" + hash);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
+    if (view === "security-audit-log") await verifyAuditDates(page);
+    if (view === "ohpm-import") await verifyOhpmDirectoryPicker(page);
     if (hash.startsWith("migration/")) {
       const menuIcon = page.locator(`.side-item[data-view="${view}"] .side-item-icon`);
       const mask = await menuIcon.evaluate(icon => getComputedStyle(icon).maskImage);
@@ -520,6 +688,7 @@ try {
     await page.unroute(cacheEndpoint);
   }
   await page.setViewportSize({ width: 1024, height: 620 });
+  const providerFields = [];
   for (const realm of ["ldap", "oidc"]) {
     await page.goto(origin + "/admin/#admin/security/" + realm);
     const form = page.locator("#security-" + realm + "-form");
@@ -527,6 +696,11 @@ try {
     const requiredField = form.locator(realm === "ldap" ? "#security-ldap-url" : "#security-oidc-issuer");
     await expect(enabled).toBeEnabled();
     await expect(page.locator("#security-" + realm + "-json-editor")).toHaveValue(/"enabled"\s*:/);
+    await form.locator(".security-provider-advanced summary").click();
+    const fields = form.locator('input:not([type="checkbox"]):visible, .picker-trigger:visible, .security-provider-source-value:visible');
+    providerFields.push(...await fields.evaluateAll(nodes => nodes.map(node => ({
+      name: node.id || node.className, height: node.getBoundingClientRect().height
+    }))));
     const savedEnabled = await enabled.isChecked();
     await enabled.check();
     await expect(requiredField).toHaveAttribute("aria-required", "true");
@@ -538,6 +712,10 @@ try {
   await page.goto(origin + "/admin/#admin/system/proxy-settings");
   const systemProxy = page.getByRole("switch", { name: "Enable system proxy" });
   await expect(systemProxy).toBeEnabled();
+  const proxyHost = await page.locator("#system-proxy-host").boundingBox();
+  for (const { name, height } of providerFields) {
+    assert.equal(height, proxyHost.height, name + " matches the standard form field height");
+  }
   const savedProxyEnabled = await systemProxy.isChecked();
   await systemProxy.press("Space");
   await expect(page.locator("#system-proxy-pending")).toBeVisible();
@@ -563,7 +741,8 @@ try {
   await preset.press("Escape");
   await expect(options).toBeHidden();
 
-  for (const view of ["search", "upload", "browse"]) {
+  await verifyUploadFilePicker(page);
+  for (const view of ["search", "browse"]) {
     await page.goto(origin + "/browse/#browse/" + view);
     await expect(page.locator("#" + view + "-view")).toBeVisible();
     if (view === "search") {

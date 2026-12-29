@@ -80,6 +80,61 @@ class MavenGroupFailureCompatibilityTest {
   }
 
   @Test
+  void refusedPathIsCachedWithoutBlockingOtherArtifacts() throws Exception {
+    assumeTrue(Boolean.parseBoolean(CompatDefaults.setting("compat.write.enabled", "COMPAT_WRITE_ENABLED")
+        .orElse("false")), "Requires disposable writable repositories");
+    var nexus = new Endpoint(CompatDefaults.nexusBaseUrl().orElseThrow(),
+        CompatDefaults.nexusUsername().orElseThrow(), CompatDefaults.nexusPassword().orElseThrow(), true);
+    var kkrepo = new Endpoint(CompatDefaults.nexusPlusBaseUrl().orElseThrow(),
+        CompatDefaults.nexusPlusUsername().orElseThrow(), CompatDefaults.nexusPlusPassword().orElseThrow(), false);
+    String host = CompatDefaults.setting("compat.mavenGroup.upstreamHost", "MAVEN_GROUP_COMPAT_UPSTREAM_HOST")
+        .orElse("host.docker.internal");
+    String denied = BASE + "2.0/fallback-2.0.pom";
+    var refusals = new AtomicInteger();
+    HttpServer upstream = HttpServer.create(new InetSocketAddress("0.0.0.0", 0), 0);
+    upstream.createContext("/", exchange -> {
+      try (exchange) {
+        if (exchange.getRequestURI().getPath().equals("/" + denied)) {
+          refusals.incrementAndGet();
+          exchange.sendResponseHeaders(403, -1);
+        } else {
+          exchange.getResponseHeaders().set("Content-Type", "application/xml");
+          exchange.sendResponseHeaders(200, POM.length);
+          exchange.getResponseBody().write(POM);
+        }
+      }
+    });
+    upstream.start();
+    try (var access = nexus.allowFixtureHost(host)) {
+      String remote = "http://" + host + ":" + upstream.getAddress().getPort() + "/";
+      for (var endpoint : List.of(nexus, kkrepo)) {
+        String name = "compat-refused-" + UUID.randomUUID().toString().substring(0, 8);
+        var settings = Map.of(
+            "name", name, "online", true,
+            "storage", Map.of("blobStoreName", "default", "strictContentTypeValidation", true),
+            "maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "PERMISSIVE"),
+            "proxy", Map.of("remoteUrl", remote, "contentMaxAge", 1440, "metadataMaxAge", 1440),
+            "negativeCache", Map.of("enabled", true, "timeToLive", 5),
+            "httpClient", Map.of("blocked", false, "autoBlock", true));
+        var created = endpoint.send("/service/rest/v1/repositories/maven/proxy", "POST",
+            JSON.writeValueAsBytes(settings));
+        assertTrue(created.statusCode() >= 200 && created.statusCode() < 300, endpoint.base());
+        try {
+          int before = refusals.get();
+          assertEquals(404, endpoint.content(name, denied, "GET", null).statusCode());
+          assertEquals(404, endpoint.content(name, denied, "GET", null).statusCode());
+          assertEquals(before + 1, refusals.get(), endpoint.base());
+          assertArrayEquals(POM, endpoint.content(name, POM_PATH, "GET", null).body());
+        } finally {
+          endpoint.delete(name);
+        }
+      }
+    } finally {
+      upstream.stop(0);
+    }
+  }
+
+  @Test
   void manuallyBlockedProxyServesCachedContentAndStopsUpstreamRequestsLikeNexus() throws Exception {
     assumeTrue(Boolean.parseBoolean(CompatDefaults.setting("compat.write.enabled", "COMPAT_WRITE_ENABLED")
         .orElse("false")), "Set COMPAT_WRITE_ENABLED=true on disposable compatibility instances");

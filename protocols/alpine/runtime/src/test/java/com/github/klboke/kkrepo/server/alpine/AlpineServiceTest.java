@@ -218,6 +218,14 @@ class AlpineServiceTest {
   }
 
   @Test
+  void workerDoesNotSignUnverifiedPassthroughObservations() {
+    RepositoryRuntime runtime = runtime(2L, RepositoryType.PROXY, "ALLOW", List.of());
+    when(registry.findSuite(2L, NAMESPACE)).thenReturn(Optional.of(suite(2L, NAMESPACE, 2L, 1L)));
+    assertFalse(service.publishPendingIfAvailable(runtime, NAMESPACE));
+    verify(signing, never()).active(runtime);
+  }
+
+  @Test
   void resignedProxyRefreshesProjectionAndCanServeLastGoodSnapshotOnError() {
     RepositoryRuntime proxyRuntime = runtime(2L, RepositoryType.PROXY, "ALLOW", List.of());
     when(repositorySettings.get(proxyRuntime)).thenReturn(settings);

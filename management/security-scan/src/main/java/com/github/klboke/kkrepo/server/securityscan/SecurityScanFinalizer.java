@@ -60,10 +60,7 @@ public class SecurityScanFinalizer {
       String subjectIdentity,
       ScanRun proposedRun,
       List<ScanFinding> proposedFindings) {
-    ScanRun run = scans.insertRunOrFindExisting(proposedRun);
-    if (run.id().equals(proposedRun.id()) || proposedRun.id() == null) {
-      scans.insertFindings(run.id(), proposedFindings);
-    }
+    ScanRun run = scans.publishRun(proposedRun, proposedFindings);
     scans.associateRun(
         run.id(),
         task.repositoryId(),

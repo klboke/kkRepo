@@ -23,6 +23,8 @@ public final class DockerProgressiveFetch {
           transfer.status(), transfer::body, transfer.length(), transfer.contentType(), transfer.lastModified());
       transfer.headers().forEach(response::withHeader);
       return response.withHeader("Docker-Content-Digest", "sha256:" + digest);
-    }, response -> { if (response.body() != null) response.body().close(); });
+    }, ignored -> {
+      // The cache writer returns a lazy blob supplier. Calling body() here would open a new storage read.
+    });
   }
 }

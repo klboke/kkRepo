@@ -46,16 +46,16 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 
+@ExtendWith(OhpmRuntimeDatabases.Resolver.class)
 class OhpmHostedRuntimeTest {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String PACKAGE = "@scope/example";
@@ -63,22 +63,13 @@ class OhpmHostedRuntimeTest {
   @TempDir Path directory;
 
   @Test
-  void postgresHostedWorksAcrossReplicas() throws Exception {
-    try (var database = new PostgreSQLContainer("postgres:12")
-        .withDatabaseName("kkrepo").withUsername("kkrepo").withPassword("kkrepo")) {
-      database.start();
-      verify("postgresql", database.getJdbcUrl());
-    }
+  void postgresHostedWorksAcrossReplicas(OhpmRuntimeDatabases databases) throws Exception {
+    verify("postgresql", databases.postgres());
   }
 
   @Test
-  void mysqlHostedWorksAcrossReplicas() throws Exception {
-    try (var database = new MySQLContainer("mysql:8.0")
-        .withDatabaseName("kkrepo").withUsername("kkrepo").withPassword("kkrepo")) {
-      database.start();
-      verify("mysql", database.getJdbcUrl()
-          + "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC");
-    }
+  void mysqlHostedWorksAcrossReplicas(OhpmRuntimeDatabases databases) throws Exception {
+    verify("mysql", databases.mysql());
   }
 
   private void verify(String databaseType, String jdbcUrl) throws Exception {
