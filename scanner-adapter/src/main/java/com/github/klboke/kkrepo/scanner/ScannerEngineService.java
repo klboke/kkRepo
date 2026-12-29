@@ -51,6 +51,7 @@ public class ScannerEngineService {
   private final HuggingFaceModelInspector modelInspector = new HuggingFaceModelInspector();
 
   private volatile CachedReadiness cachedReadiness;
+  private volatile MatchProvenance matchProvenance;
 
   public ScannerEngineService(
       ScannerAdapterProperties properties,
@@ -84,7 +85,8 @@ public class ScannerEngineService {
         Long.toString(properties.getMaxInputBytes()),
         Long.toString(properties.getMaxOutputBytes()),
         "catalog", "match", "oci-scan", "cancel", "conda-meta-v1", "alpine-apk-v2",
-        "conan-package-multipart-v1", "huggingface-model-file-v1"));
+        "conan-package-multipart-v1", "huggingface-model-file-v1",
+        "npm-package-v2"));
     return new Capabilities(
         ScannerContract.API_VERSION,
         "syft-grype-v1",
@@ -178,15 +180,23 @@ public class ScannerEngineService {
       Readiness ready = requireReady(deadline);
       deadline.check();
       Path sbom = workspace.resolve("sbom.cdx.json");
+      List<String> command = new ArrayList<>(List.of(
+          properties.getSyftExecutable(),
+          "scan",
+          conda
+              ? "dir:" + condaPackage.scanRoot()
+              : alpine ? "dir:" + alpinePackage.scanRoot() : artifact.toString(),
+          "--output",
+          "cyclonedx-json"));
+      if (safeType == ScannerArtifactType.NPM) {
+        // Syft reads package.json only from images by default. Lock files inside a published
+        // package describe its development tree, not what a consumer installs.
+        command.addAll(List.of(
+            "--select-catalogers",
+            "+javascript-package-cataloger,-javascript-lock-cataloger"));
+      }
       processes.run(
-          List.of(
-              properties.getSyftExecutable(),
-              "scan",
-              conda
-                  ? "dir:" + condaPackage.scanRoot()
-                  : alpine ? "dir:" + alpinePackage.scanRoot() : artifact.toString(),
-              "--output",
-              "cyclonedx-json"),
+          command,
           workspace,
           sbom,
           deadline.remaining(),
@@ -225,6 +235,9 @@ public class ScannerEngineService {
       }
       if (alpinePackage != null) {
         requireAlpineComponent(response, alpinePackage);
+      }
+      if (safeType == ScannerArtifactType.NPM) {
+        requireNpmComponent(response);
       }
       deadline.check();
       return response;
@@ -313,6 +326,18 @@ public class ScannerEngineService {
       throw new ScannerRequestException(
           "CONDA_CATALOG_EMPTY",
           "Syft did not identify the expected Conda package metadata",
+          422,
+          false);
+    }
+  }
+
+  private static void requireNpmComponent(CatalogResponse response) {
+    boolean found = response.components().stream().anyMatch(component ->
+        "npm".equalsIgnoreCase(String.valueOf(component.properties().get("syft:package:type"))));
+    if (!found) {
+      throw new ScannerRequestException(
+          "NPM_CATALOG_EMPTY",
+          "Syft did not identify npm package metadata",
           422,
           false);
     }
@@ -496,7 +521,7 @@ public class ScannerEngineService {
       Path sbom, Path workspace, ScanDeadline deadline) {
     try {
       deadline.check();
-      Readiness ready = inspectReadiness(Instant.now(), deadline);
+      Readiness ready = matchReadiness(deadline);
       requireReady(ready);
       deadline.check();
       Path report = workspace.resolve("grype-report.json");
@@ -528,6 +553,19 @@ public class ScannerEngineService {
       throw new ScannerRequestException(
           "MATCH_IO", "Unable to read matcher output", 503, true, e);
     }
+  }
+
+  /**
+   * Engine and database provenance for the pinned generation. A generation never changes after
+   * publication, so one successful inspection per directory is enough. Each replica rebuilds it.
+   */
+  private Readiness matchReadiness(ScanDeadline deadline) {
+    Path directory = database.databaseDirectoryForProcess();
+    MatchProvenance known = matchProvenance;
+    if (known != null && known.databaseDirectory().equals(directory)) return known.value();
+    Readiness value = inspectReadiness(Instant.now(), deadline);
+    if (value.ready()) matchProvenance = new MatchProvenance(directory, value);
+    return value;
   }
 
   private Readiness inspectReadiness(Instant observedAt, ScanDeadline deadline) {
@@ -682,5 +720,7 @@ public class ScannerEngineService {
 
   private record CachedReadiness(
       Readiness value, Instant expiresAt, long databaseGeneration) {}
+
+  private record MatchProvenance(Path databaseDirectory, Readiness value) {}
 
 }
