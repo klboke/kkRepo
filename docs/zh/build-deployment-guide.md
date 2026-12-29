@@ -291,10 +291,15 @@ kkrepo-<release-version>/
     stop.sh
     restart.sh
     status.sh
+    start.cmd
+    stop.cmd
+    restart.cmd
+    status.cmd
   conf/
     application.properties
   lib/
     kkrepo.jar        # JVM 压缩包
+    kkrepo-launcher.jar  # Windows JVM 启停工具
     # 或 kkrepo       # Native 压缩包
   logs/
   data/
@@ -360,6 +365,25 @@ JVM 示例：
 export JAVA_OPTS='-Xms2g -Xmx4g -XX:+UseG1GC'
 bin/start.sh
 ```
+
+### Windows
+
+使用包含 `bin\start.cmd` 的 JVM 发行包 `kkrepo-<版本>.zip`。Windows 脚本需要 JDK 25 和可访问的 MySQL 或 PostgreSQL。解压到当前用户可写的本地目录，保留 `bin`、`lib` 和 `conf` 的相对位置。脚本优先使用 `JAVA_HOME`，未设置时从 `PATH` 查找 `java.exe`。
+
+1. 在解压目录打开 PowerShell 或 CMD。运行 `notepad .\conf\application.properties`，按上文设置数据库连接、两个独立的加密密钥和端口。
+   如果 `JAVA_OPTS` 中包含带空格的路径，请用双引号包住路径。PowerShell 示例为 `$env:JAVA_OPTS = '-Xmx2g -Dlogging.file.name="C:\kkRepo logs\kkrepo.log"'`。
+2. 运行以下命令启动并检查状态。
+
+```powershell
+.\bin\start.cmd
+.\bin\status.cmd
+```
+
+启动命令返回时服务可能仍在初始化。等到状态显示 `health=UP` 后，打开 [管理控制台](http://127.0.0.1:8080/admin/) 设置管理员密码。若持续显示 `health=UNKNOWN`，检查 `logs\console.log`、`logs\kkrepo.log` 和管理端口（默认 `8081`）。
+
+修改配置后运行 `.\bin\restart.cmd`，停止时运行 `.\bin\stop.cmd`。重复启动会保留当前进程。停止命令默认等待 30 秒，超时会报错并取消后续启动。可通过 `KKREPO_STOP_TIMEOUT_SECONDS` 调整等待时间。
+
+这些脚本管理本机后台进程，不会注册 Windows 服务。每个实例使用独立的本地日志目录和 PID 文件，避免在多台主机间共享进程控制文件。
 
 ## systemd 示例
 
