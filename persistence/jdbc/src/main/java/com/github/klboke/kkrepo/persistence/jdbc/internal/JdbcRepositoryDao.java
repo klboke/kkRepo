@@ -182,6 +182,15 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
   }
 
   @Override
+  public boolean lockRepositoryForDeletion(long repositoryId) {
+    // Skip a busy repository rather than waiting behind an upload, a migration cleanup or a
+    // staging registration; the caller answers with a validation error and can retry.
+    return !jdbcTemplate.queryForList(
+        "SELECT id FROM repository WHERE id = ? FOR UPDATE SKIP LOCKED",
+        Long.class, repositoryId).isEmpty();
+  }
+
+  @Override
   public Optional<Instant> findUpdatedAt(long id) {
     return jdbcTemplate.query(
         "SELECT updated_at FROM repository WHERE id = ?",

@@ -279,7 +279,11 @@ class StagingRuntimeTest {
     }
   }
 
-  /** Registration wins: deletion waits, then sees the membership and returns 409. */
+  /**
+   * Registration wins: the deletion reads memberships behind the same repository row lock the
+   * registration used, so a committed membership is always visible. It never waits for a busy
+   * row, it fails fast; once the lock is free the committed membership answers 409.
+   */
   private void registrationWinsWhenTheRepositoryKeepsItsActiveSession(
       HttpClient client, ConfigurableApplicationContext app) throws Exception {
     long session = createSession(client, app, RAW_RACE);
@@ -290,19 +294,20 @@ class StagingRuntimeTest {
         lock.setString(1, RAW_RACE);
         lock.executeQuery();
       }
-      Future<HttpResponse<String>> deletion =
-          executor.submit(() -> deleteRepositoryResponse(client, app, RAW_RACE));
-      // The deletion must not complete while the lock is held.
-      assertBlocks(deletion);
+      // The deletion fails fast on the busy row instead of waiting for this transaction.
+      HttpResponse<String> busy =
+          executor.submit(() -> deleteRepositoryResponse(client, app, RAW_RACE))
+              .get(30, TimeUnit.SECONDS);
+      assertEquals(400, busy.statusCode(), busy.body());
       connection.rollback();
-      // The deletion now runs, sees the active membership and refuses.
-      assertEquals(409, deletion.get(30, TimeUnit.SECONDS).statusCode());
     }
+    // The committed membership is now visible and the deletion is refused.
+    assertEquals(409, deleteRepository(client, app, RAW_RACE));
     assertEquals(200, cancel(client, app, session));
     // A terminal session no longer blocks: the deletion works and the report stays readable.
     assertEquals(204, deleteRepository(client, app, RAW_RACE));
-    var report = JSON.readTree(
-        get2(client, app, "/internal/staging/sessions/" + session + "/report"));
+    var report = JSON.readTree(get2(client, app,
+        "/internal/staging/sessions/" + session + "/report"));
     assertTrue(report.hasNonNull("kind"));
   }
 

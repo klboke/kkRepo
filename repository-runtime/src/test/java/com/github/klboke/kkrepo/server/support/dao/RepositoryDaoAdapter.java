@@ -17,6 +17,9 @@ public class RepositoryDaoAdapter implements RepositoryDao {
   @Override
   public Optional<RepositoryRecord> lockByName(String name) { return findByName(name); }
 
+  @Override
+  public boolean lockRepositoryForDeletion(long repositoryId) { return true; }
+
   public RepositoryDaoAdapter() {
   }
 

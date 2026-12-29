@@ -38,6 +38,13 @@ public interface RepositoryDao {
   /** Lock an existing configuration row until the caller's transaction commits. */
   Optional<RepositoryRecord> lockByName(String name);
 
+  /**
+   * Takes the repository row lock without waiting: returns false when another writer holds it.
+   * Deletion uses this so a busy repository fails fast instead of waiting behind an upload,
+   * migration cleanup or staging registration.
+   */
+  boolean lockRepositoryForDeletion(long repositoryId);
+
   /** Durable repository configuration timestamp used to fence pre-configuration cache entries. */
   Optional<Instant> findUpdatedAt(long id);
 

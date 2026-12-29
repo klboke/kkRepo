@@ -840,13 +840,18 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void delete(String name, Long expectedId) {
-    // The deletion takes the repository row lock before it reads anything else, so it cannot
-    // remove a repository while a registration or freeze is reading the same row behind
-    // staging's repository locks; the staging foreign keys to repository are RESTRICT.
-    RepositoryRecord existing = repositoryDao.lockByName(name)
+    RepositoryRecord existing = repositoryDao.findByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (expectedId != null && !expectedId.equals(existing.id())) {
       throw new RepositoryNotFoundException(name);
+    }
+    // The staging foreign keys to repository are RESTRICT, so the deletion serializes against
+    // registration and freeze on the repository row lock, but it never waits for a busy row:
+    // failing fast leaves the retry to the caller, like the migration cleanup does.
+    if (!repositoryDao.lockRepositoryForDeletion(existing.id())) {
+      throw new RepositoryValidationException(
+          "Repository '" + name + "' is busy; retry the deletion when no upload, staging"
+              + " registration or freeze is reading it");
     }
     List<RepositoryRecord> groups = repositoryDao.listGroupsContaining(existing.id());
     if (!groups.isEmpty()) {
@@ -935,7 +940,9 @@ public class RepositoryService implements RepositoryQueries {
         .map(session -> session.name() + " (" + session.state() + ")")
         .toList();
     if (!active.isEmpty()) {
-      throw new RepositoryValidationException(
+      // A staging conflict is a resource conflict, not a malformed request, and the design's
+      // guarantee is the 409 clients already see for terminal sessions.
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
           "Repository '" + name + "' is part of active staging session(s): " + active
               + ". Cancel or complete the session before deleting the repository.");
     }
