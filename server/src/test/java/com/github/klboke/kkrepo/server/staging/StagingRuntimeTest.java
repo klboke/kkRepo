@@ -305,9 +305,9 @@ class StagingRuntimeTest {
     assertEquals(409, deleteRepository(client, app, RAW_RACE));
     assertEquals(200, cancel(client, app, session));
     // The session history stays readable while the repository is still there.
-    var report = JSON.readTree(get2(client, app,
-        "/internal/staging/sessions/" + session + "/report"));
-    assertTrue(report.hasNonNull("kind"));
+    var detail = JSON.readTree(get2(client, app,
+        "/internal/staging/sessions/" + session));
+    assertEquals("CANCELLED", detail.at("/session/state").asText());
     // A terminal session no longer blocks the deletion.
     assertEquals(204, deleteRepository(client, app, RAW_RACE));
     var manifest = JSON.readTree(get2(client, app,
