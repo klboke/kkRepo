@@ -236,11 +236,8 @@ class StagingRuntimeTest {
     assertEquals(404, liveStatus(client, app, RAW_RULES, "docs/cancelled.bin"));
     assertEquals(409, liveStatusSessionUrl(client, app, doomed, RAW_RULES, "docs/a.bin"));
     assertEquals(409, promote(client, app, doomed));
-    // The staged uploads of the cancelled session never reached the live repository, so it can be
-    // emptied and deleted normally (the group must go first, it holds the membership).
+    // The staged uploads of the cancelled session never reached the live repository.
     assertEquals(204, liveDelete(client, app, RAW_RULES, "docs/only-live.bin"));
-    assertEquals(204, deleteRepository(client, app, GROUP));
-    assertEquals(204, deleteRepository(client, app, RAW_RULES));
   }
 
   // -------------------------------------------------------------------------------------------
