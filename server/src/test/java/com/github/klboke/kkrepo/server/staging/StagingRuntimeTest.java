@@ -52,6 +52,9 @@ class StagingRuntimeTest {
   private static final String RAW = "raw-staging";
   private static final String MAVEN = "maven-staging";
   private static final String GROUP = "raw-staging-group";
+  private static final String RAW_RULES = "raw-session-rules";
+  private static final String RAW_EXPIRY = "raw-expiring";
+  private static final String RAW_RACE = "raw-racing";
 
   @TempDir Path directory;
   private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -105,18 +108,16 @@ class StagingRuntimeTest {
 
       createRaw(repositories, RAW);
       fullRawSessionRoundTrip(client, app);
-      createRaw(repositories, RAW);
       repositories.create(new CreateCommand(
           MAVEN, "maven2-hosted", true, "default", false,
           new HostedSettings("ALLOW", "RELEASE", "STRICT"), null, null, null, null, null));
       mavenReleaseRoundTrip(client, app);
-      createRaw(repositories, RAW);
+      createRaw(repositories, RAW_RULES);
       sessionUrlFailureTable(client, app, repositories);
-      createRaw(repositories, RAW);
+      createRaw(repositories, RAW_EXPIRY);
       expiredSessionsAreCancelledWithoutPublishing(client, app);
-      createRaw(repositories, RAW);
       deletionWinsWhenRepositoryDisappearsWhileRegistrationWaits(client, app);
-      createRaw(repositories, RAW);
+      createRaw(repositories, RAW_RACE);
       registrationWinsWhenTheRepositoryKeepsItsActiveSession(client, app);
     }
   }
@@ -200,43 +201,43 @@ class StagingRuntimeTest {
       throws Exception {
     repositories.create(new CreateCommand(
         GROUP, "raw-group", true, "default", false, null, null, null, null, null,
-        new GroupSettings(List.of(RAW), null)));
-    long session = createSession(client, app, RAW, MAVEN);
-    assertEquals(201, put(client, app, session, RAW, "docs/live.bin", "staged"));
+        new GroupSettings(List.of(RAW_RULES), null)));
+    long session = createSession(client, app, RAW_RULES, MAVEN);
+    assertEquals(201, put(client, app, session, RAW_RULES, "docs/live.bin", "staged"));
 
     // A group repository through a session URL is 409, never live content.
     assertEquals(409, liveStatusSessionUrl(client, app, session, GROUP, "docs/a.bin"));
     // A repository outside the session is 409.
     long other = createSession(client, app, MAVEN);
-    assertEquals(409, liveStatusSessionUrl(client, app, other, RAW, "docs/a.bin"));
+    assertEquals(409, liveStatusSessionUrl(client, app, other, RAW_RULES, "docs/a.bin"));
     // An unknown session is 404.
-    assertEquals(404, liveStatusSessionUrl(client, app, 999999, RAW, "docs/a.bin"));
+    assertEquals(404, liveStatusSessionUrl(client, app, 999999, RAW_RULES, "docs/a.bin"));
     // A staged upload addressed without the session URL never publishes live content.
-    assertEquals(400, putLiveWithLegacyHeader(client, app, RAW, "docs/dropped.bin",
+    assertEquals(400, putLiveWithLegacyHeader(client, app, RAW_RULES, "docs/dropped.bin",
         "must-not-publish"));
-    assertEquals(404, liveStatus(client, app, RAW, "docs/dropped.bin"));
-    assertEquals(404, liveStatusSessionUrl(client, app, session, RAW, "docs/dropped.bin"));
+    assertEquals(404, liveStatus(client, app, RAW_RULES, "docs/dropped.bin"));
+    assertEquals(404, liveStatusSessionUrl(client, app, session, RAW_RULES, "docs/dropped.bin"));
     // A DELETE through the session URL removes a staged file and never live content: a path the
     // session does not hold is 409 even when the live repository has content there.
-    assertEquals(201, put(client, app, session, RAW, "docs/gone.bin", "temp"));
-    assertEquals(204, deleteSessionUrl(client, app, session, RAW, "docs/gone.bin"));
-    assertEquals(404, liveStatusSessionUrl(client, app, session, RAW, "docs/gone.bin"));
-    assertEquals(200, putLive(client, app, RAW, "docs/live.bin", "live"));
-    assertEquals(409, deleteSessionUrl(client, app, session, RAW, "docs/live.bin"));
-    assertEquals("live", liveGet(client, app, RAW, "docs/live.bin"));
+    assertEquals(201, put(client, app, session, RAW_RULES, "docs/gone.bin", "temp"));
+    assertEquals(204, deleteSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
+    assertEquals(404, liveStatusSessionUrl(client, app, session, RAW_RULES, "docs/gone.bin"));
+    assertEquals(200, putLive(client, app, RAW_RULES, "docs/live.bin", "live"));
+    assertEquals(409, deleteSessionUrl(client, app, session, RAW_RULES, "docs/live.bin"));
+    assertEquals("live", liveGet(client, app, RAW_RULES, "docs/live.bin"));
 
     // Cancellation before publication leaves the live repository untouched.
-    long doomed = createSession(client, app, RAW);
-    assertEquals(201, put(client, app, doomed, RAW, "docs/cancelled.bin", "never"));
+    long doomed = createSession(client, app, RAW_RULES);
+    assertEquals(201, put(client, app, doomed, RAW_RULES, "docs/cancelled.bin", "never"));
     assertEquals(200, cancel(client, app, doomed));
-    assertEquals(404, liveStatus(client, app, RAW, "docs/cancelled.bin"));
-    assertEquals(409, liveStatusSessionUrl(client, app, doomed, RAW, "docs/a.bin"));
+    assertEquals(404, liveStatus(client, app, RAW_RULES, "docs/cancelled.bin"));
+    assertEquals(409, liveStatusSessionUrl(client, app, doomed, RAW_RULES, "docs/a.bin"));
     assertEquals(409, promote(client, app, doomed));
     // The staged uploads of the cancelled session never reached the live repository, so it can be
     // emptied and deleted normally (the group must go first, it holds the membership).
-    assertEquals(204, liveDelete(client, app, RAW, "docs/live.bin"));
+    assertEquals(204, liveDelete(client, app, RAW_RULES, "docs/live.bin"));
     assertEquals(204, deleteRepository(client, app, GROUP));
-    assertEquals(204, deleteRepository(client, app, RAW));
+    assertEquals(204, deleteRepository(client, app, RAW_RULES));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -277,16 +278,16 @@ class StagingRuntimeTest {
   /** Registration wins: deletion waits, then sees the membership and returns 409. */
   private void registrationWinsWhenTheRepositoryKeepsItsActiveSession(
       HttpClient client, ConfigurableApplicationContext app) throws Exception {
-    long session = createSession(client, app, RAW);
+    long session = createSession(client, app, RAW_RACE);
     try (Connection connection = app.getBean(javax.sql.DataSource.class).getConnection()) {
       connection.setAutoCommit(false);
       try (var lock = connection.prepareStatement(
           "SELECT id FROM repository WHERE name = ? FOR UPDATE")) {
-        lock.setString(1, RAW);
+        lock.setString(1, RAW_RACE);
         lock.executeQuery();
       }
       Future<HttpResponse<String>> deletion =
-          executor.submit(() -> deleteRepositoryResponse(client, app, RAW));
+          executor.submit(() -> deleteRepositoryResponse(client, app, RAW_RACE));
       // The deletion must not complete while the lock is held.
       assertBlocks(deletion);
       connection.rollback();
@@ -295,7 +296,7 @@ class StagingRuntimeTest {
     }
     assertEquals(200, cancel(client, app, session));
     // A terminal session no longer blocks: the deletion works and the report stays readable.
-    assertEquals(204, deleteRepository(client, app, RAW));
+    assertEquals(204, deleteRepository(client, app, RAW_RACE));
     var report = JSON.readTree(
         get2(client, app, "/internal/staging/sessions/" + session + "/report"));
     assertTrue(report.hasNonNull("kind"));
@@ -307,8 +308,8 @@ class StagingRuntimeTest {
 
   private void expiredSessionsAreCancelledWithoutPublishing(
       HttpClient client, ConfigurableApplicationContext app) throws Exception {
-    long session = createSession(client, app, RAW);
-    assertEquals(201, put(client, app, session, RAW, "docs/expired.bin", "never"));
+    long session = createSession(client, app, RAW_EXPIRY);
+    assertEquals(201, put(client, app, session, RAW_EXPIRY, "docs/expired.bin", "never"));
     try (Connection connection = app.getBean(javax.sql.DataSource.class).getConnection()) {
       try (var update = connection.prepareStatement(
           "UPDATE staging_session SET expires_at = ? WHERE id = ?")) {
@@ -321,10 +322,10 @@ class StagingRuntimeTest {
     assertEquals(StagingDao.SESSION_CANCELLED,
         app.getBean(StagingServiceImpl.class).findSessionByKey(String.valueOf(session), false)
             .state());
-    assertEquals(404, liveStatus(client, app, RAW, "docs/expired.bin"));
-    assertEquals(409, liveStatusSessionUrl(client, app, session, RAW, "docs/a.bin"));
+    assertEquals(404, liveStatus(client, app, RAW_EXPIRY, "docs/expired.bin"));
+    assertEquals(409, liveStatusSessionUrl(client, app, session, RAW_EXPIRY, "docs/a.bin"));
     // The cancelled session published nothing, so the repository is empty and deletable.
-    assertEquals(204, deleteRepository(client, app, RAW));
+    assertEquals(204, deleteRepository(client, app, RAW_EXPIRY));
   }
 
   // -------------------------------------------------------------------------------------------
