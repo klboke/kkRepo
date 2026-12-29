@@ -45,14 +45,16 @@ kkrepo 兼容 Nexus 的 `/repository/<repo>/...` URL 布局、客户端协议行
 ## 迁移前准备
 
 - 确认 kkrepo 已经部署并连接生产 MySQL 或 PostgreSQL。
-- 在 kkrepo 中先创建名为 `default` 的 blob store；生产环境建议使用 OSS/S3 blob store。
+- kkRepo 使用目标端名为 `default` 的 Blob 存储作为配置模板，为 Nexus 中的各个 Blob 存储创建同名存储。生产环境建议使用 OSS/S3。
 - 确认源 Nexus 账号具备迁移权限，建议直接使用源 Nexus admin 账号。
 - 在源 Nexus 开启脚本能力，详见下方“源端脚本能力配置”。
 - 建议迁移窗口内保留源 Nexus 可访问，方便多轮增量同步和回查。
 
 ## 元数据迁移
 
-先进入 kkrepo 后台 `/admin/` 的 `Nexus Metadata` 页面，填写源 Nexus 地址、用户名和密码。
+进入 kkRepo 后台 `/admin/` 的「Nexus 元数据」页面。若目标端缺少 `default`，点击「创建 Blob 存储」，在弹窗中完成配置。名称已预填，已填写的源端信息会保留。在其他页面创建后，可点击「刷新」重新检查。
+
+「已配置」表示目标端存在 `default`。可在「仓库 > Blob 存储」检查读写状态。填写源 Nexus 地址、用户名和密码后即可预检。
 
 1. 点击 `Run preflight`，检查脚本能力、账号权限、repository/blob store/security 配置和不支持项。
 2. 根据 preflight 结果处理阻塞问题，例如脚本能力未开启、账号权限不足、部分用户密码 hash 无法补偿等。
