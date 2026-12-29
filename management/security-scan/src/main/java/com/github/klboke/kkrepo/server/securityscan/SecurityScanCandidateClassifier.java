@@ -53,6 +53,11 @@ public class SecurityScanCandidateClassifier {
         return new SubjectIdentity(
             "hf-model-file:sha256:" + blob.sha256(), Map.copyOf(attributes), true);
       }
+      if (asset.format() == RepositoryFormat.NPM) {
+        // SBOMs stored under the plain blob identity were cataloged without package.json.
+        return new SubjectIdentity(
+            "npm-package-v2:sha256:" + blob.sha256(), Map.copyOf(attributes), true);
+      }
       return new SubjectIdentity("sha256:" + blob.sha256(), Map.copyOf(attributes), true);
     }
     if (conanDao == null) {

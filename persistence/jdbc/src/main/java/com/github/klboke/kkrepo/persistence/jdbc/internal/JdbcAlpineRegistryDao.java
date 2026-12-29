@@ -603,6 +603,15 @@ public class JdbcAlpineRegistryDao implements AlpineRegistryDao {
   }
 
   @Override
+  public Optional<SigningKey> lockActiveSigningKey(long repositoryId) {
+    return jdbc.query(
+        """
+        SELECT * FROM alpine_signing_key
+        WHERE repository_id = ? AND active = TRUE ORDER BY revision DESC FOR UPDATE
+        """, this::mapSigningKey, repositoryId).stream().findFirst();
+  }
+
+  @Override
   public Optional<SigningKey> findSigningKey(long repositoryId, int revision) {
     return jdbc.query(
         "SELECT * FROM alpine_signing_key WHERE repository_id = ? AND revision = ?",
@@ -988,6 +997,16 @@ public class JdbcAlpineRegistryDao implements AlpineRegistryDao {
           repositoryId, distribution, releaseIdentity, json.parameter(manifest), signatureVerified,
           nullableTimestamp(now), nullableTimestamp(now)
         });
+  }
+
+  @Override
+  public Optional<Instant> verifiedProxyObservation(long repositoryId, String distribution) {
+    return jdbc.query(
+        """
+        SELECT observed_at FROM alpine_proxy_distribution
+        WHERE repository_id = ? AND distribution_name = ? AND signature_verified = TRUE
+        """, (rs, row) -> nullableInstant(rs, "observed_at"), repositoryId, distribution)
+        .stream().findFirst();
   }
 
   @Override

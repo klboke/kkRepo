@@ -6,6 +6,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.protocol.alpine.AlpineSignature;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.signing.RepositoryCryptoProvider;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,12 +25,16 @@ import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder;
+import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 
 /** Encrypted repository-scoped PKCS#8 RSA key lifecycle and APK v2 signatures. */
 @Service
-final class AlpineSigningService {
+public final class AlpineSigningService {
   private final AlpineRegistryDao registry;
   private final AlpineLeaseManager leases;
   private final AlpineRepositorySettings settings;
@@ -74,6 +79,55 @@ final class AlpineSigningService {
           runtime.id(), revision, keyFilename, type, privateKeyPem, publicKey, Instant.now());
       registry.insertSigningKey(row);
       return row;
+    }
+  }
+
+  /** The repository write owns the parent row, so never wait for an independent rotation. */
+  public boolean importIfChanged(long repositoryId, String pem, String passphrase, String signatureType) {
+    PrivateKey key = importPrivate(pem, passphrase);
+    PublicKey publicKey = derivePublic(key);
+    AlpineSignature.Type type = localSignatureType(signatureType);
+    verifyPair(key, publicKey, type);
+    String filename = nexusKeyFilename(pem);
+    try (var lease = leases.tryAcquire("alpine:key:" + repositoryId).orElseThrow(() ->
+        new ResponseStatusException(HttpStatus.CONFLICT, "Alpine signing key is being updated. Retry the request"))) {
+      lease.assertHeld();
+      var active = registry.lockActiveSigningKey(repositoryId).orElse(null);
+      if (active != null && filename.equals(active.keyFilename()) && type.label().equals(active.signatureType())
+          && publicPem(publicKey).equals(active.publicKey())) return false;
+      registry.insertSigningKey(row(repositoryId, active == null ? 1 : active.revision() + 1,
+          filename, type, privatePem(key), publicKey, Instant.now()));
+      return true;
+    }
+  }
+
+  /** apk matches the index signature against a filename derived from the original PEM body. */
+  public static String nexusKeyFilename(String pem) {
+    String body = Base64.getEncoder().encodeToString(decodePem(pem,
+        pem.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") ? "ENCRYPTED PRIVATE KEY" : "PRIVATE KEY"));
+    byte[] digest = sha256(body.getBytes(StandardCharsets.US_ASCII));
+    return "key-" + HexFormat.of().formatHex(digest, digest.length - 4, digest.length) + ".rsa.pub";
+  }
+
+  private static PrivateKey importPrivate(String pem, String passphrase) {
+    if (!pem.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
+      if (passphrase != null && !passphrase.isEmpty()) {
+        throw new IllegalArgumentException("A passphrase requires an encrypted Alpine signing key");
+      }
+      return parsePrivate(pem);
+    }
+    char[] password = passphrase == null ? new char[0] : passphrase.toCharArray();
+    try {
+      var encrypted = new PKCS8EncryptedPrivateKeyInfo(decodePem(pem, "ENCRYPTED PRIVATE KEY"));
+      var builder = new JceOpenSSLPKCS8DecryptorProviderBuilder();
+      var provider = RepositoryCryptoProvider.current();
+      if (provider != null) builder.setProvider(provider);
+      var info = encrypted.decryptPrivateKeyInfo(builder.build(password));
+      return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(info.getEncoded()));
+    } catch (Exception error) {
+      throw new IllegalArgumentException("Invalid encrypted Alpine private key", error);
+    } finally {
+      java.util.Arrays.fill(password, (char) 0);
     }
   }
 

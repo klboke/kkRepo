@@ -22,9 +22,10 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.apt.AptRelease;
 import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager;
+import com.github.klboke.kkrepo.server.raw.RawProxyService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.raw.RawProxyService;
+import com.github.klboke.kkrepo.server.runtime.signing.RepositoryCryptoProvider;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -291,7 +292,7 @@ class AptMetadataRefreshWorkerTest {
     var packets = new PGPObjectFactory(PGPUtil.getDecoderStream(
         new ByteArrayInputStream(signature)), calculator);
     var signed = ((PGPSignatureList) packets.nextObject()).get(0);
-    signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider(AptCryptoProvider.current()),
+    signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider(RepositoryCryptoProvider.current()),
         keys.getPublicKey(signed.getKeyID()));
     signed.update(release);
     assertTrue(signed.verify(), "refreshed Release.gpg must verify with the unchanged repository key");

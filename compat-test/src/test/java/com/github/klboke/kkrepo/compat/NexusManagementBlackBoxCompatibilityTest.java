@@ -72,7 +72,13 @@ class NexusManagementBlackBoxCompatibilityTest {
         storage.put("blobStoreName", prefix);
         storage.put("strictContentTypeValidation", true);
         config.put("storage", storage);
-        if (recipe.endsWith("hosted")) storage.put("writePolicy", "ALLOW_ONCE");
+        if (recipe.endsWith("hosted")) {
+          storage.put("writePolicy", "ALLOW_ONCE");
+          config.put("component", Map.of("proprietaryComponents", true));
+          // A generic automation template may include these proxy-only fields on hosted writes.
+          config.put("replication", Map.of("preemptivePullEnabled", true));
+          config.put("firewall", Map.of("mode", "QUARANTINE"));
+        }
         if (type.equals("maven")) {
           config.put("maven", Map.of("versionPolicy", "RELEASE", "layoutPolicy", "STRICT"));
         } else {
@@ -94,7 +100,15 @@ class NexusManagementBlackBoxCompatibilityTest {
         assertEquals(summary.get("type"), named(get("v1/repositories"), name).get("type"));
         var settings = get(detail);
         assertEquals(prefix, settings.at("/storage/blobStoreName").asText());
-        assertEquals(settings.get("storage"), named(get("v1/repositorySettings"), name).get("storage"));
+        var listed = named(get("v1/repositorySettings"), name);
+        assertEquals(settings.get("storage"), listed.get("storage"));
+        if (recipe.endsWith("hosted")) {
+          assertTrue(settings.at("/component/proprietaryComponents").asBoolean());
+          assertEquals(settings.get("component"), listed.get("component"));
+          assertFalse(settings.has("replication"));
+          assertFalse(settings.has("firewall"));
+          config.remove("component");
+        }
         if (type.equals("group")) assertEquals(prefix + "-proxy", settings.at("/group/memberNames/1").asText());
         if (type.equals("proxy") || type.equals("group")) {
           send("POST", REPOS + name + "/invalidate-cache", null, 204);
@@ -109,8 +123,22 @@ class NexusManagementBlackBoxCompatibilityTest {
         }
         config.put("online", false);
         send("PUT", detail, config, 204);
-        assertFalse(get(detail).path("online").asBoolean(true));
+        var updated = get(detail);
+        assertFalse(updated.path("online").asBoolean(true));
+        if (recipe.endsWith("hosted")) {
+          assertFalse(updated.at("/component/proprietaryComponents").asBoolean(true));
+          assertFalse(updated.has("replication"));
+          assertFalse(updated.has("firewall"));
+        }
       }
+      String ansible = prefix + "-ansible";
+      String hosted = REPOS + "ansiblegalaxy/hosted";
+      send("POST", hosted, Map.of("name", ansible, "online", true,
+          "storage", Map.of("blobStoreName", prefix, "strictContentTypeValidation", true, "writePolicy", "ALLOW"),
+          "component", Map.of("proprietaryComponents", true)), 201);
+      created.push(ansible);
+      assertTrue(get(hosted + "/" + ansible).path("component").isNull());
+      assertTrue(named(get("v1/repositorySettings"), ansible).path("component").isNull());
     } finally {
       while (!created.isEmpty()) {
         String name = created.pop();

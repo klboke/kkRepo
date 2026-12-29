@@ -39,6 +39,9 @@ resource "sonatyperepo_repository_maven2_hosted" "releases" {
     strict_content_type_validation = true
     write_policy                   = "ALLOW_ONCE"
   }
+  component = {
+    proprietary_components = true
+  }
   maven = {
     version_policy = "RELEASE"
     layout_policy  = "STRICT"

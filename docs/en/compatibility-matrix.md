@@ -57,6 +57,7 @@ Swift evidence is intentionally separated by level. Nexus 3.94.x comparison cove
 
 | Area | Current compatibility target | Validation |
 | --- | --- | --- |
+| Nexus repository settings | [Limited field compatibility](nexus-migration-guide.md#limits-of-nexus-repository-settings). Hosted proprietary flags are metadata only. Sonatype Firewall and preemptive replication are unsupported. | `NexusManagementBlackBoxCompatibilityTest` and Terraform |
 | Security admin APIs | Nexus-like users, roles, privileges, repository references, realm type names, and selected ExtDirect/UI contracts | `SecurityAdminBlackBoxCompatibilityTest` |
 | Repository permission model | Nexus-style repository view, browse, read, edit, add, delete, and component-create semantics | Server security tests and live compatibility tests |
 | Component upload API | Nexus-style `/service/rest/v1/components` upload specifications and selected format uploads | `ComponentUploadBlackBoxCompatibilityTest` |
