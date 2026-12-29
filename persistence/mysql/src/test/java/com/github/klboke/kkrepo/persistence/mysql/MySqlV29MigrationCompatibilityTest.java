@@ -57,9 +57,9 @@ class MySqlV29MigrationCompatibilityTest extends MySqlIntegrationTestSupport {
 
   @Test
   void hostedStagingCoreCreatesItsTablesAndRestrictsRepositoryDeletion() {
-    Flyway throughV82 = migration("82");
-    throughV82.clean();
-    assertEquals(82, throughV82.migrate().migrationsExecuted);
+    Flyway all = migration(null);
+    all.clean();
+    assertEquals(LATEST_MIGRATION, all.migrate().migrationsExecuted);
     long repo = insertRepository("staging-restrict", "raw");
     jdbc().update("""
         INSERT INTO staging_session

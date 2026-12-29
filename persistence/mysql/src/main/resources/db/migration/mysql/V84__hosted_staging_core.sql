@@ -14,6 +14,7 @@ CREATE TABLE staging_session (
   owner_source VARCHAR(100) NOT NULL,
   owner_user_id VARCHAR(200) NOT NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  opened_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   frozen_at DATETIME(3) NULL,
   finished_at DATETIME(3) NULL,
   expires_at DATETIME(3) NULL,
