@@ -26,6 +26,23 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class DockerOperationsControllerTest {
   @Test
+  void forwardsAuthenticatedOperatorAndImportMode() {
+    var imports = mock(DockerImageImportService.class);
+    var controller = new DockerOperationsController(mock(DockerTlsBundles.class), mock(DockerConnectorRuntime.class),
+        new DockerTransferLimiter(0, 0), repositoryDao(List.of()), mock(NexusLikeCacheController.class),
+        mock(AssetMetadataCache.class), mock(ProxyNegativeCache.class),
+        mock(RepositorySessionAuthentication.class), (subject, permission) -> AccessDecision.allow(), imports);
+    var operator = adminSubject();
+    var request = requestWithSubject(operator);
+    var selection = new DockerImageImportService.Selection(
+        "upstream", "local", "team/image", "stable", "", "sha256:" + "a".repeat(64));
+    controller.previewImport(selection, request);
+    controller.applyImport(selection, request);
+    verify(imports).run(selection, operator, request.getRemoteAddr(), false);
+    verify(imports).run(selection, operator, request.getRemoteAddr(), true);
+  }
+
+  @Test
   void previewAndApplyBothRequireDockerAdministration() {
     var imports = mock(DockerImageImportService.class);
     var controller = new DockerOperationsController(mock(DockerTlsBundles.class), mock(DockerConnectorRuntime.class),

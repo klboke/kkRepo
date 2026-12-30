@@ -31,6 +31,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Optional;
 import java.util.Set;
@@ -151,6 +152,50 @@ class DockerImageImportServiceTest {
   }
 
   @Test
+  void missingRepositoryAndBusyTransferFailBeforeAnyNetworkRequest() {
+    var missing = new Selection(null, "local", "team/image", "stable", null, null);
+    assertEquals(400, assertThrows(ResponseStatusException.class,
+        () -> service.run(missing, subject, null, false)).getStatusCode().value());
+    try (var slot = transfers.tryAcquire(DockerTransferLimiter.TransferKind.UPLOAD)) {
+      assertEquals(429, assertThrows(ResponseStatusException.class, () -> run(digest)).getStatusCode().value());
+    }
+    verifyNoInteractions(proxy, blobs, manifests);
+    assertEquals(new DockerTransferLimiter.Snapshot(1, 0, 1, 0), transfers.snapshot());
+  }
+
+  @Test
+  void interruptedManifestReadReleasesPermitsAndHidesTransportDetails() {
+    var broken = new InputStream() {
+      @Override public int read() throws IOException {
+        throw new IOException("upstream diagnostic");
+      }
+    };
+    when(proxy.getImportManifest(source, "team/image", "stable"))
+        .thenReturn(DockerResponse.body(200, () -> broken, -1, MEDIA_TYPE_OCI_MANIFEST, null));
+    var failure = assertThrows(ResponseStatusException.class, () -> run(digest));
+    assertEquals(502, failure.getStatusCode().value());
+    assertEquals("Docker image transfer failed", failure.getReason());
+    assertEquals(new DockerTransferLimiter.Snapshot(1, 0, 1, 0), transfers.snapshot());
+    verifyNoInteractions(blobs, manifests);
+  }
+
+  @Test
+  void changedTargetStorePreventsPublication() {
+    when(proxy.getImportManifest(source, "team/image", "stable")).thenReturn(response(image, MEDIA_TYPE_OCI_MANIFEST));
+    when(proxy.getBlob(source, "team/image", blob, false)).thenReturn(response(config, "application/json"));
+    var changed = mock(RepositoryRuntime.class);
+    when(changed.name()).thenReturn("local");
+    when(changed.id()).thenReturn(2L);
+    when(changed.blobStoreId()).thenReturn(7L);
+    when(changed.format()).thenReturn(RepositoryFormat.DOCKER);
+    when(changed.type()).thenReturn(RepositoryType.HOSTED);
+    when(changed.online()).thenReturn(true);
+    when(registry.resolveFreshById(target.id())).thenReturn(Optional.of(target)).thenReturn(Optional.of(changed));
+    assertEquals(409, assertThrows(ResponseStatusException.class, () -> run(digest)).getStatusCode().value());
+    verifyNoInteractions(manifests);
+  }
+
+  @Test
   void rechecksAccessBeforePublishingAfterALongTransfer() {
     when(proxy.getImportManifest(source, "team/image", "stable")).thenReturn(response(image, MEDIA_TYPE_OCI_MANIFEST));
     when(proxy.getBlob(source, "team/image", blob, false)).thenAnswer(call -> {
@@ -186,7 +231,7 @@ class DockerImageImportServiceTest {
 
   @Test
   void rejectsMalformedDescriptorsOrMismatchedChildren() {
-    for (String json : new String[]{"{}", "{\"schemaVersion\":2,\"manifests\":[false]}",
+    for (String json : new String[]{"null", "{}", "{\"schemaVersion\":2,\"manifests\":[false]}",
         "{\"schemaVersion\":2,\"manifests\":[{\"digest\":\"" + blob + "\",\"size\":2}]}"}) {
       byte[] index = json.getBytes(UTF_8);
       when(proxy.getImportManifest(source, "team/image", "stable")).thenReturn(response(index, MEDIA_TYPE_OCI_INDEX));
