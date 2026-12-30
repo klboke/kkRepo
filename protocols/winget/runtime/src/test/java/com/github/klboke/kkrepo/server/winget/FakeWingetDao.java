@@ -106,6 +106,15 @@ final class FakeWingetDao implements WingetDao {
   }
 
   @Override
+  public int deleteChannel(long repositoryId, String packageIdentifier, String channel) {
+    int before = rows.size();
+    rows.removeIf(row -> row.repositoryId() == repositoryId
+        && row.packageIdentifier().equalsIgnoreCase(packageIdentifier)
+        && row.channel().equalsIgnoreCase(channel));
+    return before - rows.size();
+  }
+
+  @Override
   public int deleteByRepository(long repositoryId) {
     int before = rows.size();
     rows.removeIf(row -> row.repositoryId() == repositoryId);

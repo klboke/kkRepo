@@ -136,16 +136,32 @@ public class JdbcWingetDao implements WingetDao {
 
   /**
    * Serializes package mutations on a per-package row of {@code winget_package_lock}: a writer
-   * that has no row yet inserts one and therefore holds the primary-key lock until it commits,
+   * that finds no row yet inserts one and therefore holds the primary-key lock until it commits,
    * a writer that finds the row already present waits on that row with {@code FOR UPDATE}. The
    * rows are kept after the transaction so the same key can be locked again. The duplicate-key
    * recovery is wrapped in a savepoint ({@link JdbcInserts#tryUpdate}): PostgreSQL aborts the
    * whole transaction on a plain duplicate error, which would fail the follow-up locking query
    * with SQLSTATE 25P02. Other integrity errors still propagate.
+   *
+   * <p>The committed row is probed with a plain (non-locking) read before any insert is
+   * attempted. Skipping the insert when the row exists matters for MySQL: a duplicate insert
+   * takes a shared lock on the existing record, and two writers that both upgrade that shared
+   * lock with {@code SELECT … FOR UPDATE} deadlock — one of them died with 500 in every round
+   * of the concurrent-replacement reproduction. Taking the row lock directly (both writers) is
+   * deadlock-free: the second writer simply waits for the first transaction to commit.
    */
   @Override
   public void lockPackage(long repositoryId, String packageIdentifier) {
     String key = packageIdentifier == null ? "" : packageIdentifier.toLowerCase(Locale.ROOT);
+    if (!jdbc.queryForList(
+        "SELECT package_key FROM winget_package_lock"
+            + " WHERE repository_id = ? AND package_key = ?",
+        String.class, repositoryId, key).isEmpty()) {
+      // The lock row already exists (committed): exercising it with FOR UPDATE serializes this
+      // writer behind the current holder without any lock upgrade.
+      lockRow(repositoryId, key);
+      return;
+    }
     boolean inserted = JdbcInserts.tryUpdate(jdbc,
         "INSERT INTO winget_package_lock(repository_id, package_key) VALUES (?, ?)",
         statement -> {
@@ -153,13 +169,18 @@ public class JdbcWingetDao implements WingetDao {
           statement.setString(2, key);
         });
     if (!inserted) {
-      // The row already exists (or a concurrent writer created it first): taking its row lock
+      // A concurrent writer created the row between the read and the insert (or holds it
+      // uncommitted and this insert just failed on its committed twin): taking its row lock
       // serializes this writer behind the winner of the insert.
-      jdbc.queryForList(
-          "SELECT package_key FROM winget_package_lock"
-              + " WHERE repository_id = ? AND package_key = ? FOR UPDATE",
-          String.class, repositoryId, key);
+      lockRow(repositoryId, key);
     }
+  }
+
+  private void lockRow(long repositoryId, String key) {
+    jdbc.queryForList(
+        "SELECT package_key FROM winget_package_lock"
+            + " WHERE repository_id = ? AND package_key = ? FOR UPDATE",
+        String.class, repositoryId, key);
   }
 
   @Override
@@ -190,6 +211,14 @@ public class JdbcWingetDao implements WingetDao {
         WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?) AND package_version = ?
           AND channel = ?
         """, repositoryId, packageIdentifier, packageVersion, channel);
+  }
+
+  @Override
+  public int deleteChannel(long repositoryId, String packageIdentifier, String channel) {
+    return jdbc.update("""
+        DELETE FROM winget_manifest
+        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?) AND channel = ?
+        """, repositoryId, packageIdentifier, channel);
   }
 
   @Override

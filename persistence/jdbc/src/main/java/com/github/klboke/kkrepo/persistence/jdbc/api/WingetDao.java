@@ -38,6 +38,12 @@ public interface WingetDao {
   int deleteVersion(
       long repositoryId, String packageIdentifier, String packageVersion, String channel);
 
+  /**
+   * Removes every cached row of one channel for a package while unrelated channels stay intact,
+   * used when the upstream explicitly reports a channel absent.
+   */
+  int deleteChannel(long repositoryId, String packageIdentifier, String channel);
+
   int deletePackage(long repositoryId, String packageIdentifier);
 
   int deleteByRepository(long repositoryId);

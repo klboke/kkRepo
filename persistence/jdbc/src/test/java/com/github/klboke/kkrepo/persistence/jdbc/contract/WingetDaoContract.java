@@ -94,6 +94,13 @@ public final class WingetDaoContract {
     assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", "beta").isPresent());
     assertEquals(1, dao.deleteVersion(repository, "contoso.tool", "2.0.0", "beta"));
     assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", null).isPresent());
+    // A channel-only absence (the proxy's upstream 404 for one channel) removes exactly that
+    // channel's rows; unrelated channels and other packages stay intact.
+    dao.insert(row(repository, "Contoso.Tool", "2.0.0", "Contoso Tool", "beta"));
+    dao.insert(row(repository, "Fabrikam.Other", "1.0.0", "Other Tool", "beta"));
+    assertEquals(1, dao.deleteChannel(repository, "contoso.tool", "BETA"));
+    assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", null).isPresent());
+    assertTrue(dao.find(repository, "Fabrikam.Other", "1.0.0", "beta").isPresent());
 
     // Uniqueness ignores identifier casing too.
     assertThrows(DataIntegrityViolationException.class,
