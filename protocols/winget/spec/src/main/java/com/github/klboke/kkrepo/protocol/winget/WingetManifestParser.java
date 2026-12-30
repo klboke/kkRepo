@@ -114,6 +114,16 @@ public final class WingetManifestParser {
     if (publisher.length() > MAX_TEXT_LENGTH) {
       throw WingetException.badRequest("DefaultLocale.Publisher is too long");
     }
+    // The Microsoft client's REST deserializer requires PackageName, Publisher AND
+    // ShortDescription on the default locale; a manifest without it is unreadable to the
+    // client and must not be written or cached.
+    String shortDescription = requiredText(defaultLocale, "ShortDescription", "DefaultLocale");
+    if (shortDescription.length() > MAX_TEXT_LENGTH) {
+      throw WingetException.badRequest("DefaultLocale.ShortDescription is too long");
+    }
+    if (hasControl(shortDescription)) {
+      throw WingetException.badRequest("DefaultLocale.ShortDescription is invalid");
+    }
     String moniker = optionalText(defaultLocale, "Moniker");
     if (moniker != null && (moniker.length() > MAX_CHANNEL_LENGTH || hasControl(moniker))) {
       throw WingetException.badRequest("DefaultLocale.Moniker is invalid");
@@ -182,8 +192,10 @@ public final class WingetManifestParser {
 
   /**
    * One installer must describe something the WinGet client can actually use, mirroring the
-   * reference deserializer: an object with a non-empty {@code InstallerType} and {@code
-   * Architecture}, and a hash where the installer type requires one.
+   * reference deserializer and the installer hash requirements: an object with a non-empty
+   * {@code InstallerType} and {@code Architecture}, an installer URL, and a hash — the reference
+   * validation requires {@code InstallerSha256} for every installer type except
+   * {@code msstore}, which carries no downloadable artifact.
    */
   private static void validateInstaller(JsonNode installer) {
     if (installer == null || !installer.isObject()) {
@@ -205,10 +217,11 @@ public final class WingetManifestParser {
         throw WingetException.badRequest(
             "Installer.InstallerSha256 must be a hexadecimal SHA-256 digest");
       }
-    } else if ("portable".equalsIgnoreCase(installerType.trim())) {
-      // The reference client refuses a portable package without the installer hash.
+    } else if (!"msstore".equalsIgnoreCase(installerType.trim())) {
+      // The reference client refuses an installer without the artifact hash (it downloads and
+      // verifies the bytes), so such a manifest must not be written or cached.
       throw WingetException.badRequest(
-          "A portable installer requires InstallerSha256");
+          "An installer of type '" + installerType + "' requires InstallerSha256");
     }
   }
 

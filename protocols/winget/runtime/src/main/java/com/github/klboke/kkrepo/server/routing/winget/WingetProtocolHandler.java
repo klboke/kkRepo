@@ -130,9 +130,10 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
       root.put("ContinuationToken", continuation);
     }
     HttpHeaders headers = new HttpHeaders();
-    // WinGet reads the JSON property. The header only mirrors short hosted offsets, because an
-    // opaque upstream token can exceed the response header limit.
-    if (continuation != null && page.next().upstreamToken() == null) {
+    // WinGet reads the JSON property. The header only mirrors a plain hosted identifier offset:
+    // an opaque upstream token or a group state payload can exceed the response header limit,
+    // and the client echoes the header back on the next request.
+    if (continuation != null && page.next().isHostedOffset() && continuation.length() <= 256) {
       headers.set("ContinuationToken", continuation);
     }
     return respond(context, HttpStatus.OK, root, headers);

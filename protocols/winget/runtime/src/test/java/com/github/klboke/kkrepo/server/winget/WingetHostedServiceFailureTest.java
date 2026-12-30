@@ -85,8 +85,8 @@ class WingetHostedServiceFailureTest {
       if (i > 0) body.append(',');
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     return parser.parse(mapper.readTree(body.append("]}").toString()));

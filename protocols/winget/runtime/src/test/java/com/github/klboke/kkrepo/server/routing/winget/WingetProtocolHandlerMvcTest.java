@@ -50,9 +50,9 @@ class WingetProtocolHandlerMvcTest {
   private static final String MANIFEST_BODY = """
       {"PackageIdentifier":"Contoso.Tool","Versions":[
         {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.2.3",
-         "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool"},
+         "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool","ShortDescription":"Contoso tool for tests"},
          "Installers":[{"InstallerType":"msi","Architecture":"x64",
-           "InstallerUrl":"https://contoso.example/setup.msi"}]}]}
+           "InstallerUrl":"https://contoso.example/setup.msi","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}
       """;
 
   private WingetService service;

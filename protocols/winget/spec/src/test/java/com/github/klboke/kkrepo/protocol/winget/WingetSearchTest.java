@@ -224,6 +224,23 @@ class WingetSearchTest {
     assertEquals(List.of(), WingetSearch.prefilterTermGroups(null));
   }
 
+  @Test
+  void wildcardTermsNarrowSqlWithASafeLiteralPrefixOnly() throws Exception {
+    // The glob must not travel to SQL as a literal: every value the Java wildcard matcher accepts
+    // contains the literal text before the first '*'/'?', so that prefix is the safe fragment.
+    assertEquals(List.of(List.of("contoso.")),
+        WingetSearch.prefilterTermGroups(request(
+            "{\"Query\":{\"KeyWord\":\"Contoso.*\",\"MatchType\":\"Wildcard\"}}")));
+    assertEquals(List.of(List.of("contoso.smok")),
+        WingetSearch.prefilterTermGroups(request(
+            "{\"Query\":{\"KeyWord\":\"Contoso.Smok?\",\"MatchType\":\"Wildcard\"}}")));
+
+    // A leading glob narrows nothing: the whole prefilter is dropped so matching rows still
+    // reach the in-memory matcher.
+    String leadingGlob = "{\"Query\":{\"KeyWord\":\"*oso.*\",\"MatchType\":\"Wildcard\"}}";
+    assertEquals(List.of(), WingetSearch.prefilterTermGroups(request(leadingGlob)));
+  }
+
   private WingetSearchRequest request(String json) throws Exception {
     return WingetSearchRequest.parse(mapper.readTree(json));
   }
@@ -240,9 +257,9 @@ class WingetSearchTest {
     WingetManifest manifest = parser.parse(mapper.readTree("""
         {"PackageIdentifier":"%s","Versions":[
           {"PackageIdentifier":"%s","PackageVersion":"%s",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s","Moniker":"%s"},
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s","Moniker":"%s","ShortDescription":"Contoso tool for tests"},
            "Tags":%s,
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}
         """.formatted(identifier, identifier, version, publisher, name,
         name.toLowerCase(), tags.stream().map(tag -> "\"" + tag + "\"").toList())));
     return manifest.versions().getFirst().index();

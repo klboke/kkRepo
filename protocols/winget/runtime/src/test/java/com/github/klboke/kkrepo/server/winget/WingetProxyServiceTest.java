@@ -180,7 +180,7 @@ class WingetProxyServiceTest {
   }
 
   @Test
-  void cachedSearchFallbackDoesNotAdvertiseANextPage() throws Exception {
+  void cachedSearchFallbackAdvertisesAResumablePosition() throws Exception {
     for (int i = 0; i < 25; i++) {
       hosted.cache(runtime, manifest("Contoso.Tool" + i, "1.0.0"));
     }
@@ -189,8 +189,19 @@ class WingetProxyServiceTest {
     WingetSearchPage page = proxy.search(runtime, searchAll(10), new byte[0], WingetSearchCursor.START, 10);
 
     assertEquals(10, page.packages().size());
-    // A hosted offset token would be resolved to offset 0 for a proxy repository, looping the client.
-    assertNull(page.next());
+    // The fallback keeps the remaining position: a cache-offset cursor the client (or the group)
+    // can echo back to page through the rest of the cached catalog instead of restarting.
+    assertNotNull(page.next());
+    List<String> found = new ArrayList<>(page.packages().stream()
+        .map(pkg -> pkg.packageIdentifier()).toList());
+    WingetSearchCursor cursor = page.next();
+    while (cursor != null) {
+      WingetSearchPage next = proxy.search(runtime, searchAll(10), new byte[0], cursor, 10);
+      next.packages().stream().map(pkg -> pkg.packageIdentifier()).forEach(found::add);
+      cursor = next.next();
+    }
+    assertEquals(25, found.size());
+    assertEquals(25, found.stream().distinct().count());
   }
 
   @Test
@@ -390,6 +401,54 @@ class WingetProxyServiceTest {
   }
 
   @Test
+  void aChannelAbsenceInvalidatesOnlyThatChannel() throws Exception {
+    // The review reproduction: the beta channel is warmed, then the upstream reports it absent,
+    // and an upstream failure after that must not resurrect the absent version from the cache.
+    RepositoryRuntime noCache = new RepositoryRuntime(
+        2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
+        true, 1L, null, null, null, true, UPSTREAM, 0, 30, true, null, List.of());
+    String channelManifest = """
+        {"Data":{"PackageIdentifier":"Contoso.Tool","Versions":[
+          {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso",
+             "PackageName":"Contoso Tool","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64",
+             "InstallerUrl":"https://contoso.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]},
+          {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0","Channel":"beta",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso",
+             "PackageName":"Contoso Tool","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64",
+             "InstallerUrl":"https://contoso.example/setup-beta.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}}
+        """;
+    when(fetcher.fetch(any())).thenAnswer(invocation -> new HttpRemoteFetcher.Result(
+        200, Map.of(),
+        new ByteArrayInputStream(channelManifest.getBytes(StandardCharsets.UTF_8))));
+    // The unfiltered read warms the cache with both channels (a filtered read does not write).
+    assertEquals(2, versions(proxy.manifest(noCache, "Contoso.Tool", null, null)).size());
+    assertEquals(List.of("1.0.0"), versions(proxy.manifest(noCache, "Contoso.Tool", null, "beta")));
+
+    java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      // The first re-read reports the channel absent; every later one fails.
+      int status = reads.incrementAndGet() == 1 ? 404 : 500;
+      return new HttpRemoteFetcher.Result(
+          status, Map.of(), new ByteArrayInputStream(new byte[0]));
+    });
+
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", null, "beta")).status());
+    // A later upstream failure must not serve the absent channel again.
+    assertEquals(404, assertThrows(WingetException.class,
+        () -> proxy.manifest(noCache, "Contoso.Tool", null, "beta")).status());
+    // Only the absent channel was invalidated; the default channel's rows survive.
+    assertEquals(List.of("1.0.0"), dao.listByPackage(noCache.id(), "Contoso.Tool").stream()
+        .filter(row -> row.channel().isEmpty())
+        .map(WingetDao.ManifestRecord::packageVersion).toList());
+  }
+
+  @Test
   void invalidUpstreamContentIsRejectedBeforeItReachesTheCache() throws Exception {
     RepositoryRuntime noCache = new RepositoryRuntime(
         2L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY, "winget-proxy",
@@ -397,7 +456,7 @@ class WingetProxyServiceTest {
     String unusable = """
         {"Data":{"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool"}}]}}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool","ShortDescription":"Contoso tool for tests"}}]}}
         """;
     when(fetcher.fetch(any())).thenAnswer(invocation -> new HttpRemoteFetcher.Result(
         200, Map.of(), new ByteArrayInputStream(unusable.getBytes(StandardCharsets.UTF_8))));
@@ -479,8 +538,8 @@ class WingetProxyServiceTest {
       if (i > 0) body.append(',');
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     return body.append("]}").toString();

@@ -63,11 +63,15 @@ class WingetManifestParserTest {
     String body = """
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0","Channel":"beta",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]},
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+             "ShortDescription":"Contoso tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]},
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.0.0","Channel":"Beta",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+             "ShortDescription":"Contoso tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}
         """;
 
     WingetException error = assertThrows(WingetException.class,
@@ -94,8 +98,10 @@ class WingetManifestParserTest {
     WingetManifest manifest = parser.parse(mapper.readTree("""
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageVersion":"1.0.0",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+             "ShortDescription":"Contoso tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}
         """));
 
     assertEquals("Contoso.Tool", manifest.versions().getFirst().manifest().path("PackageIdentifier").asText());
@@ -138,10 +144,12 @@ class WingetManifestParserTest {
            "Tags":["cli","CLI","","  "],
            "Markets":["US"],
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
-             "Moniker":"contoso","Tags":["cli","dev"],"Commands":["Contoso.exe","contoso.exe"]},
+             "Moniker":"contoso","Tags":["cli","dev"],"Commands":["Contoso.exe","contoso.exe"],
+             "ShortDescription":"Contoso tool"},
            "Installers":[
              {"InstallerType":"msi","Architecture":"x64",
               "InstallerUrl":"https://contoso.example/setup.msi",
+              "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe",
               "ProductCode":"{PRODUCT-CODE}",
               "AppsAndFeaturesEntries":[{"UpgradeCode":"{UPGRADE}","DisplayVersion":"1.0.0"}]}],
@@ -193,11 +201,14 @@ class WingetManifestParserTest {
         "{\"InstallerType\":\"msi\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}",
         "{\"InstallerType\":\"msi\",\"Architecture\":\"x64\"}",
         "{\"InstallerType\":\"nosuchtype\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}",
-        "{\"InstallerType\":\"portable\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/tool.exe\"}"}) {
+        "{\"InstallerType\":\"portable\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/tool.exe\"}",
+        // The review case: an MSI without the artifact hash is not installable by the client.
+        "{\"InstallerType\":\"msi\",\"Architecture\":\"x64\",\"InstallerUrl\":\"https://contoso.example/setup.msi\"}"}) {
       String body = """
           {"PackageIdentifier":"Contoso.Tool","Versions":[
             {"PackageVersion":"1.0.0",
-             "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+             "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+               "ShortDescription":"Contoso tool"},
              "Installers":[%s]}]}
           """.formatted(bad);
       assertEquals(400, assertThrows(WingetException.class,
@@ -206,15 +217,33 @@ class WingetManifestParserTest {
   }
 
   @Test
+  void rejectsADefaultLocaleWithoutShortDescription() throws Exception {
+    String body = """
+        {"PackageIdentifier":"Contoso.Tool","Versions":[
+          {"PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}
+        """;
+    WingetException error = assertThrows(WingetException.class,
+        () -> parser.parse(mapper.readTree(body)));
+    assertEquals(400, error.status());
+    assertTrue(error.getMessage().contains("ShortDescription"));
+  }
+
+  @Test
   void collectsCommandsAcrossInstallerEntries() throws Exception {
     WingetManifest manifest = parser.parse(mapper.readTree("""
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageVersion":"1.0.0",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool"},
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+             "ShortDescription":"Contoso tool"},
            "Installers":[
              {"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi",
+              "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "Commands":["cliword","cliword"]},
              {"InstallerType":"exe","Architecture":"arm64","InstallerUrl":"https://contoso.example/tool.exe",
+              "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "Commands":["cliexe"]}]}]}
         """));
 

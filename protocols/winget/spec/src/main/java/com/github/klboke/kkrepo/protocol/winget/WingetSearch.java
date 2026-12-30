@@ -98,6 +98,12 @@ public final class WingetSearch {
    * terms, and each inclusion filter adds one more group. A candidate qualifies for the SQL
    * prefilter when it matches every term of at least one group, mirroring the union of
    * {@code Query} and {@code Inclusions} the in-memory predicate applies.
+   *
+   * <p>Each term is reduced to a literal fragment the SQL LIKE prefilter can hold without false
+   * negatives: any value the in-memory matcher accepts contains the fragment. A wildcard term
+   * contributes the literal text before its first {@code *}/{@code ?}; when a branch of the
+   * union cannot be narrowed safely (a leading glob, a blank keyword), the whole prefilter is
+   * dropped so matching rows still reach the Java matcher.
    */
   public static List<List<String>> prefilterTermGroups(WingetSearchRequest request) {
     if (request == null) {
@@ -105,27 +111,66 @@ public final class WingetSearch {
     }
     List<List<String>> groups = new ArrayList<>();
     if (request.query() != null) {
-      addTermGroup(groups, request.query().keyWord());
+      addTermGroup(groups, request.query());
     }
     for (WingetSearchRequest.PackageMatchFilter filter : request.inclusions()) {
       if (filter.requestMatch() != null) {
-        addTermGroup(groups, filter.requestMatch().keyWord());
+        addTermGroup(groups, filter.requestMatch());
       }
     }
     return groups;
   }
 
-  private static void addTermGroup(List<List<String>> groups, String keyword) {
+  private static void addTermGroup(List<List<String>> groups, WingetSearchRequest.SearchMatch match) {
+    String keyword = match.keyWord();
     if (keyword == null || keyword.isBlank()) {
       // A wildcard matcher (blank keyword) matches everything, so the union degenerates to the
       // whole catalog and the SQL prefilter must not narrow it.
       groups.clear();
       return;
     }
-    List<String> terms = terms(keyword);
+    List<String> terms = new ArrayList<>();
+    for (String term : keyword.trim().split("\\s+")) {
+      if (term.isEmpty()) {
+        continue;
+      }
+      String fragment = literalFragment(term, match.matchType());
+      if (fragment == null) {
+        // This term (and therefore this union branch) cannot be narrowed safely.
+        groups.clear();
+        return;
+      }
+      terms.add(fragment);
+      if (terms.size() >= 8) {
+        break;
+      }
+    }
     if (!terms.isEmpty()) {
       groups.add(terms);
     }
+  }
+
+  /**
+   * The safe literal fragment of one keyword for a {@code LIKE '%fragment%'} prefilter, or null
+   * when the keyword gives none. A glob matcher anchors on the whole value, so every value it
+   * accepts still contains the literal text before the first {@code *}/{@code ?}; the other
+   * match types (exact, starts-with, substring, fuzzy) all imply containment of the keyword.
+   */
+  private static String literalFragment(String term, WingetSearchRequest.MatchType matchType) {
+    String lower = term.toLowerCase(Locale.ROOT);
+    if (matchType != WingetSearchRequest.MatchType.WILDCARD) {
+      return lower;
+    }
+    int cut = -1;
+    for (int index = 0; index < lower.length(); index++) {
+      char character = lower.charAt(index);
+      if (character == '*' || character == '?') {
+        cut = index;
+        break;
+      }
+    }
+    String prefix = cut < 0 ? lower : lower.substring(0, cut);
+    return prefix.isEmpty() ? null : prefix;
   }
 
   private static List<String> terms(String keyword) {

@@ -85,9 +85,12 @@ public class WingetProxyService {
       if (filtered) {
         if (packageVersion != null && !packageVersion.isBlank()) {
           dao.deleteVersion(runtime.id(), packageIdentifier, packageVersion, channel);
+        } else if (channel != null && !channel.isBlank()) {
+          // A channel-only absence removes exactly the absent channel's rows: serving them
+          // again after an upstream hiccup would resurrect a version the source no longer
+          // has, while rows of other channels stay untouched.
+          dao.deleteChannel(runtime.id(), packageIdentifier, channel);
         }
-        // A channel-only absence does not exist as a cache state worth clearing: rows of other
-        // channels stay untouched.
       } else {
         dao.deletePackage(runtime.id(), packageIdentifier);
       }
@@ -235,27 +238,44 @@ public class WingetProxyService {
       if (pages > 0 && !packages.isEmpty()) {
         return new WingetSearchPage(limited(packages, limit), null);
       }
-      // The cache restarts from the first match, so it cannot continue an upstream cursor.
-      if (start.upstreamToken() == null && start.pageSkip() == 0) {
-        WingetSearchPage cached = searchCache(runtime, request, limit);
-        if (!cached.packages().isEmpty()) {
-          return cached;
-        }
+      WingetSearchPage cached = searchCache(runtime, request, start, limit);
+      if (cached != null && (!cached.packages().isEmpty() || start.cacheOffset() >= 0)) {
+        // The cached catalog carries the remaining position (a cache offset cursor), so a
+        // continuation request resumes where the fallback page stopped instead of restarting
+        // at the first match — on this replica or on another one.
+        return cached;
       }
       if (failure instanceof WingetException winget) throw winget;
       throw WingetException.upstream("WinGet upstream search is unavailable");
     }
   }
 
+  /**
+   * Searches the cached catalog when the upstream is unreachable. A fresh search starts at the
+   * first match and pages with a cache-offset cursor while more cached results remain; a
+   * continuation of an earlier fallback page resumes at the offset that cursor carries. A cursor
+   * that names an upstream position cannot be translated into cache positions, so it is not
+   * fallback-paged — the caller reports the upstream failure instead of an answer that would
+   * silently restart the member's catalog.
+   */
   private WingetSearchPage searchCache(
-      RepositoryRuntime runtime, WingetSearchRequest request, Integer limit) {
+      RepositoryRuntime runtime, WingetSearchRequest request,
+      WingetSearchCursor start, Integer limit) {
+    boolean cacheMode = start.cacheOffset() >= 0;
+    if (!cacheMode && (start.upstreamToken() != null || start.pageSkip() != 0)) {
+      return null;
+    }
+    int offset = cacheMode ? start.cacheOffset() : 0;
     if (limit != null) {
-      return new WingetSearchPage(hosted.searchCached(runtime, request, limit).packages(), null);
+      WingetSearchPage page = hosted.search(runtime, request, offset, limit);
+      WingetSearchCursor next = page.next() == null
+          ? null : WingetSearchCursor.cacheOffset(page.next().offset());
+      return new WingetSearchPage(page.packages(), next);
     }
     // An unbounded client search must be able to see the whole cached catalog, so page through
     // the hosted store the same way a hosted repository does.
     List<WingetPackage> cached = new ArrayList<>();
-    WingetSearchCursor cursor = WingetSearchCursor.START;
+    WingetSearchCursor cursor = WingetSearchCursor.offset(offset);
     while (cursor != null) {
       WingetSearchPage batch = hosted.search(runtime, request, cursor.offset(),
           WingetSearchRequest.MAXIMUM_RESULTS_LIMIT);

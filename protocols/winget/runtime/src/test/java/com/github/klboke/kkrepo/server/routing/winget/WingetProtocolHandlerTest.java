@@ -457,8 +457,8 @@ class WingetProtocolHandlerTest {
         {"PackageIdentifier":"Contoso.Tool","Versions":[
           {"PackageIdentifier":"Contoso.Tool","PackageVersion":"1.2.3",
            "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Contoso Tool",
-             "Moniker":"contoso"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe"}]}
+             "Moniker":"contoso","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","PackageFamilyName":"Contoso.Tool_8wekyb3d8bbwe","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
         ]}
         """;
   }

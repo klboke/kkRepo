@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.protocol.winget.WingetException;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifestParser;
+import com.github.klboke.kkrepo.protocol.winget.WingetPackage;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearchRequest;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
@@ -346,7 +347,9 @@ class WingetServiceTest {
 
   @Test
   void groupSearchFollowsAProxyMemberPastItsResponseCap() throws Exception {
-    // 12 upstream pages: the proxy answers ten and a cursor, the group has to follow it.
+    // 12 upstream pages: the proxy answers ten and a cursor, the group has to follow it. One
+    // extra upstream read comes from the per-identifier resolution: the hosted member's
+    // candidate is looked up on the proxy member, so its versions merge into one entry.
     List<String> tokens = upstreamPages(12);
     publish(1L, "Contoso.Tool", "1.0.0");
 
@@ -354,7 +357,7 @@ class WingetServiceTest {
         groupOf(runtime(1L, RepositoryType.HOSTED, "ALLOW"), proxyMember()), request(), new byte[0],
         WingetSearchCursor.START, null);
 
-    assertEquals(12, tokens.size());
+    assertEquals(13, tokens.size());
     assertEquals(13, page.packages().size());
     assertNull(page.next());
   }
@@ -402,6 +405,138 @@ class WingetServiceTest {
     assertEquals(1, page.packages().size());
     assertEquals("Contoso.Tool", page.packages().getFirst().packageIdentifier());
     assertEquals(2, page.packages().getFirst().versions().size());
+  }
+
+  @Test
+  void groupSearchMergesLateVersionsAcrossPagesWithoutDuplicates() throws Exception {
+    // The review reproduction: member A holds 2,000 identifiers and member B adds a version to
+    // three of them — one before and two after the old 128-identifier seen window. Every
+    // identifier must be returned exactly once with the complete version set.
+    for (int i = 0; i < 2000; i++) {
+      publish(1L, "Contoso.Tool" + i, "1.0.0");
+    }
+    publish(2L, "Contoso.Tool5", "1.0.0", "2.0.0");
+    publish(2L, "Contoso.Tool700", "1.0.0", "2.0.0");
+    publish(2L, "Contoso.Tool1900", "1.0.0", "2.0.0");
+
+    List<String> found = new ArrayList<>();
+    Map<String, Integer> versionCounts = new java.util.LinkedHashMap<>();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    int requests = 0;
+    while (cursor != null && requests++ < 200) {
+      WingetSearchPage page = service.search(group(1L, 2L), request(20), null, cursor, 20);
+      for (WingetPackage pkg : page.packages()) {
+        found.add(pkg.packageIdentifier());
+        versionCounts.put(pkg.packageIdentifier(), pkg.versions().size());
+      }
+      cursor = page.next();
+    }
+
+    assertEquals(2000, found.size());
+    assertEquals(2000, found.stream().distinct().count(), "No identifier may repeat");
+    assertEquals(2, versionCounts.get("Contoso.Tool5"));
+    assertEquals(2, versionCounts.get("Contoso.Tool700"));
+    assertEquals(2, versionCounts.get("Contoso.Tool1900"));
+  }
+
+  @Test
+  void anExhaustedUpstreamNeverIssuesATokenAfterTheDeadline() throws Exception {
+    // Six upstream pages at ~900 ms each: the last fetch crosses the group's time budget between
+    // fetches, the member is exhausted, and echoing a continuation must not 400 the next page.
+    java.util.concurrent.atomic.AtomicInteger fetches = new java.util.concurrent.atomic.AtomicInteger();
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      Thread.sleep(900);
+      int number = fetches.incrementAndGet();
+      String extra = number >= 6 ? "" : ",\"ContinuationToken\":\"" + (number + 1) + "\"";
+      return upstream("{\"Data\":[{\"PackageIdentifier\":\"Upstream.Tool" + number
+          + "\",\"PackageName\":\"Tool\",\"Publisher\":\"Upstream\","
+          + "\"Versions\":[{\"PackageVersion\":\"1.0.0\"}]}]" + extra + "}");
+    });
+
+    WingetSearchPage page = proxied.search(
+        groupOf(proxyMember()), request(20), new byte[0], WingetSearchCursor.START, 20);
+
+    assertEquals(6, page.packages().size());
+    assertNull(page.next(), "An exhausted member must not come with a continuation token");
+  }
+
+  @Test
+  void aCutInsideAResolutionPageKeepsEveryCandidate() throws Exception {
+    // Resolving one candidate against a slow proxy member costs an upstream read, so the group's
+    // time budget cuts inside the page: the resume position must re-derive that page and skip
+    // what was emitted, and the traversal must end with every package exactly once.
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    when(fetcher.fetch(any())).thenAnswer(invocation -> {
+      Thread.sleep(50);
+      HttpRemoteFetcher.Request outbound = invocation.getArgument(0, HttpRemoteFetcher.Request.class);
+      calls.incrementAndGet();
+      if (outbound.url().contains("manifestSearch")) {
+        StringBuilder data = new StringBuilder("{\"Data\":[");
+        for (int i = 0; i < 37; i++) {
+          if (i > 0) data.append(',');
+          data.append("{\"PackageIdentifier\":\"Upstream.Tool").append(i)
+              .append("\",\"PackageName\":\"Tool ").append(i).append("\",\"Publisher\":\"Upstream\",")
+              .append("\"Versions\":[{\"PackageVersion\":\"1.0.0\"}]}");
+        }
+        return upstream(data.append("]}").toString());
+      }
+      String identifier = outbound.url().substring(outbound.url().lastIndexOf('/') + 1);
+      return upstream(manifestBody(java.net.URLDecoder.decode(identifier,
+          java.nio.charset.StandardCharsets.UTF_8)));
+    });
+    WingetService.groupTimeBudgetNanos = 100_000_000L;
+    try {
+      List<String> found = new ArrayList<>();
+      WingetSearchCursor cursor = WingetSearchCursor.START;
+      int requests = 0;
+      while (cursor != null && requests++ < 150) {
+        WingetSearchPage page = proxied.search(
+            groupOf(proxyMember(), proxyMember2()), request(20), new byte[0], cursor, 20);
+        page.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+        cursor = page.next();
+      }
+      assertTrue(requests > 2, "The search needed several cut-and-resume requests: " + requests);
+      assertEquals(37, found.size());
+      assertEquals(37, found.stream().distinct().count(), "No package may repeat or go missing");
+    } finally {
+      WingetService.groupTimeBudgetNanos = WingetService.GROUP_TIME_BUDGET_NANOS;
+    }
+  }
+
+  @Test
+  void groupManifestPropagatesAFailureWhenNoMemberAnswersDefinitively() throws Exception {
+    // All-failed is not all-missing: with no cache and every member failing, the group reports
+    // the upstream failure instead of an unverifiable 404.
+    when(fetcher.fetch(any())).thenAnswer(invocation -> upstreamStatus(500));
+
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxied.manifest(groupOf(proxyMember()), "Contoso.Tool", null, null)).status());
+    assertEquals(502, assertThrows(WingetException.class,
+        () -> proxied.search(groupOf(proxyMember()), request(10), new byte[0],
+            WingetSearchCursor.START, 10)).status());
+  }
+
+  @Test
+  void cachedGroupSearchKeepsTheRemainingPositionAcrossFallbackPages() throws Exception {
+    // The review reproduction: upstream down, 237 matching cached packages. The group page must
+    // carry a resumable position instead of silently ending after the first fallback page.
+    for (int i = 0; i < 237; i++) {
+      hosted.cache(runtime(5L, RepositoryType.PROXY, null), manifest("Cached.Tool" + i, "1.0.0"));
+    }
+    when(fetcher.fetch(any())).thenThrow(new java.io.IOException("upstream down"));
+
+    List<String> found = new ArrayList<>();
+    WingetSearchCursor cursor = WingetSearchCursor.START;
+    int requests = 0;
+    while (cursor != null && requests++ < 40) {
+      WingetSearchPage page = proxied.search(
+          groupOf(proxyMember()), request(20), new byte[0], cursor, 20);
+      page.packages().forEach(pkg -> found.add(pkg.packageIdentifier()));
+      cursor = page.next();
+    }
+
+    assertEquals(237, found.size());
+    assertEquals(237, found.stream().distinct().count());
   }
 
   @Test
@@ -459,6 +594,19 @@ class WingetServiceTest {
     return tokens;
   }
 
+  /** A valid manifest body the upstream manifest endpoint serves for one identifier. */
+  private static String manifestBody(String identifier) {
+    return """
+        {"Data":{"PackageIdentifier":"%s","Versions":[
+          {"PackageIdentifier":"%s","PackageVersion":"1.0.0",
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Upstream",
+             "PackageName":"Upstream Tool","ShortDescription":"Upstream tool"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64",
+             "InstallerUrl":"https://upstream.example/setup.msi",
+             "InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}]}}
+        """.formatted(identifier, identifier);
+  }
+
   /** Serves one single upstream page with {@code count} packages and no continuation. */
   private void upstreamSinglePage(int count) throws Exception {
     StringBuilder data = new StringBuilder("{\"Data\":[");
@@ -489,6 +637,12 @@ class WingetServiceTest {
     return new RepositoryRuntime(5L, "winget-proxy", RepositoryFormat.WINGET, RepositoryType.PROXY,
         "winget-proxy", true, 1L, null, null, null, true, "https://upstream.example", 60, 30, true,
         null, List.of());
+  }
+
+  private static RepositoryRuntime proxyMember2() {
+    return new RepositoryRuntime(6L, "winget-proxy-two", RepositoryFormat.WINGET,
+        RepositoryType.PROXY, "winget-proxy-two", true, 1L, null, null, null, true,
+        "https://upstream.example", 60, 30, true, null, List.of());
   }
 
   private static RepositoryRuntime groupOf(RepositoryRuntime... members) {
@@ -535,8 +689,8 @@ class WingetServiceTest {
       }
       body.append("""
           {"PackageIdentifier":"%s","PackageVersion":"%s",
-           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool"},
-           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi"}]}
+           "DefaultLocale":{"PackageLocale":"en-US","Publisher":"%s","PackageName":"%s Tool","ShortDescription":"Contoso tool for tests"},
+           "Installers":[{"InstallerType":"msi","Architecture":"x64","InstallerUrl":"https://contoso.example/setup.msi","InstallerSha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
           """.formatted(identifier, versions[i], publisher, publisher));
     }
     body.append("]}");

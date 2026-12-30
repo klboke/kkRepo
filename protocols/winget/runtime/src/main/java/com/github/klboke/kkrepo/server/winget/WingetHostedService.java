@@ -116,13 +116,12 @@ public class WingetHostedService {
     int cursor = Math.max(0, offset);
     boolean exhausted = false;
     while (results.size() < limit) {
-      // Each SQL batch is sized to the response's remaining need. A bounded page therefore
-      // neither drags the whole 200-identifier batch nor re-reads the same identifiers on the
-      // next request: the cursor advances past every identifier this batch returned, matched
-      // or not, so one response never reloads what the previous one already evaluated.
-      int batch = Math.min(limit - results.size(), SEARCH_PAGE_SIZE);
+      // Read-ahead is decoupled from the response's remaining need: every SQL batch reads a full
+      // bounded identifier page, so a search whose limit is small cannot degenerate to one
+      // identifier query per candidate (2,000 broad matches with MaximumResults 1 used to cost
+      // 4,001 statements; with the fixed batch it costs a dozen).
       List<String> identifiers =
-          dao.searchPackageIdentifiers(runtime.id(), termGroups, batch, cursor);
+          dao.searchPackageIdentifiers(runtime.id(), termGroups, SEARCH_PAGE_SIZE, cursor);
       if (identifiers.isEmpty()) {
         exhausted = true;
         break;
@@ -142,8 +141,20 @@ public class WingetHostedService {
       }
       WingetSearch.Page page = WingetSearch.searchPage(indexes, request, limit - results.size());
       results.addAll(page.packages());
-      cursor += identifiers.size();
-      if (identifiers.size() < batch) {
+      if (page.consumedIdentifiers() == 0) {
+        // No identifier was evaluated (summary rows drifted from the identifier stream): stop
+        // instead of re-reading the same cursor forever.
+        exhausted = true;
+        break;
+      }
+      // The cursor advances past the identifiers this response actually consumed, so a batch
+      // that overflowed the page need is partially re-read by the next request instead of
+      // silently dropping its unmatched tail.
+      cursor += page.consumedIdentifiers();
+      if (results.size() >= limit) {
+        break;
+      }
+      if (identifiers.size() < SEARCH_PAGE_SIZE) {
         exhausted = true;
         break;
       }
@@ -151,12 +162,6 @@ public class WingetHostedService {
     WingetSearchCursor next = !exhausted && results.size() >= limit
         ? WingetSearchCursor.offset(cursor) : null;
     return new WingetSearchPage(results, next);
-  }
-
-  /** Search limited to what is already stored, used as a proxy fallback when upstream is down. */
-  public WingetSearchPage searchCached(
-      RepositoryRuntime runtime, WingetSearchRequest request, int limit) {
-    return search(runtime, request, 0, limit);
   }
 
   public WingetManifest manifestFromRows(
