@@ -23,10 +23,10 @@ jobs:
     name: Validate release source
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - name: Require merged main
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "Release packages must be built from the merged main branch, got $GITHUB_REF" >&2
@@ -48,14 +48,23 @@ jobs:
           cache: maven
 
       - name: Match the project version
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           project_version="$(mvn -q -N -DforceStdout help:evaluate -Dexpression=project.version)"
           if [[ "$project_version" != "$RELEASE_VERSION" ]]; then
             echo "Requested version $RELEASE_VERSION does not match project version $project_version" >&2
             exit 1
           fi
+
+      - name: Match the Helm chart versions
+        shell: ruby {0}
+        run: |
+          require "yaml"
+          expected = ENV.fetch("RELEASE_VERSION")
+          chart = YAML.safe_load(File.read("deploy/helm/kkrepo/Chart.yaml"))
+          %w[version appVersion].each do |field|
+            actual = chart[field]
+            abort "Expected Chart.yaml #{field} to be #{expected}, got #{actual.inspect}" unless actual == expected
+          end
 
   build:
     name: Build ${{ matrix.label }}
@@ -105,6 +114,7 @@ jobs:
         env:
           BUILD_ARGUMENT: ${{ matrix.build-argument }}
           KKREPO_KEEP_NATIVE_IMAGE: ${{ matrix.keep-native-image }}
+          KKREPO_NATIVE_ARM64_COMPATIBILITY: ${{ matrix.id == 'native-linux-arm64' }}
           KKREPO_NATIVE_IMAGE: ghcr.io/klboke/kkrepo:${{ inputs.version }}${{ matrix.image-suffix }}
           MAVEN_OPTS: -Xmx3g
         run: scripts/build-dist.sh "$BUILD_ARGUMENT"
@@ -127,6 +137,14 @@ jobs:
           tar -xzf "$tar_archive" -C "$verify_dir"
           distribution_root="$verify_dir/kkrepo-${RELEASE_VERSION}${RELEASE_SUFFIX}"
           test -x "$distribution_root/bin/start.sh"
+          for tool in bin/{start,status,stop,restart}.cmd lib/kkrepo-launcher.jar; do
+            if [[ "$RELEASE_VARIANT" == jvm ]]; then
+              test -s "$distribution_root/$tool"
+              unzip -tq "$zip_archive" "$(basename "$distribution_root")/$tool"
+            else
+              test ! -e "$distribution_root/$tool"
+            fi
+          done
 
           case "$RELEASE_VARIANT" in
             jvm)
