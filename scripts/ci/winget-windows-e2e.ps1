@@ -83,8 +83,16 @@ try {
      seconds = [int]((Get-Date) - $started).TotalSeconds } | ConvertTo-Json | Set-Content "$artifacts\winget-result.json"
 } finally {
   foreach ($proc in @($server, $mysql)) {
-    if ($proc -and !$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+    if ($proc -and !$proc.HasExited) { $proc.Kill($true); $proc.WaitForExit() }
   }
   if ($cert) { Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$($cert.Thumbprint)" }
-  Remove-Item -LiteralPath $work -Recurse -Force
+  for ($i = 0; $i -lt 10; $i++) {
+    try {
+      Remove-Item -LiteralPath $work -Recurse -Force
+      break
+    } catch {
+      if ($i -eq 9) { Write-Warning "Runner still has a file open in the temporary directory" }
+      Start-Sleep 1
+    }
+  }
 }

@@ -41,8 +41,16 @@ def run(fixture, prefix):
     if fixture:
         assert base == "https://localhost:18090"
         assert json.loads(call("/internal/security/bootstrap", login=False))["required"]
-        with browser.open(base + "/internal/security/session", timeout=20) as response:
-            csrf = response.headers["X-Nexus-Plus-CSRF-Token"]
+        try:
+            session = browser.open(base + "/internal/security/session", timeout=20)
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                raise
+            session = error
+        with session:
+            csrf = session.headers["X-Nexus-Plus-CSRF-Token"]
+        if not csrf:
+            raise RuntimeError("No bootstrap CSRF token on the anonymous session")
         call("/internal/security/bootstrap/admin", "POST",
              {"password": password, "passwordConfirm": password, "anonymousAccessEnabled": True},
              login=False, headers={"X-Nexus-Plus-CSRF-Token": csrf})
