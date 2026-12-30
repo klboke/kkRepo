@@ -33,14 +33,15 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
 class CleanupPolicyServiceTest {
-  @Test
-  void rejectsLfsPoliciesBecauseDownloadAgeCannotProveGitReachability() {
+  @ParameterizedTest
+  @EnumSource(value = RepositoryFormat.class, names = {"GITLFS", "OHPM", "WINGET"})
+  void rejectsFormatsWithoutAutomaticCleanupBeforeWritingPolicies(RepositoryFormat format) {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);
     CleanupPolicyService service = new CleanupPolicyService(cleanupDao, repositoryDao,
         new CleanupPolicyCapabilities(), Clock.systemUTC());
     assertThrows(CleanupValidationException.class, () -> service.create(new PolicyCommand(
-        "lfs cleanup", RepositoryFormat.GITLFS, null, Map.of("lastDownloadedOlderThanDays", 30),
+        format.id() + " cleanup", format, null, Map.of("lastDownloadedOlderThanDays", 30),
         List.of(1L), 100, 10, null, null)));
     verifyNoInteractions(cleanupDao, repositoryDao);
   }
@@ -225,7 +226,7 @@ class CleanupPolicyServiceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = RepositoryFormat.class, mode = EnumSource.Mode.EXCLUDE, names = {"GITLFS", "OHPM"})
+  @EnumSource(value = RepositoryFormat.class, mode = EnumSource.Mode.EXCLUDE, names = {"GITLFS", "OHPM", "WINGET"})
   void newDownloadRulesDefaultToTheFallbackForEverySupportedFormat(RepositoryFormat format) {
     CleanupPolicyDao cleanupDao = mock(CleanupPolicyDao.class);
     RepositoryDao repositoryDao = mock(RepositoryDao.class);

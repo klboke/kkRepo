@@ -56,25 +56,27 @@ public class JdbcWingetDao implements WingetDao {
 
   @Override
   public List<Row> scan(long id, String after, String exact, Term term, boolean management, int limit) {
-    String sql = (management ? "SELECT id_key, identifier" : "SELECT id_key, projection")
-        + " FROM winget_package p WHERE repository_id = ? AND id_key " + (exact == null ? "> ?" : "= ?")
-        + (management ? "" : " AND projection IS NOT NULL");
-    List<Object> args = new ArrayList<>();
-    args.add(id);
-    args.add(exact == null ? after : exact);
-    if (exact == null && term != null) {
-      sql += " AND EXISTS (SELECT 1 FROM winget_term t WHERE t.repository_id = p.repository_id"
-          + " AND t.id_key = p.id_key AND t.value_key LIKE ? ESCAPE '!'";
-      args.add(term.pattern());
-      if (term.field() != null) {
-        sql += " AND t.field_name = ?";
-        args.add(term.field());
-      }
-      sql += ")";
+    // Only published projections have terms. Bound the ordered key set before looking up JSON.
+    // A semi-join on the full package table can sort thousands of projections for one small page.
+    if (!management && exact == null && term != null) {
+      String filter = term.field() == null ? "" : " AND field_name = ?";
+      List<Object> args = new ArrayList<>(List.of(id, after, term.pattern()));
+      if (term.field() != null) args.add(term.field());
+      args.add(limit);
+      args.add(id);
+      return jdbc.query("""
+          SELECT p.id_key, p.projection FROM winget_package p JOIN
+            (SELECT DISTINCT id_key FROM winget_term
+             WHERE repository_id = ? AND id_key > ? AND value_key LIKE ? ESCAPE '!' %s
+             ORDER BY id_key LIMIT ?) t ON t.id_key = p.id_key
+          WHERE p.repository_id = ? AND p.projection IS NOT NULL ORDER BY p.id_key
+          """.formatted(filter), (rs, n) -> new Row(rs.getString(1), rs.getString(2)), args.toArray());
     }
-    args.add(limit);
+    String sql = (management ? "SELECT id_key, identifier" : "SELECT id_key, projection")
+        + " FROM winget_package WHERE repository_id = ? AND id_key " + (exact == null ? "> ?" : "= ?")
+        + (management ? "" : " AND projection IS NOT NULL");
     return jdbc.query(sql + " ORDER BY id_key LIMIT ?", (rs, n) -> new Row(rs.getString(1), rs.getString(2)),
-        args.toArray());
+        id, exact == null ? after : exact, limit);
   }
 
   @Override

@@ -13,8 +13,10 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
 import com.github.klboke.kkrepo.server.routing.winget.WingetProtocolHandler;
@@ -34,6 +36,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 class WingetRuntimeTest {
@@ -204,5 +208,175 @@ class WingetRuntimeTest {
         HttpMethod.DELETE, request, null, null));
     assertEquals(405, readOnly.getStatusCode().value());
     assertEquals(Set.of(HttpMethod.GET), readOnly.getHeaders().getAllow());
+  }
+
+  @Test
+  void handlerCommitsCompleteManifestsAndAuditsOnlySuccessfulMutations() throws Exception {
+    var transactions = mock(PlatformTransactionManager.class);
+    when(transactions.getTransaction(any())).thenAnswer(i -> new SimpleTransactionStatus());
+    var repositories = mock(RepositoryDao.class);
+    var audit = mock(SecurityAuditDao.class);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
+    when(dao.source(1)).thenReturn(new WingetDao.Source("apps", 1));
+    AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
+    var writer = new WingetHostedService(repositories, dao, allow, transactions, audit);
+    var service = new WingetService(registry, dao, writer, null, allow, null,
+        mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class));
+    var handler = new WingetProtocolHandler(service, writer);
+    assertFalse(handler.routes().isEmpty());
+    when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW")));
+    String path = "packageManifests/Vendor.App";
+    var submitted = manifest("Vendor.App");
+    var created = handler.handle(call("packageManifests", HttpMethod.POST, submitted));
+    assertEquals(201, created.getStatusCode().value());
+    var result = (ObjectNode) parse((byte[]) created.getBody()).get("Data");
+    assertTrue(result.at("/Versions/0/Installers/0/InstallerIdentifier").isTextual());
+    verify(dao).save(eq(1L), eq("vendor.app"), eq("Vendor.App"), eq(result.toString()), anyString(), anyMap());
+    when(dao.document(1, "vendor.app")).thenReturn(Optional.of(result.toString()));
+    assertEquals(409, handler.handle(call("packageManifests", HttpMethod.POST, submitted)).getStatusCode().value());
+    var out = new java.io.ByteArrayOutputStream();
+    var get = handler.handle(call(path, HttpMethod.GET, null));
+    ((StreamingResponseBody) get.getBody()).writeTo(out);
+    assertEquals(result, parse(out.toByteArray()).get("Data"));
+    for (String p : List.of("packages", "packages/Vendor.App", "packages/Vendor.App/versions",
+        "packages/Vendor.App/versions/1.0/installers")) {
+      assertEquals(200, handler.handle(call(p, HttpMethod.GET, null)).getStatusCode().value());
+    }
+    assertEquals(404, handler.handle(call("packages/vendor.app", HttpMethod.GET, null)).getStatusCode().value());
+    assertEquals(201, handler.handle(call(path, HttpMethod.PUT, submitted)).getStatusCode().value());
+    when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW_ONCE")));
+    assertEquals(403, handler.handle(call(path, HttpMethod.PUT, submitted)).getStatusCode().value());
+    assertEquals(204, handler.handle(call(path, HttpMethod.DELETE, null)).getStatusCode().value());
+    verify(dao).delete(1L, "vendor.app");
+    verify(audit, times(3)).insert(any());
+    verify(audit).insert(argThat(log -> log.method().equals("DELETE") && log.permission().equals("DELETE")
+        && log.actorUserId().equals("alice") && log.status() == 204));
+    verify(transactions, times(3)).commit(any());
+    verify(transactions, times(2)).rollback(any());
+    when(dao.document(1, "vendor.app")).thenReturn(Optional.empty());
+    assertEquals(204, handler.handle(call(path, HttpMethod.GET, null)).getStatusCode().value());
+  }
+
+  private static RepositoryRecord record(String policy) {
+    return new RepositoryRecord(1L, "repo1", RepositoryFormat.WINGET, RepositoryType.HOSTED,
+        "winget-hosted", true, 1L, null, null, null, null, policy, false, Map.of());
+  }
+
+  private RepositoryProtocolRequest call(String path, HttpMethod method, ObjectNode body) {
+    var request = new MockHttpServletRequest();
+    request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, alice);
+    if (body != null) {
+      request.setContentType("application/json; charset=utf-8");
+      request.setContent(bytes(body));
+    }
+    return new RepositoryProtocolRequest(hosted, hosted.name(), path, method, request, null, null);
+  }
+
+  @Test
+  void writerAuthorizesTheNewChildAndRechecksRepositoryState() {
+    var repositories = mock(RepositoryDao.class);
+    var transactions = mock(PlatformTransactionManager.class);
+    when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+    var audit = mock(SecurityAuditDao.class);
+    var attempted = new java.util.ArrayList<String>();
+    AccessDecisionService deny = (subject, permission) -> {
+      attempted.add(permission.pathPattern());
+      return AccessDecision.deny("not granted");
+    };
+    var service = new WingetHostedService(repositories, dao, deny, transactions, audit);
+    String root = "packages/Vendor.App/versions";
+    String resources = root + "/1.0/";
+    var model = manifest("Vendor.App");
+    var version = ((ObjectNode) model.at("/Versions/0")).deepCopy().without("Installers");
+    var inputs = Map.of("packages", object().put("PackageIdentifier", "Vendor.App"),
+        root, (ObjectNode) version, resources + "locales", object().put("PackageLocale", "en-GB"),
+        resources + "installers", (ObjectNode) model.at("/Versions/0/Installers/0"));
+    when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW")));
+    inputs.forEach((path, data) -> assertEquals(403, assertThrows(Failure.class,
+        () -> service.write(hosted, WingetResource.parse(path), path, data, alice, "127.0.0.1")).status));
+    assertTrue(attempted.containsAll(List.of("packages/Vendor.App", root + "/1.0", resources + "locales/en-GB",
+        resources + "installers/" + model.at("/Versions/0/Installers/0/InstallerIdentifier").textValue())));
+    when(repositories.lockByName("repo1")).thenReturn(Optional.empty());
+    assertEquals(404, assertThrows(Failure.class, () -> service.write(hosted, WingetResource.parse("packageManifests"),
+        "packageManifests", model, alice, "127.0.0.1")).status);
+    verifyNoInteractions(dao, audit);
+  }
+
+  @Test
+  void publicInformationAndBoundedSearchRequestsHaveSeparateContracts() throws Exception {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
+    when(dao.source(1)).thenReturn(new WingetDao.Source("stable", 1));
+    var service = new WingetService(registry, dao, null, null, null, null, mock(CacheVersionDao.class), null);
+    var handler = new WingetProtocolHandler(service, null);
+    var info = call("information", HttpMethod.GET, null);
+    info.servletRequest().removeAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
+    var out = new java.io.ByteArrayOutputStream();
+    ((StreamingResponseBody) handler.handle(info).getBody()).writeTo(out);
+    assertEquals("stable", parse(out.toByteArray()).at("/Data/SourceIdentifier").asText());
+    var search = call("manifestSearch", HttpMethod.POST, object().put("FetchAllManifests", true));
+    assertEquals(204, handler.handle(search).getStatusCode().value());
+    var request = (MockHttpServletRequest) search.servletRequest();
+    request.setContentType("text/plain");
+    assertEquals(415, handler.handle(search).getStatusCode().value());
+    request.setContentType("application/json");
+    request.setContent(new byte[SEARCH_BYTES + 1]);
+    assertEquals(413, handler.handle(search).getStatusCode().value());
+    request.removeAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
+    assertEquals(401, handler.handle(search).getStatusCode().value());
+    assertEquals(405, handler.handle(call("manifestSearch", HttpMethod.GET, null)).getStatusCode().value());
+    assertEquals(405, handler.handle(call("information", HttpMethod.POST, null)).getStatusCode().value());
+    service.cleanup();
+    verify(dao).reap(anyLong());
+  }
+
+  @Test
+  void groupReplaysFrozenRemotePagesAndChecksRevisionsAndSelectorsOnResume() {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    var group = repo(3, RepositoryType.GROUP, hosted, remote);
+    when(registry.resolveFreshById(3)).thenReturn(Optional.of(group));
+    when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
+    for (long id = 1; id <= 3; id++) when(dao.source(id)).thenReturn(new WingetDao.Source("apps" + id, 5));
+    var upstream = mock(WingetProxyService.class);
+    var routing = mock(RepositoryPathPolicy.class);
+    when(routing.forInternalRead(group, "manifestSearch")).thenReturn(group);
+    when(routing.forInternalRead(remote, "packageManifests/Vendor.P001")).thenThrow(new RepositoryPathPolicy.Blocked());
+    AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
+    var versions = mock(CacheVersionDao.class);
+    var service = new WingetService(registry, dao, null, upstream, allow, routing, versions, null);
+    var items = object();
+    for (int i = 0; i < 103; i++) {
+      var id = "Vendor.P%03d".formatted(i);
+      items.set(key(id), WingetSearch.project(manifest(id)).get("Summary"));
+    }
+    var local = manifest("Vendor.P000");
+    ((ObjectNode) local.at("/Versions/0")).put("PackageVersion", "2.0");
+    when(dao.scan(1, "", null, null, false, 128)).thenReturn(List.of(
+        new WingetDao.Row("vendor.p000", WingetSearch.project(local).toString())));
+    when(upstream.search(eq(remote), any(), any())).thenReturn(items);
+    String token = java.util.UUID.randomUUID().toString();
+    when(dao.advance(eq(3L), isNull(), anyString(), anyString(), anyInt(), eq("vendor.p100"), eq(1), anyLong()))
+        .thenAnswer(i -> {
+          var stored = new WingetDao.Cursor("session", i.getArgument(2), i.getArgument(3), "vendor.p100", 1);
+          when(dao.cursor(eq(3L), eq(token), anyLong())).thenReturn(Optional.of(stored));
+          return Optional.of(token);
+        });
+    var body = object().put("FetchAllManifests", true).put("MaximumResults", 101);
+    var page = service.page(group, alice, body, null);
+    assertEquals(100, page.get("Data").size());
+    assertEquals(2, page.at("/Data/0/Versions").size());
+    assertEquals("Vendor.P002", page.at("/Data/1/PackageIdentifier").asText());
+    assertEquals(token, page.get("ContinuationToken").asText());
+    var last = service.page(group, alice, body, token);
+    assertEquals(1, last.get("Data").size());
+    assertEquals("Vendor.P101", last.at("/Data/0/PackageIdentifier").asText());
+    assertFalse(last.has("ContinuationToken"));
+    assertEquals(last, service.page(group, alice, body, token));
+    verify(upstream).search(eq(remote), argThat(raw -> !parse(raw).has("MaximumResults")), any());
+    when(versions.current("authz:global")).thenReturn(2L);
+    assertEquals(409, assertThrows(Failure.class, () -> service.page(group, alice, body, token)).status);
+    assertEquals(400, assertThrows(Failure.class,
+        () -> service.page(group, alice, body, java.util.UUID.randomUUID().toString())).status);
   }
 }

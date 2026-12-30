@@ -87,9 +87,13 @@ class Source(BaseHTTPRequestHandler):
         self.reply(page)
 
 
+class SourceServer(ThreadingHTTPServer):
+    # The listen backlog is applied when the server is constructed.
+    request_queue_size = 64
+
+
 def source(port):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Source)
-    server.request_queue_size = 64
+    server = SourceServer(("127.0.0.1", port), Source)
     server.events = []
     server.searches = []
     Thread(target=server.serve_forever, daemon=True).start()
