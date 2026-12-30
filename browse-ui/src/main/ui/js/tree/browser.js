@@ -22,11 +22,13 @@ const treeMountLoads = new WeakMap();
 
 const treeNodeEntries = new WeakMap();
 
-async function fetchChildren(repo, path) {
+async function fetchChildren(repo, path, page = {}) {
   const source = state.repo === repo ? state.source : "";
   const key = `${repo}::${source}::${path}`;
-  if (treeCache.has(key)) return treeCache.get(key);
+  if (!page.live && treeCache.has(key)) return treeCache.get(key);
   const params = new URLSearchParams();
+  if (page.token) params.set("continuationToken", page.token);
+  if (page.query) params.set("q", page.query);
   if (path) params.set("path", path);
   if (source) params.set("source", source);
   const query = params.toString();
@@ -34,7 +36,8 @@ async function fetchChildren(repo, path) {
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`Browse failed: ${res.status}`);
   const data = await res.json();
-  treeCache.set(key, data.entries);
+  page.next = data.continuationToken;
+  if (!page.live) treeCache.set(key, data.entries);
   return data.entries;
 }
 
@@ -115,25 +118,44 @@ function renderTree() {
   drill.querySelector("#tree-root").addEventListener("keydown", navigateTree);
   initSplitResizer(drill.querySelector(".browse-split"));
   drill.querySelector(".crumb[data-crumb-root]").addEventListener("click", () => showRepositoryList());
-  drill.querySelector("#advanced-search-link").addEventListener("click", (e) => {
+  if (currentRepository()?.format === "winget") {
+    const actions = drill.querySelector(".tree-actions");
+    actions.innerHTML = '<form role="search"><input type="search" placeholder="Search WinGet packages" aria-label="Search WinGet packages"> <button type="submit" class="copy-button">Search</button></form>';
+    const form = actions.querySelector("form");
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const root = drill.querySelector("#tree-root");
+      root.replaceChildren("Loading…");
+      drill.querySelector("#detail-right").replaceChildren();
+      state.path = "";
+      pushBrowseRoute(repositoryBrowseHash(state.repo));
+      loadAndRenderTreeLevel("", root, 0, form.querySelector("input").value.trim());
+    });
+  }
+  drill.querySelector("#advanced-search-link")?.addEventListener("click", (e) => {
     e.preventDefault();
     showSearch(currentRepository()?.format || DEFAULT_SEARCH_FORMAT);
   });
   ensureTreeLevelLoaded("", document.getElementById("tree-root"), 0).then(() => selectInitialTreePath());
 }
 
-async function loadAndRenderTreeLevel(path, mountEl, depth) {
+async function loadAndRenderTreeLevel(path, mountEl, depth, query = "") {
+  const page = { query, live: typeof currentRepository === "function" && currentRepository()?.format === "winget" };
+  const load = page.live ? Symbol() : null;
+  if (load) mountEl.wingetLoad = load;
   let entries;
   try {
-    entries = await fetchChildren(state.repo, path);
+    entries = await fetchChildren(state.repo, path, page);
+    if (load && load !== mountEl.wingetLoad) return;
   } catch (e) {
+    if (load && load !== mountEl.wingetLoad) return;
     const error = document.createElement("div");
     error.className = "tree-error";
     error.textContent = `Failed to load: ${e.message}`;
     mountEl.replaceChildren(error);
     return;
   }
-  if (!entries.length) {
+  if (!entries.length && !page.next) {
     mountEl.innerHTML = depth === 0
       ? '<div class="tree-empty">(empty)</div>'
       : '<div class="tree-empty-child">(empty)</div>';
@@ -145,6 +167,30 @@ async function loadAndRenderTreeLevel(path, mountEl, depth) {
     ul.appendChild(buildTreeNode(entry));
   }
   mountEl.replaceChildren(ul);
+  if (page.next) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "copy-button";
+    more.textContent = "Load more packages";
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      page.token = page.next;
+      try {
+        const next = await fetchChildren(state.repo, path, page);
+        if (load !== mountEl.wingetLoad) return;
+        for (const entry of next) ul.appendChild(buildTreeNode(entry));
+        if (!page.next) more.remove();
+        else more.disabled = false;
+      } catch {
+        more.textContent = "Reload packages";
+        more.replaceWith(Object.assign(document.createElement("button"), {
+          type: "button", className: "copy-button", textContent: "Reload packages",
+          onclick: () => loadAndRenderTreeLevel(path, mountEl, depth, query),
+        }));
+      }
+    });
+    mountEl.appendChild(more);
+  }
 }
 
 async function ensureTreeLevelLoaded(path, mountEl, depth) {

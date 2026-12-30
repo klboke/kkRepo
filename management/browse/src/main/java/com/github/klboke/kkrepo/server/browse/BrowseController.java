@@ -65,6 +65,12 @@ public class BrowseController {
   private ConanRegistryDao conanDao;
   private OhpmBrowseService ohpmBrowse;
   private RHostedBrowseIndexes rIndexes;
+  private WingetBrowseService winget;
+
+  @Autowired
+  void setWingetBrowseService(WingetBrowseService winget) {
+    this.winget = winget;
+  }
 
   @Autowired
   void setRHostedBrowseIndexes(RHostedBrowseIndexes rIndexes) {
@@ -137,6 +143,12 @@ public class BrowseController {
         new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
     requireBrowse(subject, repo, parent);
     rejectHiddenPath(repo.format(), parent);
+    if (repo.format() == RepositoryFormat.WINGET) {
+      if (!parent.isEmpty() || (sourceRepository != null && !sourceRepository.equals(repository))) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+      }
+      return winget.list(repo, subject, request.getParameter("q"), request.getParameter("continuationToken"));
+    }
     // For GROUP repos browse_node has nothing of its own — fan out across members and merge.
     // The first member that surfaces a given path wins (matches Maven group "first-win" rules).
     List<RepositoryRecord> sources = BrowseRepositorySources.sources(repo, repositoryDao);
@@ -442,7 +454,12 @@ public class BrowseController {
     return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
   }
 
-  public record BrowseListing(String repository, String path, List<BrowseEntry> entries) {}
+  public record BrowseListing(String repository, String path, List<BrowseEntry> entries,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String continuationToken) {
+    public BrowseListing(String repository, String path, List<BrowseEntry> entries) {
+      this(repository, path, entries, null);
+    }
+  }
 
   public record BrowseEntry(
       String name,

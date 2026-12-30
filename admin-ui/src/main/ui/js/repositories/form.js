@@ -164,6 +164,7 @@ function refreshRepositoryRecipeControls() {
   const pypiIndexPathVisible = format === "pypi" && type === "PROXY";
   document.getElementById("repository-pypi-index-path-field").hidden =
     !pypiIndexPathVisible;
+  document.getElementById("repository-winget-cache-field").hidden = !(format === "winget" && type === "PROXY");
   const minimumReleaseAgeVisible = MINIMUM_RELEASE_AGE_FORMATS.has(format) && type === "PROXY";
   document.getElementById("repository-minimum-release-age-field").hidden =
     !minimumReleaseAgeVisible;
@@ -246,6 +247,9 @@ function repositoryFormPayload() {
       minimumReleaseAgeMinutes: document.getElementById("repository-minimum-release-age").value,
       autoBlock: document.getElementById("repository-auto-block").checked,
       blockOutboundConnections: document.getElementById("repository-block-outbound").checked,
+      ...(recipe.format === "winget" ? {
+        respectUpstreamCacheControl: document.getElementById("repository-winget-respect-cache").checked,
+      } : {}),
       streamingEnabled: document.getElementById("repository-streaming-enabled").checked,
       remoteAuthenticationType: textInputValue("repository-remote-authentication-type"),
       remoteNtlmDomain: textInputValue("repository-remote-ntlm-domain"),
@@ -367,6 +371,7 @@ function setRepositoryFormDefaults() {
   document.getElementById("repository-minimum-release-age").value = "0";
   document.getElementById("repository-auto-block").checked = true;
   document.getElementById("repository-block-outbound").checked = false;
+  document.getElementById("repository-winget-respect-cache").checked = true;
   document.getElementById("repository-streaming-enabled").checked = false;
   document.getElementById("repository-raw-content-disposition").value = "ATTACHMENT";
   document.getElementById("repository-docker-https-enabled").checked = false;
@@ -500,6 +505,7 @@ function showEditRepositoryForm(name) {
       fields.minimumReleaseAgeMinutes;
     document.getElementById("repository-auto-block").checked = fields.autoBlock;
     document.getElementById("repository-block-outbound").checked = fields.blockOutboundConnections;
+    document.getElementById("repository-winget-respect-cache").checked = fields.respectUpstreamCacheControl;
     document.getElementById("repository-streaming-enabled").checked = fields.streamingEnabled;
   }
   document.getElementById("repository-yum-depth").value = repo.yum?.repodataDepth ?? 0;

@@ -83,10 +83,14 @@ record NexusRepositorySettings(RepositoryView view, NexusFields options, List<St
   }
 
   private void addProxy(Map<String, Object> row, ProxySettings proxy) {
-    row.put("proxy", Map.of("remoteUrl", proxy.remoteUrl(),
+    var settings = new LinkedHashMap<String, Object>(Map.of("remoteUrl", proxy.remoteUrl(),
         "contentMaxAge", Objects.requireNonNullElse(proxy.contentMaxAgeMinutes(), 1440),
         "metadataMaxAge", Objects.requireNonNullElse(proxy.metadataMaxAgeMinutes(), 1440),
         "preserveEncodedCharacters", false));
+    if (view.format() == RepositoryFormat.WINGET) {
+      settings.put("respectUpstreamCacheControl", !Boolean.FALSE.equals(proxy.respectUpstreamCacheControl()));
+    }
+    row.put("proxy", settings);
     row.put("negativeCache", Map.of("enabled", options.flag("negativeCacheEnabled", true),
         "timeToLive", options.integer("negativeCacheTtl", 5, 0)));
     row.put("routingRuleName", view.routingRuleName());

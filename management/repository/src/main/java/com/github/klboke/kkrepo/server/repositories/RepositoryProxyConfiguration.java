@@ -109,7 +109,8 @@ final class RepositoryProxyConfiguration {
         settings.minimumReleaseAgeMinutes(),
         settings.allowedRedirectHosts(),
         settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
-        settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections());
+        settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections(),
+        settings.respectUpstreamCacheControl());
   }
 
   private static String defaultRemoteUrl(RepositoryFormat format) {
@@ -149,7 +150,8 @@ final class RepositoryProxyConfiguration {
         settings.minimumReleaseAgeMinutes(),
         settings.allowedRedirectHosts(),
         settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
-        settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections());
+        settings.streamingEnabled(), settings.outboundProxyMode(), settings.blockOutboundConnections(),
+        settings.respectUpstreamCacheControl());
   }
 
   private static ProxySettings withRouting(
@@ -173,13 +175,17 @@ final class RepositoryProxyConfiguration {
         settings.minimumReleaseAgeMinutes(),
         allowedRedirectHosts,
         settings.remoteAuthenticationType(), settings.remoteNtlmDomain(), settings.remoteNtlmHost(),
-        settings.streamingEnabled(), mode, settings.blockOutboundConnections());
+        settings.streamingEnabled(), mode, settings.blockOutboundConnections(),
+        settings.respectUpstreamCacheControl());
   }
 
   private void validateProxy(ProxySettings settings, RepositoryFormat format,
       OutboundProxyConfig system) {
     if (settings.remoteUrl() == null || settings.remoteUrl().isBlank()) {
       throw new RepositoryValidationException("proxy.remoteUrl is required");
+    }
+    if (format != RepositoryFormat.WINGET && settings.respectUpstreamCacheControl() != null) {
+      throw new RepositoryValidationException("proxy.respectUpstreamCacheControl is only available for WinGet");
     }
     boolean blockOutbound = Boolean.TRUE.equals(settings.blockOutboundConnections());
     if (settings.remotePassword() != null && !settings.remotePassword().isBlank()
@@ -402,7 +408,9 @@ final class RepositoryProxyConfiguration {
         incoming.remoteNtlmHost() == null ? base.remoteNtlmHost() : blankToNull(incoming.remoteNtlmHost()),
         incoming.streamingEnabled() == null ? base.streamingEnabled() : incoming.streamingEnabled(), mode,
         incoming.blockOutboundConnections() == null
-            ? base.blockOutboundConnections() : incoming.blockOutboundConnections());
+            ? base.blockOutboundConnections() : incoming.blockOutboundConnections(),
+        incoming.respectUpstreamCacheControl() == null
+            ? base.respectUpstreamCacheControl() : incoming.respectUpstreamCacheControl());
   }
 
   private static String mergedOutboundProxyPassword(ProxySettings base, ProxySettings incoming) {
@@ -451,6 +459,9 @@ final class RepositoryProxyConfiguration {
     if (proxy.remoteNtlmDomain() != null) map.put("remoteNtlmDomain", proxy.remoteNtlmDomain());
     if (proxy.remoteNtlmHost() != null) map.put("remoteNtlmHost", proxy.remoteNtlmHost());
     if (proxy.autoBlock() != null) map.put("autoBlock", proxy.autoBlock());
+    if (proxy.respectUpstreamCacheControl() != null) {
+      map.put("respectUpstreamCacheControl", proxy.respectUpstreamCacheControl());
+    }
     if (proxy.blockOutboundConnections() != null) {
       map.put("blockOutboundConnections", proxy.blockOutboundConnections());
     }
@@ -514,7 +525,8 @@ final class RepositoryProxyConfiguration {
         boolValue(proxyMap.get("streamingEnabled")),
         proxyMap.get("outboundProxyMode") == null ? null
             : Mode.valueOf(proxyMap.get("outboundProxyMode").toString()),
-        boolValue(proxyMap.get("blockOutboundConnections")));
+        boolValue(proxyMap.get("blockOutboundConnections")),
+        boolValue(proxyMap.get("respectUpstreamCacheControl")));
   }
 
   static ProxySettings readProxyAttributesOrDefaults(RepositoryRecord record) {
@@ -543,7 +555,8 @@ final class RepositoryProxyConfiguration {
         effective.allowedRedirectHosts() == null ? List.of() : effective.allowedRedirectHosts(),
         effective.remoteAuthenticationType(), effective.remoteNtlmDomain(), effective.remoteNtlmHost(),
         Boolean.TRUE.equals(effective.streamingEnabled()), effectiveMode(effective),
-        Boolean.TRUE.equals(effective.blockOutboundConnections()));
+        Boolean.TRUE.equals(effective.blockOutboundConnections()),
+        record.format() == RepositoryFormat.WINGET ? !Boolean.FALSE.equals(effective.respectUpstreamCacheControl()) : null);
   }
 
   private static String normalizeAnsibleGalaxyRemoteUrl(String remoteUrl) {

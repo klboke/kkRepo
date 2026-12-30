@@ -14,6 +14,7 @@ export function proxyFormValues(proxy) {
     autoBlock: proxy.autoBlock !== false,
     blockOutboundConnections: proxy.blockOutboundConnections === true,
     streamingEnabled: proxy.streamingEnabled === true,
+    respectUpstreamCacheControl: proxy.respectUpstreamCacheControl !== false,
   };
 }
 

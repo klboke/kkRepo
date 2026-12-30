@@ -222,7 +222,8 @@ record NexusRepositoryRequest(
         remote.integer("metadataMaxAge", 1440, -1), http.flag("autoBlock", true),
         user, password, basic, token, bearer, null, null, null, null, null, null, null, null,
         "ntlm".equals(type) ? "ntlm" : "auto", auth.text("ntlmDomain", ""), auth.text("ntlmHost", ""),
-        null, null, http.flag("blocked", false));
+        null, null, http.flag("blocked", false),
+        remote.has("respectUpstreamCacheControl") ? remote.flag("respectUpstreamCacheControl", true) : null);
   }
 
   private static YumSettings yumSettings(NexusFields yum) {

@@ -499,7 +499,8 @@ public class RepositoryRuntimeRegistry {
         conan == null ? null : conan.manifestMaxBytes(),
         proxyRaw instanceof Map<?, ?> proxyMap && Boolean.TRUE.equals(asBool(proxyMap.get("streamingEnabled"))),
         RepositoryAttributes.dockerWritableMember(attrs),
-        asInt(nexus.get("negativeCacheMinutes")), asInt(nexus.get("timeout")));
+        asInt(nexus.get("negativeCacheMinutes")), asInt(nexus.get("timeout")),
+        !(proxyRaw instanceof Map<?, ?> proxyMap && Boolean.FALSE.equals(proxyMap.get("respectUpstreamCacheControl"))));
   }
 
   private static Integer asInt(Object value) {

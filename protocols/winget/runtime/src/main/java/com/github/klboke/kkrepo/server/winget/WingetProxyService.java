@@ -124,7 +124,7 @@ public class WingetProxyService {
         ttl = Math.min(ttl, negatives.effectiveTtlMinutes(repo) * 60L);
         etag = null;
       }
-      ttl = lifetime(response, ttl);
+      ttl = lifetime(response, ttl, repo.respectUpstreamCacheControl());
       if (etag != null && (etag.length() > 512 || etag.isBlank() || etag.contains("\""))) etag = null;
       fresh = new WingetDao.Cached(data == null ? null : data.toString(), etag, ttl,
           System.currentTimeMillis() + ttl * 1000);
@@ -135,9 +135,18 @@ public class WingetProxyService {
     return data;
   }
 
-  private static long lifetime(Result response, long seconds) {
+  private static long lifetime(Result response, long seconds, boolean respectUpstream) {
     String controls = response.header("Cache-Control");
     if (response.header("Vary") != null && response.header("Vary").contains("*")) return 0;
+    // Never share a private representation, even when the operator chooses repository freshness.
+    if (!respectUpstream) {
+      if (controls != null) {
+        for (String directive : controls.split(",")) {
+          if ("private".equalsIgnoreCase(directive.split("=", 2)[0].trim())) return 0;
+        }
+      }
+      return seconds;
+    }
     if (response.header("Expires") != null && (controls == null
         || !controls.toLowerCase(Locale.ROOT).contains("max-age"))) {
       try {
