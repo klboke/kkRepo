@@ -46,7 +46,12 @@ def seed(host, size):
             if response.status_code == 409:
                 current = session.get(endpoint + "/" + identifier, timeout=45)
                 current.raise_for_status()
-                assert current.json()["Data"] == model, identifier
+                stored = current.json()["Data"]
+                # The source assigns IDs on publication. Check every field supplied by the seed.
+                for version in stored["Versions"]:
+                    for installer in version["Installers"]:
+                        installer.pop("InstallerIdentifier", None)
+                assert stored == model, identifier
             else:
                 response.raise_for_status()
 

@@ -4,102 +4,63 @@
 
 ## Scope
 
-The packaged JVM at `095fef31c` ran on macOS 14.7.8, Intel i9-9880H, 64 GiB RAM, Java 25, three active processors and a 570 MiB maximum heap per instance. Two replicas shared each MySQL 8.0.46 or PostgreSQL 16.15 database. The HTTP clients ran locally. The controlled upstream waited 20 ms per manifest. The initial run overlapped other builds and database tests on the host.
+Compare `473a2ce7` and `708942b4` with ordinary components, assets and blobs. Publish 10,000 packages with three versions each through the API. Two JVMs share each database and a test file store. Reads use anonymous access. The local macOS host has an Intel i9-9880H and 64 GiB of RAM. Each Java 25 instance uses three active processors and a 570 MiB heap limit. PostgreSQL 16.15 and MySQL 8.0.46 run on Docker tmpfs. Test one engine at a time.
 
-The hosted fixture contained 10,000 IDs with three versions each. Search cases used a single exact ID, a prefix or substring with a 20-package limit, and a missing tag. The proxy measurements used distinct full-manifest keys. Cold requests populated those keys before the local and peer reads. Every hit was checked against the origin request log. New searches start without a cursor and use no result cache.
+These HTTP measurements cover full manifest reads from a controlled origin with a 20 ms delay per GET. Installer transfer time, production object storage, WAN latency, Native runtime and the 100,000-package target need separate measurements.
 
-## Initial measurements
+## Cache and search
 
-Each cell is the median of three rounds of 250 successful, checked HTTP requests per case and concurrency level. The runner stops on unexpected results. All 6,000 warm reads across the two databases produced zero upstream manifest GETs. At concurrency 16 MySQL peer p95 exceeded the bypass baseline (104.01 vs 79.31 ms), missing the proposed latency target. The timing data alone cannot isolate the cause.
+Build `708942b4`, eight concurrent clients and three rounds, with 120 reads per mode or 24 searches per query per round. Each cell gives the median of the three rounds for p50 and p95 latency in milliseconds, then throughput in requests per second.
 
-[MySQL raw rounds](../performance/winget/mysql-initial.jsonl) · [PostgreSQL raw rounds](../performance/winget/postgresql-initial.jsonl) · [MySQL query plans](../performance/winget/mysql-plans.txt) · [PostgreSQL query plans](../performance/winget/postgresql-plans.txt)
+| HTTP operation | MySQL | PostgreSQL |
+| --- | ---: | ---: |
+| Direct origin | 30.83 / 37.15 / 247.19 | 31.64 / 36.00 / 243.63 |
+| Proxy disabled | 49.84 / 57.61 / 155.99 | 42.81 / 55.76 / 173.00 |
+| Cold fill | 147.47 / 179.27 / 51.34 | 158.00 / 215.00 / 47.64 |
+| Warm, same JVM | 29.85 / 37.03 / 252.17 | 21.48 / 27.78 / 358.27 |
+| Warm, other JVM | 37.47 / 46.53 / 202.15 | 26.31 / 33.95 / 290.74 |
+| Exact ID | 35.78 / 41.18 / 209.55 | 35.60 / 47.70 / 200.64 |
+| Name prefix, 20 hits | 49.56 / 86.94 / 127.67 | 27.41 / 34.09 / 261.76 |
+| Name substring, 20 hits | 47.52 / 53.12 / 156.44 | 26.22 / 31.88 / 280.77 |
+| Absent tag | 1564.82 / 1709.97 / 4.79 | 955.28 / 978.11 / 8.22 |
 
-| Database | Clients | Request | p50 (ms) | p95 (ms) | Req/s |
-| --- | ---: | --- | ---: | ---: | ---: |
-| MySQL | 1 | Direct upstream | 27.18 | 31.98 | 36.39 |
-| MySQL | 1 | Bypass | 45.92 | 61.45 | 21.05 |
-| MySQL | 1 | Cold | 52.73 | 86.33 | 17.22 |
-| MySQL | 1 | Warm, same replica | 16.56 | 21.99 | 55.01 |
-| MySQL | 1 | Warm, other replica | 17.84 | 26.87 | 50.22 |
-| MySQL | 1 | Exact ID | 23.49 | 34.81 | 39.96 |
-| MySQL | 1 | Name prefix | 29.34 | 51.01 | 29.32 |
-| MySQL | 1 | Name substring | 27.98 | 39.18 | 35.61 |
-| MySQL | 1 | Missing tag | 13.45 | 16.05 | 76.59 |
-| MySQL | 16 | Direct upstream | 38.52 | 51.11 | 382.80 |
-| MySQL | 16 | Bypass | 60.25 | 79.31 | 247.08 |
-| MySQL | 16 | Cold | 89.76 | 145.52 | 161.81 |
-| MySQL | 16 | Warm, same replica | 40.72 | 67.29 | 341.44 |
-| MySQL | 16 | Warm, other replica | 44.79 | 104.01 | 262.98 |
-| MySQL | 16 | Exact ID | 53.65 | 76.49 | 283.57 |
-| MySQL | 16 | Name prefix | 64.86 | 106.92 | 226.07 |
-| MySQL | 16 | Name substring | 64.79 | 85.68 | 232.75 |
-| MySQL | 16 | Missing tag | 39.91 | 135.22 | 293.41 |
-| PostgreSQL | 1 | Direct upstream | 28.63 | 31.41 | 35.31 |
-| PostgreSQL | 1 | Bypass | 35.21 | 40.55 | 27.52 |
-| PostgreSQL | 1 | Cold | 37.61 | 45.31 | 25.54 |
-| PostgreSQL | 1 | Warm, same replica | 7.34 | 9.30 | 123.83 |
-| PostgreSQL | 1 | Warm, other replica | 7.74 | 11.62 | 117.52 |
-| PostgreSQL | 1 | Exact ID | 9.91 | 13.37 | 90.68 |
-| PostgreSQL | 1 | Name prefix | 14.61 | 21.35 | 62.48 |
-| PostgreSQL | 1 | Name substring | 13.51 | 18.28 | 69.25 |
-| PostgreSQL | 1 | Missing tag | 6.75 | 8.79 | 132.13 |
-| PostgreSQL | 16 | Direct upstream | 33.61 | 44.51 | 446.69 |
-| PostgreSQL | 16 | Bypass | 45.53 | 62.85 | 325.39 |
-| PostgreSQL | 16 | Cold | 45.78 | 70.70 | 325.49 |
-| PostgreSQL | 16 | Warm, same replica | 28.30 | 50.84 | 491.43 |
-| PostgreSQL | 16 | Warm, other replica | 29.14 | 53.74 | 485.19 |
-| PostgreSQL | 16 | Exact ID | 32.00 | 50.01 | 458.16 |
-| PostgreSQL | 16 | Name prefix | 36.63 | 62.66 | 357.79 |
-| PostgreSQL | 16 | Name substring | 36.98 | 72.91 | 330.67 |
-| PostgreSQL | 16 | Missing tag | 28.75 | 45.96 | 515.26 |
+Direct reads, bypass and cold fills each issued 360 upstream manifest GETs per database. Cold fills used fresh IDs and included writing blobs and indexing assets. Both replicas then read the same keys. Across both engines, all 1,440 warm reads avoided the origin. Each read checked the ID, version and installer digest.
 
-Alternating replicas read the complete hosted catalog in 100 pages. A mixed group combined those rows with 126 unsorted remote results in 102 pages, with no duplicates or omissions. The first group page took 56.42 ms on MySQL and 36.07 ms on PostgreSQL. Full traversal took 5.56 s and 3.58 s respectively. Both plans show a bounded primary-key range for deep pages.
+### Search before and after optimization
 
-## Follow-up measurements
+Search p95 in milliseconds for the same queries, from `473a2ce7` to `708942b4`.
 
-The concurrency 16 repeat at `a7701632b` removed overlapping builds. A separate repository with 100,000 packages now shared the database with the 10,000-package fixture. This changed MySQL's execution plan for broad name matches. It joined and sorted 10,000 rows before returning up to 128. The revised query at `a1e49f0b3` limits the ordered set of distinct matching keys before it reads projections. The benchmark fixture now sets its TCP listen backlog before accepting connections. An early attempt with the default backlog failed with a connection reset and was discarded.
+| Query | MySQL | PostgreSQL |
+| --- | ---: | ---: |
+| Exact ID | 44.14 → 41.18 | 40.85 → 47.70 |
+| Name prefix | 145.66 → 86.94 | 53.31 → 34.09 |
+| Name substring | 1951.78 → 53.12 | 1353.10 → 31.88 |
+| Absent tag | 1879.59 → 1709.97 | 1639.55 → 978.11 |
 
-With the same two catalogs, three rounds of 250 checked requests per case produced these medians on the revised query. MySQL prefix p95 fell from 997.83 to 94.70 ms and substring p95 from 1,153.35 to 89.28 ms. All 3,000 warm reads on this run avoided upstream requests. MySQL peer p95 varied across runs. It beat bypass in the repeat (55.65 vs 69.00 ms), then missed the target on the revised build (71.80 vs 65.74 ms). The host also downloaded package fixtures during part of the later run. These measurements do not establish a consistent MySQL peer latency improvement.
+Queries cap results at 20. Each batch now targets the remaining count and continues when permissions or filters discard candidates. Component keywords help skip irrelevant candidates. The substring `P0000` has enough early matches to benefit most. Exact ID latency changed little. An absent tag still requires scanning the whole catalog. Common hits are a poor predictor of worst-case latency.
 
-| Database | Clients | Request | p50 (ms) | p95 (ms) | Req/s |
-| --- | ---: | --- | ---: | ---: | ---: |
-| MySQL | 16 | Direct upstream | 35.84 | 44.51 | 425.58 |
-| MySQL | 16 | Bypass | 52.27 | 65.74 | 289.13 |
-| MySQL | 16 | Cold | 61.89 | 86.50 | 247.82 |
-| MySQL | 16 | Warm, same replica | 32.95 | 56.83 | 445.43 |
-| MySQL | 16 | Warm, other replica | 35.02 | 71.80 | 350.88 |
-| MySQL | 16 | Exact ID | 47.31 | 76.83 | 282.31 |
-| MySQL | 16 | Name prefix | 69.40 | 94.70 | 214.45 |
-| MySQL | 16 | Name substring | 60.94 | 89.28 | 246.64 |
-| MySQL | 16 | Missing tag | 42.71 | 61.63 | 359.48 |
-| PostgreSQL | 16 | Direct upstream | 32.40 | 40.02 | 472.51 |
-| PostgreSQL | 16 | Bypass | 41.98 | 53.37 | 361.80 |
-| PostgreSQL | 16 | Cold | 41.98 | 62.77 | 347.41 |
-| PostgreSQL | 16 | Warm, same replica | 24.13 | 42.56 | 602.50 |
-| PostgreSQL | 16 | Warm, other replica | 26.52 | 43.68 | 560.42 |
-| PostgreSQL | 16 | Exact ID | 28.96 | 42.59 | 522.09 |
-| PostgreSQL | 16 | Name prefix | 40.17 | 63.37 | 369.93 |
-| PostgreSQL | 16 | Name substring | 34.96 | 48.09 | 439.14 |
-| PostgreSQL | 16 | Missing tag | 27.10 | 36.95 | 557.27 |
+### Cross-replica pagination
 
-[MySQL repeat](../performance/winget/mysql-repeat.jsonl) · [PostgreSQL repeat](../performance/winget/postgresql-repeat.jsonl) · [MySQL revised](../performance/winget/mysql-optimized.jsonl) · [PostgreSQL revised](../performance/winget/postgresql-optimized.jsonl) · [MySQL revised plans](../performance/winget/mysql-optimized-plans.txt) · [PostgreSQL revised plans](../performance/winget/postgresql-optimized-plans.txt)
+One sequential traversal per entry with up to 100 packages per page, alternating replicas. Each cell gives first-page and total time in milliseconds. The driver checks for repeated tokens, duplicate IDs and unexpected totals.
 
-### Large catalog traversal
+| Entry | Distinct IDs | Pages | MySQL first / total | PostgreSQL first / total |
+| --- | ---: | ---: | ---: | ---: |
+| Hosted | 10,000 | 100 | 87.63 / 4250.80 | 33.12 / 2882.23 |
+| Proxy | 126 | 2 | 34.70 / 72.73 | 23.50 / 53.17 |
+| Group | 10,126 | 102 | 54.45 / 5508.90 | 39.76 / 3883.58 |
 
-At `a7701632b`, two replicas alternated requests against a separate catalog with 100,000 packages and three versions per package. Both engines returned exactly 100,000 unique hosted IDs in 1,000 pages and 100,126 unique group IDs in 1,002 pages. The first group page took 37.01 ms on [MySQL](../performance/winget/mysql-large.jsonl) and 26.99 ms on [PostgreSQL](../performance/winget/postgresql-large.jsonl). Full group traversal took 26.25 and 19.20 seconds respectively. This was one traversal per engine. Use `--size 100000 --rounds 0` on a separately seeded fixture to run only the page checks.
+## Reproduction and raw results
 
-## Reproduce
-
-Use an isolated database and two initialized JVMs with anonymous reads and loopback access allowed for this fixture. Set `A` and `B` to the server origins, `DB` to `mysql` or `postgresql`, `PORT` to an unused loopback port and `KKREPO_PASSWORD` to the test administrator's password. Create the empty hosted repository `perf`, proxies `remote` and `nocache` targeting `http://127.0.0.1:$PORT/api` with metadata TTLs of 1440 and 0 minutes, and group `big` containing `perf` and `remote` in that order. The [runner](../../../scripts/perf/winget-rest.py) requires Python 3 and requests.
+Use two disposable replicas `A` and `B`. Set `DB` to `mysql` or `postgresql`, choose an unused local `PORT` and allow access to the loopback fixture. Create a writable WinGet hosted repository `perf` and two proxies `remote` and `nocache` pointing to `http://127.0.0.1:$PORT/api`. Set both metadata and content TTLs to 1,440 minutes on `remote` and zero on `nocache`. Create group `big` with `perf` then `remote` and grant anonymous reads. Install Python `requests` and supply `KKREPO_USER` and `KKREPO_PASSWORD` in the environment for seeding. Use `--seed` once per new catalog. Run the [driver](../../../scripts/perf/winget-rest.py) from the repository root.
 
 ```sh
-python3 scripts/perf/winget-rest.py "$A" "$B" --database "$DB" --port "$PORT" --seed
-python3 scripts/perf/winget-seed.py "$DB" 10000 > seed.sql
-# Load seed.sql with mysql or psql on the disposable database.
-python3 scripts/perf/winget-rest.py "$A" "$B" --database "$DB" --port "$PORT" > "$DB.jsonl"
+python3 scripts/perf/winget-rest.py "$A" "$B" --database "$DB" --port "$PORT" --size 10000 --seed
+python3 scripts/perf/winget-rest.py "$A" "$B" --database "$DB" --port "$PORT" --size 10000 \
+  --workers 8 --samples 120 --search-samples 24 --rounds 3 > "$DB-final.jsonl"
 ```
 
-[Seed generation](../../../scripts/perf/winget-seed.py) copies one real package and its terms into the disposable database. Use a fresh fixture for each size. Adjust the repository ID in [the plan queries](../../../scripts/perf/winget-plans.sql). The [two-replica scenario](../../../scripts/ci/winget-rest-e2e.py) separately covers concurrent publication, conditional refresh, failures and invalidation. The measurements do not establish a Native or Windows CLI baseline, a 100,000-package performance gate, or production capacity.
+- Before [MySQL](../performance/winget/mysql-binary.jsonl) · [PostgreSQL](../performance/winget/postgresql-binary.jsonl)
+- After [MySQL](../performance/winget/mysql-final.jsonl) · [PostgreSQL](../performance/winget/postgresql-final.jsonl)
 
 ### Installer reuse
 
