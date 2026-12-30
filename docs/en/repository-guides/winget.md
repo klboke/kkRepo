@@ -106,8 +106,10 @@ repository, `PUT` requires edit because it replaces existing versions, and `DELE
   WinGet client does. Group search returns one bounded page per request and a resumable
   `ContinuationToken` while members still have results; the token is self-contained, so another
   replica can serve the continuation.
-- When the upstream fails, a proxy search is answered from the cached manifests. A request that
-  continues an earlier search is not: it returns `502` instead of restarting from the first result.
+- When the upstream fails, a proxy search is answered from the cached manifests, and the fallback
+  pages carry a cache-offset continuation token so the remaining position survives across
+  requests and replicas. A request that continues an upstream-position token is not: it returns
+  `502` instead of restarting from the first result.
 - Proxy repositories treat the configured remote URL as the WinGet source URL: protocol endpoints
   (`/manifestSearch`, `/packageManifests/{id}`) are appended to it directly, matching what a
   client configured with the same source would request. Sources already ending in `/api` keep

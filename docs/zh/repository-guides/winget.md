@@ -85,7 +85,8 @@ curl --fail-with-body \
   满足客户端的 `MaximumResults` 时会提前停止；上游仍有结果时返回 `ContinuationToken`。
   与 WinGet 客户端一样，在 `ContinuationToken` 请求 header 中回传该 token 即可继续。Group 搜索
   每次请求返回一个有界页面，成员仍有结果时返回可续传的 `ContinuationToken`。
-- 上游故障时，Proxy 搜索使用缓存清单应答。继续先前搜索的请求除外：此时返回 `502`，
+- 上游故障时，Proxy 搜索使用缓存清单应答，且回退页面会携带缓存偏移量的 `ContinuationToken`，
+  剩余位置可以跨请求、跨副本续传。继续上游位置 token 的请求除外：此时返回 `502`，
   而不会从第一条结果重新开始。
 - Proxy 仓库把配置的 Remote URL 视为 WinGet source 地址：协议端点
   （`/manifestSearch`、`/packageManifests/{id}`）直接追加在该地址之后，与客户端配置同一
