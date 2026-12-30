@@ -124,6 +124,38 @@ class BrowseContentDeleteControllerTest {
   }
 
   @Test
+  void deletingTheWingetManifestRemovesItsInstallersAndSearchComponent() {
+    var fixture = fixture(true, AccessDecision.allow());
+    var repo = repository(1L, "apps", RepositoryFormat.WINGET, RepositoryType.HOSTED);
+    var manifest = asset(11L, 21L, 31L, RepositoryFormat.WINGET, "Tool/1/manifest.json", "winget", Map.of());
+    var msi = asset(12L, 21L, 32L, RepositoryFormat.WINGET, "Tool/1/tool.msi", "winget", Map.of());
+    when(fixture.repositoryDao.findByName("apps")).thenReturn(Optional.of(repo));
+    when(fixture.repositoryDao.lockByName("apps")).thenReturn(Optional.of(repo));
+    when(fixture.assetDao.findAssetByPath(1L, manifest.path())).thenReturn(Optional.of(manifest));
+    when(fixture.assetDao.listAssetsByComponent(21L)).thenReturn(List.of(manifest, msi));
+    fixture.controller.delete("apps", manifest.path(), null, new MockHttpServletRequest());
+    InOrder order = inOrder(fixture.repositoryDao, fixture.assetDao, fixture.componentDao);
+    order.verify(fixture.repositoryDao).lockByName("apps");
+    order.verify(fixture.assetDao).listAssetsByComponent(21L);
+    order.verify(fixture.assetDao).deleteAssetById(11L);
+    order.verify(fixture.assetDao).deleteAssetById(12L);
+    order.verify(fixture.componentDao).deleteIfNoAssets(21L);
+  }
+
+  @Test
+  void deletingAWingetInstallerLeavesTheManifestAlone() {
+    var fixture = fixture(true, AccessDecision.allow());
+    var repo = repository(1L, "apps", RepositoryFormat.WINGET, RepositoryType.HOSTED);
+    var msi = asset(12L, 21L, 32L, RepositoryFormat.WINGET, "Tool/1/tool.msi", "winget", Map.of());
+    when(fixture.repositoryDao.findByName("apps")).thenReturn(Optional.of(repo));
+    when(fixture.repositoryDao.lockByName("apps")).thenReturn(Optional.of(repo));
+    when(fixture.assetDao.findAssetByPath(1L, msi.path())).thenReturn(Optional.of(msi));
+    fixture.controller.delete("apps", msi.path(), null, new MockHttpServletRequest());
+    verify(fixture.assetDao, never()).listAssetsByComponent(anyLong());
+    verify(fixture.assetDao).deleteAssetById(12L);
+  }
+
+  @Test
   void deletionByIdRemovesOnlyTheLockedRowOfThisRepositoryAndPath() {
     Fixture fixture = fixture(true, AccessDecision.allow());
     var transactions = mock(org.springframework.transaction.PlatformTransactionManager.class);

@@ -195,6 +195,73 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void groupInstallerDigestSelectsTheRightMemberEvenWhenThePathsMatch() {
+    var second = repo(2, RepositoryType.HOSTED);
+    var group = repo(3, RepositoryType.GROUP, hosted, second);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(group.id())).thenReturn(Optional.of(group));
+    var local = mock(WingetHostedService.class);
+    var later = manifest("Vendor.App");
+    String digest = "a".repeat(64);
+    ((ObjectNode) later.at("/Versions/0/Installers/0")).put("InstallerSha256", digest);
+    when(local.manifest(1, "Vendor.App", "1.0", null)).thenReturn(manifest("Vendor.App"));
+    when(local.manifest(2, "Vendor.App", "1.0", null)).thenReturn(later);
+    var service = new WingetService(registry, dao, local, null, (s, p) -> AccessDecision.allow(),
+        null, null, null, auth);
+    String path = "Vendor.App/1.0/tool.msi";
+    for (boolean head : List.of(false, true)) {
+      var response = RepositoryResponse.noBody(200);
+      when(dao.downloadInstaller(eq(second), any(), eq(head))).thenReturn(response);
+      assertSame(response, service.file(group, alice, path, head, digest));
+    }
+    assertEquals(404, assertThrows(Failure.class, () ->
+        service.file(group, alice, path, false, "b".repeat(64))).status);
+    assertEquals(400, assertThrows(Failure.class, () -> service.file(group, alice, path, false, "bad")).status);
+    verify(dao, never()).downloadInstaller(eq(hosted), any(), anyBoolean());
+  }
+
+  @Test
+  void ineligibleProxyInstallerDoesNotMaskALaterHostedBrowseFile() {
+    var group = repo(3, RepositoryType.GROUP, remote, hosted);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(group.id())).thenReturn(Optional.of(group));
+    var local = mock(WingetHostedService.class);
+    var first = manifest("Vendor.App");
+    ((ObjectNode) first.at("/Versions/0/Installers/0"))
+        .put("InstallerUrl", "https://upstream.example/dist/tool.msi?build=1");
+    when(dao.currentVersion(remote, "Vendor.App", "1.0")).thenReturn(first);
+    when(local.manifest(1, "Vendor.App", "1.0", null)).thenReturn(manifest("Vendor.App"));
+    var service = new WingetService(registry, dao, local, proxy, (s, p) -> AccessDecision.allow(),
+        mock(RepositoryPathPolicy.class), null, null, auth);
+    for (boolean head : List.of(false, true)) {
+      var response = RepositoryResponse.noBody(200);
+      when(dao.downloadInstaller(eq(hosted), any(), eq(head))).thenReturn(response);
+      assertSame(response, service.file(group, alice, "Vendor.App/1.0/tool.msi", head));
+    }
+    verifyNoInteractions(http);
+  }
+
+  @Test
+  void disablingMetadataCachingNeverUsesAnOldInstallerBinding() {
+    var disabled = spy(remote);
+    when(disabled.metadataMaxAgeMinutesOrDefault()).thenReturn(0);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(remote.id())).thenReturn(Optional.of(disabled));
+    var upstream = mock(WingetProxyService.class);
+    var changed = manifest("Vendor.App");
+    when(dao.generation(disabled)).thenReturn("new");
+    when(upstream.manifest(disabled, "new", "Vendor.App", null, null)).thenReturn(changed);
+    var service = new WingetService(registry, dao, null, upstream, (s, p) -> AccessDecision.allow(),
+        mock(RepositoryPathPolicy.class), null, mock(WingetInstallerMirrors.class), auth);
+    var result = service.manifest(remote, alice, "Vendor.App", null, null, "https://repo.example/repository/repo2");
+    assertEquals("https://upstream.example/dist/tool.msi", result.at("/Data/Versions/0/Installers/0/InstallerUrl").asText());
+    assertEquals(404, assertThrows(Failure.class, () ->
+        service.file(remote, alice, "Vendor.App/1.0/tool.msi", false)).status);
+    verify(dao, never()).availableInstallers(any(), any());
+    verify(dao, never()).currentVersion(any(), anyString(), anyString());
+  }
+
+  @Test
   void groupDownloadsUseTheFirstMemberWithTheRequestedInstallerPath() {
     var second = repo(2, RepositoryType.HOSTED);
     var group = repo(3, RepositoryType.GROUP, hosted, second);
@@ -210,13 +277,13 @@ class WingetRuntimeTest {
     String path = "Vendor.App/1.0/later.msi";
     for (boolean head : List.of(false, true)) {
       var response = RepositoryResponse.noBody(200);
-      when(dao.download(second, path, head)).thenReturn(response);
+      when(dao.downloadInstaller(eq(second), any(), eq(head))).thenReturn(response);
       assertSame(response, service.file(group, alice, path, head));
     }
-    verify(dao, never()).download(eq(hosted), anyString(), anyBoolean());
+    verify(dao, never()).downloadInstaller(eq(hosted), any(), anyBoolean());
     assertEquals(404, assertThrows(Failure.class, () ->
         service.file(group, alice, "Vendor.App/1.0/missing.msi", false)).status);
-    when(dao.download(second, path, false)).thenThrow(new Failure(503, "Unavailable"));
+    when(dao.downloadInstaller(eq(second), any(), eq(false))).thenThrow(new Failure(503, "Unavailable"));
     assertEquals(503, assertThrows(Failure.class, () -> service.file(group, alice, path, false)).status);
   }
 
@@ -274,7 +341,7 @@ class WingetRuntimeTest {
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
     when(dao.sourceIdentifier(hosted)).thenReturn("apps");
     AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
-    var writer = new WingetHostedService(repositories, dao, allow, transactions, audit);
+    var writer = new WingetHostedService(repositories, dao, allow, transactions, audit, auth);
     var service = new WingetService(registry, dao, writer, null, allow, null,
         mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class), auth);
     var handler = new WingetProtocolHandler(service, writer,
@@ -340,7 +407,7 @@ class WingetRuntimeTest {
       attempted.add(permission.pathPattern());
       return AccessDecision.deny("not granted");
     };
-    var service = new WingetHostedService(repositories, dao, deny, transactions, audit);
+    var service = new WingetHostedService(repositories, dao, deny, transactions, audit, auth);
     String root = "packages/Vendor.App/versions";
     String resources = root + "/1.0/";
     var model = manifest("Vendor.App");
@@ -513,7 +580,7 @@ class WingetRuntimeTest {
     var service = mock(WingetService.class);
     String path = "Vendor.App/1.0/tool.msi";
     byte[] content = { 1, 2, 3 };
-    when(service.file(eq(hosted), eq(alice), eq(path), anyBoolean())).thenAnswer(call ->
+    when(service.file(eq(hosted), eq(alice), eq(path), anyBoolean(), isNull())).thenAnswer(call ->
         RepositoryResponse.bytes(200, content, "application/octet-stream", null, null, call.getArgument(3)));
     var handler = new WingetProtocolHandler(service, null, new RepositoryRouteSupport(null, null));
     var head = handler.handle(call(path, HttpMethod.HEAD, null));
@@ -524,8 +591,8 @@ class WingetRuntimeTest {
     ((StreamingResponseBody) get.getBody()).writeTo(out);
     assertArrayEquals(content, out.toByteArray());
     assertEquals(405, handler.handle(call(path, HttpMethod.PUT, null)).getStatusCode().value());
-    verify(service).file(hosted, alice, path, true);
-    verify(service).file(hosted, alice, path, false);
+    verify(service).file(hosted, alice, path, true, null);
+    verify(service).file(hosted, alice, path, false, null);
   }
 
   @Test

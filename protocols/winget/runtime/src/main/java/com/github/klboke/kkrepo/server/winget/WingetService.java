@@ -117,7 +117,7 @@ public class WingetService {
       }
       // Derive attachment paths from the complete version. Filtering first may hide a
       // same-named architecture and lose the digest prefix assigned at publication.
-      if (base != null && (member.isHosted() || market == null)) localize(entry.name(), member, result, base);
+      if (base != null && (member.isHosted() || market == null)) localize(entry, member, result, base);
       if (member.isHosted() && market != null) {
         result = WingetManifest.select(result, version, market);
         if (result == null) continue;
@@ -131,30 +131,31 @@ public class WingetService {
     return merged == null ? null : envelope(merged);
   }
 
-  private void localize(String entry, RepositoryRuntime member, ObjectNode document, String base) {
+  private void localize(RepositoryRuntime entry, RepositoryRuntime member, ObjectNode document, String base) {
+    if (member.isProxy() && member.metadataMaxAgeMinutesOrDefault() == 0) return;
     var files = WingetInstaller.files(document);
     if (files.isEmpty()) return;
-    var paths = files.stream().map(i -> member.isHosted() ? i.path()
-        : i.path().substring(0, i.path().lastIndexOf('/') + 1) + "manifest.json").distinct().toList();
-    var stored = assets.storedPaths(member.id(), paths);
-    for (var file : files) {
-      if (member.isHosted()) {
-        if (!stored.containsKey(file.path())) continue;
-      } else {
-        String path = file.path().substring(0, file.path().lastIndexOf('/') + 1) + "manifest.json";
-        if (!stored.containsKey(path) || WingetProxyService.installerRequest(member, file) == null) continue;
-      }
-      file.item().put("InstallerUrl", base + "/" + UriUtils.encodePath(file.path(), StandardCharsets.UTF_8));
-      authentication.describe(entry, file.item());
+    for (var file : assets.availableInstallers(member, files)) {
+      if (member.isProxy() && WingetProxyService.installerRequest(member, file) == null) continue;
+      // Member order alone cannot identify the bytes after market selection.
+      String url = base + "/" + UriUtils.encodePath(file.path(), StandardCharsets.UTF_8);
+      file.item().put("InstallerUrl", entry.isGroup() ? url + "?sha256=" + file.sha256() : url);
+      authentication.describe(entry.name(), file.item());
     }
   }
 
   /** Standard repository asset downloads, including links from Browse and the Components API. */
   public RepositoryResponse file(RepositoryRuntime entry, AuthenticatedSubject subject, String path, boolean head) {
+    return file(entry, subject, path, head, null);
+  }
+
+  public RepositoryResponse file(RepositoryRuntime entry, AuthenticatedSubject subject, String path, boolean head,
+      String sha256) {
     String[] parts = path.split("/", -1);
     if (parts.length != 3 && parts.length != 2) throw WingetResource.missing();
     String id = WingetManifest.identifier(parts[0]);
     boolean installer = parts.length == 3 && WingetInstaller.filename(parts[2]);
+    require(sha256 == null || (installer && entry.isGroup() && sha256.matches("[a-fA-F0-9]{64}")), "sha256");
     if (parts.length == 3) {
       WingetManifest.version(parts[1]);
       if (!installer && !parts[2].matches("manifest(-[A-Z]{2})?[.]json")) throw WingetResource.missing();
@@ -167,18 +168,25 @@ public class WingetService {
       try {
         if (member.isProxy()) routing.forInternalRead(member, canonical);
         if (installer) {
-          if (member.isProxy()) routing.forInternalRead(member, path);
+          if (member.isProxy()) {
+            if (member.metadataMaxAgeMinutesOrDefault() == 0) continue;
+            routing.forInternalRead(member, path);
+          }
           var document = member.isHosted() ? hosted.manifest(member.id(), id, parts[1], null)
               : assets.currentVersion(member, id, parts[1]);
           if (document == null && member.isProxy()) {
-            document = proxy.manifest(member, discover(member), id, parts[1], null);
+            if (proxy.manifest(member, discover(member), id, parts[1], null) == null) continue;
+            // An uncacheable response cannot back a local installer URL.
+            document = assets.currentVersion(member, id, parts[1]);
           }
           if (document == null) continue;
           var selected = WingetInstaller.files(document).stream().filter(f -> f.path().equals(path))
+              .filter(f -> sha256 == null || f.sha256().equalsIgnoreCase(sha256))
+              .filter(f -> member.isHosted() || WingetProxyService.installerRequest(member, f) != null)
               .findFirst().orElse(null);
           if (selected == null) continue;
           if (member.isProxy()) return proxy.installer(member, selected, head);
-          return assets.download(member, selected.path(), head);
+          return assets.downloadInstaller(member, selected, head);
         }
         return assets.download(member, path, head);
       } catch (RepositoryExceptions.NotFoundException | RepositoryPathPolicy.Blocked absent) {

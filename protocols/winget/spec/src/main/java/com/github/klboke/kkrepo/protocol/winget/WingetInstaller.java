@@ -2,6 +2,7 @@ package com.github.klboke.kkrepo.protocol.winget;
 
 import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.key;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.util.ArrayList;
@@ -19,6 +20,15 @@ public record WingetInstaller(String version, String path, String sha256, String
     return FILE.matcher(name).matches();
   }
 
+  public String manifestPath() {
+    return path.substring(0, path.lastIndexOf('/') + 1) + "manifest.json";
+  }
+
+  public static boolean isDownload(JsonNode item) {
+    // Store entries use MSStoreProductIdentifier and have no validated download URL.
+    return !"msstore".equals(item.path("InstallerType").asText()) && item.hasNonNull("InstallerUrl");
+  }
+
   public static List<WingetInstaller> files(ObjectNode document) {
     if (document == null) return List.of();
     String id = document.path("PackageIdentifier").asText();
@@ -28,7 +38,7 @@ public record WingetInstaller(String version, String path, String sha256, String
       var byName = new HashMap<String, String>();
       List<WingetInstaller> entries = new ArrayList<>();
       for (var node : part.path("Installers")) {
-        if (!node.hasNonNull("InstallerUrl") || node.hasNonNull("Authentication")) continue;
+        if (!isDownload(node) || node.hasNonNull("Authentication")) continue;
         String url = node.get("InstallerUrl").asText();
         URI uri = URI.create(url);
         String path = uri.getRawPath();

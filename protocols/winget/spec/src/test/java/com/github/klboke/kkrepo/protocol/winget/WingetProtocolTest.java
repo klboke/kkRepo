@@ -29,6 +29,8 @@ class WingetProtocolTest {
     var doc = input();
     assertEquals("Contoso.Tool/1.0-beta/t.msi", WingetInstaller.files(doc).getFirst().path());
     var installers = (ArrayNode) doc.at("/Versions/0/Installers");
+    ((ObjectNode) installers.get(1)).put("InstallerUrl", "https://example.org/store.msi");
+    assertEquals(1, WingetInstaller.files(doc).size());
     var second = ((ObjectNode) installers.get(0)).deepCopy().put("InstallerSha256", "b".repeat(64))
         .put("Architecture", "arm64").put("InstallerUrl", "https://example.org/arm64/t.msi");
     installers.add(second);

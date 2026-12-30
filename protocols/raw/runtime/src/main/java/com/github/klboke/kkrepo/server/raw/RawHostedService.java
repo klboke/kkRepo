@@ -67,6 +67,17 @@ public class RawHostedService {
     return reader.serveSnapshot(snapshot, headOnly, path, runtime.rawContentDispositionOrDefault());
   }
 
+  /** Check and serve the very same binding, even if another replica replaces this path. */
+  public RepositoryResponse getInternalVerified(
+      RepositoryRuntime runtime, String rawPath, boolean headOnly, String expectedSha256) {
+    String path = normalizeAssetPath(rawPath);
+    var binding = AssetMetadataCache.Loaded.from(assetDao.findAssetByPath(runtime.id(), path), assetDao)
+        .filter(value -> value.blob() != null && expectedSha256.equalsIgnoreCase(value.blob().sha256()))
+        .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
+    return reader.serveSnapshot(CachedAssetMetadata.of(binding.asset(), binding.blob()),
+        headOnly, path, runtime.rawContentDispositionOrDefault());
+  }
+
   /** Returns the metadata/blob snapshot without opening the object-store body. */
   public Optional<CachedAssetMetadata> findInternal(
       RepositoryRuntime runtime, String rawPath) {

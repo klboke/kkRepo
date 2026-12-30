@@ -10,25 +10,27 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
+import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
+import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import java.io.IOException;
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
-import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import org.springframework.web.multipart.MultipartFile;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class WingetHostedService {
@@ -37,14 +39,16 @@ public class WingetHostedService {
   private final AccessDecisionService decisions;
   private final TransactionTemplate transaction;
   private final SecurityAuditDao audit;
+  private final WingetAuthentication authentication;
 
   public WingetHostedService(RepositoryDao repositories, WingetAssets assets, AccessDecisionService decisions,
-      PlatformTransactionManager transaction, SecurityAuditDao audit) {
+      PlatformTransactionManager transaction, SecurityAuditDao audit, WingetAuthentication authentication) {
     this.repositories = repositories;
     this.assets = assets;
     this.decisions = decisions;
     this.transaction = new TransactionTemplate(transaction);
     this.audit = audit;
+    this.authentication = authentication;
   }
 
   public ObjectNode manifest(long repo, String id, String version, String market) {
@@ -140,6 +144,10 @@ public class WingetHostedService {
       ObjectNode document = assets.document(repo.id(), id, null, false);
       if (resource.id() != null) checkSpelling(document, id);
       ObjectNode next = resource.mutate(document == null ? null : document.deepCopy(), input);
+      if (document != null && input != null && !resource.collection()
+          && (resource.kind() == WingetResource.Kind.MANIFEST || resource.kind() == WingetResource.Kind.INSTALLER)) {
+        restoreInstallerOrigins(repo, document, next);
+      }
       if (next != null) WingetSearch.project(next);
       assets.replace(repo, id, document, next, subject.userId(), remoteAddr);
       prepared.forEach((file, content) -> {
@@ -154,5 +162,32 @@ public class WingetHostedService {
           "/repository/" + repo.name() + "/" + path, action.name(), input == null ? 204 : 201, "SUCCESS",
           Map.of("package", id, "resource", resource.kind().name())));
     });
+  }
+
+  /** Publishing tools merge new versions into the GET response. Undo only projections of
+   * existing local attachments. The same repository can be reached through different replicas. */
+  private void restoreInstallerOrigins(RepositoryRuntime repo, ObjectNode previous, ObjectNode next) {
+    String prefix = RepositoryUrlPrefix.currentPath() + repo.name() + "/";
+    var advertised = object();
+    authentication.describe(repo.name(), advertised);
+    var local = new LinkedHashMap<String, WingetInstaller>();
+    for (var file : assets.availableInstallers(repo, WingetInstaller.files(previous))) {
+      local.put(file.path(), file);
+    }
+    if (local.isEmpty()) return;
+    for (var version : next.path("Versions")) {
+      for (var node : version.path("Installers")) {
+        if (!WingetInstaller.isDownload(node) || (node.hasNonNull("Authentication")
+            && !node.get("Authentication").equals(advertised.get("Authentication")))) continue;
+        var uri = URI.create(node.get("InstallerUrl").asText());
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) continue;
+        int start = uri.getPath().lastIndexOf(prefix);
+        if (start < 0) continue;
+        var old = local.get(uri.getPath().substring(start + prefix.length()));
+        if (old == null || !old.version().equals(version.path("PackageVersion").asText())
+            || !old.sha256().equalsIgnoreCase(node.path("InstallerSha256").asText())) continue;
+        ((ObjectNode) node).put("InstallerUrl", old.url()).remove("Authentication");
+      }
+    }
   }
 }

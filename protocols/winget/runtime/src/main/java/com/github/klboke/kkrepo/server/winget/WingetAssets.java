@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
@@ -131,7 +132,7 @@ public class WingetAssets {
         var prior = remaining.remove(value);
         if (!doc.equals(prior) || previous == null
             || !value.equals(previous.at("/Versions/" + position + "/PackageVersion").asText())) {
-          if (prior != null) prune(repo, path(id, value, "manifest.json"), doc);
+          reconcileHosted(repo, id, value, prior, doc, actor, ip);
           put(repo, id, doc, value, position, "manifest.json", actor, ip, Map.of());
         }
         position++;
@@ -204,7 +205,44 @@ public class WingetAssets {
     }
   }
 
-  /** Reconcile only the component being replaced. A changed hash also retires its old bytes. */
+  /** The repository lock covers both rebinding and retirement. Never reuse bytes across versions. */
+  private void reconcileHosted(RepositoryRuntime repo, String id, String version, ObjectNode prior,
+      ObjectNode next, String actor, String ip) {
+    var component = components.findByNameAndVersion(repo.id(), key(id), version).orElse(null);
+    if (component == null) return;
+    var rows = assets.listAssetsByComponent(component.id()).stream()
+        .filter(row -> WingetInstaller.filename(row.name())).toList();
+    if (rows.isEmpty()) return;
+    var blobs = assets.findBlobsByIds(rows.stream().map(AssetRecord::assetBlobId).toList());
+    var declared = new LinkedHashMap<String, String>();
+    for (var file : WingetInstaller.files(prior)) declared.put(file.path(), file.sha256());
+    var retained = new LinkedHashMap<String, AssetBlobRecord>();
+    var current = new LinkedHashMap<String, String>();
+    for (var row : rows) {
+      var blob = blobs.get(row.assetBlobId());
+      if (blob == null || blob.sha256() == null) continue;
+      String hash = key(blob.sha256());
+      if (hash.equals(declared.get(row.path()))) {
+        current.put(row.path(), hash);
+        retained.put(hash, blob);
+      }
+    }
+    // Adding or removing an architecture can add or remove the digest prefix. Link new
+    // paths first so the last reference to a retained blob is never dropped.
+    var keep = new java.util.HashSet<String>();
+    for (var file : WingetInstaller.files(next)) {
+      var blob = retained.get(file.sha256());
+      if (blob == null || !keep.add(file.path())) continue;
+      if (file.sha256().equals(current.get(file.path()))) continue;
+      files.linkInternalBlobWithComponentAtBrowsePath(repo, file.path(), blob, blob.contentType(),
+          actor, ip, component, file.path());
+    }
+    for (var row : rows) {
+      if (!keep.contains(row.path())) files.deleteInternal(repo, row.path());
+    }
+  }
+
+  /** Retire obsolete proxy files or remove all attachments of a deleted version. */
   private void prune(RepositoryRuntime repo, String manifestPath, ObjectNode next) {
     var old = assets.findAssetByPath(repo.id(), manifestPath);
     if (old.isEmpty() || old.get().componentId() == null) return;
@@ -220,9 +258,29 @@ public class WingetAssets {
     }
   }
 
-  Map<String, AssetRecord> storedPaths(long repository, List<String> paths) {
-    if (paths.isEmpty()) return Map.of();
-    return assets.findAssetsByPaths(repository, paths);
+  @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+  public List<WingetInstaller> availableInstallers(RepositoryRuntime repo, List<WingetInstaller> entries) {
+    if (entries.isEmpty()) return List.of();
+    if (repo.isProxy()) {
+      String revision = generation(repo);
+      var paths = entries.stream().map(WingetInstaller::manifestPath).distinct().toList();
+      var found = assets.findAssetsByPaths(repo.id(), paths);
+      return entries.stream().filter(i -> current(found.get(i.manifestPath()), revision)).toList();
+    }
+    var paths = entries.stream().map(WingetInstaller::path).distinct().toList();
+    var found = assets.findAssetsByPaths(repo.id(), paths);
+    var blobs = assets.findBlobsByIds(found.values().stream().map(AssetRecord::assetBlobId).distinct().toList());
+    return entries.stream().filter(i -> {
+      var row = found.get(i.path());
+      var blob = row == null ? null : blobs.get(row.assetBlobId());
+      return blob != null && i.sha256().equalsIgnoreCase(blob.sha256());
+    }).toList();
+  }
+
+  private static boolean current(AssetRecord manifest, String generation) {
+    return manifest != null && generation.equals(manifest.attributes().get("generation"))
+        && manifest.attributes().get("expires") instanceof Number until
+        && until.longValue() > System.currentTimeMillis();
   }
 
   String contentGeneration(RepositoryRuntime repo) {
@@ -263,11 +321,14 @@ public class WingetAssets {
   /** Avoid an origin request while the cached version remains in the current metadata generation. */
   @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
   public ObjectNode currentVersion(RepositoryRuntime repo, String id, String version) {
+    if (repo.metadataMaxAgeMinutesOrDefault() == 0) return null;
     var manifest = assets.findAssetByPath(repo.id(), path(id, version, "manifest.json")).orElse(null);
-    if (manifest == null || !generation(repo).equals(manifest.attributes().get("generation"))
-        || !(manifest.attributes().get("expires") instanceof Number until)
-        || until.longValue() <= System.currentTimeMillis()) return null;
+    if (!current(manifest, generation(repo))) return null;
     return assemble(List.of(manifest), true);
+  }
+
+  RepositoryResponse downloadInstaller(RepositoryRuntime repo, WingetInstaller file, boolean head) {
+    return files.getInternalVerified(repo, file.path(), head, file.sha256());
   }
 
   RepositoryResponse download(RepositoryRuntime repo, String path, boolean head) {

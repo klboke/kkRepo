@@ -22,6 +22,10 @@ WinGet 从 REST 源读取清单，再按 `InstallerUrl` 下载安装包，核对
 
 同版本中两个安装包同名但内容不同，kkRepo 会在文件名前加上各自的 SHA-256 和连字符。文件名过长时只截短原文件的主名，保留完整摘要和扩展名。用 `Market` 筛选清单时，匹配的本地安装包仍使用同一个下载地址，并保留入口仓库的认证声明。
 
+增删架构后，即使文件名发生变化，同一版本下摘要仍匹配的附件也会保留。可以读取 Hosted 清单，合并版本后再 PUT 回去。仓库会保留本地附件和原发布地址，不会将自动生成的 Entra 声明写入清单。
+
+**在 Browse 删除 Hosted 的 `manifest.json` 会同时删除该版本的附件，并从 Search 移除该版本。** 单独删除安装包时，清单和原发布地址会保留。
+
 ## 安装和发布权限
 
 只有 `GET /information` 允许无凭据发现源的认证方式。搜索、获取清单和下载本地安装包分别检查入口仓库的 `READ`。通过 Group 安装时，入口就是 Group。
@@ -128,8 +132,8 @@ KKREPO_WINGET_INSTALLER_MIRRORS=winget-group=win-files,winget-proxy=win-files
 
 - `POST /manifestSearch` 要求 `READ`，请求示例为 `{"Query":{"KeyWord":"Contoso","MatchType":"StartsWith"},"MaximumResults":20}`。`Query` 与 `Inclusions` 取并集，再应用全部 `Filters`。支持 `Exact`、`CaseInsensitive`、`StartsWith` 和 `Substring`，其他模式返回 400。
 - 请求头 `Version: 1.10.0` 选择合约，查询参数 `?Version=1.2.3` 精确选择包版本。`Market=US` 会排除未声明适用市场的安装项。未命中按微软参考服务返回 204。不支持非空频道。
-- Proxy 按需核对上游能力。上游要求额外条件、同意条款或 Entra ID 时无法代理。默认勾选 **Respect upstream cache headers**，遵守 `no-store` 等指令。仅在允许缓存的可信上游取消勾选，改用仓库 TTL。`private`、`Vary: *` 仍不缓存。元数据和内容缓存时间分别控制清单与安装包。元数据 TTL 为 0 时跳过清单缓存。正缓存跨副本共享，未命中与发现结果按节点短期缓存。
-- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。Browse 按文件路径合并目录，下载时会依次查找包含该路径的成员。
+- Proxy 按需核对上游能力。上游要求额外条件、同意条款或 Entra ID 时无法代理。默认勾选 **Respect upstream cache headers**，遵守 `no-store` 等指令。仅在允许缓存的可信上游取消勾选，改用仓库 TTL。`private`、`Vary: *` 仍不缓存。元数据和内容缓存时间分别控制清单与安装包。元数据 TTL 为 0 时跳过清单缓存，已缓存过的版本也保留上游安装包地址。正缓存跨副本共享，未命中与发现结果按节点短期缓存。
+- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。Group 清单中的本地安装包地址带有 `?sha256=…`，手动下载时请保留该参数，以获取与所选市场匹配的文件。Browse 按文件路径合并目录，下载时跳过无法提供该文件的成员。
 - Group 搜索先收齐远端摘要，再按包 ID 与本地结果合并。远端任意一页失败会使搜索失败。新搜索会重新访问上游。续页重新读取并比对远端摘要，发生变化时返回 409。
 - 每页最多 100 个包，`MaximumResults` 限制整个结果集。搜索续页重发相同正文，并把返回的 `ContinuationToken` 放入同名请求头。管理集合使用同名查询参数。令牌有效期 5 分钟，过期或收到 409 时重新查询。
 - 搜索请求最多 64 KiB，清单与响应最多 4 MiB。每版本最多 4,096 个检索词，单包搜索投影最多 512 KiB。上游搜索最多 64 页、8 MiB，在两次调用间检查 30 秒时限。详见[性能实测](../dev/winget-performance-baseline.md)。

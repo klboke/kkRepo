@@ -22,6 +22,10 @@ Create repositories in **Admin → Repositories**. The following names are examp
 
 When installers in the same version share a filename but have different contents, kkRepo prefixes each name with its SHA-256 and a hyphen. For long names, it shortens only the original stem, preserving the full digest and extension. Filtering by `Market` preserves the download URL and entry repository authentication for each matching local installer.
 
+When you add or remove an architecture, kkRepo keeps attachments whose SHA-256 still matches within the version, even if their filenames change. You can merge a hosted GET response and PUT it back without losing local files or saving generated Entra settings in the manifest.
+
+**Deleting a hosted `manifest.json` in Browse removes that version from Search and deletes its attachments.** Deleting only an installer leaves the manifest and its original publisher URL in place.
+
 ## Installation and publication permissions
 
 Clients may discover authentication with a credential-free `GET /information`. Search, manifest retrieval and each local installer download require `READ` on the entry repository. For a group URL, grant access on the group.
@@ -128,8 +132,8 @@ The first download populates Raw storage. Later requests use the usual Raw permi
 
 - `POST /manifestSearch` requires `READ`. Send JSON such as `{"Query":{"KeyWord":"Contoso","MatchType":"StartsWith"},"MaximumResults":20}`. Combine `Query` and `Inclusions` with OR, then apply all `Filters`. Use `Exact`, `CaseInsensitive`, `StartsWith` or `Substring`. Unsupported match modes return 400.
 - `Version: 1.10.0` selects the REST contract. `?Version=1.2.3` selects one exact package version. `Market=US` excludes installers with no applicable market declaration. No match returns 204 as in Microsoft's reference service. Nonempty channels are unsupported.
-- Proxy discovery checks required fields, agreements and authentication. Upstreams requiring Entra ID or extra conditions are unsupported. **Respect upstream cache headers** defaults to on and honors `no-store`. Clear it only for a trusted upstream that permits repository-controlled caching. `private` and `Vary: *` still prevent storage. Metadata TTL controls manifests and content TTL controls installers. A metadata TTL of zero bypasses the manifest cache. Positive hits work across replicas. Discovery and negative entries expire per node.
-- Groups merge versions by member order. The first matching member supplies each complete version. Browse merges directories by file path. Downloads check members in order for the requested path.
+- Proxy discovery checks required fields, agreements and authentication. Upstreams requiring Entra ID or extra conditions are unsupported. **Respect upstream cache headers** defaults to on and honors `no-store`. Clear it only for a trusted upstream that permits repository-controlled caching. `private` and `Vary: *` still prevent storage. Metadata TTL controls manifests and content TTL controls installers. A metadata TTL of zero bypasses cached manifests and keeps upstream installer URLs even for previously cached versions. Positive hits work across replicas. Discovery and negative entries expire per node.
+- Groups merge versions by member order. The first matching member supplies each complete version. Group manifests include `?sha256=…` in local installer URLs. Keep the query string when downloading so the bytes match the selected market. Browse links use the plain path and skip members that cannot serve the file.
 - Group searches collect remote pages before merging with local results by package ID. A failed page fails the search. A new search queries the upstream again. Each continuation re-reads remote summaries and checks their fingerprint. Changes return 409.
 - A page contains at most 100 packages. `MaximumResults` limits the entire result. Repeat the same POST body with the returned `ContinuationToken` header, or use the query parameter for management lists. Tokens expire after five minutes. Restart after a 409 or token expiration.
 - Search requests are limited to 64 KiB, manifests and responses to 4 MiB, each version to 4,096 terms and a package projection to 512 KiB. Remote search stops at 64 pages or 8 MiB and checks a 30-second budget between calls. See the [performance results](../dev/winget-performance-baseline.md).

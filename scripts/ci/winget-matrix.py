@@ -97,11 +97,11 @@ def run(fixture, prefix):
                         "Markets": {"ExcludedMarkets": ["AQ"]},
                         "Commands": ["kkrepo-winget-test"], "InstallerSha256": digest, "InstallerUrl": url}]}]}
 
-    def publish(payload, expected, login=True, headers=None, repository=hosted, document=manifest):
+    def publish(payload, expected, login=True, headers=None, repository=hosted, document=manifest, extra=()):
         boundary = uuid.uuid4().hex
         parts = []
         for field, filename, data in (("asset", "manifest.json", json.dumps(document).encode()),
-                                      ("installer", "kkrepo-winget-test.exe", payload)):
+                                      ("installer", "kkrepo-winget-test.exe", payload), *extra):
             parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="winget.{field}"; '
                           f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode())
             parts.extend([data, b"\r\n"])
@@ -118,7 +118,8 @@ def run(fixture, prefix):
     search = source + "/manifestSearch"
     query = {"FetchAllManifests": True}
     package = source + "/packageManifests/" + identifier
-    download = source + "/" + identifier + "/1.2.3/kkrepo-winget-test.exe"
+    installer_path = "/" + identifier + "/1.2.3/kkrepo-winget-test.exe"
+    download = source + installer_path + "?sha256=" + digest
     keys = "/internal/security/api-keys/current"
     issued = json.loads(call(keys, "POST", {"domain": "GenericToken", "displayName": prefix + "publish"}))
     bearer = {"Authorization": "Bearer " + issued["token"]}
@@ -141,7 +142,7 @@ def run(fixture, prefix):
                 "Scope": os.environ["KKREPO_WINGET_ENTRA_SCOPE"]}}
             assert json.loads(call(root + "/information", login=False))["Data"]["Authentication"] == expected
             private_package = root + "/packageManifests/" + identifier
-            private_download = root + "/" + identifier + "/1.2.3/kkrepo-winget-test.exe"
+            private_download = root + installer_path + "?sha256=" + digest
             for path in (private_package, private_download):
                 call(path, expected=401, login=False)
             # HTTP Basic works in a script. Native WinGet authenticates through the Windows account manager.
@@ -187,18 +188,22 @@ def run(fixture, prefix):
         assert stored["Versions"][0]["Installers"][0]["InstallerSha256"].lower() == digest
         installer = get(root + "/packageManifests/" + identifier + "?Version=1.2.3")["Data"]["Versions"][0]["Installers"][0]
         assert installer["InstallerSha256"].lower() == digest
-        assert installer["InstallerUrl"] == base + root + "/kkRepo.PortableTest/1.2.3/kkrepo-winget-test.exe", installer
+        assert installer["InstallerUrl"] == base + (download if name == group else root + installer_path), installer
         assert get(root + "/packageManifests/" + identifier + "?Market=US")["Data"]["Versions"][0]["Installers"] == [installer]
         call(root + "/packageManifests/" + identifier + "?Market=AQ", expected=204)
 
-    # The second member has the same version but a different file. Only one architecture is attached.
+    # The second member has a long name shared by two architectures, plus an AQ-only
+    # installer whose path collides with the first member but whose bytes differ.
     version = manifest["Versions"][0]
     name = "x" * 130 + ".exe"
     x64 = dict(version["Installers"][0], InstallerUrl="https://example.org/x64/" + name)
     arm = dict(x64, Architecture="arm64", InstallerUrl="https://example.org/arm64/" + name,
                InstallerSha256="0" * 64, Markets={"AllowedMarkets": ["GB"]})
-    publish(content, 204, repository=second, document={
-        "PackageIdentifier": identifier, "Versions": [dict(version, Installers=[x64, arm])]})
+    other = b"market-specific fixture"
+    other_digest = hashlib.sha256(other).hexdigest()
+    aq = dict(version["Installers"][0], InstallerSha256=other_digest, Markets={"AllowedMarkets": ["AQ"]})
+    publish(content, 204, repository=second, extra=[("installer", "market.exe", other)], document={
+        "PackageIdentifier": identifier, "Versions": [dict(version, Installers=[x64, arm, aq])]})
     second_package = "/repository/" + second + "/packageManifests/" + identifier
     local = get(second_package + "?Version=1.2.3&Market=US")["Data"]["Versions"][0]["Installers"]
     assert len(local) == 1 and local[0]["InstallerSha256"].lower() == digest
@@ -209,6 +214,13 @@ def run(fixture, prefix):
     call(attachment["downloadUrl"], "HEAD")
     assert call(attachment["downloadUrl"]) == content
     assert get(package)["Data"]["Versions"][0]["Installers"][0]["InstallerUrl"] == base + download
+    selected, = get(package + "?Market=AQ")["Data"]["Versions"][0]["Installers"]
+    alternate = source + installer_path + "?sha256=" + other_digest
+    assert selected["InstallerUrl"] == base + alternate
+    call(alternate, "HEAD")
+    assert call(alternate) == other
+    assert call(source + installer_path) == content
+    call(source + installer_path + "?sha256=" + "f" * 64, expected=404)
     print("WinGet market selection, disambiguated installer and group Browse download passed", flush=True)
     if fixture:
         return  # The PowerShell caller now installs the fixture from this group.

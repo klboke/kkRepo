@@ -173,7 +173,7 @@ public class WingetProxyService {
     String token = assets.contentGeneration(repo);
     int minutes = repo.contentMaxAgeMinutesOrDefault();
     if (minutes != 0 && assets.freshFile(repo, entry, token)) {
-      return assets.download(repo, entry.path(), head);
+      return assets.downloadInstaller(repo, entry, head);
     }
     try (var response = http.fetch(request)) {
       if (response.status() != 200) throw unavailable();
@@ -200,7 +200,7 @@ public class WingetProxyService {
     } catch (IOException failure) {
       throw unavailable();
     }
-    return assets.download(repo, entry.path(), head);
+    return assets.downloadInstaller(repo, entry, head);
   }
 
   private static long lifetime(Result response, long seconds, boolean respectUpstream) {

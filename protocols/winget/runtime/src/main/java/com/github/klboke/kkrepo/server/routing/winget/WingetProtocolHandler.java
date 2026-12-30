@@ -82,8 +82,8 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
     if (!path.startsWith("packages/") && !path.startsWith("packageManifests/")
         && (path.endsWith(".json") || WingetInstaller.filename(path.substring(path.lastIndexOf('/') + 1)))) {
       if (method != HttpMethod.GET && method != HttpMethod.HEAD) return unsupported("GET, HEAD");
-      parameters(request, Set.of());
-      var file = service.file(repo, subject, path, method == HttpMethod.HEAD);
+      parameters(request, Set.of("sha256"));
+      var file = service.file(repo, subject, path, method == HttpMethod.HEAD, request.getParameter("sha256"));
       return method == HttpMethod.HEAD ? http.toHeadResponse(file, request)
           : http.toStreamingResponse(file, request);
     }

@@ -112,8 +112,11 @@ class WingetAssetsTest {
     when(files.putInternalWithComponent(any(), anyString(), any(), eq("application/json"),
         anyMap(), anyString(), nullable(String.class), any())).thenAnswer(i -> {
           ComponentRecord component = i.getArgument(7);
-          versions.put(component.version(), component);
           put(component, i.getArgument(1), i.<InputStream>getArgument(2).readAllBytes(), null);
+          versions.put(component.version(), new ComponentRecord(componentIds.get(component.version()),
+              component.repositoryId(), component.format(), component.namespace(), component.name(),
+              component.version(), component.kind(), component.coordinateHash(), component.attributes(),
+              component.lastUpdatedAt()));
           return RepositoryResponse.created();
         });
     when(files.deleteInternal(any(), anyString())).thenAnswer(i -> {
@@ -164,7 +167,8 @@ class WingetAssetsTest {
   private WingetHostedService publisher(AccessDecisionService access) {
     var tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-    return new WingetHostedService(repositories, store, access, tx, mock(SecurityAuditDao.class));
+    return new WingetHostedService(repositories, store, access, tx, mock(SecurityAuditDao.class),
+        new WingetAuthentication(hosted.name(), "api://example", "packages.read"));
   }
 
   private void addVersion() {
@@ -250,6 +254,75 @@ class WingetAssetsTest {
   }
 
   @Test
+  void changingTheSetOfArchitecturesRebindsTheSameBlobInBothDirections() throws Exception {
+    var publisher = publisher(allow);
+    publisher.upload(hosted, document, List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null);
+    Long original = paths.get(MSI).assetBlobId();
+    when(files.linkInternalBlobWithComponentAtBrowsePath(eq(hosted), anyString(), eq(blobs.get(original)),
+        nullable(String.class), eq("alice"), isNull(), any(), anyString())).thenAnswer(i -> {
+          String path = i.getArgument(1);
+          assertEquals(path, i.<String>getArgument(7));
+          assertTrue(paths.values().stream().anyMatch(asset -> original.equals(asset.assetBlobId())));
+          ComponentRecord component = i.getArgument(6);
+          paths.put(path, new AssetRecord(++sequence, hosted.id(), component.id(), original,
+              RepositoryFormat.WINGET, path, null, path.substring(path.lastIndexOf('/') + 1),
+              "winget", null, (long) PAYLOAD.length, null, null, new LinkedHashMap<>()));
+          return RepositoryResponse.created();
+        });
+    var both = document.deepCopy();
+    var arm = ((ObjectNode) both.at("/Versions/0/Installers/0")).deepCopy()
+        .put("Architecture", "arm64").put("InstallerUrl", "https://upstream.example/arm64/tool.msi")
+        .put("InstallerSha256", "b".repeat(64));
+    ((ObjectNode) both.at("/Versions/0")).withArray("Installers").add(arm);
+    store.replace(hosted, ID, document, both, "alice", null);
+    var entries = WingetInstaller.files(both);
+    String prefixed = entries.getFirst().path();
+    assertEquals(Set.of(JSON, prefixed), paths.keySet());
+    assertEquals(original, paths.get(prefixed).assetBlobId());
+    put(versions.get("1.0"), entries.getLast().path(), new byte[] {5}, entries.getLast().sha256());
+    store.replace(hosted, ID, both, document, "alice", null);
+    assertEquals(Set.of(JSON, MSI), paths.keySet());
+    assertEquals(original, paths.get(MSI).assetBlobId());
+  }
+
+  @Test
+  void roundTripRetainsThePublisherUrlAndLocalFileButRespectsExternalAuthentication() throws Exception {
+    var publisher = publisher(allow);
+    publisher.upload(hosted, document, List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(hosted.id())).thenReturn(Optional.of(hosted));
+    var auth = new WingetAuthentication(hosted.name(), "api://example", "packages.read");
+    var service = new WingetService(registry, store, publisher, null, allow, null, null,
+        new WingetInstallerMirrors(repositories, "", "", auth), auth);
+    String base = "https://packages.example/context/repository/" + hosted.name();
+    var response = (ObjectNode) service.manifest(hosted, alice, ID, null, null, base).get("Data");
+    var item = (ObjectNode) response.at("/Versions/0/Installers/0");
+    assertEquals(base + "/" + MSI, item.path("InstallerUrl").asText());
+    assertEquals("microsoftEntraId", item.at("/Authentication/AuthenticationType").asText());
+    String path = "packageManifests/" + ID;
+    Long original = paths.get(MSI).assetBlobId();
+    publisher.write(hosted, WingetResource.parse(path), path, response.deepCopy(), alice, null);
+    assertEquals(document, store.document(1, ID, null, false));
+    assertEquals(original, paths.get(MSI).assetBlobId());
+    item.put("InstallerUrl", "https://publisher.example/private/tool.msi");
+    publisher.write(hosted, WingetResource.parse(path), path, response, alice, null);
+    assertEquals(response, store.document(1, ID, null, false));
+    assertFalse(paths.containsKey(MSI));
+  }
+
+  @Test
+  void oldBytesAtTheSamePathCannotBackANewManifest() throws Exception {
+    var publisher = publisher(allow);
+    publisher.upload(hosted, document, List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null);
+    var next = manifest(ID);
+    assertTrue(store.availableInstallers(hosted, WingetInstaller.files(next)).isEmpty());
+    paths.remove(JSON);
+    store.replace(hosted, ID, null, next, "alice", null);
+    assertEquals(Set.of(JSON), paths.keySet());
+    assertTrue(store.availableInstallers(hosted, WingetInstaller.files(next)).isEmpty());
+  }
+
+  @Test
   void proxyAcceptsOnlyACompleteBatchAndSeparatesMarketResponses() {
     addVersion();
     var batch = new WingetAssets.Cached(document, "v1", 60, System.currentTimeMillis() + 60000);
@@ -278,12 +351,16 @@ class WingetAssetsTest {
     assertNull(store.currentVersion(remote, ID, "1.0"));
     store.publish(remote, "metadata", ID, null, null, "all", batch);
     assertEquals(document, store.currentVersion(remote, ID, "1.0"));
+    assertEquals(List.of(entry), store.availableInstallers(remote, List.of(entry)));
+    var disabled = spy(remote);
+    when(disabled.metadataMaxAgeMinutesOrDefault()).thenReturn(0);
+    assertNull(store.currentVersion(disabled, ID, "1.0"));
     assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(remote, "old", entry, file, 60)).status);
     var replaced = WingetInstaller.files(manifest(ID)).getFirst();
     assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(remote, "content", replaced, file, 60)).status);
     var http = mock(HttpRemoteFetcher.class);
     var proxy = new WingetProxyService(http, store, null, null, null);
-    when(files.getInternal(eq(remote), eq(MSI), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
+    when(files.getInternalVerified(eq(remote), eq(MSI), anyBoolean(), eq(entry.sha256()))).thenReturn(RepositoryResponse.noBody(200));
     when(http.fetch(any())).thenReturn(
         response(new byte[] { 5 }, "max-age=30"), response(PAYLOAD, "no-store"),
         response(PAYLOAD, "private"), response(PAYLOAD, "max-age=30"));
@@ -307,6 +384,7 @@ class WingetAssetsTest {
     assertFalse(store.freshFile(remote, entry, "content"));
     paths.get(JSON).attributes().put("expires", 0);
     assertNull(store.currentVersion(remote, ID, "1.0"));
+    assertTrue(store.availableInstallers(remote, List.of(entry)).isEmpty());
   }
 
   private static HttpRemoteFetcher.Result response(byte[] content, String cacheControl) {
@@ -331,13 +409,15 @@ class WingetAssetsTest {
     var auth = new WingetAuthentication(group.name(), "api://example", "packages.read");
     var service = new WingetService(registry, store, publisher, null, allow, null, null,
         new WingetInstallerMirrors(repositories, "", "", auth), auth);
-    when(files.getInternal(hosted, path, false)).thenReturn(RepositoryResponse.noBody(200));
+    String digest = x64.get("InstallerSha256").asText();
+    when(files.getInternalVerified(hosted, path, false, digest)).thenReturn(RepositoryResponse.noBody(200));
     for (var entry : List.of(hosted, group)) {
       when(registry.resolveFreshById(entry.id())).thenReturn(Optional.of(entry));
       String base = "https://packages.example/repository/" + entry.name();
       var us = service.manifest(entry, alice, ID, "1.0", "US", base).at("/Data/Versions/0/Installers");
       assertEquals(1, us.size());
-      assertEquals(base + "/" + path, us.get(0).get("InstallerUrl").asText());
+      assertEquals(base + "/" + path + (entry.isGroup() ? "?sha256=" + digest : ""),
+          us.get(0).get("InstallerUrl").asText());
       assertEquals(entry.isGroup(), us.get(0).has("Authentication"));
       assertEquals(200, service.file(entry, alice, path, false).status());
       var gb = service.manifest(entry, alice, ID, null, "GB", base).at("/Data/Versions/0/Installers");
@@ -361,13 +441,15 @@ class WingetAssetsTest {
     var service = new WingetService(registry, store, publisher, null, allow, null, null, mirrors, auth);
     String base = "https://packages.example/repository/" + group.name();
     var result = service.manifest(group, alice, ID, "1.0", null, base).at("/Data/Versions/0/Installers/0");
-    assertEquals(base + "/" + MSI, result.get("InstallerUrl").asText());
+    String digest = result.path("InstallerSha256").asText();
+    assertEquals(base + "/" + MSI + "?sha256=" + digest, result.get("InstallerUrl").asText());
     assertEquals("microsoftEntraId", result.at("/Authentication/AuthenticationType").asText());
     assertFalse(publisher.manifest(1, ID, null, null).at("/Versions/0/Installers/0").has("Authentication"));
-    when(files.getInternal(eq(hosted), anyString(), anyBoolean())).thenReturn(RepositoryResponse.noBody(200));
+    when(files.getInternalVerified(hosted, MSI, false, digest)).thenReturn(RepositoryResponse.noBody(200));
+    when(files.getInternal(hosted, JSON, true)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, service.file(group, alice, MSI, false).status());
     assertEquals(200, service.file(group, alice, JSON, true).status());
-    verify(files).getInternal(hosted, MSI, false);
+    verify(files).getInternalVerified(hosted, MSI, false, digest);
     verify(files).getInternal(hosted, JSON, true);
     var denied = new WingetService(registry, store, publisher, null,
         (subject, permission) -> AccessDecision.deny("private"), null, null, mirrors, auth);
