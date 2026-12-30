@@ -7,9 +7,28 @@ from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
+import subprocess
 import urllib.error
 import urllib.request
 import uuid
+
+
+def check_signed_out_client(source, identifier):
+    """A disposable Windows VM must request Entra authentication before installing from this source."""
+    name = "private-" + uuid.uuid4().hex
+    subprocess.run(["winget", "source", "add", "--name", name, "--arg", source, "--type", "Microsoft.Rest",
+                    "--disable-interactivity"], check=True, timeout=90)
+    try:
+        result = subprocess.run(["winget", "install", "--source", name, "--id", identifier, "--exact",
+                                 "--authentication-mode", "silent", "--disable-interactivity",
+                                 "--accept-package-agreements", "--accept-source-agreements"], timeout=90)
+        # AppInstallerErrors.h uses 0x8A150075 for provider failure and 0x8A150076 for interaction required.
+        status = result.returncode & 0xffffffff
+        print(f"Signed-out WinGet install from the Entra source returned 0x{status:08X}", flush=True)
+        if status not in (0x8A150075, 0x8A150076):
+            raise AssertionError("Expected a Windows authentication error with no signed-in work account")
+    finally:
+        subprocess.run(["winget", "source", "remove", "--name", name], check=True, timeout=60)
 
 
 def run(fixture, prefix):
@@ -112,6 +131,24 @@ def run(fixture, prefix):
             call(search, "POST", query, 401, login=False)
             for path in (package, download):
                 call(path, expected=401, login=False)
+            private = os.environ["KKREPO_WINGET_ENTRA_SOURCES"]
+            create(private, "winget-group", group={"memberNames": [hosted]})
+            root = "/repository/" + private
+            expected = {"AuthenticationType": "microsoftEntraId", "MicrosoftEntraIdAuthenticationInfo": {
+                "Resource": os.environ["KKREPO_WINGET_ENTRA_RESOURCE"],
+                "Scope": os.environ["KKREPO_WINGET_ENTRA_SCOPE"]}}
+            assert json.loads(call(root + "/information", login=False))["Data"]["Authentication"] == expected
+            private_package = root + "/packageManifests/" + identifier
+            private_download = root + "/" + identifier + "/1.2.3/kkrepo-winget-test.exe"
+            for path in (private_package, private_download):
+                call(path, expected=401, login=False)
+            # HTTP Basic works in a script. Native WinGet authenticates through the Windows account manager.
+            installer = get(private_package)["Data"]["Versions"][0]["Installers"][0]
+            assert installer["Authentication"] == expected
+            assert installer["InstallerUrl"] == base + private_download
+            assert call(private_download) == content
+            print("Basic authenticated both private manifest and installer requests", flush=True)
+            check_signed_out_client(base + root, identifier)
         hits = json.loads(call(search, "POST", query, login=False, headers=bearer))
         assert [hit["PackageIdentifier"] for hit in hits["Data"]] == [identifier]
         result = json.loads(call(package, login=False, headers=bearer))

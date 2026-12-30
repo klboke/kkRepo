@@ -32,7 +32,11 @@ Clients may discover authentication with a credential-free `GET /information`. S
 
 `winget install` has no option for a generic bearer token. [`--header`](https://learn.microsoft.com/en-us/windows/package-manager/winget/source) sets the `Windows-Package-Manager` header and its value can appear in [verbose client logs](https://github.com/microsoft/winget-cli/blob/e83fda9e19f52f1fc302935f7338bb6f0444d4d1/src/AppInstallerRepositoryCore/Rest/RestClient.cpp#L49-L58). Keep secrets out of this argument. For an external `InstallerUrl`, the destination server controls file access.
 
+Disabling anonymous access requires sign-in. By default, signed-in users also receive `nx-anonymous`, which initially grants read access to all repositories. To restrict an entry to selected users, review the [default role](../content-selectors.md) or set `KKREPO_DEFAULT_AUTHENTICATED_ROLE_ID` to an empty value on every replica and grant `READ` explicitly. This setting affects all formats. For a group-only grant, use the group URL for both metadata and downloads.
+
 ### Native client sign-in for private sources
+
+Native `winget` has no equivalent of `docker login` for kkRepo's local accounts. [`--authentication-account`](https://learn.microsoft.com/en-us/windows/package-manager/winget/install) selects a Windows account for sign-in. `--authentication-mode` controls whether a prompt may appear. A script can authenticate directly with a kkRepo username and password using HTTP Basic over HTTPS.
 
 The native client supports [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md). Configure the issuer, audience and signing keys in the existing OIDC realm, grant the mapped role read access and set these values on every replica. With anonymous access off, discovery lets the client sign in for manifests and local installers. Verify sign-in, download and installation in your tenant.
 

@@ -17,6 +17,10 @@ $env:KKREPO_API_KEY_PAYLOAD_SECRET = [guid]::NewGuid().ToString("N")
 $env:KKREPO_FILE_BASE_DIR = Join-Path $work 'blobs'
 $env:KKREPO_VERSION_UPDATE_ENABLED = 'false'
 $env:KKREPO_COMPAT_BASE_URL = 'https://localhost:18090'
+# No tenant credentials on hosted runners. Give only the private fixture an ephemeral resource.
+$env:KKREPO_WINGET_ENTRA_SOURCES = 'winget-private'
+$env:KKREPO_WINGET_ENTRA_RESOURCE = 'api://' + [guid]::NewGuid().ToString()
+$env:KKREPO_WINGET_ENTRA_SCOPE = 'packages.read'
 $env:KKREPO_COMPAT_USERNAME = 'admin'
 $env:KKREPO_COMPAT_PASSWORD = "Fixture!" + [guid]::NewGuid().ToString("N")
 $env:SERVER_SSL_KEY_STORE_PASSWORD = [guid]::NewGuid().ToString("N")

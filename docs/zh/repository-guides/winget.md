@@ -32,7 +32,11 @@ WinGet 从 REST 源读取清单，再按 `InstallerUrl` 下载安装包，核对
 
 `winget install` 没有传入通用 Bearer 令牌的选项。[`--header`](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/source) 设置 `Windows-Package-Manager` 请求头，值可能出现在[客户端详细日志](https://github.com/microsoft/winget-cli/blob/e83fda9e19f52f1fc302935f7338bb6f0444d4d1/src/AppInstallerRepositoryCore/Rest/RestClient.cpp#L49-L58)中。不要把令牌放进这个参数。使用外部 `InstallerUrl` 时，文件访问权限由目标站点决定。
 
+关闭匿名访问会要求用户登录。默认情况下，已登录用户还会获得 `nx-anonymous` 角色，其初始权限允许读取所有仓库。若仅允许部分用户读取，请检查[默认角色](../content-selectors.md)，或在所有副本将 `KKREPO_DEFAULT_AUTHENTICATED_ROLE_ID` 设为空并显式授予 `READ`。此设置影响所有格式。只授权 Group 时，清单和安装包都使用 Group 地址。
+
 ### 为私有源配置原生客户端登录
+
+原生 `winget` 没有类似 `docker login` 的命令来登录 kkRepo 本地账号。[`--authentication-account`](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/install) 指定 Windows 登录时使用的账户，`--authentication-mode` 控制是否允许弹窗。脚本可通过 HTTPS 使用 HTTP Basic 直接提交 kkRepo 用户名和密码。
 
 原生客户端可通过 [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md) 访问私有源。管理员先在现有 OIDC realm 配置颁发者、受众和签名密钥，给映射后的角色授予读取权限，再在所有副本设置以下参数。关闭匿名访问后，客户端仍可先发现源，再登录访问清单和本地安装包。请在自己的租户验证登录、下载和安装。
 
