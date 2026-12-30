@@ -215,9 +215,12 @@ public class JdbcWingetDao implements WingetDao {
 
   @Override
   public int deleteChannel(long repositoryId, String packageIdentifier, String channel) {
+    // Channels are matched case-insensitively like the manifest read path: a client may spell the
+    // absent channel differently from the stored rows.
     return jdbc.update("""
         DELETE FROM winget_manifest
-        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?) AND channel = ?
+        WHERE repository_id = ? AND LOWER(package_identifier) = LOWER(?)
+          AND LOWER(channel) = LOWER(?)
         """, repositoryId, packageIdentifier, channel);
   }
 

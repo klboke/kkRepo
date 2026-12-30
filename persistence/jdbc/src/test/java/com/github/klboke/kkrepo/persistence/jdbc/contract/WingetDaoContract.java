@@ -101,6 +101,8 @@ public final class WingetDaoContract {
     assertEquals(1, dao.deleteChannel(repository, "contoso.tool", "BETA"));
     assertTrue(dao.find(repository, "Contoso.Tool", "2.0.0", null).isPresent());
     assertTrue(dao.find(repository, "Fabrikam.Other", "1.0.0", "beta").isPresent());
+    // The probe package's own beta row is removed again so the counts below stay unchanged.
+    assertEquals(1, dao.deleteChannel(repository, "Fabrikam.Other", "beta"));
 
     // Uniqueness ignores identifier casing too.
     assertThrows(DataIntegrityViolationException.class,
