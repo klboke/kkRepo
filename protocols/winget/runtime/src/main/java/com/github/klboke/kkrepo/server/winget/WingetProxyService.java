@@ -70,7 +70,7 @@ public class WingetProxyService {
   }
 
   public void discover(RepositoryRuntime repo, String revision) {
-    metadata(repo, revision, "", null, null, "information", data -> {
+    metadata(repo, revision, "", null, null, "information", false, data -> {
       text(data, "SourceIdentifier", 256);
       boolean common = false;
       for (var version : data.path("ServerSupportedVersions")) if (VERSION.equals(version.asText())) common = true;
@@ -89,9 +89,14 @@ public class WingetProxyService {
   }
 
   public ObjectNode manifest(RepositoryRuntime repo, String revision, String id, String version, String market) {
+    return manifest(repo, revision, id, version, market, false);
+  }
+
+  private ObjectNode manifest(RepositoryRuntime repo, String revision, String id, String version, String market,
+      boolean revalidate) {
     String path = "packageManifests/" + encode(id) + (version == null ? "" : "?Version=" + encode(version))
         + (market == null ? "" : (version == null ? "?" : "&") + "Market=" + market);
-    return metadata(repo, revision, id, version, market, path, data -> {
+    return metadata(repo, revision, id, version, market, path, revalidate, data -> {
       String returned = WingetManifest.validate(data, false, false);
       if (!key(id).equals(key(returned))) throw unavailable();
       return WingetManifest.select(data, version, market);
@@ -99,15 +104,15 @@ public class WingetProxyService {
   }
 
   private ObjectNode metadata(RepositoryRuntime repo, String revision, String id, String version, String market, String path,
-      Function<ObjectNode, ObjectNode> validate) {
+      boolean revalidate, Function<ObjectNode, ObjectNode> validate) {
     String cacheKey = digest(repo.id() + "\n" + revision + "\n" + VERSION + "\n" + repo.proxyRemoteUrl() + "\n" + path);
     int minutes = repo.metadataMaxAgeMinutesOrDefault();
     String negativePath = "winget/" + cacheKey;
     boolean discovery = id.isEmpty();
     if (minutes != 0 && discovery && cache.getString("winget-information", cacheKey).isPresent()) return null;
-    if (minutes != 0 && !discovery && negatives.isNotFoundCached(repo, negativePath)) return null;
+    if (!revalidate && minutes != 0 && !discovery && negatives.isNotFoundCached(repo, negativePath)) return null;
     var prior = minutes == 0 || discovery ? null : assets.cached(repo.id(), id, version, market, cacheKey);
-    if (prior != null && prior.expiresAt() > System.currentTimeMillis()) {
+    if (!revalidate && prior != null && prior.expiresAt() > System.currentTimeMillis()) {
       metrics.recordProxyCacheEvent(repo, "hit");
       return prior.data();
     }
@@ -159,11 +164,13 @@ public class WingetProxyService {
 
   /** A market-first request may need one unfiltered lookup, only when filling the market cache. */
   private void primeFullManifest(RepositoryRuntime repo, String revision, String id, String version, ObjectNode market) {
-    var files = WingetInstaller.files(market);
-    if (files.stream().noneMatch(file -> installerRequest(repo, file) != null)
-        || !assets.availableInstallers(repo, files).isEmpty()) return;
+    var eligible = WingetInstaller.files(market).stream()
+        .filter(file -> installerRequest(repo, file) != null).toList();
+    if (eligible.isEmpty() || assets.availableInstallers(repo, eligible).size() == eligible.size()) return;
     try {
-      manifest(repo, revision, id, version, null);
+      // A fresh market response can include versions published after the last unfiltered
+      // lookup. Revalidate that lookup once, even if its old batch has not expired.
+      manifest(repo, revision, id, version, null, true);
     } catch (Failure failure) {
       // A valid market response can still use its publisher URLs if the full lookup fails.
       if (failure.status != 502) throw failure;

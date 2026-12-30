@@ -195,6 +195,33 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void marketFillRequiresEveryEligibleVersionEvenWithAnOlderUnexpiredFullBatch() throws Exception {
+    var first = manifest("Vendor.App");
+    ((ObjectNode) first.at("/Versions/0/Installers/0")).putObject("Markets").putArray("AllowedMarkets").add("US");
+    var both = first.deepCopy();
+    both.withArray("Versions").add(((ObjectNode) first.at("/Versions/0")).deepCopy().put("PackageVersion", "2.0"));
+    var market = both.deepCopy();
+    var signed = ((ObjectNode) first.at("/Versions/0")).deepCopy().put("PackageVersion", "3.0");
+    ((ObjectNode) signed.at("/Installers/0")).put("InstallerUrl", "https://upstream.example/dist/tool.msi?build=3");
+    market.withArray("Versions").add(signed);
+    var eligible = WingetInstaller.files(both);
+    when(dao.availableInstallers(remote, eligible)).thenReturn(eligible.subList(0, 1)).thenReturn(eligible);
+    when(dao.cached(eq(2L), eq("Vendor.App"), isNull(), isNull(), anyString()))
+        .thenReturn(new WingetAssets.Cached(first, "old", 60, Long.MAX_VALUE));
+    var response = envelope(market).toString();
+    when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(
+        response(200, response, "max-age=60"), response(200, envelope(both).toString(), "max-age=60"),
+        response(200, response, "max-age=60"));
+    assertEquals(market, proxy.manifest(remote, "1", "Vendor.App", null, "US"));
+    verify(dao).publish(eq(remote), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
+        argThat(row -> both.equals(row.data())));
+    // Once both eligible versions are present, the signed third version must not trigger a fetch.
+    assertEquals(market, proxy.manifest(remote, "1", "Vendor.App", null, "US"));
+    verify(http).fetchRest(argThat(r -> r.url().endsWith("/Vendor.App") && "old".equals(r.etag())), eq(VERSION), isNull());
+    verify(dao, times(2)).availableInstallers(remote, eligible);
+  }
+
+  @Test
   void repeatUpstreamTokenAndLateFailureCannotPublishPartialSearchResults() throws Exception {
     var item = WingetSearch.project(manifest("Vendor.App")).get("Summary");
     String page = envelope(array().add(item)).put("ContinuationToken", "same").toString();

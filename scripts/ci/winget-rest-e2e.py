@@ -253,41 +253,59 @@ def verify(urls, server):
             call(a, unpublished, expected=204)
         call(b, version_path, "DELETE", expected=204)
 
-        # A downstream proxy can cache the digest-bound installer link from a kkRepo group.
-        # Remove the originating package after the first download to prove the second JVM
-        # can serve the cached installer independently.
-        payload = uuid.uuid4().bytes
-        digest = hashlib.sha256(payload).hexdigest()
-        document = manifest("Cache.Tool")
-        document["Versions"][0]["Installers"][0]["InstallerSha256"] = digest
+        # Prewarm just one version. An unversioned market query must still put both
+        # installers behind the proxy, even when the upstream group binds URLs by digest.
+        payloads = {"1.0.0": uuid.uuid4().bytes, "2.0.0": uuid.uuid4().bytes}
+        document = {"PackageIdentifier": "Cache.Tool", "Versions": []}
+        for version, payload in payloads.items():
+            part = manifest("Cache.Tool", version)["Versions"][0]
+            part["Installers"][0]["InstallerSha256"] = hashlib.sha256(payload).hexdigest()
+            document["Versions"].append(part)
         check(requests.post(a + "/service/rest/v1/components", params={"repository": prefix + "local"},
                             files=[("winget.asset", ("manifest.json", json.dumps(document), "application/json")),
-                                   ("winget.installer", ("tool.msi", payload))], auth=auth, timeout=20), 204)
-        group = a + "/repository/" + prefix + "group"
-        create("edge", "proxy", {"remoteUrl": group, "autoBlock": False,
-                                  "metadataMaxAgeMinutes": 60, "contentMaxAgeMinutes": 60,
-                                  "respectUpstreamCacheControl": False})
-        asset = "Cache.Tool/1.2.3/tool.msi"
+                                   *(("winget.installer", ("tool.msi", data)) for data in payloads.values())],
+                            auth=auth, timeout=20), 204)
+        create("origin", "group", {"memberNames": [prefix + "local"]})
         lookup = "packageManifests/Cache.Tool"
-        upstream = call(a, "group/" + lookup).json()["Data"]["Versions"][0]["Installers"][0]
-        assert upstream["InstallerUrl"] == group + "/" + asset + "?sha256=" + digest
-        downstream = call(a, "edge/" + lookup).json()["Data"]["Versions"][0]["Installers"][0]
-        assert downstream["InstallerUrl"] == a + "/repository/" + prefix + "edge/" + asset
-        market = "edge/" + lookup + "?Version=1.2.3&Market=US"
-        assert call(a, market).json()["Data"]["Versions"][0]["Installers"][0] == downstream
-        assert call(a, "edge/" + asset).content == payload
+        origin = a + "/repository/" + prefix + "origin"
+        for part in call(a, "origin/" + lookup).json()["Data"]["Versions"]:
+            version = part["PackageVersion"]
+            digest = hashlib.sha256(payloads[version]).hexdigest()
+            assert part["Installers"][0]["InstallerUrl"] == f"{origin}/Cache.Tool/{version}/tool.msi?sha256={digest}"
+        edges = {"edge": "origin", "direct": "local"}
+        for edge, upstream in edges.items():
+            create(edge, "proxy", {"remoteUrl": a + "/repository/" + prefix + upstream, "autoBlock": False,
+                                   "metadataMaxAgeMinutes": 60, "contentMaxAgeMinutes": 60,
+                                   "respectUpstreamCacheControl": False})
+            first = edge + "/" + lookup + "?Version=1.0.0"
+            assert call(a, first).json() == call(a, first + "&Market=US").json()
+
+        def check_market(host, edge):
+            parts = call(host, edge + "/" + lookup + "?Market=US").json()["Data"]["Versions"]
+            assert {part["PackageVersion"] for part in parts} == set(payloads)
+            for part in parts:
+                version = part["PackageVersion"]
+                payload = payloads[version]
+                installer, = part["Installers"]
+                path = edge + "/Cache.Tool/" + version + "/tool.msi"
+                assert installer["InstallerUrl"] == host + "/repository/" + prefix + path
+                assert installer["InstallerSha256"] == hashlib.sha256(payload).hexdigest()
+                assert call(host, path).content == payload
+                assert int(call(host, path, "HEAD").headers["Content-Length"]) == len(payload)
+
+        for edge in edges:
+            check_market(a, edge)
         call(a, "local/" + lookup, "DELETE", expected=204)
-        selected = call(b, market).json()["Data"]["Versions"][0]["Installers"][0]
-        assert selected["InstallerSha256"] == digest
-        assert selected["InstallerUrl"] == b + "/repository/" + prefix + "edge/" + asset
-        assert call(b, "edge/" + asset).content == payload
-        assert int(call(b, "edge/" + asset, "HEAD").headers["Content-Length"]) == len(payload)
+        for version in payloads:
+            call(a, f"origin/Cache.Tool/{version}/tool.msi", expected=404)
+        for edge in edges:
+            check_market(b, edge)
         print("WinGet two-replica assertions passed", flush=True)
     finally:
         for ident in ["Contoso.Tool", "Example.Custom", "Cache.Tool"]:
             call(a, "local/packageManifests/" + ident, "DELETE", expected=None)
         # A cached proxy is a normal nonempty repository. Delete its files before the repository.
-        for proxy in ("edge", "remote"):
+        for proxy in ("edge", "direct", "remote"):
             if proxy not in repositories:
                 continue
             browse = a + "/internal/browse/" + prefix + proxy
