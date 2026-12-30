@@ -11,7 +11,7 @@
 
 kkRepo 是一个由社区驱动的开源、自托管制品仓库，旨在解决 Sonatype Nexus 社区版的各类限制与痛点，为社区提供开放、可靠且可持续演进的制品管理方案。
 
-你可以用它发布私有包、缓存上游依赖，也可以把已有的 Sonatype Nexus Repository 仓库迁入 kkRepo。支持 Maven、npm、Docker/OCI 等 24 种格式。
+你可以用它发布私有包、缓存上游依赖，也可以把已有的 Sonatype Nexus Repository 仓库迁入 kkRepo。支持 Maven、npm、Docker/OCI 等 25 种格式。
 
 [为什么开发 kkRepo](docs/zh/why-kkrepo.md) · [快速开始](#快速开始) · [支持的仓库](#支持的仓库) · [核心特性](#核心特性) · [从 Nexus 迁移](#从-sonatype-nexus-repository-迁移) · [生产部署](docs/zh/build-deployment-guide.md)
 
@@ -80,6 +80,7 @@ curl --fail --user admin "$url"
 | [RubyGems](docs/zh/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
 | [Yum](docs/zh/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
 | [Git LFS](docs/zh/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [WinGet](docs/zh/repository-guides/winget.md) | ✅ | ✅ | ✅ | ❌ |
 | [Raw](docs/zh/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
 Nexus 迁移列的 ✅ 表示该格式有受支持的迁移路径。适用的仓库类型、数据范围和 Nexus 版本见迁移指南。
@@ -176,6 +177,7 @@ kkRepo 团队迁移自己的制品仓库时保留了原域名，切换后 CI 继
 | OHPM / HarmonyOS | 支持流式 HAR/HSP 发布、可恢复导入及可选签名登录。 | [使用指南](docs/zh/repository-guides/ohpm.md) · [签名登录](docs/zh/dev/ohpm-login.md) · [测试覆盖与边界](docs/zh/dev/ohpm-acceptance.md) |
 | Helm Group | 支持嵌套仓库组，按配置顺序合并 chart 索引。 | [使用指南](docs/zh/repository-guides/helm.md) |
 | Git LFS | 支持 Batch、流式上传和对象校验，按仓库控制访问。 | [使用指南](docs/zh/repository-guides/git-lfs.md) · [实现设计](docs/zh/dev/git-lfs-repository-design.md) |
+| WinGet | 清单发布、版本搜索、聚合多个软件源，支持通过 Raw 代理缓存安装包。 | [使用指南](docs/zh/repository-guides/winget.md) |
 
 </details>
 

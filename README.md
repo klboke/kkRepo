@@ -11,7 +11,7 @@
 
 kkRepo is a community-driven, open-source, self-hosted artifact repository. We built it to address the limitations and operational challenges of Sonatype Nexus Community Edition and give the community an open, reliable artifact manager it can maintain and improve over time.
 
-Use it to publish private packages, cache upstream dependencies, or migrate existing Sonatype Nexus Repository installations. It supports 24 formats, including Maven, npm, and Docker/OCI.
+Use it to publish private packages, cache upstream dependencies, or migrate existing Sonatype Nexus Repository installations. It supports 25 formats, including Maven, npm, and Docker/OCI.
 
 [Why kkRepo?](docs/en/why-kkrepo.md) · [Quick start](#quick-start) · [Supported repositories](#supported-repositories) · [Core features](#core-features) · [Migrate from Nexus](#migrating-from-sonatype-nexus-repository) · [Production deployment](docs/en/build-deployment-guide.md)
 
@@ -80,6 +80,7 @@ The default runtime and database are JVM and MySQL. For PostgreSQL, replace `| b
 | [RubyGems](docs/en/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
 | [Yum](docs/en/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
 | [Git LFS](docs/en/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [WinGet](docs/en/repository-guides/winget.md) | ✅ | ✅ | ✅ | ❌ |
 | [Raw](docs/en/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
 A ✅ under Nexus migration means the format has a supported migration path. The migration guide lists the repository types, data, and Nexus versions covered.
@@ -176,6 +177,7 @@ When the kkRepo team migrated its own repositories, it kept the original domain.
 | OHPM / HarmonyOS | Streaming HAR/HSP publishing, resumable imports, and optional signed login. | [usage guide](docs/en/repository-guides/ohpm.md) · [signed login](docs/en/dev/ohpm-login.md) · [test coverage and limits](docs/en/dev/ohpm-acceptance.md) |
 | Helm groups | Chart indexes aggregated across nested groups in configured member order. | [usage guide](docs/en/repository-guides/helm.md) |
 | Git LFS | Batch operations, streaming uploads, and object verification with repository permissions. | [usage guide](docs/en/repository-guides/git-lfs.md) · [implementation design](docs/zh/dev/git-lfs-repository-design.md) |
+| WinGet | Publish manifests, search across REST sources and cache installers with a Raw proxy. | [usage guide](docs/en/repository-guides/winget.md) |
 
 </details>
 

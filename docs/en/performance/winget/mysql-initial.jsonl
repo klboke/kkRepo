@@ -1,0 +1,58 @@
+{"commit": "095fef31c86dfe316d21bbc5acc7b07d9fc2f335", "size": 10000, "delayMs": 20, "runtime": "jvm", "database": "mysql"}
+{"round": 0, "workers": 1, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 27.18, "p95": 31.98, "rps": 36.39}
+{"round": 0, "workers": 1, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 47.42, "p95": 61.45, "rps": 20.3}
+{"round": 0, "workers": 1, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 54.22, "p95": 103.26, "rps": 16.5}
+{"round": 0, "workers": 1, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 16.56, "p95": 21.99, "rps": 55.01}
+{"round": 0, "workers": 1, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 19.9, "p95": 26.87, "rps": 44.16}
+{"round": 0, "workers": 1, "op": "id", "n": 250, "p50": 23.49, "p95": 34.81, "rps": 39.96}
+{"round": 0, "workers": 1, "op": "prefix", "n": 250, "p50": 29.34, "p95": 62.16, "rps": 28.44}
+{"round": 0, "workers": 1, "op": "substring", "n": 250, "p50": 33.84, "p95": 70.76, "rps": 26.49}
+{"round": 0, "workers": 1, "op": "empty", "n": 250, "p50": 15.61, "p95": 18.84, "rps": 61.28}
+{"round": 1, "workers": 1, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 45.92, "p95": 64.77, "rps": 21.05}
+{"round": 1, "workers": 1, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 26.75, "p95": 33.4, "rps": 36.31}
+{"round": 1, "workers": 1, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 52.73, "p95": 86.33, "rps": 17.22}
+{"round": 1, "workers": 1, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 14.24, "p95": 18.65, "rps": 65.94}
+{"round": 1, "workers": 1, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 18.98, "p95": 47.67, "rps": 37.73}
+{"round": 1, "workers": 1, "op": "id", "n": 250, "p50": 25.67, "p95": 52.0, "rps": 34.54}
+{"round": 1, "workers": 1, "op": "prefix", "n": 250, "p50": 32.24, "p95": 51.01, "rps": 29.32}
+{"round": 1, "workers": 1, "op": "substring", "n": 250, "p50": 26.24, "p95": 39.18, "rps": 36.05}
+{"round": 1, "workers": 1, "op": "empty", "n": 250, "p50": 11.71, "p95": 14.47, "rps": 80.28}
+{"round": 2, "workers": 1, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 27.81, "p95": 31.49, "rps": 36.73}
+{"round": 2, "workers": 1, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 40.52, "p95": 51.48, "rps": 24.31}
+{"round": 2, "workers": 1, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 44.47, "p95": 58.71, "rps": 21.62}
+{"round": 2, "workers": 1, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 14.28, "p95": 21.63, "rps": 70.28}
+{"round": 2, "workers": 1, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 17.84, "p95": 28.8, "rps": 50.22}
+{"round": 2, "workers": 1, "op": "id", "n": 250, "p50": 20.9, "p95": 32.04, "rps": 45.82}
+{"round": 2, "workers": 1, "op": "prefix", "n": 250, "p50": 28.6, "p95": 44.09, "rps": 31.72}
+{"round": 2, "workers": 1, "op": "substring", "n": 250, "p50": 27.98, "p95": 37.68, "rps": 35.61}
+{"round": 2, "workers": 1, "op": "empty", "n": 250, "p50": 13.45, "p95": 16.05, "rps": 76.59}
+{"round": 0, "workers": 16, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 37.05, "p95": 51.11, "rps": 382.8}
+{"round": 0, "workers": 16, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 60.11, "p95": 75.99, "rps": 249.42}
+{"round": 0, "workers": 16, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 87.67, "p95": 145.52, "rps": 157.08}
+{"round": 0, "workers": 16, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 42.49, "p95": 67.29, "rps": 341.44}
+{"round": 0, "workers": 16, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 53.48, "p95": 104.01, "rps": 262.98}
+{"round": 0, "workers": 16, "op": "id", "n": 250, "p50": 67.96, "p95": 163.73, "rps": 202.38}
+{"round": 0, "workers": 16, "op": "prefix", "n": 250, "p50": 83.96, "p95": 167.6, "rps": 156.39}
+{"round": 0, "workers": 16, "op": "substring", "n": 250, "p50": 93.16, "p95": 184.9, "rps": 148.81}
+{"round": 0, "workers": 16, "op": "empty", "n": 250, "p50": 54.63, "p95": 135.22, "rps": 235.58}
+{"round": 1, "workers": 16, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 69.97, "p95": 159.25, "rps": 186.07}
+{"round": 1, "workers": 16, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 47.6, "p95": 64.87, "rps": 318.03}
+{"round": 1, "workers": 16, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 89.76, "p95": 157.95, "rps": 161.81}
+{"round": 1, "workers": 16, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 44.79, "p95": 73.23, "rps": 325.76}
+{"round": 1, "workers": 16, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 39.58, "p95": 54.4, "rps": 377.43}
+{"round": 1, "workers": 16, "op": "id", "n": 250, "p50": 53.65, "p95": 72.11, "rps": 283.57}
+{"round": 1, "workers": 16, "op": "prefix", "n": 250, "p50": 64.86, "p95": 82.64, "rps": 236.81}
+{"round": 1, "workers": 16, "op": "substring", "n": 250, "p50": 63.98, "p95": 85.16, "rps": 238.06}
+{"round": 1, "workers": 16, "op": "empty", "n": 250, "p50": 39.91, "p95": 67.63, "rps": 361.05}
+{"round": 2, "workers": 16, "op": "direct", "manifestGets": 250, "query": "", "n": 250, "p50": 38.52, "p95": 48.11, "rps": 390.12}
+{"round": 2, "workers": 16, "op": "disabled", "manifestGets": 250, "query": "", "n": 250, "p50": 60.25, "p95": 79.31, "rps": 247.08}
+{"round": 2, "workers": 16, "op": "cold", "manifestGets": 250, "query": "", "n": 250, "p50": 90.51, "p95": 119.81, "rps": 169.76}
+{"round": 2, "workers": 16, "op": "local", "manifestGets": 0, "query": "", "n": 250, "p50": 40.72, "p95": 104.31, "rps": 335.55}
+{"round": 2, "workers": 16, "op": "peer", "manifestGets": 0, "query": "", "n": 250, "p50": 42.29, "p95": 409.57, "rps": 231.78}
+{"round": 2, "workers": 16, "op": "id", "n": 250, "p50": 51.82, "p95": 76.49, "rps": 287.33}
+{"round": 2, "workers": 16, "op": "prefix", "n": 250, "p50": 64.36, "p95": 106.92, "rps": 226.07}
+{"round": 2, "workers": 16, "op": "substring", "n": 250, "p50": 64.79, "p95": 85.68, "rps": 232.75}
+{"round": 2, "workers": 16, "op": "empty", "n": 250, "p50": 38.09, "p95": 239.9, "rps": 293.41}
+{"op": "pages-perf", "pages": 100, "ids": 10000, "firstMs": 70.06, "totalMs": 3878.47}
+{"op": "pages-remote", "pages": 2, "ids": 126, "firstMs": 51.79, "totalMs": 76.96}
+{"op": "pages-big", "pages": 102, "ids": 10126, "firstMs": 56.42, "totalMs": 5556.26}

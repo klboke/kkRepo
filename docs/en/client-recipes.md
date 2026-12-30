@@ -685,6 +685,17 @@ install.packages("acmepkg", repos = getOption("repos")["KKRepo"], type = "source
 Hosted/group are source-only; address the proxy directly for upstream `.zip`, `.tgz`, or
 `PACKAGES.rds`. See the [R / CRAN Repository Guide](repository-guides/r-cran.md).
 
+## WinGet
+
+Use a trusted HTTPS source with anonymous reads. See the [WinGet guide](repository-guides/winget.md) for publishing and installer caching.
+
+```powershell
+winget source add --name kk-winget --arg https://repo.example.com/repository/winget-group --type Microsoft.Rest
+winget search --source kk-winget Contoso
+winget show --source kk-winget --id Contoso.Tool --exact --versions
+winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
+```
+
 ## Hugging Face Models
 
 Create a Models-only `huggingface-proxy`, then point the Hub client at its repository root:

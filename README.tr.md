@@ -11,7 +11,7 @@
 
 kkRepo, topluluk odaklı, açık kaynaklı ve kendi sunucunuzda barındırabileceğiniz bir yapıt (artifact) deposudur. Sonatype Nexus Community Edition'ın sınırlamalarını ve operasyonel zorluklarını aşmak ve topluluğa zaman içinde sürdürülebilir, güvenilir ve açık bir yapıt yöneticisi sunmak amacıyla geliştirilmiştir.
 
-Özel paketler yayınlamak, yukarı akış (upstream) bağımlılıklarını önbelleğe almak veya mevcut Sonatype Nexus Repository kurulumlarını taşımak için kullanabilirsiniz. Maven, npm ve Docker/OCI dahil 24 formatı destekler.
+Özel paketler yayınlamak, yukarı akış (upstream) bağımlılıklarını önbelleğe almak veya mevcut Sonatype Nexus Repository kurulumlarını taşımak için kullanabilirsiniz. Maven, npm ve Docker/OCI dahil 25 formatı destekler.
 
 [Neden kkRepo?](docs/en/why-kkrepo.md) · [Hızlı başlangıç](#hızlı-başlangıç) · [Desteklenen depolar](#desteklenen-depolar) · [Temel özellikler](#temel-özellikler) · [Nexus'tan geçiş](#sonatype-nexus-repositoryden-geçiş) · [Üretim dağıtımı](docs/en/build-deployment-guide.md)
 
@@ -80,6 +80,7 @@ Varsayılan çalışma zamanı ve veritabanı JVM ve MySQL'dir. PostgreSQL için
 | [RubyGems](docs/en/repository-guides/rubygems.md) | ✅ | ✅ | ✅ | ✅ |
 | [Yum](docs/en/repository-guides/yum.md) | ✅ | ✅ | ✅ | ✅ |
 | [Git LFS](docs/en/repository-guides/git-lfs.md) | ✅ | ❌ | ❌ | ✅ |
+| [WinGet](docs/en/repository-guides/winget.md) | ✅ | ✅ | ✅ | ❌ |
 | [Raw](docs/en/repository-guides/raw.md) | ✅ | ✅ | ✅ | ✅ |
 
 Nexus geçişi sütunundaki ✅ işareti, formatın desteklenen bir geçiş yoluna sahip olduğu anlamına gelir. Geçiş kılavuzu kapsanan depo türlerini, verileri ve Nexus sürümlerini listeler.
@@ -176,6 +177,7 @@ kkRepo ekibi kendi depolarını taşırken özgün alan adını korudu. Geçiş 
 | OHPM / HarmonyOS | Akışlı HAR/HSP yayınlama, kaldığı yerden devam eden içe aktarımlar ve isteğe bağlı imzalı oturum açma. | [kullanım kılavuzu](docs/en/repository-guides/ohpm.md) · [imzalı oturum açma](docs/en/dev/ohpm-login.md) · [test kapsamı ve sınırları](docs/en/dev/ohpm-acceptance.md) |
 | Helm groups | Yapılandırılan üye sırasına göre iç içe gruplar genelinde birleştirilen chart dizinleri. | [kullanım kılavuzu](docs/en/repository-guides/helm.md) |
 | Git LFS | Depo izinleriyle toplu işlemler, akışlı yüklemeler ve nesne doğrulama. | [kullanım kılavuzu](docs/en/repository-guides/git-lfs.md) · [uygulama tasarımı](docs/zh/dev/git-lfs-repository-design.md) |
+| WinGet | Bildirimleri yayımlayın, REST kaynaklarında arayın ve yükleyicileri bir Raw proxy ile önbelleğe alın. | [kullanım kılavuzu](docs/en/repository-guides/winget.md) |
 
 </details>
 

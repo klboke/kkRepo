@@ -1,0 +1,24 @@
+Limit  (cost=0.29..8.30 rows=1 width=735) (actual time=0.079..0.082 rows=1 loops=1)
+  ->  Index Scan using winget_package_pkey on winget_package  (cost=0.29..8.30 rows=1 width=735) (actual time=0.077..0.078 rows=1 loops=1)
+        Index Cond: ((repository_id = 3) AND ((id_key)::text = 'bench.p009999'::text))
+        Filter: (projection IS NOT NULL)
+Planning Time: 1.223 ms
+Execution Time: 0.118 ms
+Limit  (cost=0.29..192.18 rows=128 width=735) (actual time=0.032..0.977 rows=128 loops=1)
+  ->  Index Scan using winget_package_pkey on winget_package  (cost=0.29..1505.45 rows=1004 width=735) (actual time=0.031..0.809 rows=128 loops=1)
+        Index Cond: ((repository_id = 3) AND ((id_key)::text > 'bench.p009000'::text))
+        Filter: (projection IS NOT NULL)
+Planning Time: 0.157 ms
+Execution Time: 1.005 ms
+Limit  (cost=1.14..562.28 rows=128 width=735) (actual time=0.117..0.860 rows=128 loops=1)
+  ->  Merge Semi Join  (cost=1.14..7510.76 rows=1713 width=735) (actual time=0.116..0.839 rows=128 loops=1)
+        Merge Cond: ((p.id_key)::text = (t.id_key)::text)
+        ->  Index Scan using winget_package_pkey on winget_package p  (cost=0.29..4363.07 rows=9999 width=743) (actual time=0.026..0.382 rows=128 loops=1)
+              Index Cond: ((repository_id = 3) AND ((id_key)::text > ''::text))
+              Filter: (projection IS NOT NULL)
+        ->  Index Only Scan using winget_term_pkey on winget_term t  (cost=0.41..3101.73 rows=1712 width=21) (actual time=0.086..0.360 rows=128 loops=1)
+              Index Cond: ((repository_id = 3) AND (field_name = 'PackageName'::text) AND (value_key >= 'bench p000'::text) AND (value_key < 'bench p001'::text))
+              Filter: ((value_key)::text ~~ 'bench p000%'::text)
+              Heap Fetches: 0
+Planning Time: 1.340 ms
+Execution Time: 1.004 ms

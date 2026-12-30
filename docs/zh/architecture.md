@@ -102,6 +102,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocols/r/spec` | R 仓库路径、包元数据和版本排序 |
 | `protocols/conan/spec` | Conan 包坐标、路径和清单 |
 | `protocols/gitlfs/spec` | Git LFS 协议和请求路径 |
+| `protocols/winget/spec` | WinGet REST 合约、清单校验和搜索条件 |
 | `protocols/huggingface/spec` | Hugging Face 模型路径和元数据 |
 | `protocols/docker/spec` | Docker Registry V2 / OCI 路径、digest、manifest、media type 和错误模型辅助逻辑 |
 | `protocols/nuget/spec` | NuGet 路径辅助逻辑 |
@@ -116,6 +117,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 | `protocols/nuget/runtime`、`protocols/rubygems/runtime`、`protocols/huggingface/runtime` | 各格式服务和对应的 HTTP 处理器 |
 | `protocols/yum/runtime`、`protocols/ohpm/runtime` | Yum 元数据、OHPM 仓库服务及各自的 HTTP 处理器 |
 | `protocols/gitlfs/runtime` | Git LFS hosted 服务、访问检查和处理器 |
+| `protocols/winget/runtime` | WinGet 发布、代理、组聚合、分页与处理器 |
 | `protocols/helm/runtime` | Helm 服务、仓库请求处理和 Chart 上传专用路由 |
 | `protocols/pypi/runtime` | PyPI 服务、Simple 索引控制器、包下载和传统上传接口 |
 | `protocols/npm/runtime` | npm 包管理、搜索、发布、HTTP 处理器和由应用实现的登录接口 |
@@ -156,7 +158,7 @@ Admin UI 和 Browse UI 由 Spring Boot 服务提供静态资源：
 
 ### 仓库运行时依赖
 
-应用装配全部 24 个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
+应用装配全部 25 个协议运行时和共享的 `repository-runtime`。NuGet、RubyGems、Hugging Face、
 Yum、OHPM、Composer、Terraform、Swift、Conda、Ansible Galaxy、APT、Alpine、R 和 Conan 复用 Raw 的资产服务。
 所有运行时模块均不依赖应用模块。`server` 负责 Spring Boot 启动和装配、数据库连接、出站 TLS、
 Jackson 与 Tomcat 配置以及全局 Native 提示。运行时模块提供业务服务。
@@ -270,7 +272,7 @@ Go、Terraform、Swift 和 Ansible Galaxy 在打开已存储的资产前通过 `
 检查组仓库的制品和合并元数据。组仓库的制品命中缓存时，`RepositoryReadPolicy.GroupCacheRead`
 把入口组、实际来源和本次读取的 blob 传给宿主的下载策略。两类缓存保留各自的过期时间和版本标识。
 
-全部 24 种格式都有明确的处理器。Git LFS 只注册 hosted 路由。其余 23 种格式各自注册处理器，
+全部 25 种格式都有明确的处理器。Git LFS 只注册 hosted 路由。其余 24 种格式各自注册处理器，
 覆盖 `RepositoryProtocolController` 暴露的所有仓库类型和 HTTP 方法，并自行拒绝不支持的操作。
 Helm hosted 的 `POST api/charts` 精确路由优先于通用 Helm 处理器。Maven 和 Docker 的路由顺序值仍为 1,000。
 Docker 运行时在通用仓库 URL 下返回目录页和方法错误，注册表操作仍使用 `/v2`。
