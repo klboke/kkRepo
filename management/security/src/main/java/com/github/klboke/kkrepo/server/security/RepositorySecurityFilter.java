@@ -175,6 +175,12 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
       return;
     }
+    if (repository.get().format() == RepositoryFormat.WINGET && !target.repositoryBrowseRoute()
+        && !target.componentUploadRoute() && "GET".equals(target.method()) && "information".equals(target.path())
+        && !authenticationService.hasPresentedCredentials(request)) {
+      filterChain.doFilter(request, response);
+      return;
+    }
     if (repository.get().format() == RepositoryFormat.OHPM && target.componentUploadRoute()) {
       if (ohpmAccess == null) {
         response.sendError(503, "OHPM authentication unavailable");
@@ -318,7 +324,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {
     return switch (format) {
       case PYPI -> PypiRequestPath.decode(path);
-      case GO, MAVEN2 -> UriPathDecoder.decodePath(path);
+      case GO, MAVEN2, WINGET -> UriPathDecoder.decodePath(path);
       case COMPOSER -> COMPOSER_PATH_PARSER.canonicalize(path);
       default -> null;
     };
@@ -486,6 +492,9 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   }
 
   private static List<PermissionAction> actionsForRepository(String method, String path, RepositoryFormat format) {
+    if (format == RepositoryFormat.WINGET && "POST".equalsIgnoreCase(method) && "manifestSearch".equals(path)) {
+      return List.of(PermissionAction.READ);
+    }
     if (format == RepositoryFormat.NPM && isNpmAuditRoute(method, path)) {
       return List.of(PermissionAction.READ, PermissionAction.BROWSE);
     }

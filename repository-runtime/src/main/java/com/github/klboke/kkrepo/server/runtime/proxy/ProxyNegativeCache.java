@@ -134,6 +134,11 @@ public class ProxyNegativeCache {
     return tokens == null ? "0" : tokens.currentContentToken(runtime.id());
   }
 
+  /** Shared policy for formats that persist confirmed misses with their metadata. */
+  public long effectiveTtlMinutes(RepositoryRuntime runtime) {
+    return enabled ? Math.max(0, ttlMinutes(runtime)) : 0;
+  }
+
   private long ttlMinutes(RepositoryRuntime runtime) {
     return runtime.negativeCacheMinutes() == null ? ttl.toMinutes() : runtime.negativeCacheMinutes();
   }

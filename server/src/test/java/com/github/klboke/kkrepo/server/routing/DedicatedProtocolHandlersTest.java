@@ -61,6 +61,7 @@ import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.winget.WingetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
@@ -132,6 +133,7 @@ class DedicatedProtocolHandlersTest {
           mock(ComposerHostedService.class), mock(ComposerProxyService.class), mock(ComposerGroupService.class), http)),
       Map.entry(RepositoryFormat.YUM, new YumProtocolHandler(mock(YumService.class), http)),
       Map.entry(RepositoryFormat.GITLFS, mock(GitLfsProtocolHandler.class, CALLS_REAL_METHODS)),
+      Map.entry(RepositoryFormat.WINGET, mock(WingetProtocolHandler.class, CALLS_REAL_METHODS)),
       Map.entry(RepositoryFormat.OHPM, mock(OhpmProtocolHandler.class, CALLS_REAL_METHODS)),
       Map.entry(RepositoryFormat.HELM, new HelmProtocolHandler(
           mock(HelmHostedService.class), mock(HelmProxyService.class), mock(HelmGroupService.class), http)),

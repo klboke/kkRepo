@@ -1,0 +1,211 @@
+package com.github.klboke.kkrepo.server.winget;
+
+import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
+import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
+import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Request;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Result;
+import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.TimeoutProfile;
+import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Function;
+import org.springframework.stereotype.Service;
+import org.springframework.web.util.UriUtils;
+
+@Service
+public class WingetProxyService {
+  private final HttpRemoteFetcher http;
+  private final WingetDao dao;
+  private final ProxyNegativeCache negatives;
+
+  public WingetProxyService(HttpRemoteFetcher http, WingetDao dao, ProxyNegativeCache negatives) {
+    this.http = http;
+    this.dao = dao;
+    this.negatives = negatives;
+  }
+
+  static String digest(String value) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+          .digest(value.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  static Failure unavailable() { return new Failure(502, "WinGet source unavailable or incompatible"); }
+  static Failure budget() { return new Failure(503, "WinGet query budget exceeded. Narrow the search."); }
+
+  private static String encode(String value) {
+    return UriUtils.encode(value, StandardCharsets.UTF_8);
+  }
+
+  private static Request request(RepositoryRuntime repo, String path) {
+    return Request.get(repo.proxyRemoteUrl().replaceFirst("/+$", "") + "/" + path)
+        .withRepository(repo).withAccept("application/json");
+  }
+
+  public void discover(RepositoryRuntime repo, long revision) {
+    metadata(repo, revision, "", "information", data -> {
+      text(data, "SourceIdentifier", 256);
+      boolean common = false;
+      for (var version : data.path("ServerSupportedVersions")) if (VERSION.equals(version.asText())) common = true;
+      if (!common || data.hasNonNull("SourceAgreements")
+          || !data.path("RequiredPackageMatchFields").isEmpty() || !data.path("RequiredQueryParameters").isEmpty()
+          || (data.hasNonNull("Authentication") && !"none".equalsIgnoreCase(
+              data.path("Authentication").path("AuthenticationType").asText()))) throw unavailable();
+      for (var field : data.path("UnsupportedPackageMatchFields")) {
+        if (!Set.of("Market", "NormalizedPackageNameAndPublisher").contains(field.asText())) throw unavailable();
+      }
+      for (var param : data.path("UnsupportedQueryParameters")) {
+        if (!param.asText().equals("Channel")) throw unavailable();
+      }
+      return data;
+    });
+  }
+
+  public ObjectNode manifest(RepositoryRuntime repo, long revision, String id, String version, String market) {
+    String path = "packageManifests/" + encode(id) + (version == null ? "" : "?Version=" + encode(version))
+        + (market == null ? "" : (version == null ? "?" : "&") + "Market=" + market);
+    return metadata(repo, revision, key(id), path, data -> {
+      String returned = WingetManifest.validate(data, false, false);
+      if (!key(id).equals(key(returned))) throw unavailable();
+      return WingetManifest.select(data, version, market);
+    });
+  }
+
+  private ObjectNode metadata(RepositoryRuntime repo, long revision, String id, String path,
+      Function<ObjectNode, ObjectNode> validate) {
+    String cacheKey = digest(revision + "\n" + VERSION + "\n" + repo.proxyRemoteUrl() + "\n" + path);
+    int minutes = repo.metadataMaxAgeMinutesOrDefault();
+    var prior = minutes == 0 ? null : dao.cached(repo.id(), cacheKey).orElse(null);
+    if (prior != null && prior.expiresAt() > System.currentTimeMillis()) {
+      return prior.payload() == null ? null : stored(prior.payload());
+    }
+    var req = request(repo, path).withTimeoutProfile(TimeoutProfile.METADATA);
+    if (prior != null && prior.validator() != null) req = req.withConditional(prior.validator(), null);
+    WingetDao.Cached fresh;
+    ObjectNode data;
+    try (var response = http.fetchRest(req, VERSION, null)) {
+      String etag = response.etag();
+      long ttl = minutes < 0 ? 31536000L : minutes * 60L;
+      if (response.status() == 304 && prior != null && prior.payload() != null && prior.validator() != null) {
+        if (etag != null && !etag.equals(prior.validator())) throw unavailable();
+        etag = prior.validator();
+        data = stored(prior.payload());
+        if (response.header("Cache-Control") == null) ttl = Math.min(ttl, prior.ttlSeconds());
+      } else if (!id.isEmpty() && (response.status() == 204 || response.status() == 404)) {
+        data = null;
+      } else {
+        var body = response(response, MAX_BYTES);
+        if (!body.path("Data").isObject() || !body.path("ContinuationToken").asText("").isEmpty()) throw unavailable();
+        data = validate.apply((ObjectNode) body.get("Data"));
+      }
+      if (data == null) {
+        ttl = Math.min(ttl, negatives.effectiveTtlMinutes(repo) * 60L);
+        etag = null;
+      }
+      ttl = lifetime(response, ttl);
+      if (etag != null && (etag.length() > 512 || etag.isBlank() || etag.contains("\""))) etag = null;
+      fresh = new WingetDao.Cached(data == null ? null : data.toString(), etag, ttl,
+          System.currentTimeMillis() + ttl * 1000);
+    } catch (IOException | RuntimeException e) {
+      throw unavailable();
+    }
+    if (minutes != 0) dao.cache(repo.id(), revision, cacheKey, id, fresh);
+    return data;
+  }
+
+  private static long lifetime(Result response, long seconds) {
+    String controls = response.header("Cache-Control");
+    if (response.header("Vary") != null && response.header("Vary").contains("*")) return 0;
+    if (controls != null) {
+      for (String directive : controls.toLowerCase(Locale.ROOT).split(",")) {
+        String[] pair = directive.trim().split("=", 2);
+        switch (pair[0].trim()) {
+          case "no-store", "no-cache", "private" -> { return 0; }
+          case "max-age", "s-maxage" -> {
+            if (pair.length != 2) return 0;
+            seconds = Math.min(seconds, nonNegative(pair[1].trim().replace("\"", "")));
+          }
+          default -> { }
+        }
+      }
+    }
+    String age = response.header("Age");
+    return Math.max(0, seconds - (age == null ? 0 : nonNegative(age)));
+  }
+
+  private static long nonNegative(String value) {
+    try { return Math.max(0, Long.parseLong(value)); }
+    catch (NumberFormatException e) { return 0; }
+  }
+
+  private static ObjectNode response(Result result, int limit) throws IOException {
+    if (result.status() != 200 || result.contentType() == null
+        || !result.contentType().toLowerCase(Locale.ROOT).split(";", 2)[0].trim().equals("application/json")) {
+      throw unavailable();
+    }
+    byte[] data = result.body().readNBytes(limit + 1);
+    if (data.length > limit) throw budget();
+    return parse(data);
+  }
+
+  /** One budget spans every remote member in the group, including empty/cyclic upstream pages. */
+  static final class Budget {
+    private final long start = System.nanoTime();
+    private int pages;
+    private int remaining = 8 * 1024 * 1024;
+
+    void check() {
+      if (System.nanoTime() - start > 30_000_000_000L || remaining < 0 || pages > 64) throw budget();
+    }
+  }
+
+  ObjectNode search(RepositoryRuntime repo, byte[] query, Budget budget) {
+    ObjectNode summaries = object();
+    var tokens = new HashSet<String>();
+    String cursor = null;
+    var post = request(repo, "manifestSearch").withTimeoutProfile(TimeoutProfile.SEARCH)
+        .withBody("application/json", query);
+    do {
+      budget.pages++;
+      budget.check();
+      try (Result result = http.fetchRest(post, VERSION, cursor)) {
+        if (result.status() == 204) break;
+        ObjectNode body = response(result, Math.min(MAX_BYTES, budget.remaining));
+        budget.remaining -= bytes(body).length;
+        budget.check();
+        if (!body.path("Data").isArray()) throw unavailable();
+        for (JsonNode row : body.get("Data")) {
+          ObjectNode item = WingetSearch.summary(row);
+          String id = key(item.get("PackageIdentifier").asText());
+          if (summaries.has(id)) WingetManifest.merge((ObjectNode) summaries.get(id), item);
+          else summaries.set(id, item);
+        }
+        if (body.hasNonNull("ContinuationToken") && !body.get("ContinuationToken").isTextual()) throw unavailable();
+        cursor = body.path("ContinuationToken").asText("");
+        if (cursor.length() > 4096 || !tokens.add(cursor)) throw unavailable();
+      } catch (Failure e) {
+        if (e.status == 503) throw e;
+        throw unavailable();
+      } catch (IOException | RuntimeException e) {
+        throw unavailable();
+      }
+    } while (!cursor.isBlank());
+    return summaries;
+  }
+}

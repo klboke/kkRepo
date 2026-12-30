@@ -55,6 +55,7 @@ import com.github.klboke.kkrepo.server.docker.DockerManifestStore;
 import com.github.klboke.kkrepo.server.docker.DockerOperationsController;
 import com.github.klboke.kkrepo.server.docker.DockerRegistryController;
 import com.github.klboke.kkrepo.server.gitlfs.GitLfsHostedService;
+import com.github.klboke.kkrepo.server.winget.WingetHostedService;
 import com.github.klboke.kkrepo.server.goartifact.GoHostedService;
 import com.github.klboke.kkrepo.server.helm.HelmHostedService;
 import com.github.klboke.kkrepo.server.huggingface.HuggingFaceService;
@@ -97,6 +98,7 @@ import com.github.klboke.kkrepo.server.routing.conan.ConanProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.conda.CondaProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.docker.DockerRepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.gitlfs.GitLfsProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.winget.WingetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
@@ -225,6 +227,7 @@ class RepositoryRoutingArchitectureTest {
         List.of(RubygemsService.class, RubygemsProtocolHandler.class),
         List.of(YumService.class, YumProtocolHandler.class),
         List.of(GitLfsHostedService.class, GitLfsProtocolHandler.class),
+        List.of(WingetHostedService.class, WingetProtocolHandler.class),
         List.of(OhpmHostedService.class, OhpmProtocolHandler.class),
         List.of(HelmHostedService.class, HelmProtocolHandler.class, HelmChartUploadProtocolHandler.class),
         List.of(PypiHostedService.class, PypiProtocolHandler.class, PypiErrorAdvice.class,
@@ -275,6 +278,7 @@ class RepositoryRoutingArchitectureTest {
             "..server.conan..",
             "..server.docker..",
             "..server.gitlfs..",
+            "..server.winget..",
             "..server.goartifact..",
             "..server.helm..",
             "..server.huggingface..",

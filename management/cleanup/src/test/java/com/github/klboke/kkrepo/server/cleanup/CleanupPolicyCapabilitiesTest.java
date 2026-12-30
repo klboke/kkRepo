@@ -12,7 +12,7 @@ class CleanupPolicyCapabilitiesTest {
     var capabilities = new CleanupPolicyCapabilities().all();
 
     assertEquals(RepositoryFormat.values().length, capabilities.size());
-    var unsupported = java.util.Set.of(RepositoryFormat.GITLFS, RepositoryFormat.OHPM);
+    var unsupported = java.util.Set.of(RepositoryFormat.GITLFS, RepositoryFormat.OHPM, RepositoryFormat.WINGET);
     assertTrue(capabilities.stream().filter(item -> !unsupported.contains(item.format())).allMatch(item -> item.tryRunSupported()
         && item.lastDownloadedSupported()
         && item.executeSupported()));

@@ -383,6 +383,7 @@ public class ComponentUploadService {
       case APT -> uploadApt(runtime, upload, createdBy, createdByIp);
       case ALPINE -> uploadAlpine(runtime, upload, createdBy, createdByIp);
       case R -> uploadR(runtime, upload, createdBy, createdByIp);
+      case WINGET -> throw new UploadValidationException("Publish WinGet manifests through packageManifests");
       case GITLFS -> throw new UploadValidationException("Git LFS uploads must use the Git LFS Batch/basic API");
       case OHPM -> uploadOhpm(runtime, upload, createdBy, createdByIp);
       case HUGGINGFACE -> throw new UploadValidationException(
@@ -1044,6 +1045,7 @@ public class ComponentUploadService {
       case APT -> "apt";
       case ALPINE -> "alpine";
       case R -> "r";
+      case WINGET -> "winget";
       case GITLFS -> "gitlfs";
       case HUGGINGFACE -> "huggingface";
       case RAW -> "raw";

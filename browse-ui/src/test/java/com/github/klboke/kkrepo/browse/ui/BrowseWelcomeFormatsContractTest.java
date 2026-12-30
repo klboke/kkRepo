@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class BrowseWelcomeFormatsContractTest {
   private static final List<String> FORMATS = List.of(
       "maven2", "npm", "ohpm", "pypi", "cargo", "pub", "composer", "terraform", "swift",
-      "ansiblegalaxy", "conda", "conan", "apt", "alpine", "gitlfs", "huggingface", "go",
+      "ansiblegalaxy", "conda", "conan", "apt", "alpine", "gitlfs", "winget", "huggingface", "go",
       "r", "helm", "docker", "nuget", "rubygems", "yum", "raw");
 
   @Test

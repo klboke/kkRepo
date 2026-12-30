@@ -35,6 +35,7 @@
     <module>protocols/r/spec</module>
     <module>protocols/huggingface/spec</module>
     <module>protocols/gitlfs/spec</module>
+    <module>protocols/winget/spec</module>
     <module>protocols/go/spec</module>
     <module>protocols/helm/spec</module>
     <module>protocols/docker/spec</module>
@@ -56,6 +57,7 @@
     <module>protocols/huggingface/runtime</module>
     <module>protocols/yum/runtime</module>
     <module>protocols/gitlfs/runtime</module>
+    <module>protocols/winget/runtime</module>
     <module>protocols/ohpm/runtime</module>
     <module>protocols/helm/runtime</module>
     <module>protocols/pypi/runtime</module>
@@ -319,6 +321,11 @@
       </dependency>
       <dependency>
         <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-winget</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-go</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -420,6 +427,11 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-gitlfs-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-winget-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

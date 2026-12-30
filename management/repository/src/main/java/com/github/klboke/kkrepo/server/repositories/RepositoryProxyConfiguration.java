@@ -220,6 +220,12 @@ final class RepositoryProxyConfiguration {
     } catch (SecurityValidationException e) {
       throw new RepositoryValidationException(e.getMessage());
     }
+    if (format == RepositoryFormat.WINGET) {
+      URI base = URI.create(settings.remoteUrl());
+      if (base.getQuery() != null || base.getFragment() != null || base.getUserInfo() != null) {
+        throw new RepositoryValidationException("WinGet proxy.remoteUrl must be the REST source base URL");
+      }
+    }
     if (normalizeAllowedRedirectHosts(settings.allowedRedirectHosts()).contains("*")) {
       if (!"https".equalsIgnoreCase(java.net.URI.create(settings.remoteUrl()).getScheme())) {
         throw new RepositoryValidationException("Standalone * requires an HTTPS upstream");

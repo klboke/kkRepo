@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Run against two isolated, initialized kkRepo instances sharing a database. Requires requests."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from threading import Thread
+import time
+from urllib.parse import urlsplit
+import uuid
+
+import requests
+
+
+def manifest(name="Contoso.Tool", version="1.2.3", publisher="Contoso"):
+    return {"PackageIdentifier": name, "Versions": [{
+        "PackageVersion": version,
+        "DefaultLocale": {"PackageLocale": "en-US", "Publisher": publisher, "PackageName": name,
+                          "License": "MIT", "ShortDescription": "Fixture", "Tags": ["cli"]},
+        "Installers": [{"Architecture": "x64", "InstallerType": "msi", "InstallerSha256": "a" * 64,
+                        "InstallerUrl": "https://downloads.example.com/tool.msi", "ProductCode": "pc",
+                        "Markets": {"AllowedMarkets": ["US"]}}]}]}
+
+
+class Source(BaseHTTPRequestHandler):
+    disable_nagle_algorithm = True
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, data, status=200, ttl=3600):
+        body = b"" if data is None else json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=" + str(ttl))
+        self.send_header("ETag", '"revision-1"')
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_GET(self):
+        assert "Authorization" not in self.headers and "Cookie" not in self.headers
+        if self.path == "/api/information":
+            return self.reply({"Data": {"SourceIdentifier": "fixture", "ServerSupportedVersions": ["1.10.0"]}})
+        assert self.headers["Version"] == "1.10.0"
+        assert self.path.startswith("/api/packageManifests/")
+        name = urlsplit(self.path).path.split("/")[-1]
+        validator = self.headers.get("If-None-Match")
+        self.server.events.append((self.path, validator))
+        if name == "Fault.Test":
+            return self.reply({"detail": "private remote diagnostic"}, 500)
+        if name == "Absent.Test":
+            return self.reply(None, 204)
+        if name == "Invalid.Test":
+            return self.reply({"Data": {"Versions": []}})
+        if name == "Refresh.Test" and validator == '"revision-1"':
+            return self.reply(None, 304)
+        if name.startswith("Bench."):
+            time.sleep(0.02)
+        data = manifest(name, publisher="Remote")
+        if name == "Contoso.Tool":
+            data["Versions"].extend(manifest(name, "2.0", "Remote")["Versions"])
+        self.reply({"Data": data}, ttl=1 if name == "Refresh.Test" else 3600)
+
+    def do_POST(self):
+        assert self.path == "/api/manifestSearch"
+        assert "Authorization" not in self.headers and self.headers["Version"] == "1.10.0"
+        token = self.headers.get("ContinuationToken")
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.searches.append((token, body))
+        page = {"Data": []}
+        if token is None:
+            page["ContinuationToken"] = "opaque+/=="
+            names = ["Sample.P%03d" % i for i in reversed(range(125))]
+        else:
+            assert token == "opaque+/=="
+            if json.loads(body).get("Query", {}).get("KeyWord") == "fail":
+                return self.reply(None, 500)
+            names = ["Contoso.Tool", "Sample.P012"]
+        for name in names:
+            versions = ["1.2.3", "2.0"] if name == "Contoso.Tool" else ["1.0"]
+            page["Data"].append({"PackageIdentifier": name, "PackageName": name, "Publisher": "Remote",
+                                 "Versions": [{"PackageVersion": v} for v in versions]})
+        self.reply(page)
+
+
+def source(port):
+    server = ThreadingHTTPServer(("127.0.0.1", port), Source)
+    server.request_queue_size = 64
+    server.events = []
+    server.searches = []
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def verify(urls, server):
+    auth = (os.getenv("KKREPO_USER", "admin"), os.environ["KKREPO_PASSWORD"])
+    prefix = "wg-" + uuid.uuid4().hex[:9] + "-"
+    repositories = []
+    a, b = urls
+    api = a + "/internal/repositories"
+
+    def check(response, expected):
+        if expected is not None and response.status_code != expected:
+            raise AssertionError((response.request.method, response.url, response.status_code, response.text[:256]))
+        return response
+
+    def call(host, path, method="GET", body=None, expected=200, **kw):
+        return check(requests.request(method, host + "/repository/" + prefix + path,
+                                      json=body, timeout=45, auth=kw.pop("auth", auth), **kw), expected)
+
+    def create(name, kind, options):
+        data = {"name": prefix + name, "recipe": "winget-" + kind, "blobStoreName": "default",
+                "online": True, "strictContentTypeValidation": False, kind: options}
+        check(requests.post(api, json=data, auth=auth, timeout=15), 201)
+        repositories.append(name)
+
+    try:
+        create("local", "hosted", {"writePolicy": "ALLOW"})
+        create("remote", "proxy", {"remoteUrl": "http://127.0.0.1:%s/api" % server.server_port,
+                                   "metadataMaxAgeMinutes": 60, "autoBlock": False})
+        for name, members in [("group", ["local", "remote"]), ("reverse", ["remote", "local"])]:
+            create(name, "group", {"memberNames": [prefix + m for m in members]})
+        # Catalog broadcasts are asynchronous.
+        for _ in range(50):
+            if call(b, "reverse/information", expected=None).status_code == 200:
+                break
+            time.sleep(.1)
+        path = "local/packageManifests"
+        item = path + "/Contoso.Tool"
+        assert call(a, "local/information", auth=None).json() == call(b, "local/information").json()
+        call(a, item, headers={"Version": "0.1.0"}, expected=400)
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(lambda h: call(h, path, "POST", manifest(), None).status_code, urls))
+        assert sorted(codes) == [201, 409], codes
+        call(b, item + "?Version=1.2.3&Market=US")
+        call(a, item + "?Version=missing", expected=204)
+        call(a, item + "?Market=CN", expected=204)
+        call(a, item + "?Version=1.2.3", "DELETE", expected=400)
+        bad = manifest()
+        bad["Versions"].append(manifest(version="2.0")["Versions"][0])
+        bad["Versions"][1]["Installers"][0]["InstallerSha256"] = "short"
+        call(b, item, "PUT", bad, 400)
+        assert len(call(a, item).json()["Data"]["Versions"]) == 1
+        call(a, "local/manifestSearch", "POST", {"FetchAllManifests": True}, auth=None)
+        call(a, item, auth=("invalid", "invalid"), expected=401)
+        remote = "remote/packageManifests/"
+        for query in ["", "?Version=1.2.3", "?Version=1.2.3&Market=US"]:
+            before = len(server.events)
+            for host in urls:
+                r = call(host, remote + "Contoso.Tool" + query)
+                assert len(r.json()["Data"]["Versions"]) == (1 if query else 2)
+            assert len(server.events) - before == 1 and server.events[-1][0].endswith("Contoso.Tool" + query)
+        for name, code in [("Absent.Test", 204), ("Fault.Test", 502), ("Invalid.Test", 502)]:
+            before = len(server.events)
+            for host in urls:
+                assert "private" not in call(host, remote + name, expected=code).text
+            assert len(server.events) - before == (1 if code == 204 else 2), (name, server.events[before:])
+        call(a, remote + "Refresh.Test")
+        time.sleep(1.1)
+        call(b, remote + "Refresh.Test")
+        assert server.events[-1][1] == '"revision-1"'
+        check(requests.post(a + "/service/rest/v1/repositories/" + prefix + "remote/invalidate-cache",
+                            auth=auth, timeout=20), 204)
+        call(b, remote + "Contoso.Tool")
+        assert server.events[-1][0].endswith("/Contoso.Tool")
+        for group, winner in [("group", "Contoso"), ("reverse", "Remote")]:
+            versions = call(a, group + "/packageManifests/Contoso.Tool").json()["Data"]["Versions"]
+            assert [v["PackageVersion"] for v in versions] == ["1.2.3", "2.0"]
+            assert versions[0]["DefaultLocale"]["Publisher"] == winner
+            search = group + "/manifestSearch"
+            query = {"FetchAllManifests": True}
+            first = call(a, search, "POST", query).json()
+            token = first["ContinuationToken"]
+            assert len(token) == 36 and "opaque" not in token
+            before = len(server.searches)
+            assert server.searches[-1][1] == server.searches[-2][1]
+            headers = {"ContinuationToken": token}
+            last = call(b, search, "POST", query, headers=headers).json()
+            assert call(a, search, "POST", query, headers=headers).json() == last
+            assert "ContinuationToken" not in last and len(server.searches) == before
+            items = first["Data"] + last["Data"]
+            assert len(items) == len({i["PackageIdentifier"] for i in items}) == 126
+            assert items[0]["Publisher"] == winner and len(items[0]["Versions"]) == 2
+            query["MaximumResults"] = 1
+            call(b, search, "POST", query, 409, headers=headers)
+            limited = call(b, search, "POST", query).json()
+            assert len(limited["Data"]) == 1 and "ContinuationToken" not in limited
+            assert "MaximumResults" not in json.loads(server.searches[-1][1])
+            call(a, item, "PUT", manifest(), 201)
+            call(b, search, "POST", {"FetchAllManifests": True}, 409, headers=headers)
+            call(a, search, "POST", {"Query": {"KeyWord": "fail", "MatchType": "Exact"}}, 502)
+        package = "local/packages/Example.Custom"
+        call(a, "local/packages", "POST", {"PackageIdentifier": "Example.Custom"}, 201)
+        version = manifest()["Versions"][0]
+        installer = version.pop("Installers")[0]
+        call(b, package + "/versions", "POST", version, 201)
+        unpublished = path + "/Example.Custom"
+        call(a, unpublished, expected=204)
+        version_path = package + "/versions/1.2.3"
+        for suffix, value, field in [("locales", {"PackageLocale": "fr-FR"}, "PackageLocale"),
+                                     ("installers", installer, "InstallerIdentifier")]:
+            collection = version_path + "/" + suffix
+            result = call(a, collection, "POST", value, 201).json()["Data"]
+            member = collection + "/" + result[field]
+            assert call(b, member).json()["Data"] == result
+            assert result in call(b, collection).json()["Data"]
+            call(a, member, "PUT", result, 201)
+            if suffix == "installers":
+                call(b, unpublished)
+            call(b, member, "DELETE", expected=204)
+            call(a, unpublished, expected=204)
+        call(b, version_path, "DELETE", expected=204)
+        print("WinGet two-replica assertions passed", flush=True)
+    finally:
+        for ident in ["Contoso.Tool", "Example.Custom"]:
+            call(a, "local/packageManifests/" + ident, "DELETE", expected=None)
+        for name in reversed(repositories):
+            check(requests.delete(api + "/" + prefix + name, auth=auth, timeout=15), 204)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("urls", nargs=2)
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    fixture = source(args.port)
+    try:
+        verify(args.urls, fixture)
+    finally:
+        fixture.shutdown()

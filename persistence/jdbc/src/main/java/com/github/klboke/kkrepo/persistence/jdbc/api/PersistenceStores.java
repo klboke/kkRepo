@@ -39,6 +39,7 @@ public interface PersistenceStores extends AutoCloseable {
   HuggingFaceRegistryDao huggingFaceRegistry();
 
   GitLfsDao gitLfs();
+  WingetDao winget();
 
   MaintenanceCursorDao maintenanceCursors();
 
