@@ -24,14 +24,9 @@ Use Microsoft's REST source as the black-box reference for WinGet. Repository po
 | `winget-proxy` | Read another compatible REST source | The upstream owns the manifests. kkRepo caches eligible responses under repository policy |
 | `winget-group` | Search multiple sources through a read-only endpoint | The group references ordered members and stores only the state needed for queries |
 
-**The site named in the manifest serves the installer.** For an ordinary installer, the client downloads the file directly from `InstallerUrl` and verifies `InstallerSha256`.
-For example, a publisher can upload an MSI to an HTTPS Raw repository and then publish a WinGet manifest with its URL and digest.
-The two requests have independent authorization. Source credentials do not travel in the download URL.
-A cached manifest cannot guarantee an offline installation. kkRepo never executes installers.
+**Manifests and installers.** WinGet downloads an installer from `InstallerUrl` and verifies `InstallerSha256`. Publishers can attach files to a WinGet version or keep them on their original site. Caching the manifest alone cannot guarantee offline installation. The server never executes installers.
 
-This design covers [Microsoft.Rest][source]. Pre-indexed `Microsoft.PreIndexed.Package` sources, synchronization with the community YAML repository,
-installer mirroring, and Microsoft Store commerce and licensing services are out of scope.
-The publishing API has separate milestones for whole manifests and individual resources.
+This design covers [Microsoft.Rest][source]. Pre-indexed sources, community YAML synchronization and Microsoft Store commerce and licensing are outside its scope.
 
 ## 2. Client requests and version negotiation
 
@@ -57,7 +52,7 @@ If an upstream serves its endpoints under `/api`, the administrator includes tha
 3. **Search or resolve an ID.** General searches call `POST /manifestSearch`. An exact ID lookup can [go straight to the manifest][rest] and must work without an earlier search.
 4. **Select an installer.** The client uses version, platform, architecture, region and installation scope. Preserve the fields needed for selection and verification.
 
-The initial target is a source that allows anonymous reads. In this discovery example, `UnsupportedPackageMatchFields` identifies unsupported search fields
+This example uses an anonymous source. In this discovery example, `UnsupportedPackageMatchFields` identifies unsupported search fields
 and `UnsupportedQueryParameters` identifies unsupported manifest selectors. Set `RequiredPackageMatchFields` or `RequiredQueryParameters` only when the client must supply those fields.
 
 ```json
@@ -95,7 +90,7 @@ Return 405 with `Allow` for an invalid method on a known path, 400 for invalid J
 | Manifest writes | OpenAPI lists 201 for POST and PUT. The [reference functions][functions] use a [response class][result] that defaults to 200 | Target the documented codes. Compare status and read-back data separately, preserving differences between 2xx responses |
 | Missing manifest | OpenAPI lists 404. The [reference functions][functions] return 204 for zero records. The [client][rest] specifically recognizes JSON 404 responses with `code` and `message` as empty results | Run the client against the specified error array, the reference 204 and the client-recognized 404. If the specified 404 makes an ordinary miss look like a source failure, adopt the Microsoft implementation's 204 and document the difference. Proxy recognizes both definitive absence cases |
 | Channel | OpenAPI defines `Channel` and notes that the client does not support it. [Client validation][validation] reports a nonempty channel as an error | Declare the selector unsupported initially. Reject nonempty channels and channel queries. Never silently merge versions by dropping a channel |
-| Source authentication | OpenAPI defines `none` and `microsoftEntraId`. Reference deployments also use Azure Functions keys | Advertise only `none` initially. Exclude sources requiring Entra ID, user agreements or other unsupported requirements |
+| Source authentication | OpenAPI defines `none` and `microsoftEntraId` | Default to `none`. Configured private sources validate bearer tokens through the existing OIDC realm |
 
 ## 3. Search and manifests
 
@@ -217,107 +212,52 @@ GET on all four collections takes `ContinuationToken` in the query string. Searc
 Individual writes can leave a package or version without installers. Management reads may show intermediate state.
 Client search and manifest retrieval expose only complete, validated versions. Removing the last usable installer withdraws that version in the same transaction.
 
-**Transactions and write policy.** Parse the request outside the transaction. In a short transaction, lock the repository row with `RepositoryDao.lockByName`,
-recheck repository ID, online state, permissions and write policy, then update the package, version and children in that order.
-For individual writes, validate the combined result against stored data. Commit resources, visibility, search fields and content revision together.
-The repository lock serializes metadata writes within a repository. Measure that cost under concurrent publication. Keep all external calls outside the transaction.
-
-`ALLOW` permits authorized writes and `DENY` rejects all writes. `ALLOW_ONCE` permits creation of new resources and authorized deletion while prohibiting replacement.
-With only the whole-manifest API, adding a version to an existing package requires PUT and therefore `ALLOW`.
-Once fine-grained operations are available, a POST can create a new version.
-Repository deletion must lock the same row, check for hosted resources in addition to the generic component check, enforce foreign keys protecting existing manifests and retain group membership checks.
+**Publishing transaction.** The existing Components API and Upload picker accept one Microsoft REST document as `winget.asset` and optional repeated `winget.installer` files. The Microsoft REST endpoints also accept metadata-only publications.
+Stage attachments before the transaction, match SHA-256 against `InstallerSha256` and prepare the blob. Use the manifest basename as the destination. A mismatch rejects the publication.
+Lock the repository with `RepositoryDao.lockByName` and recheck repository identity, online state, destination grants and write policy. Commit component, manifest, file bindings, search fields and audit together. Close prepared files on failure.
+Replacing a package retires files for removed versions or changed hashes. `ALLOW_ONCE` permits new resources. Replacements require `ALLOW`. Deletion uses the normal component and blob reference lifecycle.
 
 ## 5. Proxy
 
-- Configure the REST base URL. Read `information` and check for a common contract, required fields, authentication and `SourceAgreements`.
-  Do not enable a proxy that cannot honor its upstream's authorization, agreements or required fields.
-  Give the local source a distinct identifier. Only forward client reads. Advertise only the capabilities supported by both the proxy and its upstream.
-- Reuse `HttpRemoteFetcher`, `OutboundRequestPolicy`, repository credentials, TLS, timeouts and redirect checks.
-  Extend outbound requests with narrowly scoped support for the contract version and continuation headers.
-  Do not forward caller credentials, cookies or arbitrary custom headers. Never replay the search body or token to another origin.
-- Isolate cached manifests by repository, remote configuration generation, contract, package ID, version and market.
-  Keep an unfiltered response distinct from an exact version or market projection.
-  Publish only validated data. Respect upstream cache directives and repository TTL. A 304 refreshes only the corresponding representation.
-  On definitive absence, invalidate any cached representation covering the missing data before recording a negative entry under repository policy.
-- Timeouts, throttling, authentication failures and invalid JSON do not create negative entries.
-  Return a sanitized error when refresh fails. Initially, do not fall back to expired manifests.
-  Configuration changes and manual invalidation advance the generation so a late response cannot repopulate the new cache.
-- Continue searches with the same upstream body and its original opaque token. Save any unconsumed results from the current page.
-  Search summaries cannot serve as installable manifests, and a collection of previously accessed manifests cannot represent the upstream catalog.
+- Validate upstream `information` on demand. Reject unsupported prerequisites, agreements and Entra requirements. Use `HttpRemoteFetcher` with the contract version and original continuation headers. Never forward the caller's credentials.
+- A cache hit checks repository, generation, contract, upstream and query. Existing asset attributes store validation time, ETag, batch ID, count and ordering. An exact-version request can share a physical path with the same version in a complete response. A scope change or incomplete batch triggers a new fetch. Market projections use distinct names such as `manifest-US.json`.
+- Respect cache directives by default. Only clearing **Respect upstream cache headers** permits repository TTL to override `no-store`. `private` and `Vary: *` still prevent caching. Discovery and definitive misses use existing node caches. Positive assets are shared. Timeouts, throttling, authentication failures and malformed JSON never create negative entries.
+- For cached full manifests, apply the repository's existing outbound and redirect rules to installer URLs. On first use, fetch the file with the content timeout and verify SHA-256. Recheck the content generation and manifest reference before writing to the same version directory. Mismatches never publish. A zero content TTL or uncacheable response uses disposable staged bytes.
+- Search retrieves summaries using the upstream's original token. Cached manifests represent only the packages requested so far.
 
 ## 6. Groups and cross-replica pagination
 
-Groups are a kkRepo policy for composing REST sources. Initially accept hosted and proxy members of the same format in the order saved by the administrator.
-
-- **Manifests.** Combine distinct versions of the requested ID. For a duplicate version, take the first eligible member's whole record.
-  The URL, digest, installers and locales must come from that record. Stop at the first eligible exact version. Complete the merge for all-version requests.
-  If an upstream error prevents a decision, return 502 and do not cache a miss.
-- **Search.** Advertise the intersection of member search capabilities. Merge actual results without fetching a manifest per match. Emit each ID on one page and resolve duplicate versions in member order.
-  Merge hosted results in batches ordered by ID. Remote pages need not be globally sorted.
-  For any group with proxy members, collect remote summaries within time, page and byte limits before merging them with hosted candidates.
-  Avoid applying the client's result limit to individual members before deduplication. Apply it to the merged set.
-  Return 503 if the budget cannot accommodate a complete merge. Measure cold time to first results before enabling mixed groups.
-- **Continuation.** OpenAPI permits tokens of up to 4,096 characters. Give clients a short random reference.
-  Store upstream tokens, member positions, unconsumed summaries and the next page in the shared database.
-  Bind the reference to repository, principal, contract, query, member order, configuration and content revision.
-  Authorize each continuation again and require a new search on expiry or context changes.
-- **Retries and cleanup.** Use a short database lease to coordinate page generation. Perform remote work outside transactions and check the lease generation before committing.
-  Retrying an input token can return the same committed page. Limit sessions by principal and repository.
-  Use database time and an expiry index for batch cleanup. Switching replicas or dropping process caches must preserve the reader's position.
+- Merge versions in member order. The first match supplies the entire version, keeping URLs, hashes, installers and locales together. Local installer URLs refer to the entry group. Files stay in the owning member.
+- Hosted iterators consume complete package families in ID order. Remote pages have no global ordering guarantee. Collect their summaries within 64 pages, 8 MiB and a 30-second budget checked between requests. Apply `MaximumResults` after merging, deduplication and authorization. Fail on a missing upstream page or exhausted budget.
+- Reuse `SecretCipher` to issue a five-minute cursor containing the last consumed key, remaining count and context fingerprint. Replicas use the same server credential secret and recheck the caller, query, membership order, settings, content and authorization revisions. Resumption reads the remote summaries again and returns 409 if their fingerprint changes. There are no server-side search sessions.
 
 ## 7. Modules, storage and indexes
 
-| Module | Responsibility |
-| --- | --- |
-| `core`, `repository-catalog` | Add `RepositoryFormat.WINGET` and register accepted capabilities incrementally in `RepositoryRecipes` |
-| `protocols/winget/spec` | Paths, versions, models, validation, search predicates and response assembly, independent of Spring and the database |
-| `protocols/winget/runtime`, `repository-runtime` | `RepositoryProtocolHandler`, the three repository services, outbound calls and pagination. Controllers only dispatch |
-| `management/security`, `management/repository` | Authorization, configuration, online state, member changes, invalidation and deletion |
-| `persistence/jdbc`, `persistence/mysql`, `persistence/postgresql` | Common DAO, transactions, migrations, indexes and contract tests for both databases |
-| `server`, `admin-ui`, `browse-ui`, `compat-test` | Wiring, native hints, administration, browsing, compatibility and client tests |
+`protocols/winget/spec` implements protocol rules and validation. The runtime implements routing, publication, proxy behavior and merging. The existing management services and DAOs handle storage. Neither database needs new tables or migrations.
 
-| Logical data | Constraints and access paths |
+| Object | Existing repository facilities |
 | --- | --- |
-| Source state | Primary key on repository ID, unique source identifier. Persist configuration generation and content revision |
-| Packages, versions and children | Unique `(repo, id_key)` and `(repo, id_key, version_key)`. Locales and installers are unique by parent version and resource identifier. Bound manifest JSON size |
-| Search projection | One summary per package. Index `(repo, field, value_key, id_key)` for field matches. Advance by ID key and batch version reads to avoid deep OFFSET and per-package SQL |
-| Proxy cache | Unique by repository, generation, contract and complete query scope. Persist expiry, validators and invalidation state |
-| Search session | Unique token. Look up staged results by session, member and package key. Reap by expiry |
-
-Derive identity keys in the protocol layer. Keep original spelling for responses and `Exact`.
-Use the same binary key comparison on both database engines to avoid dependence on default collations.
-Pin case equivalence for IDs and versions with the reference service and Windows client.
-Keep the original version string. Do not normalize to SemVer or choose the latest version for the client.
-MySQL or PostgreSQL holds shared state. Only use `LocalCacheFactory` or `SharedCache` for rebuildable local data with an explicit lifetime.
-Allocate matching Flyway versions during implementation and test empty databases, upgrades, repeated startup and historical checksums.
+| Source | `sourceIdentifier` in the repository attributes persists the source identity. Recreating the same name assigns a new identity |
+| Component | One component per package ID and version. Lookup uses the normalized ID. Attributes retain spelling, order, keywords and a bounded search projection |
+| Files | `7zip.7zip/26.06/manifest.json` and `7zip.7zip/26.06/7z2606-x64.msi` are separate assets attached to the same version. A package without versions uses `ID/package.json` |
+| Bytes | Standard blob storage, checksums, download policy, references, change events and cleanup. Full manifests and installers live in blobs |
+| Browse and Search | Follow the [OHPM](ohpm-management.md) package, version and file hierarchy. Show package folders, version boxes and standard file details. Global Search uses the component index and links to versions |
+| Protocol search | Direct lookups use component coordinates. Other searches read ordered batches and decode projections only for families that may contain mandatory words. Verify the complete predicate before returning matches. An absent query may scan the catalog |
 
 ## 8. Authorization, administration and operations
 
-- Apply [repository permissions](../security-model.md) to every operation except discovery. Anonymous reads depend on anonymous settings and roles.
-  Invalid explicit credentials return 401. Authenticated callers without permission receive 403.
-  Use kkRepo Basic or GenericToken for management writes. Check `ADD`, `EDIT` and `DELETE` for POST, PUT and DELETE respectively. A search POST always requires `READ`.
-- The [custom source header][source] is `Windows-Package-Manager`. Do not automatically interpret it as a kkRepo token.
-  Source authentication, management credentials and installer authentication are independent.
-  Azure keys and native Entra ID sign-in are outside the initial scope. Private sources need separate discovery and sign-in tests.
-- Decode paths once. Check [content selectors](../content-selectors.md) against the target of each operation.
-  Batch-check search results by manifest path before counting. Group permissions apply to the entry repository and do not grant direct access to members.
-  [Routing rules](../routing-rules.md) apply even on cache hits. Groups skip blocked members.
-- Admin reuses repository creation and storage configuration. Browse shows only delivered capabilities.
-  External downloads have no local asset and cannot be reported as scanned or blocked.
-  Collecting expired cache state is separate from Cleanup for published content. Generic component upload, automatic cleanup and Nexus content migration are outside the initial scope.
-- Bound request bytes, expanded responses, candidate batches, upstream calls, total time and session storage.
-  Record those limits and the behavior at each limit under load on both databases. Never describe partial results as a complete set.
-  Audit publication, replacement and deletion. Measure search latency, candidate counts, cache hits, remote status and cleanup lag.
-  Keep credentials, tokens and request bodies out of logs and metric labels.
+Clients can discover authentication using `GET /information` without credentials. `POST /manifestSearch` and downloads require `READ`. Check `ADD` on creation, `EDIT` on replacement and `DELETE` on removal. HTTP callers can use Basic or GenericToken. Native clients can use anonymous read access or Entra ID through the existing OIDC realm. See the [guide](../repository-guides/winget.md).
+Stored manifests retain the publisher URL and digest. Client responses use the entry repository URL for attached files, following the usual forwarding and repository-prefix policy. Installer downloads authorize separately. Advertise Entra ID only for configured sources and their local downloads.
+Admin counts actual files and logical bytes in their owning repository. Groups do not count duplicate assets. Durable cache generations coordinate invalidation. Concurrent misses may fetch the same file. Publication rechecks the reference under the repository lock.
 
 ## 9. Implementation and acceptance
 
 | Milestone | Acceptance criteria |
 | --- | --- |
 | M0 Protocol baseline | First capture reference service and Windows client requests, status, headers and payloads in `compat-test`. Exercise negotiation, misses, exact queries, pagination, market filtering and authentication capabilities. Record the differences in sections 2 and 3 |
-| M1 Hosted | Implement whole-manifest operations, search, permissions and both migrations. Concurrent creation on two replicas succeeds once. Replacement and deletion expose no intermediate state. Validation failure preserves the old package. Recreating a repository assigns a new identity |
+| M1 Hosted | Implement whole-manifest operations, search, authorization and the asset lifecycle on both databases. Concurrent creation on two replicas succeeds once. Replacement and deletion expose no intermediate state. Validation failure preserves the old package. Recreating a repository assigns a new identity |
 | M2 Proxy | Use a controlled upstream to test conditional reads, scope isolation, definitive absence, failures and configuration changes. Traverse pages across replicas with the original body and token. Never fabricate a catalog or a miss on failure |
-| M3 Group | Check member order, multiple versions, conflicting versions and permission changes. Record both database plans, time to the first nonempty page, total latency and peak temporary storage. Test replay, takeover and expiry |
+| M3 Group | Check member order, multiple versions, conflicts and permissions. Measure first page and full traversal on both databases. Test replay, resumption across replicas and expiry |
 | M4 Fine-grained management | Test CRUD and intermediate visibility for all four resource types. Verify permissions and `ALLOW_ONCE`. Check the distinction between deleting a version and deleting a package before exposing management operations |
 | M5 Performance acceptance | Compare manifest reads before and after caching, search, pagination, group merging and concurrent publishing. Publish reproducible baselines by database and runtime |
 
@@ -327,6 +267,8 @@ Record the client version, HTTP traces and observed results. Update both languag
 Report the reference service, simulated upstream and real client results separately.
 
 ### M5 Performance acceptance
+
+The [measured baseline](winget-performance-baseline.md) separates completed scenarios from the remaining targets.
 
 Collect baselines as each feature lands from M1 onward. Rerun the suite on one commit at M5. The workloads and criteria below are proposals. Publish measurements with the implementation.
 

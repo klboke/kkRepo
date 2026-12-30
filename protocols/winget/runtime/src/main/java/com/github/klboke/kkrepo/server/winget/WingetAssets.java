@@ -277,7 +277,7 @@ public class WingetAssets {
   record Row(String key, ObjectNode data) {}
 
   /** Read complete families from the existing ordered component index. A version cannot straddle two pages. */
-  List<Row> scan(long repo, String after, String exact, boolean management, int limit) {
+  List<Row> scan(long repo, String after, String exact, boolean management, int limit, String requiredWord) {
     var cursor = after.isEmpty() ? null : new ComponentDao.CleanupFamilyCursor("", after, KIND);
     var batch = exact == null ? components.listCleanupPage(repo, cursor, limit + 1) : components.listByName(repo, exact);
     var families = new LinkedHashMap<String, List<ComponentRecord>>();
@@ -291,7 +291,9 @@ public class WingetAssets {
     families.forEach((name, rows) -> {
       rows.sort(Comparator.comparingInt(WingetAssets::position));
       var index = object().put("PackageIdentifier", identifier(rows.getFirst()));
-      if (!management) {
+      // Keep every version when any one of them can match. Still advance past nonmatching families.
+      if (!management && (requiredWord == null || rows.stream().anyMatch(row ->
+          !(row.attributes().get("keywords") instanceof String words) || words.contains(requiredWord)))) {
         for (var row : rows) {
           if (!(row.attributes().get("projection") instanceof String value)) continue;
           var part = stored(value);

@@ -25,6 +25,25 @@ class WingetProtocolTest {
   }
 
   @Test
+  void installersUseVersionDirectoriesAndDisambiguateArchitectures() {
+    var doc = input();
+    assertEquals("Contoso.Tool/1.0-beta/t.msi", WingetInstaller.files(doc).getFirst().path());
+    var installers = (ArrayNode) doc.at("/Versions/0/Installers");
+    var second = ((ObjectNode) installers.get(0)).deepCopy().put("InstallerSha256", "b".repeat(64))
+        .put("Architecture", "arm64").put("InstallerUrl", "https://example.org/arm64/t.msi");
+    installers.add(second);
+    var files = WingetInstaller.files(doc);
+    assertEquals(2, files.size());
+    assertNotEquals(files.get(0).path(), files.get(1).path());
+    assertTrue(files.stream().allMatch(f -> f.path().endsWith(f.sha256() + "-t.msi")));
+    second.putObject("Authentication").put("AuthenticationType", "microsoftEntraId");
+    assertEquals(1, WingetInstaller.files(doc).size());
+    assertTrue(WingetInstaller.filename("7z2606-x64.msi"));
+    assertFalse(WingetInstaller.filename("../a.exe"));
+    assertFalse(WingetInstaller.filename("manifest.json"));
+  }
+
+  @Test
   void discoveryAndJsonLimits() {
     ObjectNode info = information("unique");
     assertEquals("none", info.at("/Authentication/AuthenticationType").textValue());
@@ -92,7 +111,7 @@ class WingetProtocolTest {
     body.putObject("Query").put("KeyWord", "absent").put("MatchType", "Substring");
     body.putArray("Inclusions").add(condition("PackageIdentifier", "CaseInsensitive", "contoso.tool"));
     var or = new WingetSearch(body);
-    assertNull(or.prefilter());
+    assertNull(or.requiredWord());
     assertNull(or.exactId());
     assertTrue(or.matches(projection));
     var filters = body.putArray("Filters");
@@ -113,13 +132,13 @@ class WingetProtocolTest {
   }
 
   @Test
-  void exactAndLikeTermsAreLiteralAndUnsupportedModesFail() {
+  void mandatoryTermsAreLiteralAndUnsupportedModesFail() {
     var body = object();
     ArrayNode filters = body.putArray("Filters");
     filters.add(condition("PackageIdentifier", "Exact", "Contoso.Tool"));
     assertEquals("contoso.tool", new WingetSearch(body).exactId());
     filters.set(0, condition("PackageName", "Substring", "a%!_"));
-    assertEquals("%a!%!!!_%", new WingetSearch(body).prefilter().pattern());
+    assertEquals("a%!_", new WingetSearch(body).requiredWord());
     for (String mode : List.of("Fuzzy", "FuzzySubstring", "Wildcard")) {
       filters.set(0, condition("Command", mode, "run"));
       assertThrows(Failure.class, () -> new WingetSearch(body));
@@ -202,8 +221,8 @@ class WingetProtocolTest {
     var body = object();
     var filters = body.putArray("Filters");
     filters.add(condition("PackageName", "StartsWith", "Tool_"));
-    assertEquals("tool!_%", new WingetSearch(body).prefilter().pattern());
+    assertEquals("tool_", new WingetSearch(body).requiredWord());
     filters.set(0, condition("PackageName", "CaseInsensitive", "Tool_"));
-    assertEquals("tool!_", new WingetSearch(body).prefilter().pattern());
+    assertEquals("tool_", new WingetSearch(body).requiredWord());
   }
 }

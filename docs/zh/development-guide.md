@@ -201,7 +201,7 @@ OHPM 真实客户端测试已纳入既有 Full E2E `core` 分片，运行 JVM/Na
 - [Alpine / APK 仓库开发设计说明](dev/alpine-apk-repository-design.md)
 - [Hugging Face Models 仓库开发设计说明](dev/hugging-face-models-repository-design.md)与 [Nexus 性能基线](dev/hugging-face-models-performance-baseline.md)
 - [Git Large File Storage (LFS) 仓库开发设计说明](dev/git-lfs-repository-design.md)
-- [WinGet 仓库开发设计说明](dev/winget-repository-design.md)（提案）
+- [WinGet 仓库开发设计说明](dev/winget-repository-design.md)
 - [Cleanup Policy 开发设计说明](dev/cleanup-policy-design.md)
 - [Cleanup Policy 使用指南](cleanup-policy-guide.md)
 - [Ansible Galaxy 仓库使用指南](repository-guides/ansible-galaxy.md)

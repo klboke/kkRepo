@@ -45,18 +45,10 @@ public final class WingetSearch {
     return any.size() == 1 ? any.getFirst().exactId() : null;
   }
 
-  public record Term(String field, String pattern) {}
-
-  /** A single mandatory predicate is safe. Never narrow a disjunction using only one of its arms. */
-  public Term prefilter() {
+  /** Only mandatory text can skip a whole component family before its JSON projections are decoded. */
+  public String requiredWord() {
     Match match = !all.isEmpty() ? all.getFirst() : any.size() == 1 ? any.getFirst() : null;
-    if (match == null) return null;
-    String value = key(match.word).replace("!", "!!").replace("%", "!%").replace("_", "!_");
-    return new Term(match.field, switch (match.mode) {
-      case "Substring" -> "%" + value + "%";
-      case "StartsWith" -> value + "%";
-      default -> value;
-    });
+    return match == null ? null : key(match.word);
   }
 
   public static Map<String, Set<String>> terms(ObjectNode index) {

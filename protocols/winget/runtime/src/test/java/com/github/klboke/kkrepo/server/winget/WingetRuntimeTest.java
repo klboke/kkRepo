@@ -197,7 +197,7 @@ class WingetRuntimeTest {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
     when(dao.sourceIdentifier(hosted)).thenReturn("my-source");
-    when(dao.scan(1, "", null, false, 128)).thenReturn(List.of(
+    when(dao.scan(1, "", null, false, 128, null)).thenReturn(List.of(
         new WingetAssets.Row("vendor.a", WingetSearch.project(manifest("Vendor.A"))),
         new WingetAssets.Row("vendor.b", WingetSearch.project(manifest("Vendor.B")))));
     AccessDecisionService decisions = (subject, permission) ->
@@ -378,7 +378,7 @@ class WingetRuntimeTest {
     }
     var local = manifest("Vendor.P000");
     ((ObjectNode) local.at("/Versions/0")).put("PackageVersion", "2.0");
-    when(dao.scan(1, "", null, false, 128)).thenReturn(List.of(
+    when(dao.scan(1, "", null, false, 128, null)).thenReturn(List.of(
         new WingetAssets.Row("vendor.p000", WingetSearch.project(local))));
     when(upstream.search(eq(remote), any(), any())).thenReturn(items);
     var body = object().put("FetchAllManifests", true).put("MaximumResults", 101);

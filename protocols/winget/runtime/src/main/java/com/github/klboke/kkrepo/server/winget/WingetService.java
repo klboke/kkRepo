@@ -278,7 +278,11 @@ public class WingetService {
       List<ObjectNode> candidates = new ArrayList<>();
       List<RepositoryPermission> permissions = new ArrayList<>();
       int batchBytes = 0;
-      while (candidates.size() < BATCH && batchBytes < MAX_BYTES) {
+      // Avoid scanning the entire tail to fill a batch when the client only asked for a few hits.
+      // If permissions discard candidates the outer loop continues from the next family.
+      int target = Math.min(BATCH, PAGE + 1 - data.size());
+      if (remaining > 0) target = Math.min(target, remaining);
+      while (candidates.size() < target && batchBytes < MAX_BYTES) {
         String smallest = null;
         for (Source source : streams) {
           String next = source.peek();
@@ -352,7 +356,8 @@ public class WingetService {
 
     String peek() {
       if (head == null && !rows.hasNext() && !exhausted) {
-        List<WingetAssets.Row> batch = assets.scan(repo.id(), after, exact, search == null, BATCH);
+        List<WingetAssets.Row> batch = assets.scan(repo.id(), after, exact, search == null, BATCH,
+            search == null ? null : search.requiredWord());
         rows = batch.iterator();
         exhausted = exact != null || batch.isEmpty();
       }
