@@ -20,7 +20,8 @@ class DockerRuntimeHintsTest {
     for (Class<?> type : List.of(
         DockerConnectorManager.Snapshot.class, DockerConnectorManager.ConnectorStatus.class,
         DockerConnectorManager.ConnectorTuning.class, DockerTlsBundles.BundleStatus.class,
-        DockerTransferLimiter.Snapshot.class)) {
+        DockerTransferLimiter.Snapshot.class, DockerImageImportService.Selection.class,
+        DockerImageImportService.Result.class)) {
       String typeName = type.getName();
       assertTrue(type.isRecord(), () -> "Expected dynamic JSON binding type to be a record: " + typeName);
       assertConstructorHint(hints, type);

@@ -26,6 +26,22 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class DockerOperationsControllerTest {
   @Test
+  void previewAndApplyBothRequireDockerAdministration() {
+    var imports = mock(DockerImageImportService.class);
+    var controller = new DockerOperationsController(mock(DockerTlsBundles.class), mock(DockerConnectorRuntime.class),
+        new DockerTransferLimiter(0, 0), repositoryDao(List.of()), mock(NexusLikeCacheController.class),
+        mock(AssetMetadataCache.class), mock(ProxyNegativeCache.class),
+        mock(RepositorySessionAuthentication.class), (subject, permission) ->
+            permission.endsWith(":read") ? AccessDecision.allow() : AccessDecision.deny("read only"), imports);
+    var request = requestWithSubject(adminSubject());
+    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> controller.previewImport(null, request));
+    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> controller.applyImport(null, request));
+    org.mockito.Mockito.verifyNoInteractions(imports);
+  }
+
+  @Test
   @SuppressWarnings("unchecked")
   void connectorsReturnsRuntimeAndTransferSnapshot() {
     DockerConnectorManager connectorManager = mock(DockerConnectorManager.class);
@@ -101,7 +117,8 @@ class DockerOperationsControllerTest {
     var controller = new DockerOperationsController(bundles, mock(DockerConnectorRuntime.class),
         new DockerTransferLimiter(0, 0), repositoryDao(List.of()), mock(NexusLikeCacheController.class),
         mock(AssetMetadataCache.class), mock(ProxyNegativeCache.class),
-        mock(RepositorySessionAuthentication.class), (subject, permission) -> AccessDecision.allow());
+        mock(RepositorySessionAuthentication.class), (subject, permission) -> AccessDecision.allow(),
+        mock(DockerImageImportService.class));
     var response = controller.tlsBundles(requestWithSubject(adminSubject()));
     assertEquals("registry", response.get("defaultBundle"));
     assertEquals(bundles.statuses(), response.get("bundles"));
@@ -126,7 +143,8 @@ class DockerOperationsControllerTest {
         assetMetadataCache,
         proxyNegativeCache,
         mock(RepositorySessionAuthentication.class),
-        (subject, permission) -> AccessDecision.allow());
+        (subject, permission) -> AccessDecision.allow(),
+        mock(DockerImageImportService.class));
   }
 
   private static RepositoryDao repositoryDao(List<RepositoryRecord> repositories) {

@@ -19,6 +19,29 @@
                 </table>
               </div>
             </section>
+            <section id="docker-import" aria-labelledby="docker-import-title" hidden>
+              <div class="docker-section-head">
+                <h2 id="docker-import-title">Import image</h2>
+                <span>Copy all platforms from a proxy without replacing existing tags.</span>
+              </div>
+              <form id="docker-import-form">
+                <fieldset class="form-grid" disabled>
+                  <label><span>Source proxy repository</span><kk-picker><select id="docker-import-source" hidden required></select></kk-picker></label>
+                  <label><span>Target hosted repository</span><kk-picker><select id="docker-import-target" hidden required></select></kk-picker></label>
+                  <label><span>Source image</span><input id="docker-import-image" required placeholder="library/alpine" spellcheck="false" autocapitalize="off"></label>
+                  <label><span>Tag</span><input id="docker-import-tag" required placeholder="latest" maxlength="128" spellcheck="false" autocapitalize="off"></label>
+                  <label><span>Target image (optional)</span><input id="docker-import-destination" placeholder="Same as source" spellcheck="false" autocapitalize="off"></label>
+                  <div class="form-actions">
+                    <button type="submit" class="create-button secondary">Preview</button>
+                    <button id="docker-import-apply" type="button" class="create-button" disabled>Confirm import</button>
+                  </div>
+                </fieldset>
+                <div role="status">
+                  <span id="docker-import-status"></span>
+                  <code id="docker-import-reference" data-i18n-skip></code>
+                </div>
+              </form>
+            </section>
             <section aria-labelledby="docker-transfers-title">
               <div class="docker-section-head"><h2 id="docker-transfers-title">Transfers</h2></div>
               <dl class="docker-transfers" id="docker-transfer-summary">
