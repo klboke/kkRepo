@@ -327,16 +327,18 @@ one. The defects found in review are in the parts that these tests replace with 
 
 For this PR, each guarantee is therefore proven on the real application:
 
-- **Where:** `StagingRuntimeTest` in the `server` module starts the application with Testcontainers and
-  sends real HTTP requests, like `ApiKeyRotationRuntimeTest`. It runs in the existing
-  `unit-and-protocol-tests` job on every push, without a label or a configured server.
+- **Where:** `StagingRuntimeContract` and `StagingRuntimeTest` in the `server` module start the
+  application with Testcontainers and send real HTTP requests, like
+  `ApiKeyRotationRuntimeTest`. They run in the existing `unit-and-protocol-tests` job on every push,
+  without a label or a configured server.
 - **Databases:** every test runs on MySQL and PostgreSQL. Tests marked (2) start two replicas on the same
   database.
 - **Races:** tests stop at a fixed point with a database lock or a barrier, never with a delay.
 - **Client:** test 9 also runs with a real `mvn` in the client E2E suite. The runtime test sends the same
   requests, so every push covers them.
 - **Order:** tests come before the new code. A first set of 17 tests (25 with the Raw and Maven variants)
-  already runs on `a79b418e`, on both databases. They are not pushed yet. The reviewed cases fail there as described.
+  ran on `a79b418e`, on both databases, and the reviewed cases failed there as described. They are now
+  part of `StagingRuntimeContract`.
 - **Mocks:** unit tests with mocks remain for input validation and error messages. They do not count as
   proof of a guarantee.
 

@@ -2,12 +2,11 @@ package com.github.klboke.kkrepo.server.staging;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,17 +32,16 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingManifestRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingReportRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingRepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
-import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
-import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
+import com.github.klboke.kkrepo.server.security.SecurityPayloads.UserView;
+import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import com.github.klboke.kkrepo.staging.StagingContentAdapter;
 import com.github.klboke.kkrepo.staging.StagingService;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -177,11 +175,10 @@ class StagingServiceTest {
     fixture.service.freeze(1L, ALICE, "127.0.0.1");
 
     assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
-    assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
     ArgumentCaptor<StagingManifestRecord> manifest =
         ArgumentCaptor.forClass(StagingManifestRecord.class);
     verify(fixture.staging).insertManifest(manifest.capture());
-    assertEquals(fixture.manifestSha256(List.of(item)), manifest.getValue().manifestSha256());
+    assertEquals(StagingServiceImpl.sha256Hex(StagingServiceImpl.manifestText(List.of(item), Map.of(1L, "raw"))), manifest.getValue().manifestSha256());
     assertTrue(manifest.getValue().manifest().contains("docs/a.bin"));
     assertEquals(1, manifest.getValue().itemCount());
   }
@@ -195,8 +192,8 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositories(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset("c".repeat(64), 6L)));
+    AssetRecord live = fixture.liveAsset("c".repeat(64), 6L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
 
     ResponseStatusException error = assertThrows(ResponseStatusException.class,
         () -> fixture.service.freeze(1L, ALICE, "127.0.0.1"));
@@ -215,9 +212,8 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositories(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset(SHA, 5L)));
-    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, SHA, 5L)));
+    AssetRecord live = fixture.liveAsset(SHA, 5L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
     when(fixture.staging.findManifestBySession(1L)).thenReturn(Optional.empty());
 
     fixture.service.freeze(1L, ALICE, "127.0.0.1");
@@ -250,8 +246,8 @@ class StagingServiceTest {
 
     fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
     StagingItemRecord item = fixture.item(StagingDao.ITEM_ADD, null, null);
+    fixture.frozenManifest(List.of(item));
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
-    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
     when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.empty());
 
@@ -261,7 +257,6 @@ class StagingServiceTest {
     assertEquals(StagingDao.REPORT_PREFLIGHT, report.kind());
     // Preflight stores a report and changes no state.
     assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
-    verify(fixture.staging, never()).updateItemStatus(anyLong(), anyString());
     verify(fixture.staging).insertReport(any());
   }
 
@@ -270,16 +265,16 @@ class StagingServiceTest {
     Fixture fixture = new Fixture();
     fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
     StagingItemRecord item = fixture.item(StagingDao.ITEM_ADD, SHA, 5L);
+    fixture.frozenManifest(List.of(item));
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
-    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset("b".repeat(64), 5L)));
+    AssetRecord live = fixture.liveAsset("b".repeat(64), 5L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
 
     StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
 
     assertFalse(report.successful());
-    assertTrue(report.error().contains("different live asset"));
+    assertTrue(report.error().contains("different live file"));
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -295,14 +290,8 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositoriesShared(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.security.findUser("Local", "alice")).thenReturn(Optional.of(mock()));
-    when(fixture.security.decide(any(), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.allow());
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
     when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.empty());
-    when(fixture.rawHosted.linkInternalBlobWithComponentAtBrowsePathIfAbsent(
-        any(), eq("docs/a.bin"), any(), any(), any(), any(), any(), any()))
-        .thenReturn(true);
 
     StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
 
@@ -310,8 +299,8 @@ class StagingServiceTest {
     assertEquals(StagingDao.REPORT_PROMOTION, report.kind());
     assertEquals("added", report.items().get(0).get("result"));
     assertEquals(StagingDao.SESSION_PROMOTED, fixture.session.get().state());
-    verify(fixture.rawHosted).linkInternalBlobWithComponentAtBrowsePathIfAbsent(
-        any(), eq("docs/a.bin"), any(), any(), any(), any(), any(), any());
+    verify(fixture.raw).publish(fixture.runtime, item, fixture.blob(11L, SHA, 5L), false);
+    verify(fixture.raw).published(fixture.runtime, List.of(item));
     verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, item.id());
     verify(fixture.staging).deleteItems(1L);
     verify(fixture.staging).removeRepositories(1L);
@@ -326,21 +315,15 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositoriesShared(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.security.findUser("Local", "alice")).thenReturn(Optional.of(mock()));
-    when(fixture.security.decide(any(), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.allow());
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset(SHA, 5L)));
-    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
-    when(fixture.rawHosted.linkInternalBlobWithComponentAtBrowsePathIfAbsent(
-        any(), anyString(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(false);
+    AssetRecord live = fixture.liveAsset(SHA, 5L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
 
     StagingService.StagingReport report = fixture.service.promote(1L, ALICE, "127.0.0.1");
 
     assertTrue(report.successful());
     assertEquals("unchanged", report.items().get(0).get("result"));
+    verify(fixture.raw, never()).publish(any(), any(), any(), anyBoolean());
     verify(fixture.staging).deleteItems(1L);
     verify(fixture.staging).removeRepositories(1L);
   }
@@ -354,14 +337,8 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositoriesShared(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.security.findUser("Local", "alice")).thenReturn(Optional.of(mock()));
-    when(fixture.security.decide(any(), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.allow());
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
     when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.empty());
-    when(fixture.rawHosted.linkInternalBlobWithComponentAtBrowsePathIfAbsent(
-        any(), anyString(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(true);
 
     fixture.service.promote(1L, ALICE, "127.0.0.1");
 
@@ -384,7 +361,6 @@ class StagingServiceTest {
 
     assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
     assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
-    verify(fixture.staging, never()).updateItemStatus(anyLong(), anyString());
   }
 
   @Test
@@ -396,13 +372,10 @@ class StagingServiceTest {
     when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.lockRepositoriesShared(anyCollection())).thenReturn(List.of(1L));
-    when(fixture.security.findUser("Local", "alice")).thenReturn(Optional.of(mock()));
-    when(fixture.security.decide(any(), any(RepositoryPermission.class)))
-        .thenReturn(AccessDecision.allow());
     when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
     // An ADD whose path is owned by different live content is a conflict.
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset("b".repeat(64), 5L)));
+    AssetRecord live = fixture.liveAsset("b".repeat(64), 5L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
 
     ResponseStatusException error = assertThrows(ResponseStatusException.class,
         () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
@@ -435,8 +408,115 @@ class StagingServiceTest {
     assertTrue(String.valueOf(error.getReason()).contains("no longer has the right"),
         "reason was: " + error.getReason());
     assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
-    verify(fixture.rawHosted, never()).linkInternalBlobWithComponentAtBrowsePathIfAbsent(
-        any(), anyString(), any(), any(), any(), any(), any(), any());
+    verify(fixture.raw, never()).publish(any(), any(), any(), anyBoolean());
+  }
+
+  @Test
+  void promotionNamesTheFrozenFileWhoseRowIsMissing() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
+    fixture.frozenManifest(List.of(fixture.item(StagingDao.ITEM_ADD, null, null)));
+    when(fixture.staging.listItems(1L)).thenReturn(List.of());
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    assertTrue(error.getReason().contains("raw/docs/a.bin"), error.getReason());
+    ArgumentCaptor<StagingReportRecord> report = ArgumentCaptor.forClass(StagingReportRecord.class);
+    verify(fixture.staging).insertReport(report.capture());
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) report.getValue().report().get("items")).get(0);
+    assertEquals("docs/a.bin", row.get("path"));
+    assertEquals("ADD", row.get("action"));
+    assertEquals("conflict", row.get("result"));
+  }
+
+  @Test
+  void promotionRefusesARowThatTheManifestDoesNotHold() {
+    Fixture fixture = new Fixture();
+    fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
+    fixture.frozenManifest(List.of());
+    when(fixture.staging.listItems(1L))
+        .thenReturn(List.of(fixture.item(StagingDao.ITEM_ADD, null, null)));
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class,
+        () -> fixture.service.promote(1L, ALICE, "127.0.0.1"));
+
+    assertTrue(error.getReason().contains("not part of the frozen manifest"), error.getReason());
+    verify(fixture.raw, never()).publish(any(), any(), any(), anyBoolean());
+  }
+
+  /** The live upload commits between the check of an absent path and the insert. */
+  @Test
+  void anAdditionThatLosesTheInsertIsUnchangedOrAConflictButNeverOverwrites() {
+    for (String winner : List.of(SHA, "b".repeat(64))) {
+      Fixture fixture = new Fixture();
+      fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
+      StagingItemRecord item = fixture.item(StagingDao.ITEM_ADD, null, null);
+      fixture.frozenManifest(List.of(item));
+      when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+      when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
+      AssetRecord live = fixture.liveAsset(winner, 5L);
+      when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
+          .thenReturn(Optional.empty(), Optional.of(live));
+      when(fixture.raw.publish(any(), any(), any(), eq(false))).thenReturn(false);
+
+      if (winner.equals(SHA)) {
+        var report = fixture.service.promote(1L, ALICE, "127.0.0.1");
+        assertEquals("unchanged", report.items().get(0).get("result"));
+      } else {
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> fixture.service.promote(1L, ALICE, "127.0.0.1")).getStatusCode());
+        assertEquals(StagingDao.SESSION_FROZEN, fixture.session.get().state());
+      }
+      verify(fixture.raw, never()).publish(any(), any(), any(), eq(true));
+    }
+  }
+
+  @Test
+  void preflightNamesTheReasonWhyAFrozenFileCannotBePublished() {
+    Map<String, java.util.function.Consumer<Fixture>> changes = Map.of(
+        "not part of this staging session",
+        fixture -> when(fixture.staging.listRepositories(1L)).thenReturn(List.of()),
+        "The first release stages",
+        fixture -> when(fixture.repositories.findByIds(any())).thenReturn(List.of(new RepositoryRecord(
+            1L, "raw", RepositoryFormat.NPM, RepositoryType.HOSTED, "npm-hosted", true,
+            1L, null, null, null, null, "ALLOW", true, Map.of()))),
+        "staged blob is missing",
+        fixture -> when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.empty()),
+        "changed after it was staged",
+        fixture -> {
+          AssetRecord live = fixture.liveAsset("c".repeat(64), 5L);
+          when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
+        });
+    changes.forEach((reason, change) -> {
+      Fixture fixture = new Fixture();
+      fixture.session.set(fixture.session(StagingDao.SESSION_FROZEN, 1));
+      StagingItemRecord item = fixture.item(StagingDao.ITEM_REPLACE, "b".repeat(64), 5L);
+      fixture.frozenManifest(List.of(item));
+      when(fixture.staging.listItems(1L)).thenReturn(List.of(item));
+      when(fixture.assets.lockLiveBlobById(11L)).thenReturn(Optional.of(fixture.blob(11L, SHA, 5L)));
+      change.accept(fixture);
+
+      StagingService.StagingReport report = fixture.service.preflight(1L, ALICE, "127.0.0.1");
+
+      assertFalse(report.successful());
+      assertTrue(report.error().contains(reason), report.error());
+    });
+  }
+
+  @Test
+  void theManifestKeepsOneLinePerFileWhateverItsPathHolds() {
+    StagingItemRecord item = new Fixture().item(StagingDao.ITEM_ADD, null, null);
+    StagingItemRecord odd = new StagingItemRecord(
+        item.id(), 1L, 1L, item.format(), "a\nb\r\u001Fc\\d", item.logicalPathHash(), item.action(),
+        item.status(), 1L, 11L, item.contentType(), 5L, SHA, item.md5(), item.sha1(), "a", null, null,
+        item.attributes(), item.createdAt(), item.updatedAt());
+
+    String manifest = StagingServiceImpl.manifestText(List.of(odd, item), Map.of(1L, "raw"));
+
+    assertEquals(2, manifest.lines().count());
+    assertTrue(manifest.contains("a\\nb\\r\\u001Fc\\\\d"), manifest);
   }
 
   @Test
@@ -464,13 +544,12 @@ class StagingServiceTest {
     when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
     when(fixture.staging.findItem(eq(1L), eq(1L), any())).thenReturn(Optional.empty());
     when(fixture.staging.countItems(1L)).thenReturn(0L);
-    when(fixture.assets.findAssetByPath(1L, "docs/a.bin"))
-        .thenReturn(Optional.of(fixture.liveAsset("b".repeat(64), 5L)));
-    when(fixture.assets.findBlobById(20L)).thenReturn(Optional.of(fixture.blob(20L, "b".repeat(64), 5L)));
-    StagedBlob stagedBlob = fixture.stagedBlob();
-    when(fixture.rawHosted.storeStagedBlob(
-        any(), eq("docs/a.bin"), any(), any(), any(), eq("alice"), eq("127.0.0.1")))
-        .thenReturn(stagedBlob.record);
+    AssetRecord live = fixture.liveAsset("b".repeat(64), 5L);
+    when(fixture.assets.findAssetByPath(1L, "docs/a.bin")).thenReturn(Optional.of(live));
+    when(fixture.raw.stage(
+        any(), eq("docs/a.bin"), any(), eq("text/plain"), eq("alice"), eq("127.0.0.1")))
+        .thenReturn(Optional.of(new StagingContentAdapter.StagedUpload(
+            fixture.blob(30L, "e".repeat(64), 4L), "docs/a.bin", "text/plain")));
     when(fixture.blobReferences.retain(anyString(), anyLong(), anyLong())).thenReturn(true);
     when(fixture.staging.tryInsertItem(any())).thenReturn(OptionalLong.of(3L));
     MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/staging/1/repository/raw/docs/a.bin");
@@ -493,6 +572,27 @@ class StagingServiceTest {
     assertEquals("alice", stored.getValue().attributes().get("stagedBy"));
   }
 
+  /** Garbage collection may win against an upload that reused a stored blob. */
+  @Test
+  void anUploadWhoseBlobWasCollectedIsRefused() {
+    Fixture fixture = new Fixture();
+    when(fixture.staging.hasRepository(1L, 1L)).thenReturn(true);
+    when(fixture.raw.stage(any(), any(), any(), any(), any(), any()))
+        .thenReturn(Optional.of(new StagingContentAdapter.StagedUpload(
+            fixture.blob(30L, SHA, 5L), "docs/a.bin", "text/plain")));
+    when(fixture.staging.tryInsertItem(any())).thenReturn(OptionalLong.of(3L));
+    for (boolean collectedLater : List.of(false, true)) {
+      when(fixture.blobReferences.retain(anyString(), anyLong(), anyLong()))
+          .thenReturn(collectedLater, false);
+      assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+          () -> fixture.service.putRequest(fixture.runtime, "1", "docs/a.bin",
+              new MockHttpServletRequest("PUT", "/"), ALICE, "127.0.0.1")).getStatusCode());
+    }
+    // The second upload held the temporary reference, and gave it back.
+    verify(fixture.blobReferences).release(
+        eq(StagingServiceImpl.UPLOAD_BLOB_OWNER_TYPE), anyLong(), eq(30L));
+  }
+
   @Test
   void stagedUploadBeyondTheItemBudgetIsRefusedWithoutStoringAnything() {
     Fixture fixture = new Fixture();
@@ -513,8 +613,7 @@ class StagingServiceTest {
         });
 
     assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
-    verify(fixture.rawHosted, never()).storeStagedBlob(
-        any(), anyString(), any(), any(), any(), any(), any());
+    verify(fixture.raw, never()).stage(any(), anyString(), any(), any(), any(), any());
   }
 
   @Test
@@ -557,8 +656,6 @@ class StagingServiceTest {
     verify(fixture.blobReferences).releaseOwner(StagingServiceImpl.BLOB_OWNER_TYPE, item.id());
     verify(fixture.staging).deleteItems(1L);
     verify(fixture.staging).removeRepositories(1L);
-    // The manifest row is part of the history and is never removed with the session.
-    verify(fixture.staging, never()).deleteSession(anyLong());
   }
 
   @Test
@@ -587,11 +684,9 @@ class StagingServiceTest {
     final AssetDao assets = mock(AssetDao.class);
     final BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
     final RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
-    final RawHostedService rawHosted = mock(RawHostedService.class);
-    final BlobStorageRegistry blobStorageRegistry = mock(BlobStorageRegistry.class);
+    final StagingContentAdapter raw = mock(StagingContentAdapter.class);
     final SecurityAuditDao audit = mock(SecurityAuditDao.class);
     final SecurityManagementService security = mock(SecurityManagementService.class);
-    final RepositoryService repositoryService = mock(RepositoryService.class);
     final RepositoryRecord repository = new RepositoryRecord(
         1L, "raw", RepositoryFormat.RAW, RepositoryType.HOSTED, "raw-hosted", true,
         1L, null, null, null, null, "ALLOW", true, Map.of());
@@ -639,34 +734,35 @@ class StagingServiceTest {
           .thenReturn(AccessDecision.allow());
       when(repositories.findById(1L)).thenReturn(Optional.of(repository));
       when(runtimes.resolve(repository)).thenReturn(Optional.of(runtime));
-      StagingContentAdapter maven = new StagingContentAdapter() {
-        @Override
-        public boolean supports(RepositoryFormat format) {
-          return format == RepositoryFormat.MAVEN2;
-        }
-
-        @Override
-        public Optional<String> normalizePath(String rawPath) {
-          return Optional.ofNullable(rawPath);
-        }
-
-        @Override
-        public StagedUpload stage(
-            RepositoryRuntime ignored, String path, java.io.InputStream body, String type,
-            String actor, String ip) {
-          throw new UnsupportedOperationException();
-        }
-      };
+      when(repositories.findByIds(any())).thenReturn(List.of(repository));
+      when(staging.listRepositories(1L)).thenReturn(List.of(
+          new StagingRepositoryRecord(1L, 1L, RepositoryFormat.RAW, Instant.EPOCH)));
+      when(assets.findAssetByPathForUpdate(anyLong(), anyString())).thenAnswer(invocation ->
+          assets.findAssetByPath(invocation.getArgument(0), invocation.getArgument(1)));
+      when(assets.findBlobById(11L)).thenReturn(Optional.of(blob(11L, SHA, 5L)));
+      UserView user = mock(UserView.class);
+      when(user.status()).thenReturn("active");
+      when(security.findUser("Local", "alice")).thenReturn(Optional.of(user));
+      when(security.decideAllFresh(any(), any())).thenAnswer(invocation -> {
+        java.util.Collection<RepositoryPermission> asked = invocation.getArgument(1);
+        return asked.stream().collect(java.util.stream.Collectors.toMap(
+            permission -> permission, permission -> AccessDecision.allow()));
+      });
+      when(raw.supports(RepositoryFormat.RAW)).thenReturn(true);
+      when(raw.normalizePath(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+      when(raw.publish(any(), any(), any(), anyBoolean())).thenReturn(true);
+      StagingContentAdapter maven = mock(StagingContentAdapter.class);
+      when(maven.supports(RepositoryFormat.MAVEN2)).thenReturn(true);
+      PlatformTransactionManager transactions = new NoOpTransactionManager();
       service = new StagingServiceImpl(
-          staging, repositories, assets, blobReferences, runtimes, rawHosted,
-          blobStorageRegistry, audit, security, List.of(maven),
-          new NoOpTransactionManager(), 100);
+          staging, repositories, assets, blobReferences, runtimes, audit, security,
+          List.of(raw, maven), transactions, new TransientTransactionRetry(transactions, 1, 0), 100);
     }
 
     void frozenManifest(List<StagingItemRecord> items) {
+      String text = StagingServiceImpl.manifestText(items, Map.of(1L, "raw"));
       when(staging.lockManifestBySession(1L)).thenReturn(Optional.of(
-          new StagingManifestRecord(9L, 1L, manifestSha256(items), manifestSha256(items),
-              items.size(), Instant.now())));
+          new StagingManifestRecord(9L, 1L, StagingServiceImpl.sha256Hex(text), text, items.size(), Instant.now())));
     }
 
     StagingItemRecord item(String action, String expectedSha, Long expectedSize) {
@@ -678,18 +774,15 @@ class StagingServiceTest {
     }
 
     AssetBlobRecord blob(long id, String sha, long size) {
-      Instant now = Instant.now();
+      Instant now = Instant.EPOCH;
       return new AssetBlobRecord(
-          id, 1L, "blob-" + id, new byte[32], "objects/" + id, new byte[32],
+          id, 1L, "blob-" + id, null, "objects/" + id, null,
           "d".repeat(40), sha, "c".repeat(32), size, "text/plain", "alice",
           "127.0.0.1", now, now, Map.of());
     }
 
-    StagedBlob stagedBlob() {
-      return new StagedBlob(blob(30L, "e".repeat(64), 4L), "e".repeat(64));
-    }
-
     AssetRecord liveAsset(String sha, long size) {
+      when(assets.findBlobById(20L)).thenReturn(Optional.of(blob(20L, sha, size)));
       return new AssetRecord(
           20L, 1L, null, 20L, RepositoryFormat.RAW, "docs/a.bin", null, "docs/a.bin", "raw",
           "text/plain", size, null, Instant.EPOCH, Map.of());
@@ -710,36 +803,6 @@ class StagingServiceTest {
           current.attributes());
     }
 
-    String manifestSha256(List<StagingItemRecord> items) {
-      StringBuilder manifest = new StringBuilder();
-      for (StagingItemRecord item : items.stream()
-          .sorted(java.util.Comparator.comparingLong(StagingItemRecord::repositoryId)
-              .thenComparing(StagingItemRecord::logicalPath))
-          .toList()) {
-        manifest.append("item").append('\u001F')
-            .append(item.repositoryId()).append('\u001F')
-            .append(item.format() == null ? "" : item.format().id()).append('\u001F')
-            .append(item.logicalPath()).append('\u001F')
-            .append(item.action()).append('\u001F')
-            .append(item.assetBlobId() == null ? "" : item.assetBlobId()).append('\u001F')
-            .append(item.sha256() == null ? "" : item.sha256()).append('\u001F')
-            .append(item.size() == null ? "" : item.size()).append('\u001F')
-            .append(item.contentType() == null ? "" : item.contentType()).append('\u001F')
-            .append("expected=").append(item.expectedSha256() == null ? "absent" : item.expectedSha256())
-            .append(item.expectedSize() == null ? "" : "@" + item.expectedSize())
-            .append('\n');
-      }
-      try {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        return java.util.HexFormat.of().formatHex(
-            digest.digest(manifest.toString().getBytes(StandardCharsets.UTF_8)));
-      } catch (Exception e) {
-        throw new IllegalStateException(e);
-      }
-    }
-  }
-
-  private record StagedBlob(AssetBlobRecord record, String sha) {
   }
 
   /** Minimal platform transaction manager: no database, real propagation semantics. */

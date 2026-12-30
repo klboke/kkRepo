@@ -1,66 +1,49 @@
 package com.github.klboke.kkrepo.server.maven;
 
-import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
-
 import com.github.klboke.kkrepo.core.RepositoryFormat;
-import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
-import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
+import com.github.klboke.kkrepo.protocol.maven.MavenConstants;
 import com.github.klboke.kkrepo.protocol.maven.MavenContentType;
-import com.github.klboke.kkrepo.protocol.maven.metadata.Maven2Metadata;
 import com.github.klboke.kkrepo.protocol.maven.metadata.MavenMetadataXml;
-import com.github.klboke.kkrepo.protocol.maven.metadata.MavenVersionComparator;
 import com.github.klboke.kkrepo.protocol.maven.path.Coordinates;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
-import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
-import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
-import com.github.klboke.kkrepo.staging.StagingBlobSource;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
+import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.staging.StagingContentAdapter;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Staged Maven publication.
  *
- * <p>Staging only retains the uploaded bytes. Promotion replays the normal Maven writer, which
- * applies layout/version policy and rebuilds generated metadata exactly like a live PUT.
+ * <p>Like an ordinary PUT, promotion only publishes the requested path: checksum siblings are files
+ * that the client uploads. The version list of an artifact is never staged, because freezing it
+ * would drop the versions that other releases add in the meantime.
  */
 @Component
 final class MavenStagingContentAdapter implements StagingContentAdapter {
+  private static final int MAX_METADATA_BYTES = 4 * 1024 * 1024;
+
   private final MavenPathParser parser = new MavenPathParser();
-  private final RawHostedService hosted;
-  private final MavenHostedService mavenHosted;
-  private final StagingDao staging;
-  private final ComponentDao components;
+  private final RawHostedService blobs;
+  private final MavenHostedService hosted;
 
-  MavenStagingContentAdapter(RawHostedService hosted, MavenHostedService mavenHosted) {
-    this(hosted, mavenHosted, null, null);
-  }
-
-  @org.springframework.beans.factory.annotation.Autowired
-  MavenStagingContentAdapter(
-      RawHostedService hosted,
-      MavenHostedService mavenHosted,
-      StagingDao staging,
-      ComponentDao components) {
+  MavenStagingContentAdapter(RawHostedService blobs, MavenHostedService hosted) {
+    this.blobs = blobs;
     this.hosted = hosted;
-    this.mavenHosted = mavenHosted;
-    this.staging = staging;
-    this.components = components;
   }
 
   @Override
@@ -69,114 +52,99 @@ final class MavenStagingContentAdapter implements StagingContentAdapter {
   }
 
   @Override
-  public Optional<String> normalizePath(String rawPath) {
-    try {
-      MavenPath path = parser.parsePath(rawPath);
-      return Optional.of(path.path());
-    } catch (IllegalArgumentException invalid) {
+  public String normalizePath(String rawPath) {
+    if (rawPath == null || rawPath.isEmpty()) {
+      throw new RepositoryExceptions.NotFoundException("Missing path");
+    }
+    return parser.parsePath(rawPath).path();
+  }
+
+  @Override
+  public Optional<StagedUpload> stage(RepositoryRuntime runtime, String requestedPath,
+      InputStream body, String contentType, String actor, String ip) {
+    MavenPath path = parser.parsePath(normalizePath(requestedPath));
+    hosted.enforcePath(runtime, path);
+    if (path.fileName().startsWith(MavenConstants.METADATA_FILENAME)) {
+      discardMetadata(path, body);
       return Optional.empty();
     }
+    String type = contentType != null ? contentType : MavenContentType.forFileName(path.fileName());
+    AssetBlobRecord blob = blobs.storeStagedBlob(runtime, path.path(), body, type, actor, ip);
+    return Optional.of(new StagedUpload(blob, path.path(), type));
   }
 
-  @Override
-  public StagedUpload stage(
-      RepositoryRuntime runtime,
-      String requestedPath,
-      InputStream body,
-      String contentType,
-      String actor,
-      String ip) {
-    String path = normalizePath(requestedPath)
-        .orElseThrow(() -> new RepositoryExceptions.BadRequestException("Invalid Maven path"));
-    AssetBlobRecord blob = hosted.storeStagedBlob(
-        runtime, path, body, contentType, Map.of(), actor, ip);
-    Map<String, Object> attributes = new LinkedHashMap<>();
-    Coordinates coordinates = parser.parsePath(path).coordinates();
-    if (coordinates != null) {
-      attributes.put("mavenGroupId", coordinates.groupId());
-      attributes.put("mavenArtifactId", coordinates.artifactId());
-      attributes.put("mavenVersion", coordinates.version());
-      attributes.put("mavenSnapshot", coordinates.snapshot());
-    }
-    return new StagedUpload(blob, path, contentType, attributes);
-  }
-
-  @Override
-  public Optional<RepositoryResponse> generatedMetadata(
-      RepositoryRuntime runtime, long sessionId, String rawPath, boolean headOnly) {
-    if (staging == null || components == null) return Optional.empty();
-    MavenPath path = parser.parsePath(rawPath);
-    if (!parser.isRepositoryMetadata(path)) return Optional.empty();
-    String suffix = "/maven-metadata.xml";
-    String base = path.path().substring(0, path.path().length() - suffix.length());
-    String[] parts = base.split("/");
-    if (parts.length < 2 || parts[parts.length - 1].endsWith("SNAPSHOT")) {
-      return Optional.empty();
-    }
-    String artifactId = parts[parts.length - 1];
-    String groupId = String.join(".", java.util.Arrays.copyOf(parts, parts.length - 1));
-    List<String> versions = new ArrayList<>();
-    for (ComponentRecord component : components.listByGa(runtime.id(), groupId, artifactId)) {
-      if (component.version() != null) versions.add(component.version());
-    }
-    for (StagingItemRecord item : staging.listItems(sessionId)) {
-      if (item.repositoryId() != runtime.id()
-          || item.format() != RepositoryFormat.MAVEN2) {
-        continue;
-      }
-      Object group = item.attributes().get("mavenGroupId");
-      Object artifact = item.attributes().get("mavenArtifactId");
-      Object version = item.attributes().get("mavenVersion");
-      if (version != null && groupId.equals(String.valueOf(group))
-          && artifactId.equals(String.valueOf(artifact))) {
-        versions.add(String.valueOf(version));
-      }
-    }
-    versions = versions.stream().distinct().toList();
-    if (versions.isEmpty()) return Optional.empty();
-    List<String> sorted = new ArrayList<>(versions);
-    sorted.sort(MavenVersionComparator.INSTANCE);
-    String latest = sorted.get(sorted.size() - 1);
-    String release = null;
-    for (int i = sorted.size() - 1; i >= 0; i--) {
-      if (!sorted.get(i).endsWith("SNAPSHOT")) {
-        release = sorted.get(i);
-        break;
-      }
-    }
-    byte[] xml = MavenMetadataXml.write(Maven2Metadata.artifactLevel(
-        Instant.now(), groupId, artifactId, latest, release, sorted));
-    String etag = sha1(xml);
-    if (headOnly) {
-      return Optional.of(RepositoryResponse.noBody(
-          200, xml.length, MavenContentType.XML, etag, Instant.now()));
-    }
-    return Optional.of(RepositoryResponse.ok(
-        new ByteArrayInputStream(xml), xml.length, MavenContentType.XML, etag, Instant.now()));
-  }
-
-  private static String sha1(byte[] bytes) {
+  /** Accepts only metadata that the server generates itself after promotion. */
+  private void discardMetadata(MavenPath path, InputStream body) {
+    if (!hosted.isArtifactMetadata(path)) throw unsupportedMetadata(path);
     try {
-      return java.util.HexFormat.of().formatHex(
-          MessageDigest.getInstance("SHA-1").digest(bytes));
-    } catch (java.security.NoSuchAlgorithmException error) {
-      throw new IllegalStateException(error);
-    }
-  }
-
-  @Override
-  public Optional<String> promote(
-      RepositoryRuntime runtime,
-      com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord item,
-      StagingBlobSource source,
-      String actor,
-      String ip) {
-    try (InputStream body = source.open()) {
-      mavenHosted.put(
-          runtime, parser.parsePath(item.logicalPath()), body, item.contentType(), actor, ip);
-      return Optional.of("published");
+      if (path.isHash()) {
+        body.transferTo(OutputStream.nullOutputStream());
+        return;
+      }
+      byte[] xml = body.readNBytes(MAX_METADATA_BYTES + 1);
+      if (xml.length > MAX_METADATA_BYTES) {
+        throw new RepositoryExceptions.BadRequestException("Maven metadata is too large");
+      }
+      // A group and an artifact can share this path. Only the content tells plugin metadata apart.
+      MavenMetadataXml.Parsed metadata;
+      try {
+        metadata = MavenMetadataXml.read(xml);
+      } catch (IOException invalid) {
+        throw new RepositoryExceptions.BadRequestException("Invalid Maven metadata: " + path.path());
+      }
+      if (metadata.artifactId == null || !metadata.plugins.isEmpty()) {
+        throw unsupportedMetadata(path);
+      }
     } catch (IOException error) {
       throw new UncheckedIOException(error);
     }
+  }
+
+  private static ResponseStatusException unsupportedMetadata(MavenPath path) {
+    return new ResponseStatusException(HttpStatus.CONFLICT,
+        "Staging only supports the metadata of an artifact, not " + path.path());
+  }
+
+  @Override
+  public String refusal(RepositoryRuntime runtime, String path, boolean exists) {
+    MavenPath parsed = parser.parsePath(path);
+    try {
+      hosted.enforcePath(runtime, parsed);
+    } catch (RepositoryExceptions.LayoutPolicyViolation
+        | RepositoryExceptions.VersionPolicyViolation refused) {
+      return refused.getMessage();
+    }
+    return hosted.canWrite(runtime, parsed, exists)
+        ? null : "Write policy " + runtime.writePolicy() + " forbids writing " + path;
+  }
+
+  @Override
+  public boolean publish(
+      RepositoryRuntime runtime, StagingItemRecord item, AssetBlobRecord blob, boolean replace) {
+    return hosted.linkBlob(
+        runtime, parser.parsePath(item.logicalPath()), blob, item.contentType(), replace);
+  }
+
+  @Override
+  public void published(RepositoryRuntime runtime, Collection<StagingItemRecord> items) {
+    artifacts(items).values().forEach(path -> hosted.rebuildArtifactMetadata(runtime, path));
+  }
+
+  @Override
+  public Set<String> generatedPaths(Collection<StagingItemRecord> items) {
+    return artifacts(items).keySet();
+  }
+
+  /** One file of each artifact, by the path of its version list. */
+  private Map<String, MavenPath> artifacts(Collection<StagingItemRecord> items) {
+    Map<String, MavenPath> artifacts = new LinkedHashMap<>();
+    for (StagingItemRecord item : items) {
+      MavenPath path = parser.parsePath(item.logicalPath());
+      Coordinates coordinates = path.coordinates();
+      if (coordinates == null || path.isSubordinate()) continue;
+      artifacts.putIfAbsent(coordinates.groupId().replace('.', '/') + "/"
+          + coordinates.artifactId() + "/" + MavenConstants.METADATA_FILENAME, path);
+    }
+    return artifacts;
   }
 }

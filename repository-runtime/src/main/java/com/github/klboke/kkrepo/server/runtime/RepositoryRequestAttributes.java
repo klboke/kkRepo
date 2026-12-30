@@ -30,5 +30,9 @@ public final class RepositoryRequestAttributes {
   public static final String STAGING_SESSION_RECORD =
       "com.github.klboke.kkrepo.server.security.RepositorySecurityFilter.STAGING_SESSION_RECORD";
 
+  /** {@code ContentView} of a session-URL request. */
+  public static final String CONTENT_VIEW =
+      "com.github.klboke.kkrepo.staging.ContentView";
+
   private RepositoryRequestAttributes() {}
 }

@@ -139,7 +139,14 @@ public class MetadataRebuildWorker {
     AssetRecord asset = assetDao.findAssetByPath(runtime.id(), metadataPath).orElse(null);
     return asset != null
         && asset.lastUpdatedAt() != null
-        && asset.lastUpdatedAt().isAfter(claim.requestedAt());
+        && asset.lastUpdatedAt().isAfter(claim.requestedAt())
+        && !generated(asset);
+  }
+
+  /** An earlier rebuild cannot know the versions of a marker that was still uncommitted. */
+  private boolean generated(AssetRecord metadata) {
+    return metadata.assetBlobId() != null && assetDao.findBlobById(metadata.assetBlobId())
+        .filter(blob -> "system".equals(blob.createdBy())).isPresent();
   }
 
   private String metadataPath(MetadataRebuildScope.Parsed scope) {

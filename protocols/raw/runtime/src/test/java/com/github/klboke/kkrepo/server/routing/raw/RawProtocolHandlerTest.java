@@ -24,6 +24,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -45,7 +46,7 @@ class RawProtocolHandlerTest {
     var request = request(RepositoryType.HOSTED, HttpMethod.GET, "/a%20b");
     request.servletRequest().setAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH, "a b");
     byte[] bytes = {1, 2, 3};
-    when(hosted.get(request.runtime(), "a b", false)).thenReturn(RepositoryResponse.ok(
+    when(hosted.get(request.runtime(), "a b", false, ContentView.LIVE)).thenReturn(RepositoryResponse.ok(
         () -> new ByteArrayInputStream(bytes), bytes.length, "application/octet-stream", "\"v1\"", null));
 
     var response = handler.handle(request);
@@ -72,6 +73,22 @@ class RawProtocolHandlerTest {
     when(group.get(root.runtime(), "", true)).thenReturn(RepositoryResponse.noBody(200));
     assertEquals(200, handler.handle(root).getStatusCode().value());
     verifyNoInteractions(hosted);
+  }
+
+  /** A session request that lost its view must not read live content. */
+  @Test
+  void aSessionRequestReadsThroughItsViewOrFails() throws Exception {
+    var request = request(RepositoryType.HOSTED, HttpMethod.GET, "/file");
+    var servlet = request.servletRequest();
+    servlet.setAttribute(RepositoryRequestAttributes.STAGING_SESSION_KEY, "7");
+    servlet.setAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH, "file");
+    assertThrows(IllegalStateException.class, () -> handler.handle(request));
+    verifyNoInteractions(hosted);
+
+    ContentView view = mock(ContentView.class);
+    servlet.setAttribute(RepositoryRequestAttributes.CONTENT_VIEW, view);
+    when(hosted.get(request.runtime(), "file", false, view)).thenReturn(RepositoryResponse.noBody(200));
+    assertEquals(200, handler.handle(request).getStatusCode().value());
   }
 
   @Test

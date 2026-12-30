@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StagingDao;
 import com.github.klboke.kkrepo.server.BlobStoresController;
@@ -27,10 +26,6 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -39,8 +34,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 /**
  * End-to-end staging guarantees over real HTTP and real databases: the session URL, freeze,
- * preflight, promotion as one transaction, the fail-closed rules, and both orderings of the
- * deletion race against session registration. Runs on MySQL and PostgreSQL in the regular CI job.
+ * preflight, promotion as one transaction and the fail-closed rules. Runs on MySQL and PostgreSQL
+ * in the regular CI job. {@link StagingRuntimeContract} covers races, on two replicas.
  *
  * <p>Real Maven deploy and resolution with a real client belongs to the client E2E suite; the
  * HTTP requests below are the same ones {@code mvn deploy} sends.
@@ -54,13 +49,11 @@ class StagingRuntimeTest {
   private static final String GROUP = "raw-staging-group";
   private static final String RAW_RULES = "raw-session-rules";
   private static final String RAW_EXPIRY = "raw-expiring";
-  private static final String RAW_RACE = "raw-racing";
 
   @TempDir Path directory;
-  private final ExecutorService executor = Executors.newCachedThreadPool();
 
   @Test
-  void mysqlRunsAFullSessionAndBothDeletionRaceOrderings() throws Exception {
+  void mysqlRunsAFullSession() throws Exception {
     try (var database = new org.testcontainers.mysql.MySQLContainer("mysql:8.0")
         .withDatabaseName("kkrepo").withUsername("kkrepo").withPassword("kkrepo")) {
       database.start();
@@ -70,7 +63,7 @@ class StagingRuntimeTest {
   }
 
   @Test
-  void postgresRunsAFullSessionAndBothDeletionRaceOrderings() throws Exception {
+  void postgresRunsAFullSession() throws Exception {
     try (var database = new org.testcontainers.postgresql.PostgreSQLContainer("postgres:12")
         .withDatabaseName("kkrepo").withUsername("kkrepo").withPassword("kkrepo")) {
       database.start();
@@ -116,9 +109,6 @@ class StagingRuntimeTest {
       sessionUrlFailureTable(client, app, repositories);
       createRaw(repositories, RAW_EXPIRY);
       expiredSessionsAreCancelledWithoutPublishing(client, app);
-      deletionWinsWhenRepositoryDisappearsWhileRegistrationWaits(client, app);
-      createRaw(repositories, RAW_RACE);
-      registrationWinsWhenTheRepositoryKeepsItsActiveSession(client, app);
     }
   }
 
@@ -238,81 +228,6 @@ class StagingRuntimeTest {
     assertEquals(409, promote(client, app, doomed));
     // The staged uploads of the cancelled session never reached the live repository.
     assertEquals(204, liveDelete(client, app, RAW_RULES, "docs/only-live.bin"));
-  }
-
-  // -------------------------------------------------------------------------------------------
-  // Locks and repository deletion: both orderings of the race
-  // -------------------------------------------------------------------------------------------
-
-  /** Deletion wins: registration waits for the repository lock, finds no row, and fails with 404. */
-  private void deletionWinsWhenRepositoryDisappearsWhileRegistrationWaits(
-      HttpClient client, ConfigurableApplicationContext app) throws Exception {
-    app.getBean(RepositoryService.class).create(new CreateCommand(
-        "raw-deleted-race", "raw-hosted", true, "default", false,
-        new HostedSettings("ALLOW", null, null), null, null, null, null, null));
-    long repositoryId = app.getBean(com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao.class)
-        .findByName("raw-deleted-race").orElseThrow().id();
-    try (Connection connection = app.getBean(javax.sql.DataSource.class).getConnection()) {
-      connection.setAutoCommit(false);
-      // The deletion holds the repository row while the registration waits.
-      try (var delete = connection.prepareStatement("DELETE FROM repository WHERE id = ?")) {
-        delete.setLong(1, repositoryId);
-        delete.executeUpdate();
-      }
-      Future<HttpResponse<String>> registration = executor.submit(
-          () -> createSessionResponse(client, app, "raw-deleted-race"));
-      // The registration must not complete while the deletion transaction is open.
-      assertBlocks(registration);
-      connection.commit();
-      HttpResponse<String> response = registration.get(30, TimeUnit.SECONDS);
-      assertEquals(404, response.statusCode(), response.body());
-    }
-    var sessions = JSON.readTree(get2(client, app,
-        "/internal/staging/sessions?limit=100"));
-    for (JsonNode item : sessions) {
-      boolean referencesDeletedRepository = java.util.stream.StreamSupport
-          .stream(item.get("repositories").spliterator(), false)
-          .anyMatch(repository -> "raw-deleted-race".equals(
-              repository.get("name").asText()));
-      assertFalse(referencesDeletedRepository,
-          "a failed registration must not leave a partial membership");
-    }
-  }
-
-  /**
-   * Registration wins: the deletion reads memberships behind the same repository row lock the
-   * registration used, so a committed membership is always visible. It never waits for a busy
-   * row, it fails fast; once the lock is free the committed membership answers 409.
-   */
-  private void registrationWinsWhenTheRepositoryKeepsItsActiveSession(
-      HttpClient client, ConfigurableApplicationContext app) throws Exception {
-    long session = createSession(client, app, RAW_RACE);
-    try (Connection connection = app.getBean(javax.sql.DataSource.class).getConnection()) {
-      connection.setAutoCommit(false);
-      try (var lock = connection.prepareStatement(
-          "SELECT id FROM repository WHERE name = ? FOR UPDATE")) {
-        lock.setString(1, RAW_RACE);
-        lock.executeQuery();
-      }
-      // The deletion fails fast on the busy row instead of waiting for this transaction.
-      HttpResponse<String> busy =
-          executor.submit(() -> deleteRepositoryResponse(client, app, RAW_RACE))
-              .get(30, TimeUnit.SECONDS);
-      assertEquals(400, busy.statusCode(), busy.body());
-      connection.rollback();
-    }
-    // The committed membership is now visible and the deletion is refused.
-    assertEquals(409, deleteRepository(client, app, RAW_RACE));
-    assertEquals(200, cancel(client, app, session));
-    // The session history stays readable while the repository is still there.
-    var detail = JSON.readTree(get2(client, app,
-        "/internal/staging/sessions/" + session));
-    assertEquals("CANCELLED", detail.at("/session/state").asText());
-    // A terminal session no longer blocks the deletion, and its own row stays readable.
-    assertEquals(204, deleteRepository(client, app, RAW_RACE));
-    var afterDeletion = JSON.readTree(get2(client, app,
-        "/internal/staging/sessions/" + session));
-    assertEquals("CANCELLED", afterDeletion.at("/session/state").asText());
   }
 
   // -------------------------------------------------------------------------------------------
@@ -492,18 +407,6 @@ class StagingRuntimeTest {
 
   private int status(HttpClient client, HttpRequest request) throws Exception {
     return client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode();
-  }
-
-  /** A held lock or barrier must block the other side; fail fast if it does not. */
-  private static void assertBlocks(Future<HttpResponse<String>> future) throws Exception {
-    try {
-      HttpResponse<String> done = future.get(2, TimeUnit.SECONDS);
-      throw new IllegalStateException(
-          "the operation finished while the repository lock was still held; the race is not"
-              + " exercised: " + done.statusCode() + " " + done.body());
-    } catch (java.util.concurrent.TimeoutException expected) {
-      // The operation is waiting for the lock, as the race requires.
-    }
   }
 
   private String url(ConfigurableApplicationContext app) {

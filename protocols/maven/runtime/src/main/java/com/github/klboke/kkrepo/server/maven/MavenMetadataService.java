@@ -6,6 +6,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.protocol.maven.MavenContentType;
 import com.github.klboke.kkrepo.protocol.maven.metadata.Maven2Metadata;
 import com.github.klboke.kkrepo.protocol.maven.metadata.Maven2Metadata.Snapshot;
@@ -16,10 +17,14 @@ import com.github.klboke.kkrepo.protocol.maven.path.MavenPath;
 import com.github.klboke.kkrepo.protocol.maven.path.MavenPathParser;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
@@ -61,6 +66,19 @@ public class MavenMetadataService {
         lastUpdated = c.lastUpdatedAt();
       }
     }
+    if (lastUpdated.equals(Instant.EPOCH)) {
+      lastUpdated = Instant.now();
+    }
+    byte[] xml = artifactMetadata(groupId, artifactId, versions, lastUpdated);
+    String metadataPath = groupId.replace('.', '/') + "/" + artifactId + "/maven-metadata.xml";
+    MavenPath path = parser.parsePath(metadataPath);
+    writer.writeBytes(runtime, storage, blobStoreId, path, xml, MavenContentType.XML, createdBy, createdByIp);
+  }
+
+  /** Artifact-level metadata, shared by the rebuild and the view of a staging session. */
+  private static byte[] artifactMetadata(
+      String groupId, String artifactId, Collection<String> unsorted, Instant lastUpdated) {
+    List<String> versions = new ArrayList<>(unsorted);
     versions.sort(MavenVersionComparator.INSTANCE);
     String latest = versions.get(versions.size() - 1);
     String release = null;
@@ -71,15 +89,35 @@ public class MavenMetadataService {
         break;
       }
     }
-    if (lastUpdated.equals(Instant.EPOCH)) {
-      lastUpdated = Instant.now();
+    return MavenMetadataXml.write(Maven2Metadata.artifactLevel(
+        lastUpdated, groupId, artifactId, latest, release, versions));
+  }
+
+  /**
+   * Artifact metadata with the staged versions added to the live ones, or empty if the session has
+   * no file of this artifact. The bytes only depend on the stored rows, so the checksums that a
+   * client requests separately match.
+   */
+  Optional<byte[]> stagedArtifactMetadata(
+      RepositoryRuntime runtime, String groupId, String artifactId, List<StagingItemRecord> staged) {
+    Set<String> versions = new HashSet<>();
+    Instant lastUpdated = Instant.EPOCH;
+    for (StagingItemRecord item : staged) {
+      MavenPath path = parser.parsePath(item.logicalPath());
+      Coordinates coords = path.coordinates();
+      if (coords == null || path.isSubordinate() || !coords.groupId().equals(groupId)
+          || !coords.artifactId().equals(artifactId)) continue;
+      versions.add(coords.baseVersion());
+      if (item.updatedAt().isAfter(lastUpdated)) lastUpdated = item.updatedAt();
     }
-    Maven2Metadata meta = Maven2Metadata.artifactLevel(
-        lastUpdated, groupId, artifactId, latest, release, versions);
-    byte[] xml = MavenMetadataXml.write(meta);
-    String metadataPath = groupId.replace('.', '/') + "/" + artifactId + "/maven-metadata.xml";
-    MavenPath path = parser.parsePath(metadataPath);
-    writer.writeBytes(runtime, storage, blobStoreId, path, xml, MavenContentType.XML, createdBy, createdByIp);
+    if (versions.isEmpty()) return Optional.empty();
+    for (ComponentRecord component : componentDao.listByGa(runtime.id(), groupId, artifactId)) {
+      versions.add(component.version());
+      if (component.lastUpdatedAt() != null && component.lastUpdatedAt().isAfter(lastUpdated)) {
+        lastUpdated = component.lastUpdatedAt();
+      }
+    }
+    return Optional.of(artifactMetadata(groupId, artifactId, versions, lastUpdated));
   }
 
   /** Rebuilds GAV-SNAPSHOT metadata if {@code coords} is for a snapshot version. */

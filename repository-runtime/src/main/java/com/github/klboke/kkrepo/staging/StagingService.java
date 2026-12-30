@@ -1,17 +1,14 @@
 package com.github.klboke.kkrepo.staging;
 
 import com.github.klboke.kkrepo.auth.PermissionSubject;
-import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingItemRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.StagingSessionRecord;
-import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Staging operations shared by protocol runtimes, management modules and the staging runtime.
@@ -21,24 +18,11 @@ import java.util.Optional;
  * module.
  */
 public interface StagingService {
-  /**
-   * Request attribute carrying the session key of a session-URL request, set by the repository
-   * security filter. A repository request without it is a live request; the legacy
-   * {@code X-KkRepo-Staging} header is refused with 400, so a dropped header can never turn a
-   * staged upload into a live publication.
-   */
-  String SESSION_REQUEST_ATTRIBUTE = StagingService.class.getName() + ".sessionKey";
-
   List<StagingSessionView> list(String state, int limit, PermissionSubject actor);
 
   StagingSessionView get(long sessionId, PermissionSubject actor);
 
   List<StagingItemView> items(long sessionId, PermissionSubject actor);
-
-  Optional<StagedContent> findStagedContent(
-      RepositoryRuntime runtime, String sessionKey, String rawPath, PermissionSubject actor);
-
-  byte[] readStagedBody(AssetBlobRecord blob);
 
   StagingWriteResult putRequest(
       RepositoryRuntime runtime,
@@ -92,16 +76,19 @@ public interface StagingService {
           item.updatedAt());
     }
   }
+  /**
+   * A preflight or promotion result. {@code generated} names the files that the repository builds
+   * itself, so they are neither staged nor part of the manifest.
+   */
   public record StagingReport(
       boolean successful,
       String kind,
       String manifestSha256,
       List<Map<String, Object>> items,
+      List<Map<String, Object>> generated,
       String error) {
   }
   public record StagingWriteResult(
       long sessionId, long itemId, String action, String sha256, long size) {
-  }
-  public record StagedContent(StagingItemRecord item, AssetBlobRecord blob) {
   }
 }

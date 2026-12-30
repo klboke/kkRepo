@@ -210,6 +210,33 @@ public class MavenAssetWriter {
     }
   }
 
+  /**
+   * Binds a stored blob to its path in the caller's transaction, like an ordinary PUT but without
+   * reading the payload. Returns false if the path already exists and must not be replaced.
+   */
+  boolean linkBlob(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      MavenPath path,
+      AssetBlobRecord blob,
+      String contentType,
+      boolean replace) {
+    if (blob.blobStoreId() != blobStoreId) {
+      throw new IllegalArgumentException("The blob must come from the repository blob store");
+    }
+    DigestedUpload upload = new DigestedUpload(
+        BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()),
+        new Digests(blob.md5(), blob.sha1(), blob.sha256(),
+            String.valueOf(blob.attributes().get("sha512")), blob.size()),
+        null, false);
+    Stored stored = persistAsset(runtime, storage, blobStoreId, path, upload, contentType,
+        blob.createdBy(), blob.createdByIp(), Map.of(), null, replace);
+    if (!replace && !stored.created()) return false;
+    notifyAssetStored(runtime, path);
+    return true;
+  }
+
   private <T> T executePersist(String operation, java.util.function.Supplier<T> callback) {
     if (transactionRetry == null) {
       return callback.get();
@@ -518,6 +545,22 @@ public class MavenAssetWriter {
       String createdByIp,
       Map<String, String> extraBlobAttributes,
       Path responseFile) {
+    return persistAsset(runtime, storage, blobStoreId, path, upload, contentTypeHint, createdBy,
+        createdByIp, extraBlobAttributes, responseFile, true);
+  }
+
+  private Stored persistAsset(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      MavenPath path,
+      DigestedUpload upload,
+      String contentTypeHint,
+      String createdBy,
+      String createdByIp,
+      Map<String, String> extraBlobAttributes,
+      Path responseFile,
+      boolean replace) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, path.path());
     Instant now = Instant.now();
     String contentType = contentTypeHint != null
@@ -531,6 +574,9 @@ public class MavenAssetWriter {
     // reading an existing asset ID that concurrent cleanup could otherwise remove.
     assetDao.prepareWrite(runtime.id(), RepositoryFormat.MAVEN2, path.path());
     Optional<AssetRecord> existing = assetDao.findAssetByPath(runtime.id(), path.path());
+    if (existing.isPresent() && !replace) {
+      return new Stored(existing.get(), null, digests, false, responseFile);
+    }
     Long previousBlobId = existing.map(AssetRecord::assetBlobId).orElse(null);
     AssetBlobRecord previousBlob = previousBlobId == null
         ? null
@@ -625,6 +671,7 @@ public class MavenAssetWriter {
         AssetRecord prior = assetDao.findAssetByPath(runtime.id(), path.path())
             .orElseThrow(() -> new IllegalStateException(
                 "Concurrent Maven asset insert won but row is not visible for " + runtime.name() + "/" + path.path()));
+        if (!replace) return new Stored(prior, null, digests, false, responseFile);
         previousBlob = prior.assetBlobId() == null ? null : assetDao.findBlobById(prior.assetBlobId()).orElse(null);
         Map<String, Object> duplicateAttributes = cacheAttributes(runtime, path, now, prior.attributes(), blobId);
         persistedAsset = updateExistingAsset(prior, componentId, blobId, kind, contentType,

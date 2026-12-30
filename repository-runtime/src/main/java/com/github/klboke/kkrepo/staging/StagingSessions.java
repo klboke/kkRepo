@@ -44,16 +44,17 @@ public final class StagingSessions {
   private StagingSessions() {
   }
 
-  /** Resolves a session by numeric id or name; empty when unknown. */
-  public static Optional<StagingSessionRecord> findByKey(StagingDao staging, String key) {
+  /** Resolves a session by numeric id or name, with the membership of one repository. */
+  private static Optional<StagingDao.Membership> findByKey(
+      StagingDao staging, String key, long repositoryId) {
     if (key == null || key.isBlank()) {
       return Optional.empty();
     }
     String value = key.trim();
     try {
-      return staging.findSessionById(Long.parseLong(value));
+      return staging.findMembership(Long.parseLong(value), repositoryId);
     } catch (NumberFormatException ignored) {
-      return staging.findSessionByName(value);
+      return staging.findMembership(value, repositoryId);
     }
   }
 
@@ -70,9 +71,10 @@ public final class StagingSessions {
       String actorUserId,
       boolean admin,
       boolean forWrite) {
-    StagingSessionRecord session = findByKey(staging, sessionKey)
+    StagingDao.Membership membership = findByKey(staging, sessionKey, repository.id())
         .orElseThrow(() -> new ResponseStatusException(
             HttpStatus.NOT_FOUND, "Staging session not found"));
+    StagingSessionRecord session = membership.session();
     boolean owner = actorSource != null && actorUserId != null
         && java.util.Objects.equals(session.ownerSource(), actorSource)
         && java.util.Objects.equals(session.ownerUserId(), actorUserId);
@@ -102,7 +104,7 @@ public final class StagingSessions {
       throw new ResponseStatusException(HttpStatus.CONFLICT,
           "Staging does not support " + repository.format().id() + " repositories");
     }
-    if (!staging.hasRepository(session.id(), repository.id())) {
+    if (!membership.member()) {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Repository is not part of this staging session");
     }

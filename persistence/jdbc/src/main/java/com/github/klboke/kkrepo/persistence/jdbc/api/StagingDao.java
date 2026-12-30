@@ -28,9 +28,6 @@ public interface StagingDao {
   String ITEM_REPLACE = "REPLACE";
 
   String ITEM_STAGED = "STAGED";
-  String ITEM_VALIDATED = "VALIDATED";
-  String ITEM_CONFLICT = "CONFLICT";
-  String ITEM_PROMOTED = "PROMOTED";
 
   String REPORT_PREFLIGHT = "PREFLIGHT";
   String REPORT_PROMOTION = "PROMOTION";
@@ -43,6 +40,14 @@ public interface StagingDao {
   Optional<StagingSessionRecord> findSessionById(long id);
 
   Optional<StagingSessionRecord> findSessionByName(String name);
+
+  /** Session and membership of one repository, read in one query for the session URL. */
+  Optional<Membership> findMembership(long sessionId, long repositoryId);
+
+  Optional<Membership> findMembership(String sessionName, long repositoryId);
+
+  record Membership(StagingSessionRecord session, boolean member) {
+  }
 
   /** Locks the session row; call inside the transaction that owns the lifecycle transition. */
   Optional<StagingSessionRecord> lockSession(long id);
@@ -66,9 +71,6 @@ public interface StagingDao {
       Instant frozenAt,
       Instant finishedAt);
 
-  boolean updateSessionMetadata(
-      long id, long expectedRevision, Instant expiresAt, Map<String, Object> attributes);
-
   void addRepository(long sessionId, long repositoryId, String format);
 
   boolean removeRepository(long sessionId, long repositoryId);
@@ -78,8 +80,8 @@ public interface StagingDao {
   List<StagingRepositoryRecord> listRepositories(long sessionId);
 
   /**
-   * Sessions that include the repository as a member, any state. Repository deletion coordinates
-   * with this: active sessions reject the deletion, terminal ones release blob ownership first.
+   * Sessions that include the repository as a member. A finished session has no membership left, so
+   * every session returned here still blocks the deletion of the repository.
    */
   List<StagingSessionRecord> listSessionsByRepository(long repositoryId);
 
@@ -87,15 +89,7 @@ public interface StagingDao {
    * Loads the repository memberships of several sessions in one query. Listing sessions must use
    * this instead of calling {@link #listRepositories(long)} per session.
    */
-  default List<StagingRepositoryRecord> listRepositoriesBySessionIds(Collection<Long> sessionIds) {
-    if (sessionIds == null || sessionIds.isEmpty()) {
-      return List.of();
-    }
-    return sessionIds.stream()
-        .distinct()
-        .flatMap(id -> listRepositories(id).stream())
-        .toList();
-  }
+  List<StagingRepositoryRecord> listRepositoriesBySessionIds(Collection<Long> sessionIds);
 
   /**
    * Locks target repository rows in ascending id order with an exclusive lock, returning only ids
@@ -115,7 +109,11 @@ public interface StagingDao {
 
   Optional<StagingItemRecord> findItem(long sessionId, long repositoryId, byte[] logicalPathHash);
 
-  Optional<StagingItemRecord> lockItem(long itemId);
+  /** Session state and staged file, if any, of one path, read in one query. */
+  Optional<StagedPath> findStagedPath(long sessionId, long repositoryId, byte[] logicalPathHash);
+
+  record StagedPath(String sessionState, StagingItemRecord item) {
+  }
 
   List<StagingItemRecord> listItems(long sessionId);
 
@@ -126,18 +124,9 @@ public interface StagingDao {
    * Counts staged items per session in one grouped query. Sessions without items are absent from
    * the result. Listing sessions must use this instead of {@link #countItems(long)} per session.
    */
-  default Map<Long, Long> countItemsBySessionIds(Collection<Long> sessionIds) {
-    if (sessionIds == null || sessionIds.isEmpty()) {
-      return Map.of();
-    }
-    Map<Long, Long> counts = new java.util.LinkedHashMap<>();
-    sessionIds.stream().distinct().forEach(id -> counts.put(id, countItems(id)));
-    return counts;
-  }
+  Map<Long, Long> countItemsBySessionIds(Collection<Long> sessionIds);
 
   int updateItem(StagingItemRecord record);
-
-  int updateItemStatus(long itemId, String status);
 
   int deleteItem(long itemId);
 
@@ -145,12 +134,6 @@ public interface StagingDao {
 
   /** Removes every membership row of a session (used by cancel and expiry). */
   int removeRepositories(long sessionId);
-
-  Map<String, Long> countSessionsByState();
-
-  Map<String, Long> countItemsByStatus();
-
-  int deleteSession(long sessionId);
 
   /** Writes the immutable manifest of a freeze; exactly one row per session. */
   long insertManifest(StagingManifestRecord record);
@@ -164,6 +147,4 @@ public interface StagingDao {
   long insertReport(StagingReportRecord record);
 
   Optional<StagingReportRecord> findLatestReport(long sessionId);
-
-  Optional<StagingReportRecord> findLatestReport(long sessionId, String kind);
 }

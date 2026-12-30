@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.time.Instant;
 import java.util.Locale;
 import org.springframework.stereotype.Component;
@@ -96,7 +97,7 @@ class RawAssetReader {
   }
 
   void beforeRead(long assetId, long blobId, long sourceRepositoryId) {
-    if (downloadPolicy != null) {
+    if (downloadPolicy != null && assetId != ContentView.NO_ASSET) {
       downloadPolicy.beforeReadFromRepository(assetId, blobId, sourceRepositoryId);
     }
   }

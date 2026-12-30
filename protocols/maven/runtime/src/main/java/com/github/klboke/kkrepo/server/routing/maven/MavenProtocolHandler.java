@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
+import com.github.klboke.kkrepo.staging.ContentView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,7 +63,7 @@ public final class MavenProtocolHandler implements RepositoryProtocolHandler {
         MavenPath path = parsePath(name, request);
         boolean headOnly = HttpMethod.HEAD.equals(context.method());
         RepositoryResponse response = switch (runtime.type()) {
-          case HOSTED -> hosted.get(runtime, path, headOnly);
+          case HOSTED -> hosted.get(runtime, path, headOnly, ContentView.of(request));
           case PROXY -> proxy.get(runtime, path, headOnly);
           case GROUP -> group.get(runtime, path, headOnly);
         };

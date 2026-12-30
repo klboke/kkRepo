@@ -15,6 +15,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.support.dao.RepositoryDaoAdapter;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -114,7 +115,8 @@ class RepositoryContentControllerMavenPathTest {
     }
 
     @Override
-    public RepositoryResponse get(RepositoryRuntime runtime, MavenPath path, boolean headOnly) {
+    public RepositoryResponse get(
+        RepositoryRuntime runtime, MavenPath path, boolean headOnly, ContentView view) {
       paths.add(path.path());
       return RepositoryResponse.noBody(200, 0, "application/octet-stream", "sha1",
           Instant.parse("2026-06-08T00:00:00Z"));

@@ -3,7 +3,7 @@ package com.github.klboke.kkrepo.staging;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -34,7 +34,7 @@ class StagingSessionsTest {
 
   @Test
   void anUnknownSessionIs404WithoutRevealingAnything() {
-    when(staging.findSessionByName("missing")).thenReturn(Optional.empty());
+    when(staging.findMembership("missing", 1L)).thenReturn(Optional.empty());
 
     assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
@@ -43,8 +43,7 @@ class StagingSessionsTest {
 
   @Test
   void anotherUsersSessionIs404SoTheResponseRevealsNoStagedContent() {
-    when(staging.findSessionById(5L)).thenReturn(Optional.of(session(5L, "bob")));
-    when(staging.hasRepository(5L, 1L)).thenReturn(true);
+    when(staging.findMembership(eq(5L), anyLong())).thenReturn(member(session(5L, "bob")));
 
     assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
@@ -58,9 +57,7 @@ class StagingSessionsTest {
 
   @Test
   void groupsProxiesAndOtherFormatsAreRefusedWith409() {
-    when(staging.findSessionByName("s")).thenReturn(Optional.of(session(7L, "alice")));
-    when(staging.hasRepository(7L, 2L)).thenReturn(true);
-    when(staging.hasRepository(7L, 3L)).thenReturn(true);
+    when(staging.findMembership(eq("s"), anyLong())).thenReturn(member(session(7L, "alice")));
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
@@ -72,8 +69,7 @@ class StagingSessionsTest {
 
   @Test
   void aRepositoryOutsideTheSessionIsRefusedWith409() {
-    when(staging.findSessionByName("s")).thenReturn(Optional.of(session(7L, "alice")));
-    when(staging.hasRepository(7L, 1L)).thenReturn(false);
+    when(staging.findMembership(eq("s"), anyLong())).thenReturn(Optional.of(new StagingDao.Membership(session(7L, "alice"), false)));
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
@@ -82,11 +78,10 @@ class StagingSessionsTest {
 
   @Test
   void terminalSessionsPointBackToTheNormalUrlAndWritesNeedOpen() {
-    when(staging.findSessionByName("promoted")).thenReturn(Optional.of(session(8L, "alice",
+    when(staging.findMembership(eq("promoted"), anyLong())).thenReturn(member(session(8L, "alice",
         StagingDao.SESSION_PROMOTED)));
-    when(staging.findSessionByName("frozen")).thenReturn(Optional.of(session(9L, "alice",
+    when(staging.findMembership(eq("frozen"), anyLong())).thenReturn(member(session(9L, "alice",
         StagingDao.SESSION_FROZEN)));
-    when(staging.hasRepository(anyLong(), anyLong())).thenReturn(true);
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
@@ -102,16 +97,19 @@ class StagingSessionsTest {
   @Test
   void anExpiredSessionIsRefusedWith409() {
     StagingSessionRecord expired = session(10L, "alice");
-    when(staging.findSessionByName("old")).thenReturn(Optional.of(new StagingSessionRecord(
+    when(staging.findMembership(eq("old"), anyLong())).thenReturn(member(new StagingSessionRecord(
         expired.id(), expired.name(), expired.state(), expired.revision(),
         expired.ownerSource(), expired.ownerUserId(), expired.createdAt(), expired.openedAt(),
         expired.frozenAt(), expired.finishedAt(), Instant.now().minusSeconds(60),
         expired.attributes())));
-    when(staging.hasRepository(anyLong(), anyLong())).thenReturn(true);
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
         () -> StagingSessions.requireForRequest(
             staging, "old", raw, "Local", "alice", false, false)).getStatusCode());
+  }
+
+  private static Optional<StagingDao.Membership> member(StagingSessionRecord session) {
+    return Optional.of(new StagingDao.Membership(session, true));
   }
 
   private static StagingSessionRecord session(long id, String owner) {

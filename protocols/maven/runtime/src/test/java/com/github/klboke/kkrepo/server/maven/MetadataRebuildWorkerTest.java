@@ -20,6 +20,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MetadataRebuildDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.MetadataRebuildDao.Claim;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -105,6 +106,30 @@ class MetadataRebuildWorkerTest {
     worker(assetDao, dao, metadata, runtimes, storages, true).drain();
 
     verifyNoInteractions(metadata, storages);
+  }
+
+  /** The marker of a slow transaction is older than the list that another marker already built. */
+  @Test
+  void aGeneratedListNeverSupersedesAMarker() {
+    AssetDao assetDao = mock(AssetDao.class);
+    MetadataRebuildDao dao = mock(MetadataRebuildDao.class);
+    MavenMetadataService metadata = mock(MavenMetadataService.class);
+    RepositoryRuntimeRegistry runtimes = mock(RepositoryRuntimeRegistry.class);
+    BlobStorageRegistry storages = mock(BlobStorageRegistry.class);
+    RepositoryRuntime runtime = runtime(3L, 7L);
+    when(dao.claim(8)).thenReturn(List.of(new Claim(3L,
+        MetadataRebuildScope.ga("com.acme", "demo"), Instant.now().minusSeconds(60), 0, null)));
+    when(runtimes.resolveById(3L)).thenReturn(Optional.of(runtime));
+    when(assetDao.findAssetByPath(3L, "com/acme/demo/maven-metadata.xml"))
+        .thenReturn(Optional.of(metadataAsset(3L, Instant.now())));
+    when(assetDao.findBlobById(200L)).thenReturn(Optional.of(new AssetBlobRecord(
+        200L, 7L, "blob", null, "blob", null, "1", "2", "3", 1L, "application/xml",
+        "system", null, Instant.EPOCH, Instant.EPOCH, Map.of())));
+
+    worker(assetDao, dao, metadata, runtimes, storages, true).drain();
+
+    verify(metadata).rebuildGa(
+        eq(runtime), any(), eq(7L), eq("com.acme"), eq("demo"), eq("system"), eq(null));
   }
 
   @Test

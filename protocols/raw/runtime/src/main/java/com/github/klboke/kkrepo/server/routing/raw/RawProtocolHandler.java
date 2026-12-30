@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
+import com.github.klboke.kkrepo.staging.ContentView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,7 +56,7 @@ public final class RawProtocolHandler implements RepositoryProtocolHandler {
         String path = http.extractRepositoryPath(name, request, true);
         RepositoryResponse response = path.isBlank() && !request.getRequestURI().endsWith("/")
             ? http.badRepositoryPath(headOnly)
-            : get(runtime, path, headOnly);
+            : get(runtime, path, headOnly, ContentView.of(request));
         yield headOnly ? http.toHeadResponse(response, request) : http.toStreamingResponse(response, request);
       }
       case "PUT" -> {
@@ -75,9 +76,10 @@ public final class RawProtocolHandler implements RepositoryProtocolHandler {
     };
   }
 
-  private RepositoryResponse get(RepositoryRuntime runtime, String path, boolean headOnly) {
+  private RepositoryResponse get(
+      RepositoryRuntime runtime, String path, boolean headOnly, ContentView view) {
     return switch (runtime.type()) {
-      case HOSTED -> hosted.get(runtime, path, headOnly);
+      case HOSTED -> hosted.get(runtime, path, headOnly, view);
       case PROXY -> proxy.get(runtime, path, headOnly);
       case GROUP -> group.get(runtime, path, headOnly);
     };

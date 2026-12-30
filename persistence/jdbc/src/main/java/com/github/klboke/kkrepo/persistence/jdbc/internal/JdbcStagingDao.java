@@ -128,6 +128,29 @@ public class JdbcStagingDao implements StagingDao {
   }
 
   @Override
+  public Optional<Membership> findMembership(long sessionId, long repositoryId) {
+    return findMembership("s.id = ?", sessionId, repositoryId);
+  }
+
+  @Override
+  public Optional<Membership> findMembership(String sessionName, long repositoryId) {
+    return findMembership("s.name = ?", sessionName, repositoryId);
+  }
+
+  private Optional<Membership> findMembership(String condition, Object key, long repositoryId) {
+    return jdbcTemplate.query("""
+        SELECT s.*, EXISTS (
+          SELECT 1 FROM staging_session_repository m
+          WHERE m.session_id = s.id AND m.repository_id = ?
+        ) AS is_member
+        FROM staging_session s
+        WHERE %s
+        """.formatted(condition),
+        (rs, rowNum) -> new Membership(sessionMapper.mapRow(rs, rowNum), rs.getBoolean("is_member")),
+        repositoryId, key).stream().findFirst();
+  }
+
+  @Override
   public Optional<StagingSessionRecord> lockSession(long id) {
     return jdbcTemplate.query(
         "SELECT * FROM staging_session WHERE id = ? FOR UPDATE", sessionMapper, id)
@@ -205,22 +228,6 @@ public class JdbcStagingDao implements StagingDao {
         WHERE id = ? AND revision = ? AND state IN (%s)
         """.formatted(placeholders), args.toArray());
     return updated == 1;
-  }
-
-  @Override
-  public boolean updateSessionMetadata(
-      long id, long expectedRevision, Instant expiresAt, Map<String, Object> attributes) {
-    return jdbcTemplate.update("""
-        UPDATE staging_session
-        SET revision = revision + 1,
-            expires_at = ?,
-            attributes_json = ?
-        WHERE id = ? AND revision = ?
-        """,
-        nullableTimestamp(expiresAt),
-        jsonColumns.parameter(attributes),
-        id,
-        expectedRevision) == 1;
   }
 
   @Override
@@ -363,10 +370,19 @@ public class JdbcStagingDao implements StagingDao {
   }
 
   @Override
-  public Optional<StagingItemRecord> lockItem(long itemId) {
-    return jdbcTemplate.query(
-        "SELECT * FROM staging_item WHERE id = ? FOR UPDATE", itemMapper, itemId)
-        .stream().findFirst();
+  public Optional<StagedPath> findStagedPath(
+      long sessionId, long repositoryId, byte[] logicalPathHash) {
+    return jdbcTemplate.query("""
+        SELECT s.state AS session_state, i.*
+        FROM staging_session s
+        LEFT JOIN staging_item i
+          ON i.session_id = s.id AND i.repository_id = ? AND i.logical_path_hash = ?
+        WHERE s.id = ?
+        """,
+        (rs, rowNum) -> new StagedPath(
+            rs.getString("session_state"),
+            nullableLong(rs, "id") == null ? null : itemMapper.mapRow(rs, rowNum)),
+        repositoryId, logicalPathHash, sessionId).stream().findFirst();
   }
 
   @Override
@@ -448,15 +464,6 @@ public class JdbcStagingDao implements StagingDao {
   }
 
   @Override
-  public int updateItemStatus(long itemId, String status) {
-    return jdbcTemplate.update("""
-        UPDATE staging_item
-        SET status = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-        """, status, itemId);
-  }
-
-  @Override
   public int deleteItem(long itemId) {
     return jdbcTemplate.update("DELETE FROM staging_item WHERE id = ?", itemId);
   }
@@ -471,29 +478,6 @@ public class JdbcStagingDao implements StagingDao {
   public int removeRepositories(long sessionId) {
     return jdbcTemplate.update(
         "DELETE FROM staging_session_repository WHERE session_id = ?", sessionId);
-  }
-
-  @Override
-  public Map<String, Long> countSessionsByState() {
-    return counts("SELECT state, COUNT(*) FROM staging_session GROUP BY state");
-  }
-
-  @Override
-  public Map<String, Long> countItemsByStatus() {
-    return counts("SELECT status, COUNT(*) FROM staging_item GROUP BY status");
-  }
-
-  private Map<String, Long> counts(String sql) {
-    return jdbcTemplate.query(sql, (rs, rowNum) ->
-            Map.entry(rs.getString(1), rs.getLong(2)))
-        .stream()
-        .collect(java.util.stream.Collectors.toUnmodifiableMap(
-            Map.Entry::getKey, Map.Entry::getValue));
-  }
-
-  @Override
-  public int deleteSession(long sessionId) {
-    return jdbcTemplate.update("DELETE FROM staging_session WHERE id = ?", sessionId);
   }
 
   @Override
@@ -547,16 +531,6 @@ public class JdbcStagingDao implements StagingDao {
         ORDER BY id DESC
         LIMIT 1
         """, reportMapper, sessionId).stream().findFirst();
-  }
-
-  @Override
-  public Optional<StagingReportRecord> findLatestReport(long sessionId, String kind) {
-    return jdbcTemplate.query("""
-        SELECT * FROM staging_report
-        WHERE session_id = ? AND kind = ?
-        ORDER BY id DESC
-        LIMIT 1
-        """, reportMapper, sessionId, kind).stream().findFirst();
   }
 
   private static List<String> sanitizeStates(Collection<String> states) {

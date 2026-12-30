@@ -146,7 +146,7 @@ class MavenBrowseLinkTest {
   private String storedPathOf(String link) throws Exception {
     AtomicReference<String> requested = new AtomicReference<>();
     MavenHostedService hosted = mock(MavenHostedService.class);
-    when(hosted.get(any(), any(), anyBoolean())).thenAnswer(invocation -> {
+    when(hosted.get(any(), any(), anyBoolean(), any())).thenAnswer(invocation -> {
       requested.set(invocation.<MavenPath>getArgument(1).path());
       return RepositoryResponse.noBody(200);
     });

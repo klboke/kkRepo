@@ -9332,9 +9332,16 @@ public abstract class PersistenceApiContract {
     StagingItemRecord stored = dao.findItem(sessionId, repositoryId, pathHash).orElseThrow();
     assertEquals(StagingDao.ITEM_ADD, stored.action());
     assertEquals(blobId, stored.assetBlobId());
-    assertEquals(1, dao.updateItemStatus(stored.id(), StagingDao.ITEM_VALIDATED));
-    assertEquals(StagingDao.ITEM_VALIDATED,
-        dao.findItem(sessionId, repositoryId, pathHash).orElseThrow().status());
+    StagingDao.StagedPath staged =
+        dao.findStagedPath(sessionId, repositoryId, pathHash).orElseThrow();
+    assertEquals(StagingDao.SESSION_FROZEN, staged.sessionState());
+    assertEquals(stored.id(), staged.item().id());
+    assertNull(dao.findStagedPath(sessionId, repositoryId, PersistenceHashes.pathHash("other"))
+        .orElseThrow().item());
+    assertTrue(dao.findStagedPath(0, repositoryId, pathHash).isEmpty());
+    assertTrue(dao.findMembership(sessionId, repositoryId).orElseThrow().member());
+    assertFalse(dao.findMembership("stage-" + suffix, 0).orElseThrow().member());
+    assertTrue(dao.findMembership("unknown-" + suffix, repositoryId).isEmpty());
 
     assertTrue(stores().blobReferences().retain("staging_item", stored.id(), blobId));
     assertTrue(stores().blobReferences().isReferenced(blobId));
@@ -9349,17 +9356,13 @@ public abstract class PersistenceApiContract {
     assertEquals(1, dao.findManifestBySession(sessionId).orElseThrow().itemCount());
 
     // Reports are append-only history: preflight first, then the promotion outcome.
-    long preflightId = dao.insertReport(new StagingReportRecord(
+    dao.insertReport(new StagingReportRecord(
         null, sessionId, StagingDao.REPORT_PREFLIGHT, true, "a".repeat(64),
         Map.of("promotable", true), now));
     long promotionReportId = dao.insertReport(new StagingReportRecord(
         null, sessionId, StagingDao.REPORT_PROMOTION, true, "a".repeat(64),
         Map.of("promotable", true, "items", List.of()), now));
     assertEquals(promotionReportId, dao.findLatestReport(sessionId).orElseThrow().id());
-    assertEquals(preflightId, dao.findLatestReport(sessionId, StagingDao.REPORT_PREFLIGHT)
-        .orElseThrow().id());
-    assertEquals(StagingDao.REPORT_PROMOTION,
-        dao.findLatestReport(sessionId, StagingDao.REPORT_PROMOTION).orElseThrow().kind());
 
     assertTrue(dao.removeRepository(sessionId, repositoryId));
     assertFalse(dao.hasRepository(sessionId, repositoryId));

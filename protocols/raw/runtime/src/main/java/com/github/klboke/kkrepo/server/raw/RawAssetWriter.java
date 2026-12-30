@@ -114,7 +114,7 @@ class RawAssetWriter {
 
   /**
    * Stores staged bytes and their blob row without creating a live asset, component, or Browse
-   * node. The caller must publish blob ownership in the same transaction.
+   * node. The caller must publish blob ownership.
    */
   AssetBlobRecord storeStagedBlob(
       RepositoryRuntime runtime,
@@ -122,118 +122,54 @@ class RawAssetWriter {
       long blobStoreId,
       String path,
       InputStream body,
-      String contentTypeHint,
-      Map<String, ?> extraBlobAttributes,
+      String contentType,
       String createdBy,
       String createdByIp) {
-    DigestedUpload upload = uploadWithDigests(
-        runtime, storage, blobStoreId, path, body, extraBlobAttributes);
+    DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, Map.of());
     try {
       AssetBlobRecord blob = executePersist(
           "Store staged blob " + runtime.name() + "/" + path,
-          () -> persistStagedBlob(
-              blobStoreId, upload, contentTypeHint, extraBlobAttributes, createdBy, createdByIp));
+          () -> persistStagedBlob(blobStoreId, upload, contentType, createdBy, createdByIp));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, blob);
-      TempBlobFiles.deleteQuietly(upload.tempFile());
       return blob;
     } catch (RuntimeException error) {
       cleanupUploadedBlob(storage, blobStoreId, upload);
+      throw error;
+    } finally {
       TempBlobFiles.deleteQuietly(upload.tempFile());
-      throw error;
     }
   }
 
   /**
-   * Stores staged bytes from an already materialized file without creating live rows. Used by
-   * format adapters that must inspect the payload before publishing it.
+   * Binds a staged blob to its path like a normal upload, without reading the payload. Returns
+   * false if the path already exists and must not be replaced.
    */
-  AssetBlobRecord storeStagedBlobFile(
-      RepositoryRuntime runtime,
-      BlobStorage storage,
-      long blobStoreId,
-      String path,
-      Path file,
-      String contentTypeHint,
-      Map<String, ?> extraBlobAttributes,
-      String createdBy,
-      String createdByIp) {
-    BufferedUpload.Digests computed;
-    try {
-      computed = BufferedUpload.inspect(file, BufferedUpload.Checksums.WITH_SHA512);
-    } catch (IOException e) {
-      throw new java.io.UncheckedIOException("Failed to digest raw file " + path, e);
-    }
-    DigestedUpload upload = uploadBuffered(
-        runtime, storage, blobStoreId, path, new BufferedUpload(file, computed),
-        extraBlobAttributes, null);
-    try {
-      return executePersist(
-          "Store staged file blob " + runtime.name() + "/" + path,
-          () -> persistStagedBlob(
-              blobStoreId, upload, contentTypeHint, extraBlobAttributes, createdBy, createdByIp));
-    } catch (RuntimeException error) {
-      cleanupUploadedBlob(storage, blobStoreId, upload);
-      throw error;
-    }
-  }
-
-  /**
-   * Links an existing blob as a hidden, component-less live asset during promotion.
-   */
-  void linkExistingBlobUnindexed(
+  boolean publishStagedBlob(
       RepositoryRuntime runtime,
       BlobStorage storage,
       long blobStoreId,
       String path,
       AssetBlobRecord blob,
-      String contentTypeHint,
-      String createdBy,
-      String createdByIp) {
-    if (blob == null || blob.id() == null || blob.blobStoreId() != blobStoreId) {
-      throw new IllegalArgumentException("An existing blob from the repository blob store is required");
-    }
-    String sha512 = blob.attributes() == null
-        ? "" : String.valueOf(blob.attributes().getOrDefault("sha512", ""));
-    Digests digests = new Digests(blob.md5(), blob.sha1(), blob.sha256(), sha512, blob.size());
-    DigestedUpload upload = new DigestedUpload(
-        BlobReferenceCodec.reference(
-            blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size()),
-        digests,
-        null,
-        false);
-    executePersist(
-        "Link existing unindexed blob " + runtime.name() + "/" + path,
-        () -> persist(
-            runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
-            createdBy, createdByIp, ComponentBinding.none(), Map.of(), null, null, OnConflict.REPLACE));
+      String contentType,
+      boolean replace) {
+    Stored stored = linkExistingBlob(
+        runtime, storage, blobStoreId, path, blob, contentType, blob.createdBy(),
+        blob.createdByIp(), ComponentBinding.perAsset(), path, replace);
+    return replace || stored.created();
   }
 
   private AssetBlobRecord persistStagedBlob(
       long blobStoreId,
       DigestedUpload upload,
-      String contentTypeHint,
-      Map<String, ?> extraBlobAttributes,
+      String contentType,
       String createdBy,
       String createdByIp) {
-    Instant now = Instant.now();
-    String contentType = contentTypeHint == null || contentTypeHint.isBlank()
-        ? MediaType.APPLICATION_OCTET_STREAM_VALUE
-        : contentTypeHint;
-    BlobReference ref = upload.reference();
     Digests digests = upload.digests();
-    String blobRef = BlobReferenceCodec.format(ref);
-    Map<String, Object> blobAttrs = new LinkedHashMap<>();
-    blobAttrs.put("sha512", digests.sha512());
-    if (extraBlobAttributes != null) {
-      extraBlobAttributes.forEach((key, value) -> {
-        if (value != null) blobAttrs.put(key, value);
-      });
-    }
-    AssetBlobRecord persisted = reusableBlob(
-            blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes)
-        .orElse(null);
-    if (persisted == null) {
-      persisted = assetDao.insertBlobOrFindExisting(new AssetBlobRecord(
+    return reusableBlob(blobStoreId, digests.sha256(), digests.size(), Map.of()).orElseGet(() -> {
+      Instant now = Instant.now();
+      BlobReference ref = upload.reference();
+      String blobRef = BlobReferenceCodec.format(ref);
+      return assetDao.insertBlobOrFindExisting(new AssetBlobRecord(
           null,
           blobStoreId,
           blobRef,
@@ -249,18 +185,8 @@ class RawAssetWriter {
           createdByIp,
           now,
           now,
-          blobAttrs));
-    }
-    if (extraBlobAttributes != null && !extraBlobAttributes.isEmpty()) {
-      // The row may already back live assets: add the staged attributes without dropping theirs.
-      Map<String, Object> merged = new LinkedHashMap<>(persisted.attributes());
-      merged.putAll(blobAttrs);
-      if (!merged.equals(persisted.attributes())) {
-        assetDao.updateBlobAttributes(persisted.id(), merged);
-        persisted = persisted.withAttributes(merged);
-      }
-    }
-    return persisted;
+          Map.of("sha512", digests.sha512())));
+    });
   }
 
   Stored writeUnindexed(
@@ -491,6 +417,23 @@ class RawAssetWriter {
       ComponentRecord component,
       String browsePath,
       boolean replaceExisting) {
+    return linkExistingBlob(
+        runtime, storage, blobStoreId, path, blob, contentTypeHint, createdBy, createdByIp,
+        ComponentBinding.explicit(component), browsePath, replaceExisting);
+  }
+
+  private Stored linkExistingBlob(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      String path,
+      AssetBlobRecord blob,
+      String contentTypeHint,
+      String createdBy,
+      String createdByIp,
+      ComponentBinding component,
+      String browsePath,
+      boolean replaceExisting) {
     if (blob == null || blob.id() == null || blob.blobStoreId() != blobStoreId) {
       throw new IllegalArgumentException("An existing blob from the repository blob store is required");
     }
@@ -507,7 +450,7 @@ class RawAssetWriter {
         "Link existing raw blob " + runtime.name() + "/" + path,
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
-            createdBy, createdByIp, ComponentBinding.explicit(component), Map.of(), null,
+            createdBy, createdByIp, component, Map.of(), null,
             browsePath, OnConflict.internal(replaceExisting)));
   }
 

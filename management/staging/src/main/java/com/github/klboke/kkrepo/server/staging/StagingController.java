@@ -10,7 +10,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -137,6 +140,20 @@ public class StagingController {
   public StagingService.StagingReport report(
       @PathVariable("id") long id, HttpServletRequest servlet) {
     return staging.report(id, subject(servlet));
+  }
+
+  @ExceptionHandler(ResponseStatusException.class)
+  public ResponseEntity<Map<String, Object>> refused(ResponseStatusException error) {
+    return refusal(error);
+  }
+
+  /** Same body as a refused repository request, so the caller learns which file is concerned. */
+  static ResponseEntity<Map<String, Object>> refusal(ResponseStatusException error) {
+    HttpStatus status = HttpStatus.valueOf(error.getStatusCode().value());
+    return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(Map.of(
+        "status", status.value(),
+        "error", status.getReasonPhrase(),
+        "message", error.getReason() == null ? status.getReasonPhrase() : error.getReason()));
   }
 
   private static PermissionSubject subject(HttpServletRequest request) {

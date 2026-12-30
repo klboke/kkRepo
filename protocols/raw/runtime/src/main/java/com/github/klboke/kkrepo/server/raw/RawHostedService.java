@@ -5,6 +5,7 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
@@ -14,6 +15,7 @@ import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.staging.ContentView;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -45,12 +47,17 @@ public class RawHostedService {
   }
 
   public RepositoryResponse get(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+    return get(runtime, rawPath, headOnly, ContentView.LIVE);
+  }
+
+  public RepositoryResponse get(
+      RepositoryRuntime runtime, String rawPath, boolean headOnly, ContentView view) {
     ensureHosted(runtime);
     if (isDirectoryRequest(rawPath)) {
-      return getIndex(runtime, rawPath, headOnly);
+      return getIndex(runtime, rawPath, headOnly, view);
     }
     String path = normalizeAssetPath(rawPath);
-    CachedAssetMetadata snapshot = lookupCached(runtime, path)
+    CachedAssetMetadata snapshot = lookup(runtime, path, view)
         .orElseThrow(() -> new RepositoryExceptions.NotFoundException(path));
     return reader.serveSnapshot(snapshot, headOnly, path, runtime.rawContentDispositionOrDefault());
   }
@@ -71,6 +78,11 @@ public class RawHostedService {
   public Optional<CachedAssetMetadata> findInternal(
       RepositoryRuntime runtime, String rawPath) {
     return lookupCached(runtime, normalizeAssetPath(rawPath));
+  }
+
+  private Optional<CachedAssetMetadata> lookup(
+      RepositoryRuntime runtime, String path, ContentView view) {
+    return view.find(runtime.id(), path).or(() -> lookupCached(runtime, path));
   }
 
   Optional<CachedAssetMetadata> lookupCached(RepositoryRuntime runtime, String path) {
@@ -174,55 +186,21 @@ public class RawHostedService {
    * Stores bytes for a staging session without creating live repository rows.
    *
    * <p>The returned blob is not owned by any asset yet; callers must retain it through
-   * {@code BlobReferenceDao} in the same transaction.
+   * {@code BlobReferenceDao}.
    */
-  public com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord storeStagedBlob(
-      RepositoryRuntime runtime,
-      String rawPath,
-      InputStream body,
-      String contentType,
-      Map<String, ?> blobAttributes,
-      String createdBy,
-      String createdByIp) {
+  public AssetBlobRecord storeStagedBlob(
+      RepositoryRuntime runtime, String path, InputStream body, String contentType,
+      String createdBy, String createdByIp) {
     ensureHosted(runtime);
-    String path = normalizeAssetPath(rawPath);
-    return writer.storeStagedBlob(
-        runtime, blobStorage(runtime), requireBlobStore(runtime), path, body, contentType,
-        blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);
+    return writer.storeStagedBlob(runtime, blobStorage(runtime), requireBlobStore(runtime), path,
+        body, contentType, createdBy, createdByIp);
   }
 
-  /** Stores staged bytes from a temporary file inspected by a format adapter. */
-  public com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord storeStagedBlobFile(
-      RepositoryRuntime runtime,
-      String rawPath,
-      Path file,
-      String contentType,
-      Map<String, ?> blobAttributes,
-      String createdBy,
-      String createdByIp) {
-    ensureHosted(runtime);
-    String path = normalizeAssetPath(rawPath);
-    return writer.storeStagedBlobFile(
-        runtime, blobStorage(runtime), requireBlobStore(runtime), path, file, contentType,
-        blobAttributes == null ? Map.of() : blobAttributes, createdBy, createdByIp);
-  }
-
-  /**
-   * Links a staged blob into a live hosted repository as an unindexed asset without a component or
-   * Browse node. Format adapters use this for signatures and other protocol-owned side files.
-   */
-  public RepositoryResponse linkInternalBlobUnindexed(
-      RepositoryRuntime runtime,
-      String rawPath,
-      com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord blob,
-      String contentType,
-      String createdBy,
-      String createdByIp) {
-    String path = normalizeAssetPath(rawPath);
-    writer.linkExistingBlobUnindexed(
-        runtime, blobStorage(runtime), requireBlobStore(runtime), path, blob, contentType,
-        createdBy, createdByIp);
-    return RepositoryResponse.created();
+  /** Publishes a staged blob in the caller's transaction, see {@link RawAssetWriter}. */
+  boolean publishStagedBlob(RepositoryRuntime runtime, String path, AssetBlobRecord blob,
+      String contentType, boolean replace) {
+    return writer.publishStagedBlob(runtime, blobStorage(runtime), requireBlobStore(runtime), path,
+        blob, contentType, replace);
   }
 
   public RepositoryResponse putInternalWithComponent(
@@ -411,10 +389,11 @@ public class RawHostedService {
     return deleted == 0 ? RepositoryResponse.noBody(404) : RepositoryResponse.noBody(204);
   }
 
-  private RepositoryResponse getIndex(RepositoryRuntime runtime, String rawPath, boolean headOnly) {
+  private RepositoryResponse getIndex(
+      RepositoryRuntime runtime, String rawPath, boolean headOnly, ContentView view) {
     String base = normalizeDirectoryPath(rawPath);
     for (String candidate : indexCandidates(base)) {
-      Optional<CachedAssetMetadata> snapshot = lookupCached(runtime, candidate);
+      Optional<CachedAssetMetadata> snapshot = lookup(runtime, candidate, view);
       if (snapshot.isPresent()) {
         return reader.serveSnapshot(snapshot.get(), headOnly, candidate, runtime.rawContentDispositionOrDefault());
       }
@@ -477,7 +456,7 @@ public class RawHostedService {
         : new String[] {directory + "/index.html", directory + "/index.htm"};
   }
 
-  public static String normalizeAssetPath(String rawPath) {
+  static String normalizeAssetPath(String rawPath) {
     String path = normalizeDirectoryPath(rawPath);
     if (path.isEmpty()) {
       throw new RepositoryExceptions.NotFoundException("Missing raw path");

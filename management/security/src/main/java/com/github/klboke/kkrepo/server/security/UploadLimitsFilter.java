@@ -3,6 +3,7 @@ package com.github.klboke.kkrepo.server.security;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
+import com.github.klboke.kkrepo.staging.StagingSessions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -79,7 +80,9 @@ public class UploadLimitsFilter extends OncePerRequestFilter {
     if (!WRITE_METHODS.contains(method)) {
       return false;
     }
-    if (SecurityRequestPath.rawPath(request).startsWith(RepositoryUrlPrefix.path(request))) {
+    String raw = SecurityRequestPath.rawPath(request);
+    if (raw.startsWith(RepositoryUrlPrefix.path(request))
+        || raw.startsWith(StagingSessions.SESSION_URL_PREFIX + "/")) {
       return true;
     }
     String path = SecurityRequestPath.matchingPath(request);
