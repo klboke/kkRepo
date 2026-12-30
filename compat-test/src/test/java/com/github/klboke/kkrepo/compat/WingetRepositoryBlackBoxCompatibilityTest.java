@@ -55,6 +55,14 @@ class WingetRepositoryBlackBoxCompatibilityTest {
     assertEquals(1, versions.size());
     assertEquals("1.2.3", versions.get(0).required("PackageVersion").asText());
     assertFalse(versions.get(0).required("Installers").isEmpty());
+    var complete = request(base, "/packageManifests/Contoso.Tool?Version=1.2.3", null, null, 200)
+        .at("/Data/Versions/0/Installers");
+    for (var installer : versions.get(0).required("Installers")) {
+      assertTrue(complete.valueStream().anyMatch(full ->
+          full.path("InstallerSha256").equals(installer.path("InstallerSha256"))
+              && full.path("InstallerUrl").equals(installer.path("InstallerUrl"))),
+          "Market selection changed the installer download");
+    }
     request(base, "/packageManifests/Contoso.Tool?Version=0.0.0-missing", null, null, 204);
   }
 

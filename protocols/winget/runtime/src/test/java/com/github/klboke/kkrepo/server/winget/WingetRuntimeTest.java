@@ -195,6 +195,32 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void groupDownloadsUseTheFirstMemberWithTheRequestedInstallerPath() {
+    var second = repo(2, RepositoryType.HOSTED);
+    var group = repo(3, RepositoryType.GROUP, hosted, second);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(group.id())).thenReturn(Optional.of(group));
+    var local = mock(WingetHostedService.class);
+    var later = manifest("Vendor.App");
+    ((ObjectNode) later.at("/Versions/0/Installers/0")).put("InstallerUrl", "https://example.org/later.msi");
+    when(local.manifest(1, "Vendor.App", "1.0", null)).thenReturn(manifest("Vendor.App"));
+    when(local.manifest(2, "Vendor.App", "1.0", null)).thenReturn(later);
+    var service = new WingetService(registry, dao, local, null, (s, p) -> AccessDecision.allow(),
+        null, null, null, auth);
+    String path = "Vendor.App/1.0/later.msi";
+    for (boolean head : List.of(false, true)) {
+      var response = RepositoryResponse.noBody(200);
+      when(dao.download(second, path, head)).thenReturn(response);
+      assertSame(response, service.file(group, alice, path, head));
+    }
+    verify(dao, never()).download(eq(hosted), anyString(), anyBoolean());
+    assertEquals(404, assertThrows(Failure.class, () ->
+        service.file(group, alice, "Vendor.App/1.0/missing.msi", false)).status);
+    when(dao.download(second, path, false)).thenThrow(new Failure(503, "Unavailable"));
+    assertEquals(503, assertThrows(Failure.class, () -> service.file(group, alice, path, false)).status);
+  }
+
+  @Test
   void searchAuthorizesActualPathsBeforeApplyingResultCount() {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));

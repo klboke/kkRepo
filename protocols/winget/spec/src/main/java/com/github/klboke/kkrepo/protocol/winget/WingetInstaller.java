@@ -11,8 +11,9 @@ import java.util.regex.Pattern;
 
 /** A local filename always comes from the validated manifest. A client cannot supply a download URL. */
 public record WingetInstaller(String version, String path, String sha256, String url, ObjectNode item) {
+  private static final int MAX_STEM = 181;
   private static final Pattern FILE = Pattern.compile(
-      "(?i)[a-z0-9_+-][a-z0-9_+.~-]{0,180}[.](?:msi|exe|msix|msixbundle|appx|appxbundle|zip)");
+      "(?i)[a-z0-9_+-][a-z0-9_+.~-]{0," + (MAX_STEM - 1) + "}[.](?:msi|exe|msix|msixbundle|appx|appxbundle|zip)");
 
   public static boolean filename(String name) {
     return FILE.matcher(name).matches();
@@ -39,8 +40,13 @@ public record WingetInstaller(String version, String path, String sha256, String
       }
       for (var entry : entries) {
         String name = entry.path();
-        // Multiple architectures can use the same basename with different bytes.
-        if (byName.get(key(name)).isEmpty()) name = entry.sha256() + "-" + name;
+        // Different architectures can share a basename. Keep the digest and extension intact
+        // while fitting the same filename limit used by downloads and asset cleanup.
+        if (byName.get(key(name)).isEmpty()) {
+          String prefix = entry.sha256() + "-";
+          int dot = name.lastIndexOf('.');
+          name = prefix + name.substring(0, Math.min(dot, MAX_STEM - prefix.length())) + name.substring(dot);
+        }
         result.add(new WingetInstaller(version, id + "/" + version + "/" + name,
             entry.sha256(), entry.url(), entry.item()));
       }

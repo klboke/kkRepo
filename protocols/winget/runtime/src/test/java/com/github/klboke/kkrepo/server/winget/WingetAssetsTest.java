@@ -120,14 +120,16 @@ class WingetAssetsTest {
       paths.remove(i.getArgument(1));
       return RepositoryResponse.noBody(204);
     });
-    when(files.prepareInternalFile(any(), eq(MSI), any())).thenAnswer(i -> {
+    when(files.prepareInternalFile(any(), anyString(), any())).thenAnswer(i -> {
       assertArrayEquals(PAYLOAD, Files.readAllBytes(i.getArgument(2)));
       return file;
     });
-    when(file.publish(any(), eq(MSI), anyString(), nullable(String.class), any(), eq(MSI), anyBoolean()))
+    when(file.publish(any(), anyString(), anyString(), nullable(String.class), any(), anyString(), anyBoolean()))
         .thenAnswer(i -> {
-          if (paths.containsKey(MSI) && !i.<Boolean>getArgument(6)) return false;
-          put(i.getArgument(4), MSI, PAYLOAD, sha);
+          String path = i.getArgument(1);
+          assertEquals(path, i.<String>getArgument(5));
+          if (paths.containsKey(path) && !i.<Boolean>getArgument(6)) return false;
+          put(i.getArgument(4), path, PAYLOAD, sha);
           return true;
         });
     for (var repository : List.of(hosted, remote)) {
@@ -309,6 +311,42 @@ class WingetAssetsTest {
 
   private static HttpRemoteFetcher.Result response(byte[] content, String cacheControl) {
     return new HttpRemoteFetcher.Result(200, Map.of("Cache-Control", cacheControl), new ByteArrayInputStream(content));
+  }
+
+  @Test
+  void marketSelectionPreservesTheUploadedFileNameAndEntryAuthentication() throws Exception {
+    var publisher = publisher(allow);
+    var x64 = (ObjectNode) document.at("/Versions/0/Installers/0");
+    x64.putObject("Markets").putArray("AllowedMarkets").add("US");
+    String otherUrl = "https://upstream.example/arm64/tool.msi";
+    var arm = x64.deepCopy().put("Architecture", "arm64").put("InstallerUrl", otherUrl)
+        .put("InstallerSha256", "b".repeat(64));
+    arm.putObject("Markets").putArray("AllowedMarkets").add("GB");
+    ((ObjectNode) document.at("/Versions/0")).withArray("Installers").add(arm);
+    String path = ID + "/1.0/" + x64.get("InstallerSha256").asText() + "-tool.msi";
+    assertEquals(List.of(JSON, path), publisher.upload(hosted, document,
+        List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null));
+    var group = repo(3, RepositoryType.GROUP, hosted);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    var auth = new WingetAuthentication(group.name(), "api://example", "packages.read");
+    var service = new WingetService(registry, store, publisher, null, allow, null, null,
+        new WingetInstallerMirrors(repositories, "", "", auth), auth);
+    when(files.getInternal(hosted, path, false)).thenReturn(RepositoryResponse.noBody(200));
+    for (var entry : List.of(hosted, group)) {
+      when(registry.resolveFreshById(entry.id())).thenReturn(Optional.of(entry));
+      String base = "https://packages.example/repository/" + entry.name();
+      var us = service.manifest(entry, alice, ID, "1.0", "US", base).at("/Data/Versions/0/Installers");
+      assertEquals(1, us.size());
+      assertEquals(base + "/" + path, us.get(0).get("InstallerUrl").asText());
+      assertEquals(entry.isGroup(), us.get(0).has("Authentication"));
+      assertEquals(200, service.file(entry, alice, path, false).status());
+      var gb = service.manifest(entry, alice, ID, null, "GB", base).at("/Data/Versions/0/Installers");
+      assertEquals(1, gb.size());
+      assertEquals(otherUrl, gb.get(0).get("InstallerUrl").asText());
+      assertFalse(gb.get(0).has("Authentication"));
+      assertNull(service.manifest(entry, alice, ID, null, "FR", base));
+    }
+    assertEquals(document, store.document(1, ID, null, false));
   }
 
   @Test

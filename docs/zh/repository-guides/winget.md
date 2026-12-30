@@ -20,6 +20,8 @@ WinGet 从 REST 源读取清单，再按 `InstallerUrl` 下载安装包，核对
 - 在 **Search → WinGet** 查找组件，搜索结果链接到版本目录。Admin 的 Asset Count 和 Logical size 分别统计本仓库的文件数与逻辑字节数。Group 引用成员，自身不重复计数。
 - 在 **Upload** 选择 WinGet Hosted，选择一份 REST JSON 清单，并可多选安装包。文件按 SHA-256 与清单匹配，名称取自清单的 URL。任一附件不匹配时整次发布失败。未附带的安装项仍可指向原发布者。需要 `ADD`，已存在的包返回 409。
 
+同版本中两个安装包同名但内容不同，kkRepo 会在文件名前加上各自的 SHA-256 和连字符。文件名过长时只截短原文件的主名，保留完整摘要和扩展名。用 `Market` 筛选清单时，匹配的本地安装包仍使用同一个下载地址，并保留入口仓库的认证声明。
+
 ## 安装和发布权限
 
 只有 `GET /information` 允许无凭据发现源的认证方式。搜索、获取清单和下载本地安装包分别检查入口仓库的 `READ`。通过 Group 安装时，入口就是 Group。
@@ -127,7 +129,8 @@ KKREPO_WINGET_INSTALLER_MIRRORS=winget-group=win-files,winget-proxy=win-files
 - `POST /manifestSearch` 要求 `READ`，请求示例为 `{"Query":{"KeyWord":"Contoso","MatchType":"StartsWith"},"MaximumResults":20}`。`Query` 与 `Inclusions` 取并集，再应用全部 `Filters`。支持 `Exact`、`CaseInsensitive`、`StartsWith` 和 `Substring`，其他模式返回 400。
 - 请求头 `Version: 1.10.0` 选择合约，查询参数 `?Version=1.2.3` 精确选择包版本。`Market=US` 会排除未声明适用市场的安装项。未命中按微软参考服务返回 204。不支持非空频道。
 - Proxy 按需核对上游能力。上游要求额外条件、同意条款或 Entra ID 时无法代理。默认勾选 **Respect upstream cache headers**，遵守 `no-store` 等指令。仅在允许缓存的可信上游取消勾选，改用仓库 TTL。`private`、`Vary: *` 仍不缓存。元数据和内容缓存时间分别控制清单与安装包。元数据 TTL 为 0 时跳过清单缓存。正缓存跨副本共享，未命中与发现结果按节点短期缓存。
-- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。先收齐远端搜索摘要，再按包 ID 与本地结果合并。远端任意一页失败会使搜索失败。新搜索会重新访问上游。 续页重新读取并比对远端摘要，发生变化时返回 409。
+- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。Browse 按文件路径合并目录，下载时会依次查找包含该路径的成员。
+- Group 搜索先收齐远端摘要，再按包 ID 与本地结果合并。远端任意一页失败会使搜索失败。新搜索会重新访问上游。续页重新读取并比对远端摘要，发生变化时返回 409。
 - 每页最多 100 个包，`MaximumResults` 限制整个结果集。搜索续页重发相同正文，并把返回的 `ContinuationToken` 放入同名请求头。管理集合使用同名查询参数。令牌有效期 5 分钟，过期或收到 409 时重新查询。
 - 搜索请求最多 64 KiB，清单与响应最多 4 MiB。每版本最多 4,096 个检索词，单包搜索投影最多 512 KiB。上游搜索最多 64 页、8 MiB，在两次调用间检查 30 秒时限。详见[性能实测](../dev/winget-performance-baseline.md)。
 - 本实现面向[微软 REST 源协议](https://github.com/microsoft/winget-cli-restsource/blob/1.10.1/documentation/WinGet-1.10.0.yaml)。不支持预建索引社区源、YAML 同步、Store 交易或 Nexus 内容迁移。

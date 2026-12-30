@@ -44,6 +44,28 @@ class WingetProtocolTest {
   }
 
   @Test
+  void disambiguationKeepsLongInstallerNamesDownloadable() {
+    for (int length : List.of(116, 117, 130, 181)) {
+      var doc = input();
+      String stem = "x".repeat(length);
+      var installers = (ArrayNode) doc.at("/Versions/0/Installers");
+      var first = ((ObjectNode) installers.get(0)).put("InstallerUrl", "https://example.org/" + stem + ".msi");
+      assertTrue(WingetInstaller.files(doc).getFirst().path().endsWith("/" + stem + ".msi"));
+      installers.add(first.deepCopy().put("Architecture", "arm64").put("InstallerSha256", "b".repeat(64))
+          .put("InstallerUrl", "https://example.org/arm64/" + stem + ".msi"));
+      var files = WingetInstaller.files(doc);
+      assertEquals(2, files.size());
+      for (var file : files) {
+        String name = file.path().substring(file.path().lastIndexOf('/') + 1);
+        assertTrue(WingetInstaller.filename(name), name);
+        assertTrue(name.startsWith(file.sha256() + "-") && name.endsWith(".msi"));
+      }
+      assertNotEquals(files.getFirst().path(), files.getLast().path());
+    }
+    assertFalse(WingetInstaller.filename("x".repeat(182) + ".msi"));
+  }
+
+  @Test
   void discoveryAndJsonLimits() {
     ObjectNode info = information("unique");
     assertEquals("none", info.at("/Authentication/AuthenticationType").textValue());

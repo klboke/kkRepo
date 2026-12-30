@@ -104,7 +104,7 @@ public class WingetService {
       String version, String market, String base) {
     ObjectNode merged = null;
     for (var member : members(fresh(entry))) {
-      ObjectNode result = member.isHosted() ? hosted.manifest(member.id(), id, version, market)
+      ObjectNode result = member.isHosted() ? hosted.manifest(member.id(), id, version, null)
           : proxy.manifest(member, discover(member), id, version, market);
       if (result == null) continue;
       String actual = result.get("PackageIdentifier").asText();
@@ -115,7 +115,13 @@ public class WingetService {
         if (decision == null || !decision.allowed()) throw new Failure(403, "Permission denied");
         if (member.isProxy()) routing.forInternalRead(member, canonical.pathPattern());
       }
-      if (base != null && market == null) localize(entry.name(), member, result, base);
+      // Derive attachment paths from the complete version. Filtering first may hide a
+      // same-named architecture and lose the digest prefix assigned at publication.
+      if (base != null && (member.isHosted() || market == null)) localize(entry.name(), member, result, base);
+      if (member.isHosted() && market != null) {
+        result = WingetManifest.select(result, version, market);
+        if (result == null) continue;
+      }
       if (merged == null) merged = result;
       else WingetManifest.merge(merged, result);
       if (version != null) break;
@@ -169,7 +175,8 @@ public class WingetService {
           }
           if (document == null) continue;
           var selected = WingetInstaller.files(document).stream().filter(f -> f.path().equals(path))
-              .findFirst().orElseThrow(WingetResource::missing);
+              .findFirst().orElse(null);
+          if (selected == null) continue;
           if (member.isProxy()) return proxy.installer(member, selected, head);
           return assets.download(member, selected.path(), head);
         }
