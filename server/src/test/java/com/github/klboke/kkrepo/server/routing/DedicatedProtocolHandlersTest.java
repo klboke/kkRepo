@@ -65,7 +65,11 @@ import com.github.klboke.kkrepo.server.routing.go.GoProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmChartUploadProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.helm.HelmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.huggingface.HuggingFaceProtocolHandler;
+import com.github.klboke.kkrepo.server.openvsx.OpenVsxGroupService;
+import com.github.klboke.kkrepo.server.openvsx.OpenVsxHostedService;
+import com.github.klboke.kkrepo.server.openvsx.OpenVsxProxyService;
 import com.github.klboke.kkrepo.server.routing.maven.MavenProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.openvsx.OpenVsxProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.npm.NpmProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.nuget.NugetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.ohpm.OhpmProtocolHandler;
@@ -142,7 +146,11 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.RAW, new RawProtocolHandler(
           mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http)),
       Map.entry(RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http)),
-      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
+      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)),
+      Map.entry(RepositoryFormat.OPENVSX, new OpenVsxProtocolHandler(
+          mock(OpenVsxHostedService.class), mock(OpenVsxProxyService.class),
+          mock(OpenVsxGroupService.class), new ForwardedHeaderPolicy(""),
+          new ObjectMapper())));
 
   @Test
   void mavenAndDockerRejectPostWithoutReadingTheRequestBody() {

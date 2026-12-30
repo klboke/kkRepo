@@ -251,6 +251,7 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       case PUB -> authenticationService.authenticatePub(request);
       case RUBYGEMS -> authenticationService.authenticateRubygems(request);
       case ANSIBLEGALAXY -> authenticationService.authenticateAnsibleGalaxy(request);
+      case OPENVSX -> authenticationService.authenticateOpenVsx(request);
       default -> authenticationService.authenticate(request);
     }
         : authenticationService.authenticateTerraformUrlToken(terraformUrlToken);
@@ -382,6 +383,14 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
           && "PUT".equalsIgnoreCase(target.method())) {
         boolean exists = assetDao.findAssetByPath(repository.id(), target.path()).isPresent();
         return exists ? List.of(PermissionAction.EDIT) : List.of(PermissionAction.ADD);
+      }
+      if (repository.format() == RepositoryFormat.OPENVSX
+          && isOpenVsxPublishRoute(target.method(), target.path())) {
+        return List.of(PermissionAction.ADD);
+      }
+      if (repository.format() == RepositoryFormat.OPENVSX
+          && isOpenVsxReadOnlyPostRoute(target.method(), target.path())) {
+        return List.of(PermissionAction.READ);
       }
       return target.actions(repository.format());
     }
@@ -523,6 +532,13 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     if (format == RepositoryFormat.R && "PUT".equalsIgnoreCase(method)) {
       return List.of(PermissionAction.ADD, PermissionAction.EDIT);
     }
+    if (format == RepositoryFormat.OPENVSX
+        && isOpenVsxPublishRoute(method, path)) {
+      return List.of(PermissionAction.ADD);
+    }
+    if (format == RepositoryFormat.OPENVSX && isOpenVsxReadOnlyPostRoute(method, path)) {
+      return List.of(PermissionAction.READ);
+    }
     if (format == RepositoryFormat.HUGGINGFACE && "POST".equalsIgnoreCase(method)
         && path != null && path.startsWith("api/models/") && path.contains("/paths-info/")) {
       return List.of(PermissionAction.READ);
@@ -604,6 +620,15 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
         || "-/npm/v1/security/advisories/bulk".equals(path);
   }
 
+  private static boolean isOpenVsxPublishRoute(String method, String path) {
+    return "POST".equalsIgnoreCase(method) && "api/-/publish".equals(path);
+  }
+
+  private static boolean isOpenVsxReadOnlyPostRoute(String method, String path) {
+    return "POST".equalsIgnoreCase(method)
+        && ("vscode/gallery/extensionquery".equals(path) || "vscode/item".equals(path));
+  }
+
   private void challenge(
       HttpServletRequest request,
       HttpServletResponse response,
@@ -625,6 +650,10 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
       response.setHeader(
           HttpHeaders.WWW_AUTHENTICATE,
           "Bearer realm=\"Conan API\", Basic realm=\"kkrepo\"");
+    } else if (repository.format() == RepositoryFormat.OPENVSX) {
+      response.setHeader(
+          HttpHeaders.WWW_AUTHENTICATE,
+          "Bearer realm=\"openvsx\", message=\"Authentication required\"");
     } else {
       response.setHeader(
           HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"" + quoteHeaderValue(basicRealm) + "\"");

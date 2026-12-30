@@ -60,6 +60,8 @@
     <module>protocols/helm/runtime</module>
     <module>protocols/pypi/runtime</module>
     <module>protocols/npm/runtime</module>
+    <module>protocols/openvsx/spec</module>
+    <module>protocols/openvsx/runtime</module>
     <module>protocols/cargo/runtime</module>
     <module>protocols/pub/runtime</module>
     <module>protocols/composer/runtime</module>
@@ -240,6 +242,16 @@
       <dependency>
         <groupId>com.github.klboke</groupId>
         <artifactId>kkrepo-protocol-npm</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-openvsx</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.klboke</groupId>
+        <artifactId>kkrepo-protocol-openvsx-runtime</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

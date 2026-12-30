@@ -281,6 +281,7 @@ class RepositoryRoutingArchitectureTest {
             "..server.maven..",
             "..server.npm..",
             "..server.nuget..",
+            "..server.openvsx..",
             "..server.ohpm..",
             "..server.pub..",
             "..server.pypi..",
