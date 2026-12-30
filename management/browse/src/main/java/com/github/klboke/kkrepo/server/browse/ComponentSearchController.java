@@ -218,6 +218,10 @@ public class ComponentSearchController {
       int requestedLimit,
       AptSearchFilters aptFilters,
       ComponentSearchCursor start) {
+    if (repositoryFormat == RepositoryFormat.WINGET && coordinates.name() != null) {
+      coordinates = new Coordinates(coordinates.repository(), coordinates.group(),
+          coordinates.name().toLowerCase(Locale.ROOT), coordinates.version());
+    }
     ComponentSearchFilter filter = coordinates.filter(keyword.wholeWords());
     RepositoryCatalogCache.RepositoryCatalog catalog = repositoryCatalogCache.snapshot();
     List<RepositoryRecord> repositories = coordinates.repositories(catalog).stream()
@@ -261,9 +265,9 @@ public class ComponentSearchController {
       page = page.subList(0, limit);
       next = ComponentSearchCursor.after(page.getLast());
     }
-    var huggingFace = huggingFaceDetails(page);
+    var detailsByRow = pageDetails(page);
     List<ComponentSearchItem> items = page.stream()
-        .map(row -> toItem(row, huggingFace))
+        .map(row -> toItem(row, detailsByRow))
         .filter(aptFilters::matches)
         .toList();
     return new ComponentSearchResponse(limit, items.size(), items, false, null, encodeCursor(next));
@@ -333,9 +337,9 @@ public class ComponentSearchController {
         .sorted(Comparator.comparing(ComponentSearchCursor::after, NEWEST_FIRST))
         .limit(filters.present() ? visible.size() : effectiveLimit)
         .toList();
-    var huggingFace = huggingFaceDetails(page);
+    var detailsByRow = pageDetails(page);
     List<ComponentSearchItem> items = page.stream()
-        .map(row -> toItem(row, huggingFace))
+        .map(row -> toItem(row, detailsByRow))
         .filter(filters::matches)
         .limit(effectiveLimit)
         .toList();
@@ -634,7 +638,14 @@ public class ComponentSearchController {
   }
 
   private ComponentSearchItem toItem(
-      ComponentSearchRow row, Map<ComponentSearchRow, Map<String, Object>> huggingFace) {
+      ComponentSearchRow row, Map<ComponentSearchRow, Map<String, Object>> detailsByRow) {
+    if (row.format() == RepositoryFormat.WINGET) {
+      var details = detailsByRow.getOrDefault(row, Map.of());
+      String identifier = (String) details.getOrDefault("identifier", row.name());
+      String path = row.version() == null ? identifier : identifier + "/" + row.version();
+      return new ComponentSearchItem(row.repositoryName(), formatLabel(row.format()), row.namespace(), identifier,
+          row.version(), row.kind(), row.lastUpdatedAt(), path, details);
+    }
     return new ComponentSearchItem(
         row.repositoryName(),
         formatLabel(row.format()),
@@ -644,7 +655,7 @@ public class ComponentSearchController {
         row.kind(),
         row.lastUpdatedAt(),
         browsePath(row),
-        row.format() == RepositoryFormat.HUGGINGFACE ? huggingFace.get(row) : componentDetails(row));
+        row.format() == RepositoryFormat.HUGGINGFACE ? detailsByRow.get(row) : componentDetails(row));
   }
 
   private Map<String, Object> componentDetails(ComponentSearchRow row) {
@@ -672,15 +683,16 @@ public class ComponentSearchController {
     return swiftDetails(row);
   }
 
-  private Map<ComponentSearchRow, Map<String, Object>> huggingFaceDetails(List<ComponentSearchRow> page) {
-    var rows = page.stream().filter(row -> row.format() == RepositoryFormat.HUGGINGFACE).toList();
+  private Map<ComponentSearchRow, Map<String, Object>> pageDetails(List<ComponentSearchRow> page) {
+    var rows = page.stream().filter(row -> row.format() == RepositoryFormat.HUGGINGFACE
+        || row.format() == RepositoryFormat.WINGET).toList();
     if (rows.isEmpty()) return Map.of();
 
     var attributes = componentDao.findAttributesByIds(rows.stream().map(ComponentSearchRow::id).distinct().toList());
     // Use the source repository ID for storage lookups even when browsing through a group.
     Map<Long, List<String>> paths = new LinkedHashMap<>();
     for (var row : rows) {
-      if (row.storagePath() != null) {
+      if (row.format() == RepositoryFormat.HUGGINGFACE && row.storagePath() != null) {
         paths.computeIfAbsent(row.repositoryId(), ignored -> new ArrayList<>()).add(row.storagePath());
       }
     }
@@ -690,6 +702,11 @@ public class ComponentSearchController {
     Map<ComponentSearchRow, Map<String, Object>> result = new LinkedHashMap<>();
     for (var row : rows) {
       Map<String, Object> details = new LinkedHashMap<>();
+      if (row.format() == RepositoryFormat.WINGET) {
+        copyDetails(details, attributes.get(row.id()), List.of("identifier", "packageName", "publisher"));
+        result.put(row, Map.copyOf(details));
+        continue;
+      }
       copyDetails(details, attributes.get(row.id()), List.of(
           "repoId", "commit", "requestedRef", "library", "pipeline", "license", "private", "gated"));
       if (row.storagePath() != null) {

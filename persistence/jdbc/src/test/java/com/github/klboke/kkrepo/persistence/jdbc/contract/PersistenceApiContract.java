@@ -37,7 +37,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityScanDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ApiKeyRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
@@ -108,78 +107,6 @@ import org.springframework.dao.DuplicateKeyException;
 
 /** Reusable black-box contract that every database backend must pass through the public API. */
 public abstract class PersistenceApiContract {
-  @Test
-  void wingetPackageIndexTracksUpdatesAndHidesUnpublishedVersions() {
-    var repositories = stores().repositories();
-    long id = repositories.insert(new RepositoryRecord(null, "wg-apps", RepositoryFormat.WINGET,
-        RepositoryType.HOSTED, "winget-hosted", true, null, null, null, null, null, "ALLOW", true, Map.of()));
-    var dao = stores().winget();
-    dao.initialize(id);
-    var original = dao.source(id);
-    assertFalse(dao.hasPackages(id));
-    dao.save(id, "vendor.app", "Vendor.App", "draft", null, Map.of());
-    assertTrue(dao.hasPackages(id));
-    assertEquals(List.of(new WingetDao.Row("vendor.app", "Vendor.App")),
-        dao.scan(id, "", null, null, true, 1));
-    assertTrue(dao.scan(id, "", null, null, false, 1).isEmpty());
-    dao.save(id, "vendor.app", "Vendor.App", "published", "summary",
-        Map.of("PackageName", Set.of("app_100%"), "Tag", Set.of("editor")));
-    assertEquals(Optional.of("published"), dao.document(id, "vendor.app"));
-    var expected = List.of(new WingetDao.Row("vendor.app", "summary"));
-    assertEquals(expected, dao.scan(id, "", "vendor.app", null, false, 1));
-    assertEquals(expected, dao.scan(id, "", null, new WingetDao.Term("PackageName", "app!_100!%"), false, 1));
-    assertEquals(expected, dao.scan(id, "", null, new WingetDao.Term(null, "%dit%"), false, 1));
-    assertTrue(dao.scan(id, "", null, new WingetDao.Term("PackageName", "editor"), false, 1).isEmpty());
-    assertTrue(dao.scan(id, "vendor.app", null, null, false, 1).isEmpty());
-    dao.save(id, "vendor.app", "Vendor.App", "updated", "new", Map.of("Tag", Set.of("image")));
-    assertTrue(dao.scan(id, "", null, new WingetDao.Term("Tag", "editor"), false, 1).isEmpty());
-    dao.delete(id, "vendor.app");
-    assertFalse(dao.hasPackages(id));
-    assertEquals(new WingetDao.Source(original.identifier(), original.revision() + 4), dao.source(id));
-    assertEquals(1, repositories.deleteById(id));
-  }
-
-  @Test
-  void wingetGenerationGuardsCacheAndContinuationReplayAcrossReplicas() {
-    var repositories = stores().repositories();
-    long id = repositories.insert(new RepositoryRecord(null, "wg-remote", RepositoryFormat.WINGET,
-        RepositoryType.PROXY, "winget-proxy", true, null, null, "https://upstream.example/",
-        null, null, null, true, Map.of()));
-    var dao = stores().winget();
-    dao.initialize(id);
-    long revision = dao.source(id).revision();
-    String all = "a".repeat(64);
-    String exact = "b".repeat(64);
-    var positive = new WingetDao.Cached("manifest", "etag", 60, 60000);
-    var negative = new WingetDao.Cached(null, null, 30, 30000);
-    dao.cache(id, revision, all, "pkg", positive);
-    assertEquals(Optional.of(positive), dao.cached(id, all));
-    dao.cache(id, revision, exact, "pkg", negative);
-    assertTrue(dao.cached(id, all).isEmpty());
-    assertEquals(Optional.of(negative), dao.cached(id, exact));
-    dao.cache(id, revision, all, "pkg", positive);
-    assertTrue(dao.cached(id, exact).isEmpty());
-    dao.invalidate(id);
-    dao.cache(id, revision, all, "pkg", positive);
-    assertTrue(dao.cached(id, all).isEmpty());
-    dao.cache(id, revision + 1, all, "pkg", positive);
-
-    String token = dao.advance(id, null, all, "{}", 2, "a", 20, 0).orElseThrow();
-    var first = dao.cursor(id, token, 1).orElseThrow();
-    assertEquals(new WingetDao.Cursor(first.session(), all, "{}", "a", 20), first);
-    assertTrue(dao.cursor(id + 1, token, 1).isEmpty());
-    assertTrue(dao.advance(id, first.session(), exact, "{}", 2, "b", 10, 2).isEmpty());
-    String next = dao.advance(id, first.session(), all, "{}", 2, "b", 10, 2).orElseThrow();
-    assertEquals(Optional.of(next), dao.advance(id, first.session(), all, "{}", 2, "b", 10, 3));
-    assertEquals(Optional.of(first), dao.cursor(id, token, 4));
-    assertTrue(dao.advance(id, null, all, "{}", 67108864, "c", 0, 5).isEmpty());
-    assertTrue(dao.cursor(id, next, 300000).isEmpty());
-    dao.reap(3660000);
-    assertTrue(dao.cursor(id, next, 0).isEmpty());
-    assertTrue(dao.cached(id, all).isEmpty());
-    assertEquals(1, repositories.deleteById(id));
-  }
-
   @Test
   void mavenPublicationTimesAreScopedToTheirSourceAndRemovedWithTheRepository() {
     var repository = stores().repositories();
@@ -708,43 +635,6 @@ public abstract class PersistenceApiContract {
     assertTrue(states.blockedRepositoryIds(now).contains(unchanged));
   }
 
-  @Test
-  void wingetPackageProjectionsCacheGenerationsAndCursorsAreDurable() {
-    var dao = stores().winget();
-    long id = createRepository("winget-contract", RepositoryFormat.WINGET);
-    dao.initialize(id);
-    String identity = dao.source(id).identifier();
-    dao.save(id, "example.a", "Example.A", "{}", null, Map.of());
-    dao.save(id, "example.b", "Example.B", "{}", "visible", Map.of("Tag", Set.of("cli")));
-    assertTrue(dao.hasPackages(id));
-    var tag = new com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao.Term("Tag", "cl%");
-    assertEquals("example.b", dao.scan(id, "", null, tag, false, 2).getFirst().key());
-    assertEquals(2, dao.scan(id, "", null, null, true, 2).size());
-    assertEquals("visible", dao.scan(id, "", null, null, false, 1).getFirst().json());
-    assertTrue(dao.scan(id, "", "example.a", null, false, 1).isEmpty());
-    assertTrue(dao.scan(id, "example.b", null, null, false, 1).isEmpty());
-    dao.delete(id, "example.a");
-    assertEquals(3, dao.source(id).revision());
-    String scope = "b".repeat(64);
-    var positive = new com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao.Cached("{}", "etag", 60, 61000);
-    dao.cache(id, 3, scope, "example.b", positive);
-    assertEquals(positive, dao.cached(id, scope).orElseThrow());
-    dao.invalidate(id);
-    dao.cache(id, 3, scope, "example.b", positive);
-    assertTrue(dao.cached(id, scope).isEmpty());
-    assertEquals(identity, dao.source(id).identifier());
-    String token = dao.advance(id, null, scope, "{}", 2, "example.a", 2, 1000).orElseThrow();
-    assertTrue(dao.cursor(id + 1, token, 1000).isEmpty());
-    var page = dao.cursor(id, token, 1001).orElseThrow();
-    assertEquals("example.a", page.position());
-    var next = dao.advance(id, page.session(), scope, "{}", 2, "example.b", 1, 1001);
-    assertTrue(next.isPresent());
-    assertEquals(next, dao.advance(id, page.session(), scope, "{}", 2, "example.b", 1, 1002));
-    assertTrue(dao.cursor(id, token, 301000).isEmpty());
-    dao.reap(301001);
-    assertTrue(dao.cursor(id, token, 1001).isEmpty());
-  }
-
   protected Set<String> backendSpecificTables() {
     return Set.of();
   }
@@ -754,12 +644,6 @@ public abstract class PersistenceApiContract {
     var expected = new HashSet<>(Set.of(
         "gitlfs_object",
         "gitlfs_upload",
-        "winget_source",
-        "winget_package",
-        "winget_term",
-        "winget_response",
-        "winget_snapshot",
-        "winget_cursor",
         "ohpm_import_job",
         "ohpm_import_item",
         "ohpm_login_key",

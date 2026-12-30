@@ -4,6 +4,7 @@
 import argparse
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("client_plan", Path(__file__).with_name("client-e2e-plan.py"))
@@ -50,9 +51,17 @@ def verify(root):
                     rows.append(f"| {runtime} | {database} | {test} | {int(duration)} |")
             if seen != set(plan.ALL_TESTS):
                 raise ValueError(f"Incomplete client coverage: {runtime}/{database}")
+    for database in ("mysql", "postgresql"):
+        folder = root / f"full-jvm-client-live-compat-{database}-winget-windows-logs"
+        evidence = json.loads((folder / "winget-result.json").read_text())
+        if (evidence.get("database") != database or not evidence.get("client")
+                or not re.fullmatch("[0-9a-fA-F]{64}", evidence.get("sha256", ""))
+                or evidence.get("installed") is not True or evidence.get("uninstalled") is not True):
+            raise ValueError(f"Incomplete WinGet install and uninstall: {database}")
+        rows.append(f"| jvm (Windows) | {database} | winget install | {int(evidence['seconds'])} |")
     return "\n".join([
         "### Real-client coverage", "",
-        f"Verified {len(rows)} protocol/runtime/database combinations including Cleanup Try Run/Execute, explicit rejection for Git LFS, and rejection plus protocol deletion for OHPM with Login off/on.", "",
+        f"Verified {len(rows)} protocol/runtime/database combinations including WinGet REST on Linux, installed portable executables on Windows, Cleanup Try Run/Execute, explicit rejection for Git LFS, and rejection plus protocol deletion for OHPM with Login off/on.", "",
         "| Runtime | Database | Protocol | Seconds (including cleanup) |", "| --- | --- | --- | ---: |", *rows, "",
     ])
 

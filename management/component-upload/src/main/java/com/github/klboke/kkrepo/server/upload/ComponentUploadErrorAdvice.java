@@ -17,6 +17,12 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice(assignableTypes = ComponentUploadController.class)
 public class ComponentUploadErrorAdvice {
+  @ExceptionHandler(com.github.klboke.kkrepo.protocol.winget.WingetProtocol.Failure.class)
+  public ResponseEntity<Map<String, String>> wingetFailure(
+      com.github.klboke.kkrepo.protocol.winget.WingetProtocol.Failure e) {
+    return body(HttpStatus.valueOf(e.status), e.getMessage());
+  }
+
   @ExceptionHandler(OhpmException.class)
   public ResponseEntity<Map<String, Object>> ohpmFailure(OhpmException error) {
     return ResponseEntity.status(error.status()).body(error.response());

@@ -18,7 +18,6 @@ import com.github.klboke.kkrepo.server.alpine.AlpineSigningService;
 import com.github.klboke.kkrepo.server.yum.YumSigningService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyStateDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.server.apt.AptSigningService;
 import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
@@ -253,8 +252,6 @@ class NexusRepositoryControllerTest {
 
   @Test
   void everyRegisteredRecipeSupportsTheManagementLifecycle() {
-    WingetDao winget = mock(WingetDao.class);
-    service.setWingetDao(winget);
     var created = new java.util.ArrayDeque<String>();
     var recipes = RepositoryRecipes.list().stream()
         .sorted(java.util.Comparator.comparing(recipe -> recipe.name().endsWith("-group"))).toList();
@@ -280,8 +277,6 @@ class NexusRepositoryControllerTest {
       assertEquals(HttpStatus.NO_CONTENT, controller.update(path, type, name, detail, request).getStatusCode(), name);
       assertEquals(detail, controller.getSettings(path, type, name, request), name);
     }
-    verify(winget, times(3)).initialize(anyLong());
-    verify(winget, times(3)).invalidate(anyLong());
     assertEquals(recipes.size(), controller.settings(request).size());
     while (!created.isEmpty()) assertEquals(HttpStatus.NO_CONTENT, controller.delete(created.pop(), request).getStatusCode());
     assertTrue(service.list().isEmpty());

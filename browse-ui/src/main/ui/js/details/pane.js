@@ -224,54 +224,9 @@ async function showComponentDetail(entry) {
   });
 }
 
-function renderWingetManifest(entry, manifest) {
-  const versions = manifest.Versions.map(version => {
-    const locale = version.DefaultLocale;
-    const installers = version.Installers.map(item => {
-      const url = item.InstallerUrl;
-      const link = /^https?:\/\//i.test(url || "")
-        ? kv("Installer", `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`, { raw: true })
-        : maybeKv("Store product", item.MSStoreProductIdentifier);
-      return `${kv("Architecture", item.Architecture)}${kv("Installer type", item.InstallerType)}
-        ${link}${maybeKv("SHA-256", item.InstallerSha256)}`;
-    }).join("");
-    return `<section class="panel">
-      <header class="panel-head">${escapeHtml(locale.PackageName)} · ${escapeHtml(version.PackageVersion)}</header>
-      <div class="panel-body">
-        ${kv("Publisher", locale.Publisher)}${kv("Description", locale.ShortDescription)}
-        ${kv("License", locale.License)}${installers}
-      </div></section>`;
-  }).join("");
-  return `<div class="detail-pane">
-    ${detailHead(repositoryFormatIcon(), manifest.PackageIdentifier, null)}
-    ${renderAssetDownloadLink(entry.downloadUrl, true)}
-    ${versions}
-  </div>`;
-}
-
-async function showWingetManifest(mount, entry) {
-  const loading = document.createElement("div");
-  loading.className = "detail-placeholder";
-  loading.textContent = "Loading manifest…";
-  mount.replaceChildren(loading);
-  try {
-    const response = await fetch(entry.downloadUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
-    if (response.status !== 200) throw new Error();
-    const manifest = (await response.json()).Data;
-    if (mount.firstChild !== loading) return;
-    mount.innerHTML = renderWingetManifest(entry, manifest);
-    const copy = mount.querySelector(".download-copy");
-    copy.addEventListener("click", () => copyWithFeedback(copy, mount.querySelector(".download-row a").href,
-      "Copy URL", "Copied", "Copy failed", mount.querySelector(".download-feedback")));
-  } catch {
-    loading.textContent = "Could not load the manifest. Refresh the package list and try again.";
-  }
-}
-
 async function showAssetDetail(entry) {
   const mount = detailPaneMount();
   if (!mount) return;
-  if (currentRepository()?.format === "winget") return showWingetManifest(mount, entry);
   const detail = await fetchAssetAttributes(entry);
   const browseOnly = !entry.downloadUrl;
   const deleteEntry = browseOnly || entry.readOnly ? null : entry;

@@ -4,7 +4,8 @@ import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
+import com.github.klboke.kkrepo.cache.SharedCache;
+import java.time.Duration;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -29,14 +30,16 @@ import org.springframework.web.util.UriUtils;
 @Service
 public class WingetProxyService {
   private final HttpRemoteFetcher http;
-  private final WingetDao dao;
+  private final WingetAssets assets;
+  private final SharedCache cache;
   private final ProxyNegativeCache negatives;
   private final KkRepoMetrics metrics;
 
-  public WingetProxyService(HttpRemoteFetcher http, WingetDao dao, ProxyNegativeCache negatives,
+  public WingetProxyService(HttpRemoteFetcher http, WingetAssets assets, SharedCache cache, ProxyNegativeCache negatives,
       KkRepoMetrics metrics) {
     this.http = http;
-    this.dao = dao;
+    this.assets = assets;
+    this.cache = cache;
     this.negatives = negatives;
     this.metrics = metrics;
   }
@@ -62,8 +65,8 @@ public class WingetProxyService {
         .withRepository(repo).withAccept("application/json");
   }
 
-  public void discover(RepositoryRuntime repo, long revision) {
-    metadata(repo, revision, "", "information", data -> {
+  public void discover(RepositoryRuntime repo, String revision) {
+    metadata(repo, revision, "", null, null, "information", data -> {
       text(data, "SourceIdentifier", 256);
       boolean common = false;
       for (var version : data.path("ServerSupportedVersions")) if (VERSION.equals(version.asText())) common = true;
@@ -81,37 +84,42 @@ public class WingetProxyService {
     });
   }
 
-  public ObjectNode manifest(RepositoryRuntime repo, long revision, String id, String version, String market) {
+  public ObjectNode manifest(RepositoryRuntime repo, String revision, String id, String version, String market) {
     String path = "packageManifests/" + encode(id) + (version == null ? "" : "?Version=" + encode(version))
         + (market == null ? "" : (version == null ? "?" : "&") + "Market=" + market);
-    return metadata(repo, revision, key(id), path, data -> {
+    return metadata(repo, revision, id, version, market, path, data -> {
       String returned = WingetManifest.validate(data, false, false);
       if (!key(id).equals(key(returned))) throw unavailable();
       return WingetManifest.select(data, version, market);
     });
   }
 
-  private ObjectNode metadata(RepositoryRuntime repo, long revision, String id, String path,
+  private ObjectNode metadata(RepositoryRuntime repo, String revision, String id, String version, String market, String path,
       Function<ObjectNode, ObjectNode> validate) {
-    String cacheKey = digest(revision + "\n" + VERSION + "\n" + repo.proxyRemoteUrl() + "\n" + path);
+    String cacheKey = digest(repo.id() + "\n" + revision + "\n" + VERSION + "\n" + repo.proxyRemoteUrl() + "\n" + path);
     int minutes = repo.metadataMaxAgeMinutesOrDefault();
-    var prior = minutes == 0 ? null : dao.cached(repo.id(), cacheKey).orElse(null);
+    String negativePath = "winget/" + cacheKey;
+    boolean discovery = id.isEmpty();
+    if (minutes != 0 && discovery && cache.getString("winget-information", cacheKey).isPresent()) return null;
+    if (minutes != 0 && !discovery && negatives.isNotFoundCached(repo, negativePath)) return null;
+    var prior = minutes == 0 || discovery ? null : assets.cached(repo.id(), id, version, market, cacheKey);
     if (prior != null && prior.expiresAt() > System.currentTimeMillis()) {
-      if (!id.isEmpty()) metrics.recordProxyCacheEvent(repo, prior.payload() == null ? "negative_hit" : "hit");
-      return prior.payload() == null ? null : stored(prior.payload());
+      metrics.recordProxyCacheEvent(repo, "hit");
+      return prior.data();
     }
     if (!id.isEmpty()) metrics.recordProxyCacheEvent(repo, minutes == 0 ? "bypass" : "miss");
     var req = request(repo, path).withTimeoutProfile(TimeoutProfile.METADATA);
     if (prior != null && prior.validator() != null) req = req.withConditional(prior.validator(), null);
-    WingetDao.Cached fresh;
+    var negativeToken = negatives.captureToken(repo);
+    WingetAssets.Cached fresh;
     ObjectNode data;
     try (var response = http.fetchRest(req, VERSION, null)) {
       String etag = response.etag();
       long ttl = minutes < 0 ? 31536000L : minutes * 60L;
-      if (response.status() == 304 && prior != null && prior.payload() != null && prior.validator() != null) {
+      if (response.status() == 304 && prior != null && prior.validator() != null) {
         if (etag != null && !etag.equals(prior.validator())) throw unavailable();
         etag = prior.validator();
-        data = stored(prior.payload());
+        data = prior.data();
         if (response.header("Cache-Control") == null) ttl = Math.min(ttl, prior.ttlSeconds());
       } else if (!id.isEmpty() && (response.status() == 204 || response.status() == 404)) {
         data = null;
@@ -126,12 +134,19 @@ public class WingetProxyService {
       }
       ttl = lifetime(response, ttl, repo.respectUpstreamCacheControl());
       if (etag != null && (etag.length() > 512 || etag.isBlank() || etag.contains("\""))) etag = null;
-      fresh = new WingetDao.Cached(data == null ? null : data.toString(), etag, ttl,
+      fresh = new WingetAssets.Cached(data, etag, ttl,
           System.currentTimeMillis() + ttl * 1000);
     } catch (IOException | RuntimeException e) {
       throw unavailable();
     }
-    if (minutes != 0) dao.cache(repo.id(), revision, cacheKey, id, fresh);
+    if (minutes != 0 && discovery && fresh.ttlSeconds() > 0) {
+      cache.putString("winget-information", cacheKey, "ok", Duration.ofSeconds(fresh.ttlSeconds()));
+    } else if (minutes != 0 && !discovery) {
+      assets.publish(repo, revision, id, version, market, cacheKey, fresh);
+      if (data == null && fresh.ttlSeconds() > 0) {
+        negatives.rememberNotFound(repo, negativePath, negativeToken, Duration.ofSeconds(fresh.ttlSeconds()));
+      } else negatives.invalidate(repo, negativePath);
+    }
     return data;
   }
 

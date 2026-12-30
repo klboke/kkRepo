@@ -30,15 +30,25 @@ def send(base, path, query=None, token=None):
     return r
 
 
-def seed(host):
-    auth = (os.getenv("KKREPO_USER", "admin"), os.environ["KKREPO_PASSWORD"])
-    model = fixture["manifest"]("Bench.P000000")
-    for version in ["1.2.4", "1.2.5"]:
-        model["Versions"].extend(fixture["manifest"]("Bench.P000000", version)["Versions"])
-    for v in model["Versions"]:
-        v["DefaultLocale"]["PackageName"] = "Bench P000000"
-    r = requests.post(host + "/repository/perf/packageManifests", json=model, auth=auth, timeout=30)
-    r.raise_for_status()
+def seed(host, size):
+    """Use normal writes so the component, blob, search and browse paths are all populated."""
+    with requests.Session() as session:
+        session.auth = (os.getenv("KKREPO_USER", "admin"), os.environ["KKREPO_PASSWORD"])
+        endpoint = host + "/repository/perf/packageManifests"
+        for i in range(size):
+            identifier = f"Bench.P{i:06d}"
+            model = fixture["manifest"](identifier)
+            for version in ["1.2.4", "1.2.5"]:
+                model["Versions"].extend(fixture["manifest"](identifier, version)["Versions"])
+            for v in model["Versions"]:
+                v["DefaultLocale"]["PackageName"] = f"Bench P{i:06d}"
+            response = session.post(endpoint, json=model, timeout=45)
+            if response.status_code == 409:
+                current = session.get(endpoint + "/" + identifier, timeout=45)
+                current.raise_for_status()
+                assert current.json()["Data"] == model, identifier
+            else:
+                response.raise_for_status()
 
 
 def sample(pool, count, action):
@@ -146,7 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", action="store_true")
     args = parser.parse_args()
     if args.seed:
-        seed(args.urls[0])
+        seed(args.urls[0], args.size)
     else:
         server = fixture["source"](args.port)
         try:

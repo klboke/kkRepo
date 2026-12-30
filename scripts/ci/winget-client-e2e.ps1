@@ -4,7 +4,8 @@ param(
   [Parameter(Mandatory)][uri]$Source,
   [Parameter(Mandatory)][string]$Package,
   [Parameter(Mandatory)][string]$Version,
-  [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256
+  [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,
+  [switch]$InstallFixture
 )
 $ErrorActionPreference = "Stop"
 if ($Source.Scheme -ne 'https') { throw "Use a trusted HTTPS source" }
@@ -16,6 +17,9 @@ function Invoke-WinGetCheck([string[]]$Arguments) {
   if ($LASTEXITCODE -ne 0) { throw "winget $($Arguments[0]) exited with $LASTEXITCODE" }
 }
 
+if ($InstallFixture -and ($Package -cne 'kkRepo.PortableTest' -or !$Source.IsLoopback)) {
+  throw 'Only the local CI fixture can be installed'
+}
 $added = $false
 try {
   Invoke-WinGetCheck @("--version")
@@ -29,6 +33,23 @@ try {
     Where-Object { $_.Hash -eq $Sha256 }
   if (-not $found) { throw "No downloaded file matched the expected SHA-256" }
   $found | Select-Object Path, Hash
+  if ($InstallFixture) {
+    $select = @("--source", $name, "--id", $Package, "--exact", "--disable-interactivity")
+    Invoke-WinGetCheck (@("install") + $select + @("--version", $Version, "--scope", "user", "--silent",
+      "--accept-source-agreements", "--accept-package-agreements"))
+    try {
+      Invoke-WinGetCheck (@("list") + $select)
+      $root = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+      $installed = @(Get-ChildItem "$root\$($Package)_*" -Recurse -File -Filter "*.exe" |
+        Get-FileHash -Algorithm SHA256 | Where-Object { $_.Hash -eq $Sha256 })
+      if ($installed.Count -ne 1) { throw 'Expected one installed executable with the fixture hash' }
+      $exe = $installed[0].Path
+      if ((& $exe) -ne "kkrepo-winget-ok") { throw "Installed package did not run" }
+    } finally {
+      Invoke-WinGetCheck (@("uninstall") + $select + @("--silent"))
+    }
+    if (Test-Path -LiteralPath $exe) { throw "WinGet left the installed executable behind" }
+  }
 } finally {
   if ($added) { Invoke-WinGetCheck @("source", "remove", "--name", $name) }
   if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }

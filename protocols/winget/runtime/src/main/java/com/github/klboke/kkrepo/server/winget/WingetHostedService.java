@@ -10,9 +10,7 @@ import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.core.WritePolicy;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
-import com.github.klboke.kkrepo.protocol.winget.WingetProtocol;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -28,31 +26,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class WingetHostedService {
   private final RepositoryDao repositories;
-  private final WingetDao dao;
+  private final WingetAssets assets;
   private final AccessDecisionService decisions;
   private final TransactionTemplate transaction;
   private final SecurityAuditDao audit;
 
-  public WingetHostedService(RepositoryDao repositories, WingetDao dao, AccessDecisionService decisions,
+  public WingetHostedService(RepositoryDao repositories, WingetAssets assets, AccessDecisionService decisions,
       PlatformTransactionManager transaction, SecurityAuditDao audit) {
     this.repositories = repositories;
-    this.dao = dao;
+    this.assets = assets;
     this.decisions = decisions;
     this.transaction = new TransactionTemplate(transaction);
     this.audit = audit;
   }
 
-  private ObjectNode load(long repo, String id) {
-    return dao.document(repo, key(id)).map(WingetProtocol::stored).orElse(null);
-  }
-
   public ObjectNode manifest(long repo, String id, String version, String market) {
-    ObjectNode document = load(repo, id);
+    ObjectNode document = assets.document(repo, id, version, true);
     return document == null ? null : WingetManifest.select(document, version, market);
   }
 
   public JsonNode read(long repo, WingetResource resource) {
-    var document = load(repo, resource.id());
+    var document = assets.document(repo, resource.id(), null, true);
     checkSpelling(document, resource.id());
     return resource.read(document);
   }
@@ -92,15 +86,11 @@ public class WingetHostedService {
         default -> false;
       };
       if (!allowed) throw new Failure(403, "Write policy prohibits this operation");
-      ObjectNode document = load(repo.id(), id);
+      ObjectNode document = assets.document(repo.id(), id, null, false);
       if (resource.id() != null) checkSpelling(document, id);
-      ObjectNode next = resource.mutate(document, input);
-      if (next == null) dao.delete(repo.id(), key(id));
-      else {
-        ObjectNode projection = WingetSearch.project(next);
-        dao.save(repo.id(), key(id), next.get("PackageIdentifier").asText(), next.toString(),
-            projection == null ? null : projection.toString(), WingetSearch.terms(projection));
-      }
+      ObjectNode next = resource.mutate(document == null ? null : document.deepCopy(), input);
+      if (next != null) WingetSearch.project(next);
+      assets.replace(repo, id, document, next, subject.userId(), remoteAddr);
       audit.insert(new SecurityAuditDao.AuditLogRecord(LocalDateTime.now(ZoneOffset.UTC),
           subject.source(), subject.userId(), subject.realmId(), subject.apiKeyId(), remoteAddr, method,
           "/repository/" + repo.name() + "/" + path, action.name(), input == null ? 204 : 201, "SUCCESS",

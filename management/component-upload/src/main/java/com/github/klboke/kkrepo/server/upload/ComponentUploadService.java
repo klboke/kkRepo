@@ -27,6 +27,9 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.npm.NpmHostedService;
 import com.github.klboke.kkrepo.server.ohpm.OhpmAccess;
 import com.github.klboke.kkrepo.server.ohpm.OhpmHostedService;
+import com.github.klboke.kkrepo.protocol.winget.WingetProtocol;
+import com.github.klboke.kkrepo.protocol.winget.WingetResource;
+import com.github.klboke.kkrepo.server.winget.WingetHostedService;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ComponentUploadAccess;
 import com.github.klboke.kkrepo.server.security.ManagementAuditFilter;
@@ -79,6 +82,8 @@ public class ComponentUploadService {
               field("extension", "STRING", "Extension", false, null),
               field("asset", "FILE", "Asset", false, null))),
       singleAsset("npm"),
+      new UploadDefinition("winget", false, List.of(),
+          List.of(field("asset", "FILE", "WinGet REST manifest (JSON)", false, null))),
       new UploadDefinition("ohpm", false,
           List.of(field("tag", "STRING", "Distribution tag (defaults to latest)", true, "Publication metadata")),
           List.of(
@@ -188,6 +193,13 @@ public class ComponentUploadService {
   private AptService aptService;
   private AlpineService alpineService;
   private RService rService;
+  private WingetHostedService wingetHosted;
+
+  @Autowired
+  void setWingetHosted(WingetHostedService wingetHosted) {
+    this.wingetHosted = wingetHosted;
+  }
+
   private OhpmHostedService ohpmHosted;
   private OhpmAccess ohpmAccess;
   private final MavenPathParser mavenPathParser = new MavenPathParser();
@@ -347,6 +359,11 @@ public class ComponentUploadService {
       throw new UploadValidationException("Terraform upload requires exactly one archive");
     }
     String format = formatLabel(runtime.format());
+    if (runtime.format() == RepositoryFormat.WINGET
+        && (rawFiles.size() != 1 || rawFiles.values().iterator().next().size() != 1
+            || !"asset".equals(stripFormatPrefix(format, rawFiles.keySet().iterator().next())))) {
+      throw new UploadValidationException("WinGet upload requires one JSON manifest");
+    }
     if (runtime.format() == RepositoryFormat.OHPM) {
       Set<String> names = new LinkedHashSet<>();
       for (var entry : rawFiles.entrySet()) {
@@ -383,7 +400,20 @@ public class ComponentUploadService {
       case APT -> uploadApt(runtime, upload, createdBy, createdByIp);
       case ALPINE -> uploadAlpine(runtime, upload, createdBy, createdByIp);
       case R -> uploadR(runtime, upload, createdBy, createdByIp);
-      case WINGET -> throw new UploadValidationException("Publish WinGet manifests through packageManifests");
+      case WINGET -> {
+        var file = upload.assets().getFirst().file();
+        try (var stream = file.getInputStream()) {
+          var manifest = WingetProtocol.parse(stream.readNBytes(WingetProtocol.MAX_BYTES + 1));
+          wingetHosted.write(runtime, WingetResource.parse("packageManifests"), "packageManifests",
+              manifest, subject, createdByIp);
+          var manifestPaths = new java.util.ArrayList<String>();
+          for (var part : manifest.path("Versions")) {
+            manifestPaths.add(manifest.get("PackageIdentifier").asText() + "/" + part.get("PackageVersion").asText()
+                + "/manifest.json");
+          }
+          yield manifestPaths;
+        }
+      }
       case GITLFS -> throw new UploadValidationException("Git LFS uploads must use the Git LFS Batch/basic API");
       case OHPM -> uploadOhpm(runtime, upload, createdBy, createdByIp);
       case HUGGINGFACE -> throw new UploadValidationException(

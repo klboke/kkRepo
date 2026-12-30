@@ -17,7 +17,7 @@ class BrowseRepositoryFormatIconsContractTest {
       "ansiblegalaxy", "conda", "conan", "apt", "alpine", "gitlfs", "winget", "huggingface", "go",
       "helm", "docker", "nuget", "rubygems", "yum", "r", "raw");
   private static final List<String> SEARCH_FORMATS = List.of(
-      "maven2", "npm", "pypi", "docker", "nuget", "go", "helm", "cargo");
+      "maven2", "npm", "pypi", "docker", "nuget", "go", "helm", "cargo", "winget");
 
   @Test
   void repositoryFormatColumnUsesSharedBrandIcons() throws IOException {
@@ -39,9 +39,7 @@ class BrowseRepositoryFormatIconsContractTest {
               + iconName(format) + "\""), format);
     }
     for (String format : FORMATS) {
-      // WinGet stores manifests, not generic components. Only its repository icon is exposed.
-      boolean searchable = index.contains("<option value=\"" + format + "\">");
-      assertTrue(searchable == !"winget".equals(format), format);
+      assertTrue(index.contains("<option value=\"" + format + "\">"), format);
       assertTrue(javascript.contains(format + ": \"" + iconName(format) + "\""), format);
       Matcher iconRule = Pattern.compile(
           "(?s)\\.format-logo-" + iconName(format) + "\\s*\\{([^}]+)\\}").matcher(stylesheet);

@@ -31,7 +31,11 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
   private final WingetService service;
   private final WingetHostedService hosted;
 
-  public WingetProtocolHandler(WingetService service, WingetHostedService hosted) {
+  private final com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport http;
+
+  public WingetProtocolHandler(WingetService service, WingetHostedService hosted,
+      com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport http) {
+    this.http = http;
     this.service = service;
     this.hosted = hosted;
   }
@@ -73,6 +77,13 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
       parameters(request, Set.of());
       return json(method, 200, service.page(repo, subject, body(request, SEARCH_BYTES),
           request.getHeader("ContinuationToken")));
+    }
+    if (!path.startsWith("packages/") && !path.startsWith("packageManifests/") && path.endsWith(".json")) {
+      if (method != HttpMethod.GET && method != HttpMethod.HEAD) return unsupported("GET, HEAD");
+      parameters(request, Set.of());
+      var file = service.file(repo, subject, path, method == HttpMethod.HEAD);
+      return method == HttpMethod.HEAD ? http.toHeadResponse(file, request)
+          : http.toStreamingResponse(file, request);
     }
     var resource = WingetResource.parse(path);
     String allow = resource.allowed(repo.isHosted());

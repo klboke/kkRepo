@@ -99,7 +99,6 @@ public class CleanupExecutionService {
 
     RepositoryRecord repository = repositoryDao.findById(claim.repositoryId()).orElse(null);
     if (repository == null || !repository.online() || repository.format() != claim.format()
-        || repository.format() == com.github.klboke.kkrepo.core.RepositoryFormat.WINGET
         || repository.format() == com.github.klboke.kkrepo.core.RepositoryFormat.GITLFS
         || repository.format() == com.github.klboke.kkrepo.core.RepositoryFormat.OHPM) {
       return persistRunItems(

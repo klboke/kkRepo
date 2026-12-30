@@ -21,7 +21,7 @@ public class ComponentUploadAccess {
 
   static PermissionAction action(RepositoryFormat format) {
     return switch (format) {
-      case SWIFT, ANSIBLEGALAXY, APT, ALPINE, R -> PermissionAction.ADD;
+      case SWIFT, ANSIBLEGALAXY, APT, ALPINE, R, WINGET -> PermissionAction.ADD;
       default -> PermissionAction.EDIT;
     };
   }
@@ -31,7 +31,7 @@ public class ComponentUploadAccess {
    * parsed (firstDeniedPath), like Nexus Raw and Maven upload handlers, instead of per repository.
    */
   public static boolean authorizesEachDestination(RepositoryFormat format) {
-    return format == RepositoryFormat.RAW || format == RepositoryFormat.MAVEN2;
+    return format == RepositoryFormat.RAW || format == RepositoryFormat.MAVEN2 || format == RepositoryFormat.WINGET;
   }
 
   public void require(AuthenticatedSubject subject, RepositoryRuntime repository) {

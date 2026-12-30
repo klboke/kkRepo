@@ -104,7 +104,7 @@ public class CleanupPolicyCapabilities {
   }
 
   public boolean supportsExecute(RepositoryFormat format) {
-    return format != RepositoryFormat.WINGET && format != RepositoryFormat.GITLFS && format != RepositoryFormat.OHPM;
+    return format != RepositoryFormat.GITLFS && format != RepositoryFormat.OHPM;
   }
 
   public record FormatCapability(

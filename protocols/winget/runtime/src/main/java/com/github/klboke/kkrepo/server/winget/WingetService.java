@@ -10,7 +10,10 @@ import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
+import com.github.klboke.kkrepo.core.security.EncryptionSecrets;
+import com.github.klboke.kkrepo.core.security.SecretCipher;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
@@ -25,7 +28,6 @@ import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.TreeMap;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -36,19 +38,21 @@ public class WingetService {
   private static final Comparator<String> ORDER = (a, b) -> Arrays.compareUnsigned(
       a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
   private final RepositoryRuntimeRegistry registry;
-  private final WingetDao dao;
+  private final WingetAssets assets;
   private final WingetHostedService hosted;
   private final WingetProxyService proxy;
   private final AccessDecisionService decisions;
   private final RepositoryPathPolicy routing;
   private final CacheVersionDao versions;
   private final WingetInstallerMirrors mirrors;
+  private final WingetAuthentication authentication;
 
-  public WingetService(RepositoryRuntimeRegistry registry, WingetDao dao, WingetHostedService hosted,
+  public WingetService(RepositoryRuntimeRegistry registry, WingetAssets assets, WingetHostedService hosted,
       WingetProxyService proxy, AccessDecisionService decisions, RepositoryPathPolicy routing, CacheVersionDao versions,
-      WingetInstallerMirrors mirrors) {
+      WingetInstallerMirrors mirrors, WingetAuthentication authentication) {
+    this.authentication = authentication;
     this.registry = registry;
-    this.dao = dao;
+    this.assets = assets;
     this.hosted = hosted;
     this.proxy = proxy;
     this.decisions = decisions;
@@ -56,9 +60,6 @@ public class WingetService {
     this.versions = versions;
     this.mirrors = mirrors;
   }
-
-  @Scheduled(fixedDelay = 60000, initialDelay = 60000)
-  public void cleanup() { dao.reap(System.currentTimeMillis()); }
 
   private static List<RepositoryRuntime> members(RepositoryRuntime repo) {
     return repo.isGroup() ? repo.members().stream().filter(RepositoryRuntime::online).toList() : List.of(repo);
@@ -70,12 +71,12 @@ public class WingetService {
         .orElseThrow(WingetResource::missing);
   }
 
-  private long generation(RepositoryRuntime repo) {
-    return dao.source(repo.id()).revision();
+  private String generation(RepositoryRuntime repo) {
+    return assets.generation(repo);
   }
 
-  private long discover(RepositoryRuntime member) {
-    long revision = generation(member);
+  private String discover(RepositoryRuntime member) {
+    String revision = generation(member);
     // Read configuration after the generation. Never cache an old URL's response in a new generation.
     var current = fresh(member);
     if (!current.equals(member)) throw changed();
@@ -87,15 +88,15 @@ public class WingetService {
     var repo = fresh(entry);
     // Do not expose protected member configuration through the public discovery payload.
     for (var member : members(repo)) if (member.isProxy()) discover(member);
-    return envelope(information(dao.source(repo.id()).identifier()));
+    var data = information(assets.sourceIdentifier(repo));
+    authentication.describe(repo.name(), data);
+    return envelope(data);
   }
 
   public ObjectNode manifest(RepositoryRuntime entry, AuthenticatedSubject subject, String id,
       String version, String market) {
     ObjectNode merged = null;
-    // discover() already resolves the direct proxy from durable configuration after reading its
-    // generation. Resolve groups here as well to get the latest ordered member list.
-    for (var member : members(entry.isProxy() ? entry : fresh(entry))) {
+    for (var member : members(fresh(entry))) {
       ObjectNode result = member.isHosted() ? hosted.manifest(member.id(), id, version, market)
           : proxy.manifest(member, discover(member), id, version, market);
       if (result == null) continue;
@@ -116,6 +117,30 @@ public class WingetService {
     return merged == null ? null : envelope(merged);
   }
 
+  /** Standard repository asset downloads, including links from Browse and the Components API. */
+  public RepositoryResponse file(RepositoryRuntime entry, AuthenticatedSubject subject, String path, boolean head) {
+    String[] parts = path.split("/", -1);
+    if (parts.length != 3 && parts.length != 2) throw WingetResource.missing();
+    String id = WingetManifest.identifier(parts[0]);
+    if (parts.length == 3) {
+      WingetManifest.version(parts[1]);
+      if (!parts[2].matches("manifest(-[A-Z]{2})?[.]json")) throw WingetResource.missing();
+    } else if (!parts[1].equals("package.json")) throw WingetResource.missing();
+    String canonical = "packageManifests/" + id;
+    var read = new RepositoryPermission(entry.name(), entry.format(), canonical, PermissionAction.READ);
+    var permission = decisions.decideAllFresh(subject.permissionSubject(), List.of(read)).get(read);
+    if (permission == null || !permission.allowed()) throw new Failure(403, "Permission denied");
+    for (var member : members(fresh(entry))) {
+      try {
+        if (member.isProxy()) routing.forInternalRead(member, canonical);
+        return assets.download(member, path, head);
+      } catch (RepositoryExceptions.NotFoundException | RepositoryPathPolicy.Blocked absent) {
+        // Continue in the same order as the group Browse listing.
+      }
+    }
+    throw WingetResource.missing();
+  }
+
   private static Failure changed() {
     return new Failure(409, "Source or permissions changed. Restart the query.");
   }
@@ -132,25 +157,37 @@ public class WingetService {
     return digest(state + "\n" + owner + "\n" + query);
   }
 
-  private WingetDao.Cursor cursor(long id, String token, String fingerprint, int maximum) {
-    if (token == null) return new WingetDao.Cursor(null, fingerprint, "{}", "", maximum);
-    require(token.length() == 36, "ContinuationToken");
-    var result = dao.cursor(id, token, System.currentTimeMillis())
-        .orElseThrow(() -> new Failure(400, "Expired or invalid ContinuationToken"));
-    if (!result.fingerprint().equals(fingerprint)) throw changed();
-    return result;
+  // The client carries the keyset position. All replicas share the server configuration and
+  // repository watermarks. Rebuild remote pages on resume and reject a changed upstream view.
+  private record Cursor(String fingerprint, String remote, String position, int remaining, long expires) {}
+
+  private static SecretCipher cipher() {
+    return new SecretCipher("winget-cursor-v1/" + EncryptionSecrets.credentialSecret());
+  }
+
+  private Cursor cursor(String token, String fingerprint, int maximum) {
+    if (token == null) return new Cursor(fingerprint, null, "", maximum, System.currentTimeMillis() + 300_000);
+    require(token.length() <= 4096 && SecretCipher.isEncrypted(token), "ContinuationToken");
+    ObjectNode state;
+    try {
+      state = stored(cipher().decrypt(token));
+    } catch (RuntimeException invalid) {
+      throw new Failure(400, "Invalid ContinuationToken");
+    }
+    require(state.path("expires").asLong() > System.currentTimeMillis(), "ContinuationToken");
+    if (!state.path("fingerprint").asText().equals(fingerprint)) throw changed();
+    return new Cursor(fingerprint, state.path("remote").asText(), state.path("position").asText(),
+        state.path("remaining").asInt(), state.path("expires").asLong());
   }
 
   private ObjectNode finish(RepositoryRuntime repo, AuthenticatedSubject subject, String query,
-      WingetDao.Cursor cursor, ArrayNode data, String position, int remaining, String snapshot) {
+      Cursor cursor, ArrayNode data, String position, int remaining, String remote) {
     if (!fingerprint(repo, subject, query).equals(cursor.fingerprint())) throw changed();
     ObjectNode body = envelope(data);
     if (position != null) {
-      int size = snapshot.getBytes(StandardCharsets.UTF_8).length;
-      if (size > 8 * 1024 * 1024) throw budget();
-      String token = dao.advance(repo.id(), cursor.session(), cursor.fingerprint(), snapshot, size,
-          position, remaining, System.currentTimeMillis()).orElseThrow(WingetProxyService::budget);
-      body.put("ContinuationToken", token);
+      var state = object().put("fingerprint", cursor.fingerprint()).put("remote", remote)
+          .put("position", position).put("remaining", remaining).put("expires", cursor.expires());
+      body.put("ContinuationToken", cipher().encrypt(state.toString()));
     }
     return body;
   }
@@ -159,7 +196,7 @@ public class WingetService {
       WingetResource resource, String token) {
     if (!resource.collection()) return envelope(hosted.read(repo.id(), resource));
     if (resource.id() == null) return page(repo, subject, null, token);
-    var cursor = cursor(repo.id(), token, fingerprint(repo, subject, path), 0);
+    var cursor = cursor(token, fingerprint(repo, subject, path), 0);
     JsonNode values = hosted.read(repo.id(), resource);
     int offset = cursor.position().isEmpty() ? 0 : Integer.parseInt(cursor.position());
     var data = array();
@@ -175,13 +212,13 @@ public class WingetService {
     if (!management && !repo.isHosted()) repo = routing.forInternalRead(repo, "manifestSearch");
     String query = management ? "packages" : body.toString();
     String fingerprint = fingerprint(repo, subject, query);
-    var cursor = cursor(repo.id(), token, fingerprint, management ? 0 : search.maximum());
+    var cursor = cursor(token, fingerprint, management ? 0 : search.maximum());
     int remaining = cursor.remaining();
-    ObjectNode snapshot = stored(cursor.snapshot());
+    ObjectNode snapshot = object();
     var budget = new Budget();
     var streams = new ArrayList<Source>();
     for (var member : members(repo)) {
-      if (member.isProxy() && cursor.session() == null) {
+      if (member.isProxy()) {
         discover(member);
         ObjectNode upstream = body.deepCopy();
         // An upstream limit can discard visible matches before local routing and read checks.
@@ -190,6 +227,8 @@ public class WingetService {
       }
       streams.add(new Source(member, cursor.position(), search, snapshot));
     }
+    String remote = digest(snapshot.toString());
+    if (cursor.remote() != null && !cursor.remote().equals(remote)) throw changed();
     var data = array();
     String last = cursor.position();
     int size = 128;
@@ -242,7 +281,7 @@ public class WingetService {
       }
     }
     var result = finish(repo, subject, query, cursor, data, more ? last : null, remaining,
-        more && cursor.session() == null ? snapshot.toString() : cursor.snapshot());
+        remote);
     return data.isEmpty() && !management ? null : result;
   }
 
@@ -251,23 +290,20 @@ public class WingetService {
     final RepositoryRuntime repo;
     final WingetSearch search;
     final String exact;
-    final WingetDao.Term term;
     String after;
     boolean exhausted;
-    Iterator<WingetDao.Row> rows = List.<WingetDao.Row>of().iterator();
-    WingetDao.Row head;
+    Iterator<WingetAssets.Row> rows = List.<WingetAssets.Row>of().iterator();
+    WingetAssets.Row head;
 
     Source(RepositoryRuntime repo, String after, WingetSearch search, ObjectNode snapshot) {
       this.repo = repo;
       this.after = after;
       this.search = search;
       exact = search == null ? null : search.exactId();
-      var filter = search == null ? null : search.prefilter();
-      term = filter == null ? null : new WingetDao.Term(filter.field(), filter.pattern());
       if (repo.isProxy()) {
-        var sorted = new TreeMap<String, WingetDao.Row>(ORDER);
+        var sorted = new TreeMap<String, WingetAssets.Row>(ORDER);
         snapshot.path(Long.toString(repo.id())).fields().forEachRemaining(e -> {
-          if (ORDER.compare(e.getKey(), after) > 0) sorted.put(e.getKey(), new WingetDao.Row(e.getKey(), e.getValue().toString()));
+          if (ORDER.compare(e.getKey(), after) > 0) sorted.put(e.getKey(), new WingetAssets.Row(e.getKey(), (ObjectNode) e.getValue()));
         });
         rows = sorted.values().iterator();
         exhausted = true;
@@ -276,9 +312,9 @@ public class WingetService {
 
     String peek() {
       if (head == null && !rows.hasNext() && !exhausted) {
-        List<WingetDao.Row> batch = dao.scan(repo.id(), after, exact, term, search == null, BATCH);
+        List<WingetAssets.Row> batch = assets.scan(repo.id(), after, exact, search == null, BATCH);
         rows = batch.iterator();
-        exhausted = exact != null || batch.size() < BATCH;
+        exhausted = exact != null || batch.isEmpty();
       }
       if (head == null && rows.hasNext()) head = rows.next();
       return head == null ? null : head.key();
@@ -288,9 +324,9 @@ public class WingetService {
       var row = head;
       after = row.key();
       head = null;
-      if (search == null) return object().put("PackageIdentifier", row.json());
-      ObjectNode item = stored(row.json());
-      if (repo.isHosted()) return search.matches(item) ? (ObjectNode) item.get("Summary") : null;
+      if (search == null) return row.data();
+      ObjectNode item = row.data();
+      if (repo.isHosted()) return item.has("Summary") && search.matches(item) ? (ObjectNode) item.get("Summary") : null;
       try {
         routing.forInternalRead(repo, "packageManifests/" + item.get("PackageIdentifier").asText());
         return item;

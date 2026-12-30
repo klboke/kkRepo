@@ -41,7 +41,6 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SwiftRegistryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
@@ -148,13 +147,7 @@ public class RepositoryService implements RepositoryQueries {
   private HuggingFaceRegistryDao huggingFaceRegistry;
   private DockerMigrationMetadataCleanup dockerMigrationCleanup;
   private YumMetadataCleanup yumMetadataCleanup;
-  private WingetDao winget;
   private CleanupPolicyDao cleanupPolicies;
-
-  @Autowired
-  void setWingetDao(WingetDao winget) {
-    this.winget = winget;
-  }
   private RepositoryCleanupBindings cleanupBindings;
 
   @Autowired
@@ -434,6 +427,9 @@ public class RepositoryService implements RepositoryQueries {
 
     Long blobStoreId = resolveBlobStoreId(command.blobStoreName());
     Map<String, Object> attributes = new LinkedHashMap<>();
+    if (recipe.format() == RepositoryFormat.WINGET) {
+      attributes.put("sourceIdentifier", "kkrepo-" + java.util.UUID.randomUUID());
+    }
     if (!options.isEmpty()) attributes.put("nexus", options);
     if (recipe.format() == RepositoryFormat.YUM && input != null && input.signing() != null) {
       attributes.put("yumSigningConfigured", true);
@@ -506,7 +502,6 @@ public class RepositoryService implements RepositoryQueries {
         proxyRemoteUrl, versionPolicy, layoutPolicy, writePolicy,
         strict, attributes);
     long id = repositoryDao.insert(toInsert);
-    if (recipe.format() == RepositoryFormat.WINGET) winget.initialize(id);
     importSigningKey(id, toInsert, input);
 
     if (recipe.format() == RepositoryFormat.APT && aptRegistry != null
@@ -765,7 +760,6 @@ public class RepositoryService implements RepositoryQueries {
       invalidateRMemberAndContainingGroups(existing.format(), existing.id(), new HashSet<>());
     }
 
-    if (existing.format() == RepositoryFormat.WINGET) winget.invalidate(existing.id());
     invalidateRuntimeCache(existing.id(), name);
     invalidateRepositoryCacheTokensAfterCommit(existing.id());
     refreshRepositoryCatalogAfterCommit();
@@ -806,23 +800,20 @@ public class RepositoryService implements RepositoryQueries {
     }
     // Proxy reads (including cached 404s) use the member's generation. Only descend
     // from the requested group, never from other groups that share a proxy with it.
-    invalidateCacheTree(view.id(), view.type(), new HashSet<>(), new HashSet<>(),
-        view.format() == RepositoryFormat.WINGET);
+    invalidateCacheTree(view.id(), view.type(), new HashSet<>(), new HashSet<>());
   }
 
-  private void invalidateCacheTree(long id, RepositoryType type, Set<Long> expanded, Set<Long> invalidated,
-      boolean invalidateWinget) {
+  private void invalidateCacheTree(long id, RepositoryType type, Set<Long> expanded, Set<Long> invalidated) {
     if (!expanded.add(id)) {
       return;
     }
-    if (invalidateWinget) winget.invalidate(id);
     if (cacheController != null) {
       invalidateRepositoryCacheTokensAfterCommit(id, invalidated);
     }
     if (type == RepositoryType.GROUP) {
       for (RepositoryRecord member : repositoryDao.listMembers(id)) {
         if (member.type() != RepositoryType.HOSTED) {
-          invalidateCacheTree(member.id(), member.type(), expanded, invalidated, invalidateWinget);
+          invalidateCacheTree(member.id(), member.type(), expanded, invalidated);
         }
       }
     }
@@ -858,13 +849,6 @@ public class RepositoryService implements RepositoryQueries {
     if (existing.format() == RepositoryFormat.YUM && existing.type() == RepositoryType.HOSTED
         && yumMetadataCleanup != null) {
       yumMetadataCleanup.cleanupBeforeRepositoryDeletion(existing.id());
-    }
-    if (existing.format() == RepositoryFormat.WINGET) {
-      repositoryDao.lockByName(name).filter(row -> row.id().equals(existing.id()))
-          .orElseThrow(() -> new RepositoryNotFoundException(name));
-      if (winget.hasPackages(existing.id())) {
-        throw new RepositoryValidationException("Remove WinGet packages before deleting their repository");
-      }
     }
     if (repositoryDao.hasComponents(existing.id())) {
       throw new RepositoryValidationException(

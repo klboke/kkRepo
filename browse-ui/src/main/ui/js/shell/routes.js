@@ -198,6 +198,7 @@ function componentBrowsePath(component) {
   if (format === "maven2") {
     return [group ? group.replaceAll(".", "/") : "", name, version].filter(Boolean).join("/");
   }
+  if (format === "winget") return [name, version].filter(Boolean).join("/");
   if (format === "pypi") {
     return [name, version].filter(Boolean).join("/");
   }

@@ -24,10 +24,13 @@ public class WingetInstallerMirrors {
   private final List<Binding> bindings;
   private final String base;
   private final RepositoryDao repositories;
+  private final WingetAuthentication authentication;
 
   public WingetInstallerMirrors(RepositoryDao repositories,
       @Value("${kkrepo.winget.installer-mirrors:}") String config,
-      @Value("${kkrepo.security.external-base-url:}") String base) {
+      @Value("${kkrepo.security.external-base-url:}") String base,
+      WingetAuthentication authentication) {
+    this.authentication = authentication;
     this.repositories = repositories;
     this.base = base.replaceFirst("/+$", "");
     var parsed = new ArrayList<Binding>();
@@ -75,6 +78,7 @@ public class WingetInstallerMirrors {
           if (!suffix.matches("[a-zA-Z0-9_./+~-]+") || suffix.startsWith("/") || suffix.endsWith("/")
               || suffix.contains("//") || !URI.create(url).normalize().toString().equals(url)) continue;
           ((ObjectNode) installer).put("InstallerUrl", route.local() + suffix);
+          authentication.describe(entry, (ObjectNode) installer);
           break;
         }
       }

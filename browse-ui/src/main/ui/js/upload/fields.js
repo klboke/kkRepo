@@ -57,6 +57,13 @@ function renderUploadFields() {
     fields.innerHTML = '<div class="muted-row upload-empty">No supported hosted repository selected.</div>';
     return;
   }
+  if (repo.format === "winget") {
+    fields.innerHTML = `
+      ${uploadFileField("WinGet manifest", '<input id="upload-file" type="file" accept=".json,application/json" required>')}
+      <p class="upload-help">Choose a WinGet REST package manifest (.json, up to 4 MiB). Include PackageIdentifier and Versions. Upload creates a new package. Use the REST API to update an existing package.</p>
+    `;
+    return;
+  }
   if (repo.format === "ohpm") {
     fields.innerHTML = `
       ${uploadFileField("HAR archive or HSP bundle", '<input id="upload-file" type="file" accept=".har,.tgz,.tar.gz" required>')}

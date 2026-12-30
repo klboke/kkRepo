@@ -4406,6 +4406,12 @@ test_ansible() {
   fi
 }
 
+test_winget() {
+  KKREPO_COMPAT_BASE_URL="$KKREPO_URL" KKREPO_COMPAT_USERNAME="$KKREPO_USER" \
+    KKREPO_COMPAT_PASSWORD="$KKREPO_PASSWORD" \
+    python3 "$SCRIPT_DIR/winget-matrix.py" --prefix "wg-$STAMP-"
+}
+
 test_ohpm() {
   KKREPO_COMPAT_BASE_URL="$KKREPO_URL" KKREPO_COMPAT_USERNAME="$KKREPO_USER" \
     KKREPO_COMPAT_PASSWORD="$KKREPO_PASSWORD" CLIENT_E2E_ARTIFACT_DIR="$ARTIFACT_DIR" \
@@ -4440,6 +4446,10 @@ run_selected_tests() {
     CLEANUP_FIXTURE_PATTERN=""
     CLEANUP_FIXTURE_LABEL=""
     case "$test" in
+      winget)
+        test_winget
+        register_cleanup_fixture winget "wg-$STAMP-hosted" "*" winget
+        ;;
       ohpm)
         test_ohpm
         ;;

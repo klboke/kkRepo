@@ -35,7 +35,7 @@ class Source(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "max-age=" + str(ttl))
+        self.send_header("Cache-Control", "no-store" if ttl is None else "max-age=" + str(ttl))
         self.send_header("ETag", '"revision-1"')
         self.end_headers()
         if body:
@@ -63,7 +63,7 @@ class Source(BaseHTTPRequestHandler):
         data = manifest(name, publisher="Remote")
         if name == "Contoso.Tool":
             data["Versions"].extend(manifest(name, "2.0", "Remote")["Versions"])
-        self.reply({"Data": data}, ttl=1 if name == "Refresh.Test" else 3600)
+        self.reply({"Data": data}, ttl=None if name == "Private.Test" else 1 if name == "Refresh.Test" else 3600)
 
     def do_POST(self):
         assert self.path == "/api/manifestSearch"
@@ -160,9 +160,23 @@ def verify(urls, server):
             assert len(server.events) - before == 1 and server.events[-1][0].endswith("Contoso.Tool" + query)
         for name, code in [("Absent.Test", 204), ("Fault.Test", 502), ("Invalid.Test", 502)]:
             before = len(server.events)
-            for host in urls:
+            for host in [a, a, b]:
                 assert "private" not in call(host, remote + name, expected=code).text
-            assert len(server.events) - before == (1 if code == 204 else 2), (name, server.events[before:])
+            assert len(server.events) - before == (2 if code == 204 else 3), (name, server.events[before:])
+        for respect, expected in [(True, 2), (False, 1), (True, 2)]:
+            settings = {"name": prefix + "remote", "recipe": "winget-proxy", "online": True,
+                        "proxy": {"remoteUrl": "http://127.0.0.1:%s/api" % server.server_port,
+                                  "metadataMaxAgeMinutes": 60, "autoBlock": False,
+                                  "respectUpstreamCacheControl": respect}}
+            check(requests.put(api + "/" + prefix + "remote", json=settings, auth=auth, timeout=15), 200)
+            for _ in range(50):
+                if call(b, "remote/information", expected=None).status_code == 200:
+                    break
+                time.sleep(.1)
+            before = len(server.events)
+            for host in urls:
+                call(host, remote + "Private.Test")
+            assert len(server.events) - before == expected, server.events[before:]
         call(a, remote + "Refresh.Test")
         time.sleep(1.1)
         call(b, remote + "Refresh.Test")
@@ -182,13 +196,13 @@ def verify(urls, server):
             query = {"FetchAllManifests": True}
             first = call(a, search, "POST", query).json()
             token = first["ContinuationToken"]
-            assert len(token) == 36 and "opaque" not in token
+            assert 0 < len(token) <= 4096 and "opaque" not in token
             before = len(server.searches)
             assert server.searches[-1][1] == server.searches[-2][1]
             headers = {"ContinuationToken": token}
             last = call(b, search, "POST", query, headers=headers).json()
             assert call(a, search, "POST", query, headers=headers).json() == last
-            assert "ContinuationToken" not in last and len(server.searches) == before
+            assert "ContinuationToken" not in last and len(server.searches) == before + 4
             items = first["Data"] + last["Data"]
             assert len(items) == len({i["PackageIdentifier"] for i in items}) == 126
             assert items[0]["Publisher"] == winner and len(items[0]["Versions"]) == 2
@@ -225,6 +239,19 @@ def verify(urls, server):
     finally:
         for ident in ["Contoso.Tool", "Example.Custom"]:
             call(a, "local/packageManifests/" + ident, "DELETE", expected=None)
+        # A cached proxy is a normal nonempty repository. Delete its files before the repository.
+        if "remote" in repositories:
+            browse = a + "/internal/browse/" + prefix + "remote"
+
+            def remove_files(parent):
+                children = check(requests.get(browse, params={"path": parent}, auth=auth, timeout=20), 200)
+                for child in children.json()["entries"]:
+                    if child["leaf"]:
+                        check(requests.delete(browse, params={"path": child["path"]}, auth=auth, timeout=20), 200)
+                    else:
+                        remove_files(child["path"])
+
+            remove_files("")
         for name in reversed(repositories):
             check(requests.delete(api + "/" + prefix + name, auth=auth, timeout=15), 204)
 

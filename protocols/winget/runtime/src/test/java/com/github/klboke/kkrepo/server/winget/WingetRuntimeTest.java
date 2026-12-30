@@ -14,7 +14,7 @@ import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
+import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
@@ -41,10 +41,11 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 class WingetRuntimeTest {
-  private final WingetDao dao = mock(WingetDao.class);
+  private final WingetAuthentication auth = new WingetAuthentication("", "", "");
+  private final WingetAssets dao = mock(WingetAssets.class);
   private final HttpRemoteFetcher http = mock(HttpRemoteFetcher.class);
   private final WingetProxyService proxy = new WingetProxyService(
-      http, dao, new ProxyNegativeCache(null, true, 5), mock(KkRepoMetrics.class));
+      http, dao, mock(SharedCache.class), new ProxyNegativeCache(mock(SharedCache.class), true, 5), mock(KkRepoMetrics.class));
   private final RepositoryRuntime hosted = repo(1, RepositoryType.HOSTED);
   private final RepositoryRuntime remote = repo(2, RepositoryType.PROXY);
   private final AuthenticatedSubject alice = new AuthenticatedSubject("default", "alice", "default", null,
@@ -78,8 +79,8 @@ class WingetRuntimeTest {
         true, 1L, null, "https://upstream.example/dist", null, null, null, false, Map.of());
     when(repositories.findByName("files")).thenReturn(Optional.of(raw));
     assertThrows(IllegalArgumentException.class,
-        () -> new WingetInstallerMirrors(repositories, "apps=files", "http://repo.example"));
-    var mirrors = new WingetInstallerMirrors(repositories, "apps=files", "https://repo.example/context/");
+        () -> new WingetInstallerMirrors(repositories, "apps=files", "http://repo.example", auth));
+    var mirrors = new WingetInstallerMirrors(repositories, "apps=files", "https://repo.example/context/", auth);
     var data = manifest("Vendor.App");
     var i = (ObjectNode) data.at("/Versions/0/Installers/0");
     String original = i.get("InstallerUrl").asText();
@@ -99,6 +100,30 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void privateSourceAdvertisesEntraForItselfAndItsBoundRawMirrorOnly() {
+    var privateSource = new WingetAuthentication("apps", "api://fixture", "packages.read");
+    var info = information("fixture");
+    privateSource.describe("public", info);
+    assertEquals("none", info.at("/Authentication/AuthenticationType").asText());
+    privateSource.describe("apps", info);
+    var authInfo = info.path("Authentication");
+    assertEquals("microsoftEntraId", authInfo.path("AuthenticationType").asText());
+    assertEquals("packages.read", authInfo.at("/MicrosoftEntraIdAuthenticationInfo/Scope").asText());
+    var repositories = mock(RepositoryDao.class);
+    when(repositories.findByName("files")).thenReturn(Optional.of(new RepositoryRecord(4L, "files",
+        RepositoryFormat.RAW, RepositoryType.PROXY, "raw-proxy", true, 1L, null, "https://upstream.example/dist",
+        null, null, null, false, Map.of())));
+    var mirror = new WingetInstallerMirrors(repositories, "apps=files", "https://repo.example", privateSource);
+    var doc = manifest("Vendor.App");
+    mirror.rewrite("apps", doc);
+    assertEquals(authInfo, doc.at("/Versions/0/Installers/0/Authentication"));
+    var external = manifest("Vendor.App");
+    ((ObjectNode) external.at("/Versions/0/Installers/0")).put("InstallerUrl", "https://publisher.example/app.exe");
+    mirror.rewrite("apps", external);
+    assertTrue(external.at("/Versions/0/Installers/0/Authentication").isMissingNode());
+  }
+
+  @Test
   void discoveryRejectsUnimplementedCapabilitiesWithoutCachingThem() throws Exception {
     for (var info : List.of(information("a").put("SourceAgreements", "agreement"),
         information("b").put("ServerSupportedVersions", "1.0.0"),
@@ -106,27 +131,27 @@ class WingetRuntimeTest {
         information("d").<ObjectNode>set("RequiredPackageMatchFields", array().add("Market")),
         information("e").<ObjectNode>set("UnsupportedQueryParameters", array().add("Version")))) {
       when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(response(200, envelope(info).toString(), "max-age=60"));
-      assertEquals(502, assertThrows(Failure.class, () -> proxy.discover(remote, 1)).status);
+      assertEquals(502, assertThrows(Failure.class, () -> proxy.discover(remote, "1")).status);
     }
-    verify(dao, never()).cache(anyLong(), anyLong(), any(), any(), any());
+    verify(dao, never()).publish(any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test
   void proxyRevalidatesOnlyMatchingRepresentationsAndHonorsNoStore() throws Exception {
     var valid = manifest("Vendor.App");
-    when(dao.cached(eq(2L), anyString())).thenReturn(
-        Optional.of(new WingetDao.Cached(valid.toString(), "v1", 90, Long.MAX_VALUE)),
-        Optional.of(new WingetDao.Cached(valid.toString(), "v1", 90, 0)), Optional.empty());
+    when(dao.cached(eq(2L), any(), any(), any(), anyString())).thenReturn(
+        new WingetAssets.Cached(valid, "v1", 90, Long.MAX_VALUE),
+        new WingetAssets.Cached(valid, "v1", 90, 0), null);
     when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(response(304, "", "max-age=45"),
         response(200, envelope(valid).toString(), "private, no-store"), response(304, "", "max-age=45"));
-    assertEquals(valid, proxy.manifest(remote, 4, "Vendor.App", null, null));
+    assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", null, null));
     verifyNoInteractions(http);
-    assertEquals(valid, proxy.manifest(remote, 4, "Vendor.App", null, null));
+    assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", null, null));
     verify(http).fetchRest(argThat(req -> "v1".equals(req.etag())), eq(VERSION), isNull());
-    verify(dao).cache(eq(2L), eq(4L), anyString(), eq("vendor.app"), argThat(row -> row.ttlSeconds() == 45));
-    assertEquals(valid, proxy.manifest(remote, 4, "Vendor.App", "1.0", null));
-    verify(dao).cache(eq(2L), eq(4L), anyString(), eq("vendor.app"), argThat(row -> row.ttlSeconds() == 0));
-    assertEquals(502, assertThrows(Failure.class, () -> proxy.manifest(remote, 4, "Vendor.App", "1.0", null)).status);
+    verify(dao).publish(eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 45));
+    assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", "1.0", null));
+    verify(dao).publish(eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 0));
+    assertEquals(502, assertThrows(Failure.class, () -> proxy.manifest(remote, "4", "Vendor.App", "1.0", null)).status);
   }
 
   @Test
@@ -151,15 +176,15 @@ class WingetRuntimeTest {
     var upstream = mock(WingetProxyService.class);
     when(registry.resolveFreshById(3)).thenReturn(Optional.of(group));
     when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
-    when(dao.source(2)).thenReturn(new WingetDao.Source("fixture", 4));
+    when(dao.generation(remote)).thenReturn("4");
     var service = new WingetService(registry, dao, local, upstream, null, null, null,
-        mock(WingetInstallerMirrors.class));
+        mock(WingetInstallerMirrors.class), auth);
     when(local.manifest(eq(1L), eq("Vendor.App"), nullable(String.class), isNull()))
         .thenAnswer(ignored -> manifest("Vendor.App"));
     var upstreamManifest = manifest("Vendor.App");
     ((ObjectNode) upstreamManifest.at("/Versions/0/DefaultLocale")).put("Publisher", "Other");
     upstreamManifest.withArray("Versions").addObject().put("PackageVersion", "2.0");
-    when(upstream.manifest(remote, 4, "Vendor.App", null, null)).thenReturn(upstreamManifest);
+    when(upstream.manifest(remote, "4", "Vendor.App", null, null)).thenReturn(upstreamManifest);
     assertNotNull(service.manifest(group, alice, "Vendor.App", "1.0", null));
     verifyNoInteractions(upstream);
     ObjectNode result = service.manifest(group, alice, "Vendor.App", null, null);
@@ -171,15 +196,15 @@ class WingetRuntimeTest {
   void searchAuthorizesActualPathsBeforeApplyingResultCount() {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
-    when(dao.source(1)).thenReturn(new WingetDao.Source("my-source", 5));
-    when(dao.scan(1, "", null, null, false, 128)).thenReturn(List.of(
-        new WingetDao.Row("vendor.a", WingetSearch.project(manifest("Vendor.A")).toString()),
-        new WingetDao.Row("vendor.b", WingetSearch.project(manifest("Vendor.B")).toString())));
+    when(dao.sourceIdentifier(hosted)).thenReturn("my-source");
+    when(dao.scan(1, "", null, false, 128)).thenReturn(List.of(
+        new WingetAssets.Row("vendor.a", WingetSearch.project(manifest("Vendor.A"))),
+        new WingetAssets.Row("vendor.b", WingetSearch.project(manifest("Vendor.B")))));
     AccessDecisionService decisions = (subject, permission) ->
         permission.pathPattern().equals("packageManifests/Vendor.B")
             ? AccessDecision.allow() : AccessDecision.deny("selector");
     var service = new WingetService(registry, dao, null, null, decisions, mock(RepositoryPathPolicy.class),
-        mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class));
+        mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class), auth);
     ObjectNode body = object().put("FetchAllManifests", true).put("MaximumResults", 1);
     var page = service.page(hosted, alice, body, null);
     assertEquals("Vendor.B", page.at("/Data/0/PackageIdentifier").textValue());
@@ -190,7 +215,7 @@ class WingetRuntimeTest {
   @Test
   void handlerSeparatesContractHeaderVersionFilterAndManagementMethods() throws Exception {
     var service = mock(WingetService.class);
-    var handler = new WingetProtocolHandler(service, mock(WingetHostedService.class));
+    var handler = new WingetProtocolHandler(service, mock(WingetHostedService.class), null);
     var request = new MockHttpServletRequest();
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, alice);
     request.addHeader("Version", VERSION);
@@ -218,12 +243,12 @@ class WingetRuntimeTest {
     var audit = mock(SecurityAuditDao.class);
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
-    when(dao.source(1)).thenReturn(new WingetDao.Source("apps", 1));
+    when(dao.sourceIdentifier(hosted)).thenReturn("apps");
     AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
     var writer = new WingetHostedService(repositories, dao, allow, transactions, audit);
     var service = new WingetService(registry, dao, writer, null, allow, null,
-        mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class));
-    var handler = new WingetProtocolHandler(service, writer);
+        mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class), auth);
+    var handler = new WingetProtocolHandler(service, writer, null);
     assertFalse(handler.routes().isEmpty());
     when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW")));
     String path = "packageManifests/Vendor.App";
@@ -232,8 +257,9 @@ class WingetRuntimeTest {
     assertEquals(201, created.getStatusCode().value());
     var result = (ObjectNode) parse((byte[]) created.getBody()).get("Data");
     assertTrue(result.at("/Versions/0/Installers/0/InstallerIdentifier").isTextual());
-    verify(dao).save(eq(1L), eq("vendor.app"), eq("Vendor.App"), eq(result.toString()), anyString(), anyMap());
-    when(dao.document(1, "vendor.app")).thenReturn(Optional.of(result.toString()));
+    verify(dao).replace(eq(hosted), eq("Vendor.App"), isNull(), eq(result), eq("alice"), any());
+    when(dao.document(eq(1L), eq("Vendor.App"), isNull(), anyBoolean())).thenReturn(result);
+    when(dao.document(1, "vendor.app", null, true)).thenReturn(result);
     assertEquals(409, handler.handle(call("packageManifests", HttpMethod.POST, submitted)).getStatusCode().value());
     var out = new java.io.ByteArrayOutputStream();
     var get = handler.handle(call(path, HttpMethod.GET, null));
@@ -248,13 +274,13 @@ class WingetRuntimeTest {
     when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW_ONCE")));
     assertEquals(403, handler.handle(call(path, HttpMethod.PUT, submitted)).getStatusCode().value());
     assertEquals(204, handler.handle(call(path, HttpMethod.DELETE, null)).getStatusCode().value());
-    verify(dao).delete(1L, "vendor.app");
+    verify(dao).replace(eq(hosted), eq("Vendor.App"), eq(result), isNull(), eq("alice"), any());
     verify(audit, times(3)).insert(any());
     verify(audit).insert(argThat(log -> log.method().equals("DELETE") && log.permission().equals("DELETE")
         && log.actorUserId().equals("alice") && log.status() == 204));
     verify(transactions, times(3)).commit(any());
     verify(transactions, times(2)).rollback(any());
-    when(dao.document(1, "vendor.app")).thenReturn(Optional.empty());
+    when(dao.document(1, "Vendor.App", null, true)).thenReturn(null);
     assertEquals(204, handler.handle(call(path, HttpMethod.GET, null)).getStatusCode().value());
   }
 
@@ -307,9 +333,9 @@ class WingetRuntimeTest {
   void publicInformationAndBoundedSearchRequestsHaveSeparateContracts() throws Exception {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
-    when(dao.source(1)).thenReturn(new WingetDao.Source("stable", 1));
-    var service = new WingetService(registry, dao, null, null, null, null, mock(CacheVersionDao.class), null);
-    var handler = new WingetProtocolHandler(service, null);
+    when(dao.sourceIdentifier(hosted)).thenReturn("stable");
+    var service = new WingetService(registry, dao, null, null, null, null, mock(CacheVersionDao.class), null, auth);
+    var handler = new WingetProtocolHandler(service, null, null);
     var info = call("information", HttpMethod.GET, null);
     info.servletRequest().removeAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
     var out = new java.io.ByteArrayOutputStream();
@@ -327,24 +353,21 @@ class WingetRuntimeTest {
     assertEquals(401, handler.handle(search).getStatusCode().value());
     assertEquals(405, handler.handle(call("manifestSearch", HttpMethod.GET, null)).getStatusCode().value());
     assertEquals(405, handler.handle(call("information", HttpMethod.POST, null)).getStatusCode().value());
-    service.cleanup();
-    verify(dao).reap(anyLong());
   }
 
   @Test
-  void groupReplaysFrozenRemotePagesAndChecksRevisionsAndSelectorsOnResume() {
+  void groupChecksRemoteViewRevisionsAndSelectorsOnResume() {
     var registry = mock(RepositoryRuntimeRegistry.class);
     var group = repo(3, RepositoryType.GROUP, hosted, remote);
     when(registry.resolveFreshById(3)).thenReturn(Optional.of(group));
     when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
-    for (long id = 1; id <= 3; id++) when(dao.source(id)).thenReturn(new WingetDao.Source("apps" + id, 5));
     var upstream = mock(WingetProxyService.class);
     var routing = mock(RepositoryPathPolicy.class);
     when(routing.forInternalRead(group, "manifestSearch")).thenReturn(group);
     when(routing.forInternalRead(remote, "packageManifests/Vendor.P001")).thenThrow(new RepositoryPathPolicy.Blocked());
     AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
     var versions = mock(CacheVersionDao.class);
-    var service = new WingetService(registry, dao, null, upstream, allow, routing, versions, null);
+    var service = new WingetService(registry, dao, null, upstream, allow, routing, versions, null, auth);
     var items = object();
     for (int i = 0; i < 103; i++) {
       var id = "Vendor.P%03d".formatted(i);
@@ -352,28 +375,23 @@ class WingetRuntimeTest {
     }
     var local = manifest("Vendor.P000");
     ((ObjectNode) local.at("/Versions/0")).put("PackageVersion", "2.0");
-    when(dao.scan(1, "", null, null, false, 128)).thenReturn(List.of(
-        new WingetDao.Row("vendor.p000", WingetSearch.project(local).toString())));
+    when(dao.scan(1, "", null, false, 128)).thenReturn(List.of(
+        new WingetAssets.Row("vendor.p000", WingetSearch.project(local))));
     when(upstream.search(eq(remote), any(), any())).thenReturn(items);
-    String token = java.util.UUID.randomUUID().toString();
-    when(dao.advance(eq(3L), isNull(), anyString(), anyString(), anyInt(), eq("vendor.p100"), eq(1), anyLong()))
-        .thenAnswer(i -> {
-          var stored = new WingetDao.Cursor("session", i.getArgument(2), i.getArgument(3), "vendor.p100", 1);
-          when(dao.cursor(eq(3L), eq(token), anyLong())).thenReturn(Optional.of(stored));
-          return Optional.of(token);
-        });
     var body = object().put("FetchAllManifests", true).put("MaximumResults", 101);
     var page = service.page(group, alice, body, null);
     assertEquals(100, page.get("Data").size());
     assertEquals(2, page.at("/Data/0/Versions").size());
     assertEquals("Vendor.P002", page.at("/Data/1/PackageIdentifier").asText());
-    assertEquals(token, page.get("ContinuationToken").asText());
+    String token = page.get("ContinuationToken").asText();
     var last = service.page(group, alice, body, token);
     assertEquals(1, last.get("Data").size());
     assertEquals("Vendor.P101", last.at("/Data/0/PackageIdentifier").asText());
     assertFalse(last.has("ContinuationToken"));
     assertEquals(last, service.page(group, alice, body, token));
-    verify(upstream).search(eq(remote), argThat(raw -> !parse(raw).has("MaximumResults")), any());
+    verify(upstream, times(3)).search(eq(remote), argThat(raw -> !parse(raw).has("MaximumResults")), any());
+    items.remove("vendor.p101");
+    assertEquals(409, assertThrows(Failure.class, () -> service.page(group, alice, body, token)).status);
     when(versions.current("authz:global")).thenReturn(2L);
     assertEquals(409, assertThrows(Failure.class, () -> service.page(group, alice, body, token)).status);
     assertEquals(400, assertThrows(Failure.class,
@@ -392,27 +410,27 @@ class WingetRuntimeTest {
     when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(expired, invalid,
         response(200, sample.toString(), "max-age=invalid"), response(204, "", "max-age=30"),
         response(200, sample.toString(), "max-age=60"));
-    for (int i = 0; i < 3; i++) assertNotNull(proxy.manifest(remote, 1, "Vendor.App", null, null));
-    verify(dao, times(3)).cache(eq(2L), eq(1L), anyString(), eq("vendor.app"),
+    for (int i = 0; i < 3; i++) assertNotNull(proxy.manifest(remote, "1", "Vendor.App", null, null));
+    verify(dao, times(3)).publish(eq(remote), eq("1"), eq("Vendor.App"), any(), any(), anyString(),
         argThat(row -> row.ttlSeconds() == 0));
-    assertNull(proxy.manifest(remote, 1, "Absent.App", null, null));
-    verify(dao).cache(eq(2L), eq(1L), anyString(), eq("absent.app"), argThat(row -> row.payload() == null));
+    assertNull(proxy.manifest(remote, "1", "Absent.App", null, null));
+    verify(dao).publish(eq(remote), eq("1"), eq("Absent.App"), any(), any(), anyString(), argThat(row -> row.data() == null));
     assertEquals(502, assertThrows(Failure.class,
-        () -> proxy.manifest(remote, 1, "Another.App", null, null)).status);
-    verify(dao, never()).cache(anyLong(), anyLong(), anyString(), eq("another.app"), any());
+        () -> proxy.manifest(remote, "1", "Another.App", null, null)).status);
+    verify(dao, never()).publish(any(), any(), eq("Another.App"), any(), any(), any(), any());
   }
 
   @Test
   void proxyValidatesCanonicalReadPermissionAndMergesOverlappingUpstreamPages() throws Exception {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
-    when(dao.source(2)).thenReturn(new WingetDao.Source("remote", 1));
+    when(dao.generation(remote)).thenReturn("1");
     var upstream = mock(WingetProxyService.class);
-    when(upstream.manifest(remote, 1, "vendor.app", null, null)).thenReturn(manifest("Vendor.App"));
+    when(upstream.manifest(remote, "1", "vendor.app", null, null)).thenReturn(manifest("Vendor.App"));
     AccessDecisionService selective = (subject, permission) ->
         permission.pathPattern().equals("packageManifests/Vendor.App")
             ? AccessDecision.deny("not granted") : AccessDecision.allow();
-    var service = new WingetService(registry, dao, null, upstream, selective, null, null, null);
+    var service = new WingetService(registry, dao, null, upstream, selective, null, null, null, auth);
     assertEquals(403, assertThrows(Failure.class,
         () -> service.manifest(remote, alice, "vendor.app", null, null)).status);
     var one = WingetSearch.project(manifest("Vendor.App")).get("Summary");
@@ -430,7 +448,7 @@ class WingetRuntimeTest {
   void directProxyLimitsVisibleResultsAfterRoutingAndReadChecks() {
     var registry = mock(RepositoryRuntimeRegistry.class);
     when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
-    when(dao.source(2)).thenReturn(new WingetDao.Source("remote", 1));
+    when(dao.generation(remote)).thenReturn("1");
     var routing = mock(RepositoryPathPolicy.class);
     when(routing.forInternalRead(remote, "manifestSearch")).thenReturn(remote);
     when(routing.forInternalRead(remote, "packageManifests/Vendor.A")).thenThrow(new RepositoryPathPolicy.Blocked());
@@ -448,7 +466,7 @@ class WingetRuntimeTest {
       return results;
     });
     var service = new WingetService(registry, dao, null, upstream, decisions, routing,
-        mock(CacheVersionDao.class), null);
+        mock(CacheVersionDao.class), null, auth);
     var body = object().put("FetchAllManifests", true).put("MaximumResults", 1);
     var page = service.page(remote, alice, body, null);
     assertNotNull(page);

@@ -152,13 +152,13 @@ public class RepositoriesController {
     AuthenticatedSubject subject = requireAuthenticated(request);
     List<RepositoryView> candidates = service.list().stream()
         .filter(repository -> repository.online() && repository.type() == RepositoryType.HOSTED
-            && repository.format() != RepositoryFormat.GITLFS && repository.format() != RepositoryFormat.WINGET)
+            && repository.format() != RepositoryFormat.GITLFS)
         .toList();
-    if (allRepositoryActionAllowed(subject, PermissionAction.EDIT)) {
-      return candidates;
-    }
+    boolean editAll = allRepositoryActionAllowed(subject, PermissionAction.EDIT);
     return candidates.stream()
-        .filter(repository -> repositoryActionAllowed(subject, repository, PermissionAction.EDIT))
+        .filter(repository -> repository.format() == RepositoryFormat.WINGET
+            ? repositoryActionAllowed(subject, repository, PermissionAction.ADD)
+            : editAll || repositoryActionAllowed(subject, repository, PermissionAction.EDIT))
         .toList();
   }
 
