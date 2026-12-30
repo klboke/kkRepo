@@ -319,14 +319,38 @@ Allocate matching Flyway versions during implementation and test empty databases
 | M2 Proxy | Use a controlled upstream to test conditional reads, scope isolation, definitive absence, failures and configuration changes. Traverse pages across replicas with the original body and token. Never fabricate a catalog or a miss on failure |
 | M3 Group | Check member order, multiple versions, conflicting versions and permission changes. Record both database plans, time to the first nonempty page, total latency and peak temporary storage. Test replay, takeover and expiry |
 | M4 Fine-grained management | Test CRUD and intermediate visibility for all four resource types. Verify permissions and `ALLOW_ONCE`. Check the distinction between deleting a version and deleting a package before exposing management operations |
+| M5 Performance acceptance | Compare manifest reads before and after caching, search, pagination, group merging and concurrent publishing. Publish reproducible baselines by database and runtime |
 
 Exercise the packaged JVM and native services with MySQL and PostgreSQL at each applicable milestone.
 Run the commands in section 2 with the pinned Windows client, verify the downloaded SHA-256 and install and uninstall a test program in an isolated environment.
 Record the client version, HTTP traces and observed results. Update both languages' guides, client recipes and compatibility matrices once the relevant checks pass.
 Report the reference service, simulated upstream and real client results separately.
 
-Benchmark exact IDs, prefix searches, complete traversals and concurrent publication with fixed manifests, queries and a pinned client version.
-Record p50 and p95 latency, SQL statements per page and upstream request counts. Check IDs, version sets and download digests for the same inputs. Only compare timings for equivalent results.
+### M5 Performance acceptance
+
+Collect baselines as each feature lands from M1 onward. Rerun the suite on one commit at M5. The workloads and criteria below are proposals. Publish measurements with the implementation.
+
+**Comparison method.** Use a fixed seed to generate catalogs of 10,000 and 100,000 package IDs with 3 versions each. Hold queries, payloads, machine resources, authentication and network conditions constant.
+Report JVM and native results separately for MySQL and PostgreSQL. Warm up the service, then run at least 3 rounds each at concurrency 1 and 16, alternating the order of the control and candidate.
+Collect at least 250 samples per individual HTTP operation per round. Record p50 and p95 latency, successful requests per second and error rate. Report the median across rounds for each scenario. Use an unpopulated key for each cold sample. Exclude priming from warm timings. For the uncached proxy baseline, bypass cache reads and writes and verify a full upstream response per request.
+
+| Scenario | Method | Key metrics |
+| --- | --- | --- |
+| Proxy manifests before and after caching | Use a controlled upstream with fixed latency. Run the same `GET /packageManifests/{PackageIdentifier}` workload directly against the upstream, through the proxy with caching disabled, on first fill, on a fresh hit on the same replica and on a fresh hit on another replica. Test all versions, a specific `Version` and a `Market` filter separately | Use the uncached proxy as the baseline for cold fills and both warm paths. Report p95 differences, throughput ratios, hit rate, upstream requests and bytes |
+| Refresh and invalidation | Separate TTL expiry with 304 revalidation, 200 replacement, negative hits, the first read after explicit invalidation and concurrent requests for the same uncached manifest on two replicas | Refresh latency, upstream requests per key, bytes transferred and time to visibility of a new version |
+| Search | Call `POST /manifestSearch` on hosted, proxy and group repositories. Cover exact IDs, name prefixes, substrings, combined `Inclusions` and `Filters`, and dense, sparse and empty results. Measure first and repeated requests separately for each query class | p95, queries per second, rows examined, SQL statements per page and upstream search calls by query class |
+| Pagination and group merging | Compare `MaximumResults=1`, `MaximumResults=20` and an unlimited traversal. Compare a single hosted repository, multiple hosted members and groups with proxy members. Include overlapping IDs and versions and continue on another replica | Time to first nonempty page, subsequent page latency, total traversal time, distinct package count, upstream pages, peak temporary storage and memory |
+| Concurrent publishing and reading | Publish concurrently to the same package and to different packages while another replica searches and retrieves manifests. Compare with a read-only workload | Write p95, lock waits, time from commit to search visibility and change in search p95 during writes |
+
+Start each independent search without a token. Time continuations and token replays separately. Count a repeated search as a cache hit only when a search result cache actually served it.
+Also time `winget search` and `winget show` end to end in isolated client environments and capture the HTTP requests. Separate direct GETs for exact IDs from search POSTs and exclude installer downloads.
+
+**Acceptance criteria and evidence**
+
+- Verify status codes, IDs, version sets, installer digests, member priority and complete pagination. Report errors, timeouts, omissions, duplicates and stale data. None count as performance gains.
+- With controlled upstream latency, fresh manifest hits on both replicas must make zero upstream requests and have lower p95 than the proxy with caching disabled. Verify against upstream logs.
+- Save `EXPLAIN ANALYZE` for both databases. Exact ID queries should use indexes. Pagination must avoid rescanning consumed prefixes, and search must avoid per-result SQL and upstream manifest fetches.
+- Provide reproducible scripts, data generation parameters, environment details, commit SHA, raw JSON per round and bilingual baseline reports. For subsequent search and warm-read comparisons against an accepted baseline in the same environment, the proposed limits are p95 at most 1.25 times baseline and throughput at least 80% of baseline.
 
 ## References
 
