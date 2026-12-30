@@ -1037,4 +1037,25 @@ class HttpRemoteFetcherTest {
     assertEquals("opaque+/==", requests.getFirst().get("ContinuationToken"));
     verify(redirect, atLeastOnce()).close();
   }
+
+  @Test
+  void restManifestGetHasVersionWithoutSendingAPageToken() throws Exception {
+    var transport = mock(ProxiedHttpClientFactory.class);
+    var page = response(200, Map.of(), "manifest");
+    var sent = new ArrayList<Map<String, String>>();
+    when(transport.execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class), anyLong()))
+        .thenAnswer(call -> {
+          sent.add(call.getArgument(4));
+          return page;
+        });
+    var fetcher = new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, transport,
+        "HTTP_1_1", 30, 60, 300, 0, 0);
+    var request = HttpRemoteFetcher.Request.get("https://127.0.0.1/packageManifests/Vendor.App");
+    try (var result = fetcher.fetchRest(request, "1.10.0", null)) {
+      assertEquals("manifest", new String(result.body().readAllBytes(), StandardCharsets.UTF_8));
+      assertEquals("1.10.0", sent.getFirst().get("Version"));
+      assertNull(sent.getFirst().get("ContinuationToken"));
+    }
+  }
 }

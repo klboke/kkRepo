@@ -55,4 +55,24 @@ class RepositoryProxyConfigurationTest {
     assertThrows(RepositoryValidationException.class,
         () -> proxies.requireProxy(blank, RepositoryFormat.RAW, null));
   }
+
+  @Test
+  void onlyWinGetAcceptsTheCacheHeaderOverrideAndRequiresACleanSourceRoot() {
+    var proxies = new RepositoryProxyConfiguration(mock(OutboundRequestPolicy.class));
+    var record = mock(RepositoryRecord.class);
+    when(record.proxyRemoteUrl()).thenReturn(REMOTE);
+    when(record.format()).thenReturn(RepositoryFormat.WINGET);
+    assertTrue(RepositoryProxyConfiguration.readProxyAttributesOrDefaults(record).respectUpstreamCacheControl());
+    when(record.attributes()).thenReturn(Map.of("proxy", Map.of("respectUpstreamCacheControl", false)));
+    var settings = RepositoryProxyConfiguration.readProxyAttributesOrDefaults(record);
+    assertThrows(RepositoryValidationException.class,
+        () -> proxies.requireProxy(settings, RepositoryFormat.RAW, null));
+    var saved = proxies.requireProxy(settings, RepositoryFormat.WINGET, null);
+    assertEquals(false, RepositoryProxyConfiguration.proxyAttributes(saved).get("respectUpstreamCacheControl"));
+    for (String suffix : List.of("api?query=1", "api#part")) {
+      var invalid = new ProxySettings(REMOTE + suffix, null, null, null);
+      assertThrows(RepositoryValidationException.class,
+          () -> proxies.requireProxy(invalid, RepositoryFormat.WINGET, null));
+    }
+  }
 }

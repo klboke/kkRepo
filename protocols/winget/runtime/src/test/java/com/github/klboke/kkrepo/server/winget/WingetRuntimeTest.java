@@ -19,6 +19,8 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
+import com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.routing.winget.WingetProtocolHandler;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
@@ -51,12 +53,12 @@ class WingetRuntimeTest {
   private final AuthenticatedSubject alice = new AuthenticatedSubject("default", "alice", "default", null,
       new PermissionSubject("default", "alice", Set.of(), null));
 
-  private static RepositoryRuntime repo(long id, RepositoryType type, RepositoryRuntime... members) {
+  static RepositoryRuntime repo(long id, RepositoryType type, RepositoryRuntime... members) {
     return new RepositoryRuntime(id, "repo" + id, RepositoryFormat.WINGET, type, "winget-" + type,
         true, 1L, "ALLOW", null, null, false, "https://upstream.example/api", 60, 60, List.of(members));
   }
 
-  private static ObjectNode manifest(String name) {
+  static ObjectNode manifest(String name) {
     var data = object().put("PackageIdentifier", name);
     var version = data.putArray("Versions").addObject().put("PackageVersion", "1.0");
     version.putObject("DefaultLocale").put("PackageLocale", "en-US").put("PackageName", "Example")
@@ -216,7 +218,7 @@ class WingetRuntimeTest {
   void handlerSeparatesContractHeaderVersionFilterAndManagementMethods() throws Exception {
     var service = mock(WingetService.class);
     var handler = new WingetProtocolHandler(service, mock(WingetHostedService.class),
-        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
+        mock(RepositoryRouteSupport.class));
     var request = new MockHttpServletRequest();
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, alice);
     request.addHeader("Version", VERSION);
@@ -250,7 +252,7 @@ class WingetRuntimeTest {
     var service = new WingetService(registry, dao, writer, null, allow, null,
         mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class), auth);
     var handler = new WingetProtocolHandler(service, writer,
-        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
+        mock(RepositoryRouteSupport.class));
     assertFalse(handler.routes().isEmpty());
     when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW")));
     String path = "packageManifests/Vendor.App";
@@ -338,7 +340,7 @@ class WingetRuntimeTest {
     when(dao.sourceIdentifier(hosted)).thenReturn("stable");
     var service = new WingetService(registry, dao, null, null, null, null, mock(CacheVersionDao.class), null, auth);
     var handler = new WingetProtocolHandler(service, null,
-        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
+        mock(RepositoryRouteSupport.class));
     var info = call("information", HttpMethod.GET, null);
     info.servletRequest().removeAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
     var out = new java.io.ByteArrayOutputStream();
@@ -478,5 +480,50 @@ class WingetRuntimeTest {
     assertFalse(page.has("ContinuationToken"));
     assertEquals(1, body.get("MaximumResults").intValue());
     verify(upstream).search(eq(remote), argThat(raw -> !parse(raw).has("MaximumResults")), any());
+  }
+
+  @Test
+  void getAndHeadStreamTheVersionFileThroughTheNormalRouteSupport() throws Exception {
+    var service = mock(WingetService.class);
+    String path = "Vendor.App/1.0/tool.msi";
+    byte[] content = { 1, 2, 3 };
+    when(service.file(eq(hosted), eq(alice), eq(path), anyBoolean())).thenAnswer(call ->
+        RepositoryResponse.bytes(200, content, "application/octet-stream", null, null, call.getArgument(3)));
+    var handler = new WingetProtocolHandler(service, null, new RepositoryRouteSupport(null, null));
+    var head = handler.handle(call(path, HttpMethod.HEAD, null));
+    assertEquals(content.length, head.getHeaders().getContentLength());
+    assertNull(head.getBody());
+    var out = new java.io.ByteArrayOutputStream();
+    var get = handler.handle(call(path, HttpMethod.GET, null));
+    ((StreamingResponseBody) get.getBody()).writeTo(out);
+    assertArrayEquals(content, out.toByteArray());
+    assertEquals(405, handler.handle(call(path, HttpMethod.PUT, null)).getStatusCode().value());
+    verify(service).file(hosted, alice, path, true);
+    verify(service).file(hosted, alice, path, false);
+  }
+
+  @Test
+  void proxyDiscoversTheContractAndOnlyOverridesCacheHeadersForShareableResponses() throws Exception {
+    var source = spy(remote);
+    doReturn(false).when(source).respectUpstreamCacheControl();
+    var cache = mock(SharedCache.class);
+    var service = new WingetProxyService(http, dao, cache, new ProxyNegativeCache(cache, true, 5),
+        mock(KkRepoMetrics.class));
+    var info = information("fixture");
+    info.putArray("UnsupportedQueryParameters").add("Channel");
+    String data = envelope(manifest("Vendor.App")).toString();
+    when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(
+        response(200, envelope(info).toString(), "max-age=60"),
+        response(200, data, "no-store"),
+        response(200, data, "private, max-age=60"));
+    service.discover(remote, "1");
+    verify(cache).putString(eq("winget-information"), anyString(), eq("ok"), eq(java.time.Duration.ofSeconds(60)));
+    for (int i = 0; i < 2; i++) {
+      assertNotNull(service.manifest(source, "1", "Vendor.App", null, null));
+    }
+    var writes = org.mockito.ArgumentCaptor.forClass(WingetAssets.Cached.class);
+    verify(dao, times(2)).publish(eq(source), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
+        writes.capture());
+    assertEquals(List.of(3600L, 0L), writes.getAllValues().stream().map(WingetAssets.Cached::ttlSeconds).toList());
   }
 }

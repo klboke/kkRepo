@@ -111,6 +111,26 @@ class RepositoryRequestMetricsFilterTest {
   }
 
   @Test
+  void recordsWinGetOperationsWithoutPackageOrVersionLabels() throws Exception {
+    String[][] requests = {
+        {"GET", "information", "winget_information"},
+        {"POST", "manifestSearch", "winget_search"},
+        {"GET", "packageManifests/Vendor.App", "winget_manifest"},
+        {"GET", "Vendor.App/1.0/tool.msi", "winget_packages"}
+    };
+    for (String[] item : requests) {
+      SimpleMeterRegistry registry = new SimpleMeterRegistry();
+      var filter = new RepositoryRequestMetricsFilter(new KkRepoMetrics(registry), true, "");
+      var request = new MockHttpServletRequest(item[0], "/repository/apps/" + item[1]);
+      filter.doFilter(request, new MockHttpServletResponse(), (req, resp) -> req.setAttribute(
+          RepositorySecurityFilter.REPOSITORY_RECORD_ATTRIBUTE,
+          repository("apps", RepositoryFormat.WINGET, RepositoryType.GROUP)));
+      assertNotNull(registry.find("kkrepo_repository_requests_total")
+          .tags("operation", item[2], "status", "200").counter(), item[2]);
+    }
+  }
+
+  @Test
   void recordsLowCardinalityHuggingFaceOperations() throws Exception {
     String[][] requests = {
         {"GET", "/repository/hf/api/models/org/model", "huggingface_model_info"},

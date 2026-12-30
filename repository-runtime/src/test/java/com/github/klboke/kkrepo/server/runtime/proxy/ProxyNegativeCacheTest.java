@@ -99,4 +99,20 @@ class ProxyNegativeCacheTest {
     cache.rememberNotFound(runtime, "file.txt", cache.captureToken(runtime));
     assertFalse(cache.isNotFoundCached(runtime, "file.txt"));
   }
+
+  @Test
+  void confirmedMissUsesTheShorterOfOriginLifetimeAndRepositoryPolicy() {
+    var store = mock(SharedCache.class);
+    var cache = new ProxyNegativeCache(store, true, 5);
+    var runtime = mock(RepositoryRuntime.class);
+    when(runtime.isProxy()).thenReturn(true);
+    when(runtime.negativeCacheMinutes()).thenReturn(null);
+    String token = cache.captureToken(runtime);
+    cache.rememberNotFound(runtime, "missing", token, Duration.ZERO);
+    verifyNoInteractions(store);
+    cache.rememberNotFound(runtime, "missing", token, Duration.ofSeconds(3));
+    cache.rememberNotFound(runtime, "missing", token, Duration.ofHours(1));
+    verify(store).putString(anyString(), anyString(), anyString(), eq(Duration.ofSeconds(3)));
+    verify(store).putString(anyString(), anyString(), anyString(), eq(Duration.ofMinutes(5)));
+  }
 }
