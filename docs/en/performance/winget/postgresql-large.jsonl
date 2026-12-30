@@ -1,0 +1,4 @@
+{"commit": "a7701632bfd99bf1789b4841fa34ae9ab14334cf", "size": 100000, "delayMs": 20, "runtime": "jvm", "database": "postgresql"}
+{"op": "pages-perf", "pages": 1000, "ids": 100000, "firstMs": 30.18, "totalMs": 17538.16}
+{"op": "pages-remote", "pages": 2, "ids": 126, "firstMs": 27.34, "totalMs": 38.13}
+{"op": "pages-big", "pages": 1002, "ids": 100126, "firstMs": 26.99, "totalMs": 19202.68}
