@@ -2,6 +2,7 @@
 """Run against two isolated, initialized kkRepo instances sharing a database. Requires requests."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -235,17 +236,45 @@ def verify(urls, server):
             call(b, member, "DELETE", expected=204)
             call(a, unpublished, expected=204)
         call(b, version_path, "DELETE", expected=204)
+
+        # A downstream proxy can cache the digest-bound installer link from a kkRepo group.
+        # Remove the originating package after the first download to prove the second JVM
+        # can serve the cached installer independently.
+        payload = uuid.uuid4().bytes
+        digest = hashlib.sha256(payload).hexdigest()
+        document = manifest("Cache.Tool")
+        document["Versions"][0]["Installers"][0]["InstallerSha256"] = digest
+        check(requests.post(a + "/service/rest/v1/components", params={"repository": prefix + "local"},
+                            files=[("winget.asset", ("manifest.json", json.dumps(document), "application/json")),
+                                   ("winget.installer", ("tool.msi", payload))], auth=auth, timeout=20), 204)
+        group = a + "/repository/" + prefix + "group"
+        create("edge", "proxy", {"remoteUrl": group, "autoBlock": False,
+                                  "metadataMaxAgeMinutes": 60, "contentMaxAgeMinutes": 60,
+                                  "respectUpstreamCacheControl": False})
+        asset = "Cache.Tool/1.2.3/tool.msi"
+        lookup = "packageManifests/Cache.Tool"
+        upstream = call(a, "group/" + lookup).json()["Data"]["Versions"][0]["Installers"][0]
+        assert upstream["InstallerUrl"] == group + "/" + asset + "?sha256=" + digest
+        downstream = call(a, "edge/" + lookup).json()["Data"]["Versions"][0]["Installers"][0]
+        assert downstream["InstallerUrl"] == a + "/repository/" + prefix + "edge/" + asset
+        assert call(a, "edge/" + asset).content == payload
+        call(a, "local/" + lookup, "DELETE", expected=204)
+        assert call(b, "edge/" + asset).content == payload
+        assert int(call(b, "edge/" + asset, "HEAD").headers["Content-Length"]) == len(payload)
         print("WinGet two-replica assertions passed", flush=True)
     finally:
-        for ident in ["Contoso.Tool", "Example.Custom"]:
+        for ident in ["Contoso.Tool", "Example.Custom", "Cache.Tool"]:
             call(a, "local/packageManifests/" + ident, "DELETE", expected=None)
         # A cached proxy is a normal nonempty repository. Delete its files before the repository.
-        if "remote" in repositories:
-            browse = a + "/internal/browse/" + prefix + "remote"
+        for proxy in ("edge", "remote"):
+            if proxy not in repositories:
+                continue
+            browse = a + "/internal/browse/" + prefix + proxy
 
             def remove_files(parent):
                 children = check(requests.get(browse, params={"path": parent}, auth=auth, timeout=20), 200)
-                for child in children.json()["entries"]:
+                # Removing a complete manifest also removes its attachments.
+                for child in sorted(children.json()["entries"], key=lambda c: c["name"] == "manifest.json"):
                     if child["leaf"]:
                         check(requests.delete(browse, params={"path": child["path"]}, auth=auth, timeout=20), 200)
                     else:

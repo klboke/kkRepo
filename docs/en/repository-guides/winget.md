@@ -22,7 +22,7 @@ Create repositories in **Admin → Repositories**. The following names are examp
 
 When installers in the same version share a filename but have different contents, kkRepo prefixes each name with its SHA-256 and a hyphen. For long names, it shortens only the original stem, preserving the full digest and extension. Filtering by `Market` preserves the download URL and entry repository authentication for each matching local installer.
 
-When you add or remove an architecture, kkRepo keeps attachments whose SHA-256 still matches within the version, even if their filenames change. You can merge a hosted GET response and PUT it back without losing local files or saving generated Entra settings in the manifest.
+Within a version, kkRepo keeps matching attachments by SHA-256 when you add or remove an architecture, rename a file or swap filenames. Keep each `InstallerIdentifier` when editing a GET response so installers that share a local file retain their individual publisher URLs. You can merge a hosted GET response and PUT it back without losing local files or saving generated Entra settings in the manifest.
 
 **Deleting a hosted `manifest.json` in Browse removes that version from Search and deletes its attachments.** Deleting only an installer leaves the manifest and its original publisher URL in place.
 
@@ -115,6 +115,8 @@ The [Windows client script](../../../scripts/ci/winget-client-e2e.ps1) downloads
 ## Cache installers inside the network
 
 The proxy downloads an installer on first use. Only static targets allowed by the repository outbound policy in a cached full manifest qualify. Other hosts must pass the existing HTTPS and redirect rules. The proxy checks SHA-256 before publishing the installer in the version directory. When metadata cannot be cached, or a URL carries a signature query or separate authentication, the publisher URL remains in use. Changing the hash withdraws the old attachment.
+
+When proxying a kkRepo group, a local installer URL may carry `sha256` as its only query parameter. The URL must match the configured upstream and the exact package, version and filename. Its digest must match `InstallerSha256`. Other query URLs stay with the publisher. The usual cache rules still apply.
 
 **Optional Raw proxy**
 By default WinGet downloads from the publisher. For versioned immutable files, create a `raw-proxy` named `win-files` with remote `https://downloads.example.com/releases/`. Give clients read access to that repository too. Set the following on **every replica** and restart them.

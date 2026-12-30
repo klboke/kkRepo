@@ -157,8 +157,15 @@ public class WingetProxyService {
   /** Apply the same remote-origin and redirect rules as the other package clients. */
   static Request installerRequest(RepositoryRuntime repo, WingetInstaller entry) {
     var uri = java.net.URI.create(entry.url());
-    if (uri.getRawQuery() != null || uri.getFragment() != null || !uri.normalize().equals(uri)) return null;
+    if (uri.getFragment() != null || !uri.normalize().equals(uri)) return null;
     String source = repo.proxyRemoteUrl().replaceFirst("/+$", "") + "/";
+    if (uri.getRawQuery() != null) {
+      // A kkRepo group binds its installer to the selected digest. Accept only that
+      // exact download path on the configured source, never arbitrary query URLs.
+      String prefix = source + UriUtils.encodePath(entry.path(), StandardCharsets.UTF_8) + "?sha256=";
+      if (!entry.url().startsWith(prefix)
+          || !entry.sha256().equalsIgnoreCase(entry.url().substring(prefix.length()))) return null;
+    }
     if (!entry.url().startsWith(source) && !"https".equalsIgnoreCase(uri.getScheme())) return null;
     try {
       return Request.get(entry.url()).withTimeoutProfile(TimeoutProfile.CONTENT).withRepositoryRedirectBoundary(repo);

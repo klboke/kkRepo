@@ -4,6 +4,7 @@ import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.*;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
@@ -40,8 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class WingetAssets {
   private static final String KIND = "winget";
+  private static final String REBIND_OWNER = "winget-rebind";
   private final ComponentDao components;
   private final AssetDao assets;
+  private final BlobReferenceDao blobReferences;
   private final RepositoryDao repositories;
   private final RawHostedService files;
   private final BlobStorageRegistry stores;
@@ -49,11 +52,12 @@ public class WingetAssets {
   private final NexusLikeCacheController cache;
   private final AssetMetadataCache metadata;
 
-  public WingetAssets(ComponentDao components, AssetDao assets, RepositoryDao repositories,
+  public WingetAssets(ComponentDao components, AssetDao assets, BlobReferenceDao blobReferences, RepositoryDao repositories,
       RawHostedService files, BlobStorageRegistry stores, RepositoryReadPolicy reads,
       NexusLikeCacheController cache, AssetMetadataCache metadata) {
     this.components = components;
     this.assets = assets;
+    this.blobReferences = blobReferences;
     this.repositories = repositories;
     this.files = files;
     this.stores = stores;
@@ -116,6 +120,7 @@ public class WingetAssets {
   }
 
   /** Invoked inside the repository mutation transaction. Preserve untouched versions and their download history. */
+  @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
   void replace(RepositoryRuntime repo, String id, ObjectNode previous, ObjectNode next, String actor, String ip) {
     var remaining = new LinkedHashMap<String, ObjectNode>();
     if (previous != null) {
@@ -227,19 +232,28 @@ public class WingetAssets {
         retained.put(hash, blob);
       }
     }
-    // Adding or removing an architecture can add or remove the digest prefix. Link new
-    // paths first so the last reference to a retained blob is never dropped.
     var keep = new java.util.HashSet<String>();
+    var links = new LinkedHashMap<String, AssetBlobRecord>();
     for (var file : WingetInstaller.files(next)) {
       var blob = retained.get(file.sha256());
       if (blob == null || !keep.add(file.path())) continue;
-      if (file.sha256().equals(current.get(file.path()))) continue;
-      files.linkInternalBlobWithComponentAtBrowsePath(repo, file.path(), blob, blob.contentType(),
-          actor, ip, component, file.path());
+      if (!file.sha256().equals(current.get(file.path()))) links.put(file.path(), blob);
     }
+    // Overwriting a destination can unlink the last asset for a later move, including a
+    // swap. Protect all sources in stable lock order before the first replacement.
+    // These temporary references and all path changes roll back together on failure.
+    var sources = links.values().stream().map(AssetBlobRecord::id).distinct().sorted().toList();
+    for (long blobId : sources) {
+      if (!blobReferences.retain(REBIND_OWNER, component.id(), blobId)) {
+        throw new Failure(409, "Installer blob is no longer available");
+      }
+    }
+    links.forEach((target, blob) -> files.linkInternalBlobWithComponentAtBrowsePath(
+        repo, target, blob, blob.contentType(), actor, ip, component, target));
     for (var row : rows) {
       if (!keep.contains(row.path())) files.deleteInternal(repo, row.path());
     }
+    for (long blobId : sources) blobReferences.release(REBIND_OWNER, component.id(), blobId);
   }
 
   /** Retire obsolete proxy files or remove all attachments of a deleted version. */

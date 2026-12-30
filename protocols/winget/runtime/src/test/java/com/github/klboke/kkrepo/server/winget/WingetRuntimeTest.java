@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.cache.SharedCache;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryRecord;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
@@ -72,6 +73,26 @@ class WingetRuntimeTest {
     return new HttpRemoteFetcher.Result(status,
         Map.of("Content-Type", "application/json; charset=utf-8", "Cache-Control", control, "ETag", "\"v1\""),
         new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void onlyTheConfiguredGroupPathAndItsExactDigestCanCarryAnInstallerQuery() {
+    String path = "Vendor.App/1.0/tool.msi";
+    String hash = "a".repeat(64);
+    String base = remote.proxyRemoteUrl() + "/" + path;
+    String query = "?sha256=" + hash;
+    for (String value : List.of(hash, "A".repeat(64))) {
+      String url = base + "?sha256=" + value;
+      var installer = new WingetInstaller("1.0", path, hash, url, object());
+      assertEquals(url, WingetProxyService.installerRequest(remote, installer).url());
+    }
+    for (String url : List.of(base + "?build=1", base + "?sha256=" + "b".repeat(64),
+        base + query + "&extra=1", base + query + "&sha256=" + hash, base + query + "#part",
+        base.replace("upstream.example", "publisher.example") + query,
+        base.replace("/api/", "/another/") + query, base.replace("1.0", "2.0") + query)) {
+      var installer = new WingetInstaller("1.0", path, hash, url, object());
+      assertNull(WingetProxyService.installerRequest(remote, installer), url);
+    }
   }
 
   @Test

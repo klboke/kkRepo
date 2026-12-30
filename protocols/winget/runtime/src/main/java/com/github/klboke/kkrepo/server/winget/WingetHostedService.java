@@ -170,9 +170,12 @@ public class WingetHostedService {
     String prefix = RepositoryUrlPrefix.currentPath() + repo.name() + "/";
     var advertised = object();
     authentication.describe(repo.name(), advertised);
-    var local = new LinkedHashMap<String, WingetInstaller>();
+    // Multiple installer records can share one local file but have distinct publisher
+    // URLs. InstallerIdentifier is scoped to a version and survives GET/PUT reordering.
+    var local = new LinkedHashMap<String, Map<String, WingetInstaller>>();
     for (var file : assets.availableInstallers(repo, WingetInstaller.files(previous))) {
-      local.put(file.path(), file);
+      local.computeIfAbsent(file.path(), ignored -> new LinkedHashMap<>())
+          .put(key(file.item().path("InstallerIdentifier").asText()), file);
     }
     if (local.isEmpty()) return;
     for (var version : next.path("Versions")) {
@@ -183,7 +186,10 @@ public class WingetHostedService {
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) continue;
         int start = uri.getPath().lastIndexOf(prefix);
         if (start < 0) continue;
-        var old = local.get(uri.getPath().substring(start + prefix.length()));
+        var origins = local.get(uri.getPath().substring(start + prefix.length()));
+        if (origins == null) continue;
+        var old = origins.size() == 1 ? origins.values().iterator().next()
+            : origins.get(key(node.path("InstallerIdentifier").asText()));
         if (old == null || !old.version().equals(version.path("PackageVersion").asText())
             || !old.sha256().equalsIgnoreCase(node.path("InstallerSha256").asText())) continue;
         ((ObjectNode) node).put("InstallerUrl", old.url()).remove("Authentication");

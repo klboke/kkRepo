@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.core.BlobStorage;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
@@ -51,6 +52,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -66,6 +69,7 @@ class WingetAssetsTest {
   private final RepositoryDao repositories = mock(RepositoryDao.class);
   private final ComponentDao components = mock(ComponentDao.class);
   private final AssetDao assets = mock(AssetDao.class);
+  private final BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
   private final RawHostedService files = mock(RawHostedService.class);
   private final RawHostedService.PreparedFile file = mock(RawHostedService.PreparedFile.class);
   private final BlobStorage storage = mock(BlobStorage.class);
@@ -73,7 +77,7 @@ class WingetAssetsTest {
   private final NexusLikeCacheController cache = mock(NexusLikeCacheController.class);
   private final AssetMetadataCache metadata = mock(AssetMetadataCache.class);
   private final BlobStorageRegistry stores = mock(BlobStorageRegistry.class);
-  private final WingetAssets store = new WingetAssets(components, assets, repositories, files, stores,
+  private final WingetAssets store = new WingetAssets(components, assets, blobReferences, repositories, files, stores,
       reads, cache, metadata);
   private final AccessDecisionService allow = (subject, permission) -> AccessDecision.allow();
   private final AuthenticatedSubject alice = new AuthenticatedSubject("default", "alice", "default", null,
@@ -95,6 +99,7 @@ class WingetAssetsTest {
     when(storage.get(any(BlobReference.class))).thenAnswer(i -> Optional.ofNullable(
         bodies.get(i.<BlobReference>getArgument(0).objectKey())).map(ByteArrayInputStream::new));
     when(assets.findBlobsByIds(any())).thenReturn(blobs);
+    when(blobReferences.retain(anyString(), anyLong(), anyLong())).thenReturn(true);
     when(assets.findBlobById(anyLong())).thenAnswer(i -> Optional.ofNullable(blobs.get(i.getArgument(0))));
     when(assets.findAssetByPath(anyLong(), anyString())).thenAnswer(i ->
         Optional.ofNullable(paths.get(i.getArgument(1))));
@@ -165,10 +170,13 @@ class WingetAssetsTest {
   }
 
   private WingetHostedService publisher(AccessDecisionService access) {
+    return publisher(access, new WingetAuthentication(hosted.name(), "api://example", "packages.read"));
+  }
+
+  private WingetHostedService publisher(AccessDecisionService access, WingetAuthentication auth) {
     var tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-    return new WingetHostedService(repositories, store, access, tx, mock(SecurityAuditDao.class),
-        new WingetAuthentication(hosted.name(), "api://example", "packages.read"));
+    return new WingetHostedService(repositories, store, access, tx, mock(SecurityAuditDao.class), auth);
   }
 
   private void addVersion() {
@@ -283,6 +291,80 @@ class WingetAssetsTest {
     store.replace(hosted, ID, both, document, "alice", null);
     assertEquals(Set.of(JSON, MSI), paths.keySet());
     assertEquals(original, paths.get(MSI).assetBlobId());
+  }
+
+  @Test
+  void swapsProtectBothBlobsBeforeReplacingEitherDestination() {
+    var first = (ObjectNode) document.at("/Versions/0/Installers/0");
+    var second = first.deepCopy().put("Architecture", "arm64").put("InstallerSha256", "b".repeat(64))
+        .put("InstallerUrl", "https://upstream.example/dist/other.msi");
+    ((ObjectNode) document.at("/Versions/0")).withArray("Installers").add(second);
+    store.replace(hosted, ID, null, document, "alice", null);
+    var component = versions.get("1.0");
+    String other = ID + "/1.0/other.msi";
+    put(component, MSI, PAYLOAD, first.get("InstallerSha256").asText());
+    put(component, other, new byte[] {5}, second.get("InstallerSha256").asText());
+    var a = blobs.get(paths.get(MSI).assetBlobId());
+    var b = blobs.get(paths.get(other).assetBlobId());
+    var swap = document.deepCopy();
+    ((ObjectNode) swap.at("/Versions/0/Installers/0")).set("InstallerUrl", second.get("InstallerUrl"));
+    ((ObjectNode) swap.at("/Versions/0/Installers/1")).set("InstallerUrl", first.get("InstallerUrl"));
+    store.replace(hosted, ID, document, swap, "alice", null);
+
+    var order = inOrder(blobReferences, files);
+    order.verify(blobReferences).retain("winget-rebind", component.id(), a.id());
+    order.verify(blobReferences).retain("winget-rebind", component.id(), b.id());
+    order.verify(files).linkInternalBlobWithComponentAtBrowsePath(
+        hosted, other, a, a.contentType(), "alice", null, component, other);
+    order.verify(files).linkInternalBlobWithComponentAtBrowsePath(
+        hosted, MSI, b, b.contentType(), "alice", null, component, MSI);
+    order.verify(blobReferences).release("winget-rebind", component.id(), a.id());
+    order.verify(blobReferences).release("winget-rebind", component.id(), b.id());
+    verify(files, never()).deleteInternal(any(), anyString());
+  }
+
+  @Test
+  void aRetiredSourceStopsTheRenameBeforeAnyPathChanges() throws Exception {
+    publisher(allow).upload(hosted, document, List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null);
+    var next = document.deepCopy();
+    ((ObjectNode) next.at("/Versions/0/Installers/0")).put("InstallerUrl", "https://upstream.example/new.msi");
+    when(blobReferences.retain(anyString(), anyLong(), anyLong())).thenReturn(false);
+    clearInvocations(files);
+    assertEquals(409, assertThrows(Failure.class, () ->
+        store.replace(hosted, ID, document, next, "alice", null)).status);
+    verifyNoInteractions(files);
+    assertEquals(Set.of(MSI, JSON), paths.keySet());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aSharedFileKeepsEachInstallerOriginAfterRoundTripAndReordering(boolean entra) throws Exception {
+    var auth = new WingetAuthentication(entra ? hosted.name() : "", "api://example", "packages.read");
+    var publisher = publisher(allow, auth);
+    var x64 = (ObjectNode) document.at("/Versions/0/Installers/0");
+    var arm = x64.deepCopy().put("Architecture", "arm64")
+        .put("InstallerUrl", "https://upstream.example/arm64/tool.msi");
+    ((ObjectNode) document.at("/Versions/0")).withArray("Installers").add(arm);
+    publisher.upload(hosted, document, List.of(new MockMultipartFile("winget.installer", PAYLOAD)), alice, null);
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(hosted.id())).thenReturn(Optional.of(hosted));
+    var service = new WingetService(registry, store, publisher, null, allow, null, null,
+        new WingetInstallerMirrors(repositories, "", "", auth), auth);
+    String base = "https://packages.example/repository/" + hosted.name();
+    String path = "packageManifests/" + ID;
+    var response = (ObjectNode) service.manifest(hosted, alice, ID, null, null, base).get("Data");
+    var items = ((ObjectNode) response.at("/Versions/0")).withArray("Installers");
+    assertEquals(items.get(0).get("InstallerUrl"), items.get(1).get("InstallerUrl"));
+    assertEquals(entra, items.get(0).has("Authentication"));
+    assertNotEquals(items.get(0).get("InstallerIdentifier"), items.get(1).get("InstallerIdentifier"));
+    publisher.write(hosted, WingetResource.parse(path), path, response.deepCopy(), alice, null);
+    assertEquals(document, store.document(1, ID, null, false));
+    items.add(items.remove(0));
+    publisher.write(hosted, WingetResource.parse(path), path, response, alice, null);
+    assertNotNull(paths.remove(MSI));
+    var external = service.manifest(hosted, alice, ID, null, null, base).at("/Data/Versions/0/Installers");
+    assertEquals(arm, external.get(0));
+    assertEquals(x64, external.get(1));
   }
 
   @Test

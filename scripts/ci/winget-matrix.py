@@ -222,6 +222,40 @@ def run(fixture, prefix):
     assert call(source + installer_path) == content
     call(source + installer_path + "?sha256=" + "f" * 64, expected=404)
     print("WinGet market selection, disambiguated installer and group Browse download passed", flush=True)
+
+    # Use unique bytes so a reference in another repository cannot hide a lost blob.
+    rename_id = "kkRepo.RenameTest"
+    rename_api = "/repository/" + hosted + "/packageManifests/" + rename_id
+    directory = "/repository/" + hosted + "/" + rename_id + "/1.2.3/"
+    payloads = {"x64": uuid.uuid4().bytes, "arm64": uuid.uuid4().bytes}
+
+    def renamed(left, right):
+        items = [dict(version["Installers"][0], Architecture=arch, InstallerSha256=hashlib.sha256(data).hexdigest(),
+                      InstallerUrl=f"https://example.org/{arch}/{file}.exe")
+                 for (arch, data), file in zip(payloads.items(), (left, right))]
+        return {"PackageIdentifier": rename_id, "Versions": [dict(version, Installers=items)]}
+
+    publish(payloads["x64"], 204, document=renamed("one", "two"),
+            extra=[("installer", "two.exe", payloads["arm64"])])
+    for left, right in [("two", "three"), ("three", "two")]:
+        call(rename_api, "PUT", renamed(left, right), 201)
+        assert call(directory + left + ".exe") == payloads["x64"]
+        assert call(directory + right + ".exe") == payloads["arm64"]
+    call(directory + "one.exe", expected=404)
+
+    # Two installer records can point to one file while retaining different origin URLs.
+    shared = renamed("three", "three")
+    items = shared["Versions"][0]["Installers"]
+    items[1]["InstallerSha256"] = items[0]["InstallerSha256"]
+    call(rename_api, "PUT", shared, 201)
+    returned = get(rename_api)["Data"]
+    returned["Versions"][0]["Installers"].reverse()
+    call(rename_api, "PUT", returned, 201)
+    saved = get(directory + "manifest.json")["Versions"][0]["Installers"]
+    assert [i["InstallerUrl"] for i in saved] == [i["InstallerUrl"] for i in reversed(items)]
+    assert call(directory + "three.exe") == payloads["x64"]
+    call(rename_api, "DELETE", expected=204)
+    print("WinGet installer moves, swaps and per-installer origin URLs passed", flush=True)
     if fixture:
         return  # The PowerShell caller now installs the fixture from this group.
     call(api + "/" + group, "DELETE", expected=204)
