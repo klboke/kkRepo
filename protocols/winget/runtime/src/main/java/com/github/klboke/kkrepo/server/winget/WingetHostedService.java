@@ -17,7 +17,14 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
+import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
+import com.github.klboke.kkrepo.server.raw.RawHostedService;
+import org.springframework.web.multipart.MultipartFile;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -59,6 +66,50 @@ public class WingetHostedService {
 
   public void write(RepositoryRuntime repo, WingetResource resource, String path, ObjectNode input,
       AuthenticatedSubject subject, String remoteAddr) {
+    write(repo, resource, path, input, subject, remoteAddr, Map.of());
+  }
+
+  /** Publish matched installers and manifest bindings together. Stage large bodies outside the SQL lock. */
+  public List<String> upload(RepositoryRuntime repo, ObjectNode input, List<MultipartFile> installers,
+      AuthenticatedSubject subject, String remoteAddr) throws IOException {
+    String id = WingetManifest.validate(input, false, true);
+    var references = WingetInstaller.files(input);
+    var prepared = new LinkedHashMap<String, RawHostedService.PreparedFile>();
+    var paths = new ArrayList<String>();
+    for (var part : input.path("Versions")) {
+      paths.add(id + "/" + part.get("PackageVersion").asText() + "/manifest.json");
+    }
+    try {
+      for (var attachment : installers) {
+        try (var stream = attachment.getInputStream()) {
+          var upload = assets.stage(repo, stream);
+          try {
+            var matches = references.stream().filter(i -> i.sha256().equalsIgnoreCase(upload.digests().sha256()))
+                .map(WingetInstaller::path).distinct().toList();
+            require(!matches.isEmpty() && upload.digests().size() > 0, "InstallerSha256");
+            for (String path : matches) {
+              require(!prepared.containsKey(path), "Duplicate installer");
+              var permission = new RepositoryPermission(repo.name(), repo.format(), path, PermissionAction.ADD);
+              if (!decisions.decideAllFresh(subject.permissionSubject(), List.of(permission)).get(permission).allowed()) {
+                throw new Failure(403, "Permission denied");
+              }
+              prepared.put(path, assets.prepare(repo, path, upload));
+              paths.add(path);
+            }
+          } finally {
+            TempBlobFiles.deleteQuietly(upload.file());
+          }
+        }
+      }
+      write(repo, WingetResource.parse("packageManifests"), "packageManifests", input, subject, remoteAddr, prepared);
+      return paths;
+    } finally {
+      prepared.values().forEach(RawHostedService.PreparedFile::close);
+    }
+  }
+
+  private void write(RepositoryRuntime repo, WingetResource resource, String path, ObjectNode input,
+      AuthenticatedSubject subject, String remoteAddr, Map<String, RawHostedService.PreparedFile> prepared) {
     String id = resource.target(input);
     String method = input == null ? "DELETE" : resource.collection() ? "POST" : "PUT";
     String destination = resource.collection()
@@ -91,6 +142,13 @@ public class WingetHostedService {
       ObjectNode next = resource.mutate(document == null ? null : document.deepCopy(), input);
       if (next != null) WingetSearch.project(next);
       assets.replace(repo, id, document, next, subject.userId(), remoteAddr);
+      prepared.forEach((file, content) -> {
+        var add = new RepositoryPermission(current.name(), current.format(), file, PermissionAction.ADD);
+        if (!decisions.decideAllFresh(subject.permissionSubject(), List.of(add)).get(add).allowed()) {
+          throw new Failure(403, "Permission denied");
+        }
+        assets.attach(repo, file, content, subject.userId(), remoteAddr, false);
+      });
       audit.insert(new SecurityAuditDao.AuditLogRecord(LocalDateTime.now(ZoneOffset.UTC),
           subject.source(), subject.userId(), subject.realmId(), subject.apiKeyId(), remoteAddr, method,
           "/repository/" + repo.name() + "/" + path, action.name(), input == null ? 204 : 201, "SUCCESS",

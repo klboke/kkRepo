@@ -16,6 +16,10 @@ import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Result;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.TimeoutProfile;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxyNegativeCache;
 import java.io.IOException;
+import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
+import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
+import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -148,6 +152,55 @@ public class WingetProxyService {
       } else negatives.invalidate(repo, negativePath);
     }
     return data;
+  }
+
+  /** Apply the same remote-origin and redirect rules as the other package clients. */
+  static Request installerRequest(RepositoryRuntime repo, WingetInstaller entry) {
+    var uri = java.net.URI.create(entry.url());
+    if (uri.getRawQuery() != null || uri.getFragment() != null || !uri.normalize().equals(uri)) return null;
+    String source = repo.proxyRemoteUrl().replaceFirst("/+$", "") + "/";
+    if (!entry.url().startsWith(source) && !"https".equalsIgnoreCase(uri.getScheme())) return null;
+    try {
+      return Request.get(entry.url()).withTimeoutProfile(TimeoutProfile.CONTENT).withRepositoryRedirectBoundary(repo);
+    } catch (IllegalArgumentException | com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException denied) {
+      return null;
+    }
+  }
+
+  RepositoryResponse installer(RepositoryRuntime repo, WingetInstaller entry, boolean head) {
+    Request request = installerRequest(repo, entry);
+    if (request == null) throw WingetResource.missing();
+    String token = assets.contentGeneration(repo);
+    int minutes = repo.contentMaxAgeMinutesOrDefault();
+    if (minutes != 0 && assets.freshFile(repo, entry, token)) {
+      return assets.download(repo, entry.path(), head);
+    }
+    try (var response = http.fetch(request)) {
+      if (response.status() != 200) throw unavailable();
+      long ttl = lifetime(response, minutes < 0 ? 31536000L : minutes * 60L, repo.respectUpstreamCacheControl());
+      var upload = assets.stage(repo, response.body());
+      boolean temporary = false;
+      try {
+        if (!entry.sha256().equalsIgnoreCase(upload.digests().sha256())) {
+          throw new Failure(502, "Upstream installer SHA-256 mismatch");
+        }
+        if (ttl == 0) {
+          if (head) return RepositoryResponse.noBody(200, upload.digests().size(), "application/octet-stream", null, null);
+          var stream = TempBlobFiles.openDeleteOnClose(upload.file());
+          temporary = true;
+          return RepositoryResponse.ok(stream, upload.digests().size(), "application/octet-stream", null, null)
+              .withHeader("Cache-Control", "no-store");
+        }
+        try (var prepared = assets.prepare(repo, entry.path(), upload)) {
+          assets.cacheFile(repo, token, entry, prepared, ttl);
+        }
+      } finally {
+        if (!temporary) TempBlobFiles.deleteQuietly(upload.file());
+      }
+    } catch (IOException failure) {
+      throw unavailable();
+    }
+    return assets.download(repo, entry.path(), head);
   }
 
   private static long lifetime(Result response, long seconds, boolean respectUpstream) {

@@ -22,6 +22,10 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import com.github.klboke.kkrepo.server.blob.BufferedUpload;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
+import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -124,8 +128,10 @@ public class WingetAssets {
       for (var version : next.path("Versions")) {
         String value = version.get("PackageVersion").asText();
         var doc = single(id, version);
-        if (!doc.equals(remaining.remove(value)) || previous == null
+        var prior = remaining.remove(value);
+        if (!doc.equals(prior) || previous == null
             || !value.equals(previous.at("/Versions/" + position + "/PackageVersion").asText())) {
+          if (prior != null) prune(repo, path(id, value, "manifest.json"), doc);
           put(repo, id, doc, value, position, "manifest.json", actor, ip, Map.of());
         }
         position++;
@@ -134,7 +140,11 @@ public class WingetAssets {
         put(repo, id, next, null, 0, "manifest.json", actor, ip, Map.of());
       }
     }
-    remaining.keySet().forEach(version -> files.deleteInternal(repo, path(id, version, "manifest.json")));
+    remaining.keySet().forEach(version -> {
+      String old = path(id, version, "manifest.json");
+      if (version != null) prune(repo, old, null);
+      files.deleteInternal(repo, old);
+    });
   }
 
   /** One consistent database view, including the blob bindings. Never assemble a write from the hot cache. */
@@ -146,7 +156,8 @@ public class WingetAssets {
     var paths = rows.stream().sorted(Comparator.comparingInt(WingetAssets::position))
         .map(c -> path(c, "manifest.json")).toList();
     var found = assets.findAssetsByPaths(repo, paths);
-    return assemble(paths.stream().map(found::get).toList(), served);
+    var live = paths.stream().map(found::get).filter(java.util.Objects::nonNull).toList();
+    return live.isEmpty() ? null : assemble(live, served);
   }
 
   private static int position(ComponentRecord row) {
@@ -172,6 +183,91 @@ public class WingetAssets {
       }
     }
     return merged;
+  }
+
+  BufferedUpload stage(RepositoryRuntime repo, InputStream input) throws IOException {
+    return BufferedUpload.create(input, stores.forBlobStoreId(repo.blobStoreId()),
+        "kkrepo-winget-", BufferedUpload.Checksums.STANDARD);
+  }
+
+  RawHostedService.PreparedFile prepare(RepositoryRuntime repo, String path, BufferedUpload staged) {
+    return files.prepareInternalFile(repo, path, staged.file());
+  }
+
+  void attach(RepositoryRuntime repo, String path, RawHostedService.PreparedFile file,
+      String actor, String ip, boolean replace) {
+    String[] parts = path.split("/", 3);
+    var component = components.findByNameAndVersion(repo.id(), key(parts[0]), parts[1])
+        .filter(c -> identifier(c).equals(parts[0])).orElseThrow(WingetResource::missing);
+    if (!file.publish(repo, path, actor, ip, component, path, replace) && !replace) {
+      throw new Failure(409, "Installer already published");
+    }
+  }
+
+  /** Reconcile only the component being replaced. A changed hash also retires its old bytes. */
+  private void prune(RepositoryRuntime repo, String manifestPath, ObjectNode next) {
+    var old = assets.findAssetByPath(repo.id(), manifestPath);
+    if (old.isEmpty() || old.get().componentId() == null) return;
+    var allowed = new LinkedHashMap<String, String>();
+    for (var entry : WingetInstaller.files(next)) allowed.put(entry.path(), entry.sha256());
+    for (var row : assets.listAssetsByComponent(old.get().componentId())) {
+      if (!WingetInstaller.filename(row.name())) continue;
+      String expected = allowed.get(row.path());
+      if (expected == null || assets.findBlobById(row.assetBlobId())
+          .filter(blob -> expected.equalsIgnoreCase(blob.sha256())).isEmpty()) {
+        files.deleteInternal(repo, row.path());
+      }
+    }
+  }
+
+  Map<String, AssetRecord> storedPaths(long repository, List<String> paths) {
+    if (paths.isEmpty()) return Map.of();
+    return assets.findAssetsByPaths(repository, paths);
+  }
+
+  String contentGeneration(RepositoryRuntime repo) {
+    return cache.currentDurableToken(repo.id(), NexusCacheType.CONTENT);
+  }
+
+  boolean freshFile(RepositoryRuntime repo, WingetInstaller entry, String generation) {
+    var row = assets.findAssetByPath(repo.id(), entry.path()).orElse(null);
+    if (row == null || !generation.equals(row.attributes().get("generation"))
+        || !entry.sha256().equals(row.attributes().get("installerSha256"))) return false;
+    return row.attributes().get("expires") instanceof Number until && until.longValue() > System.currentTimeMillis();
+  }
+
+  @Transactional
+  public void cacheFile(RepositoryRuntime repo, String generation, WingetInstaller entry,
+      RawHostedService.PreparedFile file, long ttl) {
+    var current = repositories.lockByName(repo.name());
+    if (current.filter(r -> r.online() && r.id() == repo.id() && r.type() == repo.type()
+        && java.util.Objects.equals(r.blobStoreId(), repo.blobStoreId())).isEmpty()
+        || !generation.equals(contentGeneration(repo))) throw new Failure(409, "Repository changed");
+    String id = entry.path().split("/", 2)[0];
+    var doc = document(repo.id(), id, entry.version(), false);
+    if (WingetInstaller.files(doc).stream().noneMatch(i -> i.path().equals(entry.path())
+        && i.sha256().equals(entry.sha256()) && i.url().equals(entry.url()))) {
+      throw new Failure(409, "Installer reference changed");
+    }
+    if (freshFile(repo, entry, generation)) return;
+    attach(repo, entry.path(), file, "proxy", null, true);
+    var row = assets.findAssetByPath(repo.id(), entry.path()).orElseThrow();
+    var attributes = new LinkedHashMap<>(row.attributes());
+    attributes.put("generation", generation);
+    attributes.put("expires", System.currentTimeMillis() + ttl * 1000);
+    attributes.put("installerSha256", entry.sha256());
+    attributes.put(NexusLikeCacheInfo.ATTR_CACHE, new NexusLikeCacheInfo(Instant.now(), generation, NexusCacheType.CONTENT));
+    assets.updateAssetAttributes(row.id(), attributes);
+  }
+
+  /** Avoid an origin request while the cached version remains in the current metadata generation. */
+  @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+  public ObjectNode currentVersion(RepositoryRuntime repo, String id, String version) {
+    var manifest = assets.findAssetByPath(repo.id(), path(id, version, "manifest.json")).orElse(null);
+    if (manifest == null || !generation(repo).equals(manifest.attributes().get("generation"))
+        || !(manifest.attributes().get("expires") instanceof Number until)
+        || until.longValue() <= System.currentTimeMillis()) return null;
+    return assemble(List.of(manifest), true);
   }
 
   RepositoryResponse download(RepositoryRuntime repo, String path, boolean head) {
@@ -257,10 +353,12 @@ public class WingetAssets {
         String value = part.get("PackageVersion").asText();
         String path = path(canonical, value, file(market));
         retained.add(path);
+        if (market == null && !old.isEmpty()) prune(repo, path, single(canonical, part));
         put(repo, canonical, single(canonical, part), value, position, file(market), "proxy", null,
             Map.of(NexusLikeCacheInfo.ATTR_CACHE, verified));
         var row = assets.findAssetByPath(repo.id(), path).orElseThrow();
         var attributes = new LinkedHashMap<>(row.attributes());
+        attributes.put("generation", generation);
         attributes.put("batch", batch);
         attributes.put("query", query);
         attributes.put("position", position++);
@@ -272,7 +370,10 @@ public class WingetAssets {
       }
     }
     for (var row : old) {
-      if (!retained.contains(row.path())) files.deleteInternal(repo, row.path());
+      if (!retained.contains(row.path())) {
+        if (market == null) prune(repo, row.path(), null);
+        files.deleteInternal(repo, row.path());
+      }
     }
   }
 }

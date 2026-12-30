@@ -15,6 +15,8 @@ import com.github.klboke.kkrepo.core.security.SecretCipher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
+import org.springframework.web.util.UriUtils;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
@@ -95,6 +97,11 @@ public class WingetService {
 
   public ObjectNode manifest(RepositoryRuntime entry, AuthenticatedSubject subject, String id,
       String version, String market) {
+    return manifest(entry, subject, id, version, market, null);
+  }
+
+  public ObjectNode manifest(RepositoryRuntime entry, AuthenticatedSubject subject, String id,
+      String version, String market, String base) {
     ObjectNode merged = null;
     for (var member : members(fresh(entry))) {
       ObjectNode result = member.isHosted() ? hosted.manifest(member.id(), id, version, market)
@@ -108,6 +115,7 @@ public class WingetService {
         if (decision == null || !decision.allowed()) throw new Failure(403, "Permission denied");
         if (member.isProxy()) routing.forInternalRead(member, canonical.pathPattern());
       }
+      if (base != null && market == null) localize(entry.name(), member, result, base);
       if (merged == null) merged = result;
       else WingetManifest.merge(merged, result);
       if (version != null) break;
@@ -117,14 +125,33 @@ public class WingetService {
     return merged == null ? null : envelope(merged);
   }
 
+  private void localize(String entry, RepositoryRuntime member, ObjectNode document, String base) {
+    var files = WingetInstaller.files(document);
+    if (files.isEmpty()) return;
+    var paths = files.stream().map(i -> member.isHosted() ? i.path()
+        : i.path().substring(0, i.path().lastIndexOf('/') + 1) + "manifest.json").distinct().toList();
+    var stored = assets.storedPaths(member.id(), paths);
+    for (var file : files) {
+      if (member.isHosted()) {
+        if (!stored.containsKey(file.path())) continue;
+      } else {
+        String path = file.path().substring(0, file.path().lastIndexOf('/') + 1) + "manifest.json";
+        if (!stored.containsKey(path) || WingetProxyService.installerRequest(member, file) == null) continue;
+      }
+      file.item().put("InstallerUrl", base + "/" + UriUtils.encodePath(file.path(), StandardCharsets.UTF_8));
+      authentication.describe(entry, file.item());
+    }
+  }
+
   /** Standard repository asset downloads, including links from Browse and the Components API. */
   public RepositoryResponse file(RepositoryRuntime entry, AuthenticatedSubject subject, String path, boolean head) {
     String[] parts = path.split("/", -1);
     if (parts.length != 3 && parts.length != 2) throw WingetResource.missing();
     String id = WingetManifest.identifier(parts[0]);
+    boolean installer = parts.length == 3 && WingetInstaller.filename(parts[2]);
     if (parts.length == 3) {
       WingetManifest.version(parts[1]);
-      if (!parts[2].matches("manifest(-[A-Z]{2})?[.]json")) throw WingetResource.missing();
+      if (!installer && !parts[2].matches("manifest(-[A-Z]{2})?[.]json")) throw WingetResource.missing();
     } else if (!parts[1].equals("package.json")) throw WingetResource.missing();
     String canonical = "packageManifests/" + id;
     var read = new RepositoryPermission(entry.name(), entry.format(), canonical, PermissionAction.READ);
@@ -133,6 +160,19 @@ public class WingetService {
     for (var member : members(fresh(entry))) {
       try {
         if (member.isProxy()) routing.forInternalRead(member, canonical);
+        if (installer) {
+          if (member.isProxy()) routing.forInternalRead(member, path);
+          var document = member.isHosted() ? hosted.manifest(member.id(), id, parts[1], null)
+              : assets.currentVersion(member, id, parts[1]);
+          if (document == null && member.isProxy()) {
+            document = proxy.manifest(member, discover(member), id, parts[1], null);
+          }
+          if (document == null) continue;
+          var selected = WingetInstaller.files(document).stream().filter(f -> f.path().equals(path))
+              .findFirst().orElseThrow(WingetResource::missing);
+          if (member.isProxy()) return proxy.installer(member, selected, head);
+          return assets.download(member, selected.path(), head);
+        }
         return assets.download(member, path, head);
       } catch (RepositoryExceptions.NotFoundException | RepositoryPathPolicy.Blocked absent) {
         // Continue in the same order as the group Browse listing.

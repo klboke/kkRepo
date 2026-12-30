@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import urllib.error
 import urllib.request
+import uuid
 
 
 def run(fixture, prefix):
@@ -65,15 +66,8 @@ def run(fixture, prefix):
     create(hosted, "winget-hosted", hosted={"writePolicy": "ALLOW"})
     create(group, "winget-group", group={"memberNames": [hosted]})
     url = "https://example.org/kkrepo-winget-test.exe"
-    digest = "a" * 64
-    if fixture:
-        create("winget-files", "raw-hosted", hosted={"writePolicy": "ALLOW"})
-        raw = "/repository/winget-files/kkrepo-winget-test.exe"
-        content = fixture.read_bytes()
-        digest = hashlib.sha256(content).hexdigest()
-        call(raw, "PUT", content, 201, headers={"Content-Type": "application/octet-stream"})
-        assert call(raw, login=False) == content
-        url = base + raw
+    content = fixture.read_bytes() if fixture else b"kkrepo-portable-fixture"
+    digest = hashlib.sha256(content).hexdigest()
     identifier = "kkRepo.PortableTest"
     manifest = {"PackageIdentifier": identifier, "Versions": [{
         "PackageVersion": "1.2.3",
@@ -81,8 +75,22 @@ def run(fixture, prefix):
                           "License": "MIT", "ShortDescription": "WinGet client acceptance fixture"},
         "Installers": [{"Architecture": "x64", "InstallerType": "portable", "Scope": "user",
                         "Commands": ["kkrepo-winget-test"], "InstallerSha256": digest, "InstallerUrl": url}]}]}
-    collection = "/repository/" + hosted + "/packageManifests"
-    call(collection, "POST", manifest, 201)
+    def publish(payload, expected):
+        boundary = uuid.uuid4().hex
+        parts = []
+        for field, filename, data in (("asset", "manifest.json", json.dumps(manifest).encode()),
+                                      ("installer", "kkrepo-winget-test.exe", payload)):
+            parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="winget.{field}"; '
+                          f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode())
+            parts.extend([data, b"\r\n"])
+        parts.append(f"--{boundary}--\r\n".encode())
+        call("/service/rest/v1/components?repository=" + hosted, "POST", b"".join(parts), expected,
+             headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+
+    publish(b"mismatched bytes", 400)
+    assert not get("/internal/browse/" + hosted)["entries"]
+    publish(content, 204)
+    publish(content, 409)
     for name in (hosted, group):
         root = "/repository/" + name
         assert "1.10.0" in get(root + "/information")["Data"]["ServerSupportedVersions"]
@@ -92,12 +100,15 @@ def run(fixture, prefix):
         entries = get("/internal/browse/" + name)["entries"]
         assert [(entry["name"], entry["leaf"]) for entry in entries] == [(identifier, False)]
         directory = get("/internal/browse/" + name + "?path=" + identifier + "/1.2.3")["entries"]
-        assert [entry["name"] for entry in directory] == ["manifest.json"]
-        stored = get(directory[0]["downloadUrl"])
+        assets = {entry["name"]: entry["downloadUrl"] for entry in directory}
+        assert set(assets) == {"manifest.json", "kkrepo-winget-test.exe"}, directory
+        assert call(assets["kkrepo-winget-test.exe"]) == content
+        stored = get(assets["manifest.json"])
         assert stored["PackageIdentifier"] == identifier
         assert stored["Versions"][0]["Installers"][0]["InstallerSha256"].lower() == digest
         installer = get(root + "/packageManifests/" + identifier + "?Version=1.2.3")["Data"]["Versions"][0]["Installers"][0]
-        assert installer["InstallerSha256"].lower() == digest and installer["InstallerUrl"] == url
+        assert installer["InstallerSha256"].lower() == digest
+        assert installer["InstallerUrl"] == base + root + "/kkRepo.PortableTest/1.2.3/kkrepo-winget-test.exe", installer
     if fixture:
         return  # The PowerShell caller now installs the fixture from this group.
     call(api + "/" + group, "DELETE", expected=204)

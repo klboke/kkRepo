@@ -215,13 +215,14 @@ class WingetRuntimeTest {
   @Test
   void handlerSeparatesContractHeaderVersionFilterAndManagementMethods() throws Exception {
     var service = mock(WingetService.class);
-    var handler = new WingetProtocolHandler(service, mock(WingetHostedService.class), null);
+    var handler = new WingetProtocolHandler(service, mock(WingetHostedService.class),
+        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
     var request = new MockHttpServletRequest();
     request.setAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE, alice);
     request.addHeader("Version", VERSION);
     request.setParameter("Version", "1.0");
     request.setParameter("Market", "US");
-    when(service.manifest(hosted, alice, "Vendor.App", "1.0", "US")).thenReturn(envelope(manifest("Vendor.App")));
+    when(service.manifest(hosted, alice, "Vendor.App", "1.0", "US", null)).thenReturn(envelope(manifest("Vendor.App")));
     var context = new RepositoryProtocolRequest(hosted, "repo1", "packageManifests/Vendor.App", HttpMethod.GET,
         request, null, null);
     var response = handler.handle(context);
@@ -248,7 +249,8 @@ class WingetRuntimeTest {
     var writer = new WingetHostedService(repositories, dao, allow, transactions, audit);
     var service = new WingetService(registry, dao, writer, null, allow, null,
         mock(CacheVersionDao.class), mock(WingetInstallerMirrors.class), auth);
-    var handler = new WingetProtocolHandler(service, writer, null);
+    var handler = new WingetProtocolHandler(service, writer,
+        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
     assertFalse(handler.routes().isEmpty());
     when(repositories.lockByName("repo1")).thenReturn(Optional.of(record("ALLOW")));
     String path = "packageManifests/Vendor.App";
@@ -335,7 +337,8 @@ class WingetRuntimeTest {
     when(registry.resolveFreshById(1)).thenReturn(Optional.of(hosted));
     when(dao.sourceIdentifier(hosted)).thenReturn("stable");
     var service = new WingetService(registry, dao, null, null, null, null, mock(CacheVersionDao.class), null, auth);
-    var handler = new WingetProtocolHandler(service, null, null);
+    var handler = new WingetProtocolHandler(service, null,
+        mock(com.github.klboke.kkrepo.server.routing.RepositoryRouteSupport.class));
     var info = call("information", HttpMethod.GET, null);
     info.servletRequest().removeAttribute(AuthenticatedSubject.REQUEST_ATTRIBUTE);
     var out = new java.io.ByteArrayOutputStream();

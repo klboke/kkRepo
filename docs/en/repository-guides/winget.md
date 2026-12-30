@@ -2,7 +2,7 @@
 
 [中文](../../zh/repository-guides/winget.md) · [Repository guides](README.md) · [Design](../dev/winget-repository-design.md)
 
-Use a `Microsoft.Rest` source to distribute Windows application manifests. WinGet selects an installer on the client and verifies the downloaded file against `InstallerSha256`. The REST source handles manifests. A separate Raw repository can serve the installers.
+WinGet retrieves a manifest from a REST source, downloads the file at `InstallerUrl` and verifies `InstallerSha256`. kkRepo can store installers next to the version manifest or leave the download on the publisher’s site.
 
 ## Create the source
 
@@ -14,10 +14,35 @@ Create repositories in **Admin → Repositories**. The following names are examp
 | `winget-proxy` | Set the remote to the final REST base URL, for example `https://source.example.org/api`. The upstream must support contract `1.10.0`. |
 | `winget-group` | Add WinGet hosted and proxy members in priority order. Nested groups and group writes are unavailable. |
 
-Give the anonymous role `READ` on the client-facing repository for native WinGet access. Check that your organization intends to make these packages readable before enabling anonymous access. Only `GET /information` is public by default. The source advertises `AuthenticationType=none`. Basic and GenericToken credentials are for direct HTTP requests. The native client does not automatically send these credentials to the installer host.
+## Browse, search and upload
+
+- Expand `7zip.7zip / 26.06` in **Browse**. If the publisher included the MSI, the directory contains both `manifest.json` and `7z2606-x64.msi`. Select the version for client commands or the file for its size, checksums and origin. Proxy trees only list cached assets.
+- **Search → WinGet** links each component to its version directory. In Admin, Asset Count and Logical size measure files stored in that repository. Groups reference member assets and store no duplicate files.
+- Choose a hosted repository in **Upload**, select a WinGet REST JSON manifest and optionally select multiple installers. kkRepo matches each attachment by SHA-256 and uses the basename from its declared URL. Any mismatch rejects the publication. Unattached entries keep the publisher URL. Publication requires `ADD`. An existing package returns 409.
+
+## Private sources
+
+Clients can discover the source with an unauthenticated `GET /information`. Public reads require anonymous access and a role with `READ` on the entry repository. HTTP clients can use Basic or create a GenericToken in **My Token** and send `Authorization: Bearer <token>`. Keep tokens out of the WinGet `--header` argument.
+
+The native client supports [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md). Configure the issuer, audience and signing keys in the existing OIDC realm, grant the mapped role read access and set these values on every replica. With anonymous access off, discovery lets the client sign in for manifests and local installers. Verify sign-in, download and installation in your tenant.
+
+```properties
+KKREPO_WINGET_ENTRA_SOURCES=winget-group
+KKREPO_WINGET_ENTRA_RESOURCE=api://your-application-id
+```
+
+`KKREPO_WINGET_ENTRA_SCOPE` is optional. Match the resource, scope and OIDC audience to the tenant configuration. These variables advertise authentication. Administrators still configure the identity provider and grants.
 
 ## Publish a package
+Publish the REST JSON manifest and installer together. The example uses the filename from the final segment of `InstallerUrl`. Repeat `winget.installer` for additional files. Supply a Microsoft REST manifest with `PackageIdentifier` and `Versions`.
 
+```sh
+curl -u "$USER" -F 'winget.asset=@manifest.json;type=application/json' \
+  -F 'winget.installer=@Contoso.Tool-1.2.3.msi' \
+  'https://repo.example.com/service/rest/v1/components?repository=winget-hosted'
+```
+
+The PowerShell example below publishes metadata only. Put the MSI on an HTTPS server first, then compute the digest from the local file.
 First upload the MSI to the HTTPS location in `InstallerUrl`, or use an HTTPS Raw hosted repository. Replace the sample path and URLs. This example reads the hash from the actual file.
 
 ```powershell
@@ -62,12 +87,16 @@ winget source add --name kk-winget --arg https://repo.example.com/repository/win
 winget search --source kk-winget Contoso
 winget show --source kk-winget --id Contoso.Tool --exact --versions
 winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
+winget install --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 ```
 
-For automated [download verification](https://learn.microsoft.com/en-us/windows/package-manager/winget/download), run [winget-client-e2e.ps1](../../../scripts/ci/winget-client-e2e.ps1) with `-Source`, `-Package`, `-Version` and `-Sha256`. It adds a temporary source, checks the file and removes its test data. It never launches the installer.
+The [Windows client script](../../../scripts/ci/winget-client-e2e.ps1) downloads and verifies by default. The client E2E matrix publishes a dedicated executable and manifest through the Components API on a disposable Windows runner, adds the HTTPS group, searches, downloads, installs, runs and uninstalls. Installation mode is restricted to the local fixture.
 
 ## Cache installers inside the network
 
+The proxy downloads an installer on first use. Only static targets allowed by the repository outbound policy in a cached full manifest qualify. Other hosts must pass the existing HTTPS and redirect rules. The proxy checks SHA-256 before publishing the installer in the version directory. When metadata cannot be cached, or a URL carries a signature query or separate authentication, the publisher URL remains in use. Changing the hash withdraws the old attachment.
+
+**Optional Raw proxy**
 By default WinGet downloads from the publisher. For versioned immutable files, create a `raw-proxy` named `win-files` with remote `https://downloads.example.com/releases/`. Give clients read access to that repository too. Set the following on **every replica** and restart them.
 
 ```properties
@@ -83,8 +112,8 @@ The first download populates Raw storage. Later requests use the usual Raw permi
 
 - `POST /manifestSearch` requires `READ`. Send JSON such as `{"Query":{"KeyWord":"Contoso","MatchType":"StartsWith"},"MaximumResults":20}`. Combine `Query` and `Inclusions` with OR, then apply all `Filters`. Use `Exact`, `CaseInsensitive`, `StartsWith` or `Substring`. Unsupported match modes return 400.
 - `Version: 1.10.0` selects the REST contract. `?Version=1.2.3` selects one exact package version. `Market=US` excludes installers with no applicable market declaration. No match returns 204 as in Microsoft's reference service. Nonempty channels are unsupported.
-- The proxy validates discovery on demand. Remote endpoints requiring extra fields, agreements or Entra ID are unavailable. The remote URL must include any deployment prefix and resolve without a redirect. Positive manifest entries and confirmed misses are shared by replicas. Set metadata max age to zero to bypass caching. Failures return 502. Cache invalidation also retires outstanding searches.
-- Groups merge versions by member order. The first matching member supplies each complete version. Remote search pages are collected before local keyset merging. A failed page fails the search. A new search queries the upstream again.
+- Proxy discovery checks required fields, agreements and authentication. Upstreams requiring Entra ID or extra conditions are unsupported. **Respect upstream cache headers** defaults to on and honors `no-store`. Clear it only for a trusted upstream that permits repository-controlled caching. `private` and `Vary: *` still prevent storage. Metadata TTL controls manifests and content TTL controls installers. A metadata TTL of zero bypasses the manifest cache. Positive hits work across replicas. Discovery and negative entries expire per node.
+- Groups merge versions by member order. The first matching member supplies each complete version. Remote search pages are collected before local keyset merging. A failed page fails the search. A new search queries the upstream again. Each continuation re-reads remote summaries and checks their fingerprint. Changes return 409.
 - A page contains at most 100 packages. `MaximumResults` limits the entire result. Repeat the same POST body with the returned `ContinuationToken` header, or use the query parameter for management lists. Tokens expire after five minutes. Restart after a 409 or token expiration.
-- Search bodies are limited to 64 KiB, JSON documents and responses to 4 MiB, a package's search projection to 512 KiB and 4,096 distinct terms. The remote search budget is 64 pages, 8 MiB and 30 seconds checked between calls. Each repository can keep 256 live searches and 64 MiB of snapshots. Narrow the query on budget errors (503).
-- This implements the [Microsoft REST source contract](https://github.com/microsoft/winget-cli-restsource/blob/1.10.1/documentation/WinGet-1.10.0.yaml). Pre-indexed community sources, YAML sync, Store transactions, generic component uploads, Browse manifest details, automatic cleanup of published manifests and Nexus migration are outside the supported scope.
+- Search requests are limited to 64 KiB, manifests and responses to 4 MiB, each version to 4,096 terms and a package projection to 512 KiB. Remote search stops at 64 pages or 8 MiB and checks a 30-second budget between calls. See the [performance results](../dev/winget-performance-baseline.md).
+- This implementation targets [Microsoft.Rest](https://github.com/microsoft/winget-cli-restsource/blob/1.10.1/documentation/WinGet-1.10.0.yaml). Pre-indexed sources, YAML synchronization, Store commerce and Nexus content migration are outside its scope.

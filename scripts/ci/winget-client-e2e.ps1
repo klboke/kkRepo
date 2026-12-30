@@ -39,11 +39,11 @@ try {
       "--accept-source-agreements", "--accept-package-agreements"))
     try {
       Invoke-WinGetCheck (@("list") + $select)
-      $root = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
-      $installed = @(Get-ChildItem "$root\$($Package)_*" -Recurse -File -Filter "*.exe" |
-        Get-FileHash -Algorithm SHA256 | Where-Object { $_.Hash -eq $Sha256 })
-      if ($installed.Count -ne 1) { throw 'Expected one installed executable with the fixture hash' }
-      $exe = $installed[0].Path
+      # The portable command points to the executable WinGet installed under the user profile.
+      $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\kkrepo-winget-test.exe'
+      if (!(Test-Path -LiteralPath $exe) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $Sha256) {
+        throw 'The installed command does not match the fixture'
+      }
       if ((& $exe) -ne "kkrepo-winget-ok") { throw "Installed package did not run" }
     } finally {
       Invoke-WinGetCheck (@("uninstall") + $select + @("--silent"))

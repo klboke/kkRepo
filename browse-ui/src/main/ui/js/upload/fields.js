@@ -60,7 +60,8 @@ function renderUploadFields() {
   if (repo.format === "winget") {
     fields.innerHTML = `
       ${uploadFileField("WinGet manifest", '<input id="upload-file" type="file" accept=".json,application/json" required>')}
-      <p class="upload-help">Choose a WinGet REST package manifest (.json, up to 4 MiB). Include PackageIdentifier and Versions. Upload creates a new package. Use the REST API to update an existing package.</p>
+      ${uploadFileField("Installers (optional)", '<input id="upload-winget-installers" type="file" multiple accept=".msi,.exe,.msix,.msixbundle,.appx,.appxbundle,.zip">')}
+      <p class="upload-help">Choose a WinGet REST manifest (JSON, up to 4 MiB). Each attached file must match an InstallerSha256. WinGet downloads attached files from this repository. Other installers retain their original URLs. Upload creates a new package.</p>
     `;
     return;
   }

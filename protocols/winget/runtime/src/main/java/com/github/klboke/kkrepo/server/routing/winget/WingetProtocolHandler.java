@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
+import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.RepositoryProtocolRequest;
@@ -78,7 +79,8 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
       return json(method, 200, service.page(repo, subject, body(request, SEARCH_BYTES),
           request.getHeader("ContinuationToken")));
     }
-    if (!path.startsWith("packages/") && !path.startsWith("packageManifests/") && path.endsWith(".json")) {
+    if (!path.startsWith("packages/") && !path.startsWith("packageManifests/")
+        && (path.endsWith(".json") || WingetInstaller.filename(path.substring(path.lastIndexOf('/') + 1)))) {
       if (method != HttpMethod.GET && method != HttpMethod.HEAD) return unsupported("GET, HEAD");
       parameters(request, Set.of());
       var file = service.file(repo, subject, path, method == HttpMethod.HEAD);
@@ -95,7 +97,8 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
         String market = request.getParameter("Market");
         if (version != null) WingetManifest.version(version);
         if (market != null) WingetManifest.market(market);
-        return json(method, 200, service.manifest(repo, subject, resource.id(), version, market));
+        return json(method, 200, service.manifest(repo, subject, resource.id(), version, market,
+            http.repositoryBaseUrl(request, repo.name())));
       }
       parameters(request, resource.collection() ? Set.of("ContinuationToken") : Set.of());
       return json(method, 200, service.read(repo, subject, path, resource, request.getParameter("ContinuationToken")));

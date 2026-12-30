@@ -60,6 +60,9 @@ function buildUploadForm(repo, form) {
       throw new Error("Select a WinGet JSON manifest up to 4 MiB.");
     }
     form.append("winget.asset", file, file.name);
+    for (const installer of document.getElementById("upload-winget-installers")?.files || []) {
+      form.append("winget.installer", installer, installer.name);
+    }
     return;
   }
   if (repo.format === "ohpm") {

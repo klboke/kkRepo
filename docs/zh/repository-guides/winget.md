@@ -2,7 +2,7 @@
 
 [English](../../en/repository-guides/winget.md) · [仓库使用指南](README.md) · [实现设计](../dev/winget-repository-design.md)
 
-使用 `Microsoft.Rest` 源分发 Windows 应用清单。WinGet 在客户端选择安装项，并用 `InstallerSha256` 校验下载的文件。REST 源管理清单，可另用 Raw 仓库存放或代理安装包。
+WinGet 从 REST 源读取清单，再按 `InstallerUrl` 下载安装包，核对 `InstallerSha256`。kkRepo 可以把 MSI、EXE 等安装包和清单存放在同一版本目录，也可以保留指向发布者的地址。
 
 ## 创建软件源
 
@@ -14,10 +14,35 @@
 | `winget-proxy` | 远端填写最终的 REST 根地址，例如 `https://source.example.org/api`。上游须支持 `1.10.0` 合约 |
 | `winget-group` | 按优先级加入 WinGet Hosted 和 Proxy 成员。不支持嵌套组或通过组写入 |
 
-原生 WinGet 客户端使用允许匿名读取的源。请确认包可以向该网络内的用户开放，再给匿名角色授予入口仓库的 `READ` 权限。默认仅 `GET /information` 公开。源声明 `AuthenticationType=none`。直接调用 HTTP 接口可用 Basic 和 GenericToken，原生客户端不会自动把这些凭据传给安装包站点。
+## 浏览、搜索和上传
+
+- 在 **Browse** 展开 `7zip.7zip / 26.06`。发布时附带 MSI 的版本会同时显示 `manifest.json` 和 `7z2606-x64.msi`。点击版本可复制 WinGet 命令，点击文件可查看大小、摘要和来源。代理目录只显示已缓存的内容。
+- 在 **Search → WinGet** 查找组件，搜索结果链接到版本目录。Admin 的 Asset Count 和 Logical size 分别统计本仓库的文件数与逻辑字节数。Group 引用成员，自身不重复计数。
+- 在 **Upload** 选择 WinGet Hosted，选择一份 REST JSON 清单，并可多选安装包。文件按 SHA-256 与清单匹配，名称取自清单的 URL。任一附件不匹配时整次发布失败。未附带的安装项仍可指向原发布者。需要 `ADD`，已存在的包返回 409。
+
+## 访问私有源
+
+`GET /information` 支持无凭据发现。公开读取还需要启用匿名访问，并给匿名角色授予入口仓库的 `READ`。HTTP 工具可以使用 Basic 或在 **My Token** 创建 GenericToken，发送 `Authorization: Bearer <token>`。不要将令牌放进 WinGet 的 `--header`。
+
+原生客户端可通过 [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md) 访问私有源。管理员先在现有 OIDC realm 配置颁发者、受众和签名密钥，给映射后的角色授予读取权限，再在所有副本设置以下参数。关闭匿名访问后，客户端仍可先发现源，再登录访问清单和本地安装包。请在自己的租户验证登录、下载和安装。
+
+```properties
+KKREPO_WINGET_ENTRA_SOURCES=winget-group
+KKREPO_WINGET_ENTRA_RESOURCE=api://your-application-id
+```
+
+`KKREPO_WINGET_ENTRA_SCOPE` 可选。资源、作用域和 OIDC 的受众必须与租户配置相符。以上参数只声明客户端认证方式，不会自动创建租户、角色或授权。
 
 ## 发布软件包
+可将清单和安装包一起提交。示例中的文件名应与清单中 `InstallerUrl` 的末段一致。`winget.installer` 可重复。清单使用微软 REST 的 `PackageIdentifier` 和 `Versions` 结构。
 
+```sh
+curl -u "$USER" -F 'winget.asset=@manifest.json;type=application/json' \
+  -F 'winget.installer=@Contoso.Tool-1.2.3.msi' \
+  'https://repo.example.com/service/rest/v1/components?repository=winget-hosted'
+```
+
+以下 PowerShell 示例只发布清单。先将 MSI 放在发布者的 HTTPS 地址，再读取本地文件的摘要。
 先把 MSI 上传到 `InstallerUrl` 指定的 HTTPS 地址，也可以使用启用 HTTPS 的 Raw Hosted 仓库。将下例中的路径和 URL 换成实际值。脚本直接读取本地安装包的摘要。
 
 ```powershell
@@ -62,12 +87,16 @@ winget source add --name kk-winget --arg https://repo.example.com/repository/win
 winget search --source kk-winget Contoso
 winget show --source kk-winget --id Contoso.Tool --exact --versions
 winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
+winget install --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 ```
 
-自动化验收可向 [winget-client-e2e.ps1](../../../scripts/ci/winget-client-e2e.ps1) 传入 `-Source`、`-Package`、`-Version` 和 `-Sha256`。脚本创建临时源，搜索、查看版本、[下载](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/download)并校验文件，随后清除测试数据，不会执行安装程序。
+[Windows 客户端脚本](../../../scripts/ci/winget-client-e2e.ps1) 默认仅下载和校验。现有的客户端 E2E 矩阵在独立 Windows 作业中通过 Upload 同时发布测试 EXE 和清单，从 HTTPS Group 添加源、搜索、下载、安装、运行和卸载。安装模式仅限回环地址上的专用测试包。
 
 ## 在内网缓存安装包
 
+WinGet Proxy 在客户端请求安装包时才下载文件。仅改写已缓存完整清单中符合仓库出站规则的静态地址。上游之外的站点须符合现有的 HTTPS 及重定向策略。安装包写入版本目录前要核对清单中的 SHA-256。源没有可缓存的完整清单、带签名查询参数或声明独立身份验证时，保留原地址。使用相同版本和文件名但不同摘要时，旧附件随清单更新而撤下。
+
+**可选的 Raw 代理**
 默认由 WinGet 直接从发布站点下载。对于文件路径包含版本且内容不变的安装包，可创建名为 `win-files` 的 `raw-proxy`，远端为 `https://downloads.example.com/releases/`，并为客户端授予该仓库的读取权限。给**每个副本**配置下列环境变量并重启。
 
 ```properties
@@ -83,8 +112,8 @@ KKREPO_WINGET_INSTALLER_MIRRORS=winget-group=win-files,winget-proxy=win-files
 
 - `POST /manifestSearch` 要求 `READ`，请求示例为 `{"Query":{"KeyWord":"Contoso","MatchType":"StartsWith"},"MaximumResults":20}`。`Query` 与 `Inclusions` 取并集，再应用全部 `Filters`。支持 `Exact`、`CaseInsensitive`、`StartsWith` 和 `Substring`，其他模式返回 400。
 - 请求头 `Version: 1.10.0` 选择合约，查询参数 `?Version=1.2.3` 精确选择包版本。`Market=US` 会排除未声明适用市场的安装项。未命中按微软参考服务返回 204。不支持非空频道。
-- 代理首次访问时检查源能力。需要额外必填条件、同意条款或 Entra ID 的上游不可用。地址必须包含部署前缀且不能依赖跳转。清单和确定未命中结果由数据库跨副本共享。元数据缓存时间设为零可禁用缓存。回源失败返回 502，手工使缓存失效也会使相关的分页令牌失效。
-- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。先收齐远端搜索摘要，再按包 ID 与本地结果合并。远端任意一页失败会使搜索失败。新搜索会重新访问上游。
+- Proxy 按需核对上游能力。上游要求额外条件、同意条款或 Entra ID 时无法代理。默认勾选 **Respect upstream cache headers**，遵守 `no-store` 等指令。仅在允许缓存的可信上游取消勾选，改用仓库 TTL。`private`、`Vary: *` 仍不缓存。元数据和内容缓存时间分别控制清单与安装包。元数据 TTL 为 0 时跳过清单缓存。正缓存跨副本共享，未命中与发现结果按节点短期缓存。
+- Group 按成员顺序合并版本，同版本使用第一个命中成员的完整记录。先收齐远端搜索摘要，再按包 ID 与本地结果合并。远端任意一页失败会使搜索失败。新搜索会重新访问上游。 续页重新读取并比对远端摘要，发生变化时返回 409。
 - 每页最多 100 个包，`MaximumResults` 限制整个结果集。搜索续页重发相同正文，并把返回的 `ContinuationToken` 放入同名请求头。管理集合使用同名查询参数。令牌有效期 5 分钟，过期或收到 409 时重新查询。
-- 搜索请求上限 64 KiB，清单与响应上限 4 MiB，单包搜索投影上限 512 KiB 和 4,096 个不同检索词。上游搜索最多 64 页、8 MiB，在两次调用间检查 30 秒时限。每个仓库最多同时保留 256 个搜索会话、64 MiB 快照。超限返回 503 时请缩小查询范围。
-- 本实现面向[微软 REST 源协议](https://github.com/microsoft/winget-cli-restsource/blob/1.10.1/documentation/WinGet-1.10.0.yaml)。暂不支持预建索引社区源、YAML 同步、Store 交易、通用组件上传、Browse 清单详情、自动清理已发布清单或 Nexus 内容迁移。
+- 搜索请求最多 64 KiB，清单与响应最多 4 MiB。每版本最多 4,096 个检索词，单包搜索投影最多 512 KiB。上游搜索最多 64 页、8 MiB，在两次调用间检查 30 秒时限。详见[性能实测](../dev/winget-performance-baseline.md)。
+- 本实现面向[微软 REST 源协议](https://github.com/microsoft/winget-cli-restsource/blob/1.10.1/documentation/WinGet-1.10.0.yaml)。不支持预建索引社区源、YAML 同步、Store 交易或 Nexus 内容迁移。
