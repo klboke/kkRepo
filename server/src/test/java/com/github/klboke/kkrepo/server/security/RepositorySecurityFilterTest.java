@@ -412,6 +412,46 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void wingetAnonymousAccessOnlyAppliesToReadsAndHonorsTheInstanceSetting() throws Exception {
+    var authentication = new StubAuthenticationService(subject("anonymous"));
+    var decisions = new RecordingDecisionService(AccessDecision.allow());
+    var repositories = new FakeRepositoryDao(repository("apps", RepositoryFormat.WINGET, RepositoryType.HOSTED));
+    var filter = filter(authentication, decisions, repositories, true);
+    var chain = new ChainState();
+    for (var write : List.of(
+        request("POST", "/service/rest/v1/components", Map.of("repository", "apps")),
+        request("POST", "/repository/apps/packageManifests"),
+        request("PUT", "/repository/apps/packageManifests/Contoso.Tool"),
+        request("DELETE", "/repository/apps/packages/Contoso.Tool"))) {
+      var response = new MockHttpServletResponse();
+      filter.doFilter(write, response, chain);
+      assertEquals(401, response.getStatus());
+    }
+    assertEquals(0, chain.calls);
+    assertEquals(0, authentication.anonymousCalls);
+    for (boolean enabled : List.of(true, false)) {
+      authentication.anonymousEnabled = enabled;
+      for (var read : List.of(
+          request("POST", "/repository/apps/manifestSearch"),
+          request("GET", "/repository/apps/packageManifests/Contoso.Tool"),
+          request("GET", "/repository/apps/Contoso.Tool/1.2.3/manifest.json"),
+          request("GET", "/repository/apps/Contoso.Tool/1.2.3/tool.msi"),
+          request("HEAD", "/repository/apps/Contoso.Tool/1.2.3/tool.msi"))) {
+        var response = new MockHttpServletResponse();
+        filter.doFilter(read, response, chain);
+        assertEquals(enabled ? 200 : 401, response.getStatus());
+        if (enabled) {
+          assertEquals("anonymous", decisions.subject.userId());
+          assertEquals(PermissionAction.READ, decisions.permission.action());
+        }
+      }
+      assertEquals(5, chain.calls);
+    }
+    filter.doFilter(request("GET", "/repository/apps/information"), new MockHttpServletResponse(), chain);
+    assertEquals(6, chain.calls);
+  }
+
+  @Test
   void swiftReadUsesAnonymousReadPermissionWhenEnabled() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
     RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());

@@ -232,7 +232,7 @@ PUT 替换整个包，遗漏的旧版本也会移除。并发无条件替换以�
 
 ## 8. 鉴权、管理与运维
 
-无凭据的 `GET /information` 可用于认证发现。`POST /manifestSearch` 与文件下载均要求 `READ`。创建、替换和删除分别核对 `ADD`、`EDIT`、`DELETE`。HTTP 调用通过已有 Basic 和 GenericToken。原生客户端可在匿名只读与已有 OIDC realm 上的 Entra ID 间选择，详见[使用指南](../repository-guides/winget.md)。
+无凭据的 `GET /information` 可用于认证发现。`POST /manifestSearch` 与文件下载均要求 `READ`。匿名关闭或缺少入口读取授权时，搜索、清单和本地安装包下载均需认证。写入始终要求认证，创建、替换和删除分别核对 `ADD`、`EDIT`、`DELETE`。HTTP 调用通过已有 Basic 和 GenericToken。原生客户端可在匿名只读与已有 OIDC realm 上的 Entra ID 间选择，详见[使用指南](../repository-guides/winget.md)。
 清单保留发布者 URL 和原始摘要。向客户端返回时，为存在本地文件的安装项生成入口仓库 URL，使用已有的转发头和仓库前缀策略。安装包请求独立鉴权。仅针对配置的私有源和相应的本地下载声明 Entra ID。
 Admin 的 Asset Count 和 Logical size 统计本仓库实际资产，Group 不重复累计成员数据。缓存失效遵循仓库持久化代次。多副本可以并发回源，发布在仓库锁下重新校验。
 

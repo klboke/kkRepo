@@ -75,7 +75,8 @@ def run(fixture, prefix):
                           "License": "MIT", "ShortDescription": "WinGet client acceptance fixture"},
         "Installers": [{"Architecture": "x64", "InstallerType": "portable", "Scope": "user",
                         "Commands": ["kkrepo-winget-test"], "InstallerSha256": digest, "InstallerUrl": url}]}]}
-    def publish(payload, expected):
+
+    def publish(payload, expected, login=True, headers=None):
         boundary = uuid.uuid4().hex
         parts = []
         for field, filename, data in (("asset", "manifest.json", json.dumps(manifest).encode()),
@@ -84,12 +85,50 @@ def run(fixture, prefix):
                           f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode())
             parts.extend([data, b"\r\n"])
         parts.append(f"--{boundary}--\r\n".encode())
-        call("/service/rest/v1/components?repository=" + hosted, "POST", b"".join(parts), expected,
-             headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+        call("/service/rest/v1/components?repository=" + hosted, "POST", b"".join(parts), expected, login=login,
+             headers={"Content-Type": "multipart/form-data; boundary=" + boundary, **(headers or {})})
 
     publish(b"mismatched bytes", 400)
+    publish(content, 401, login=False)
+    call("/repository/" + hosted + "/packageManifests", "POST", manifest, 401, login=False)
     assert not get("/internal/browse/" + hosted)["entries"]
-    publish(content, 204)
+
+    source = "/repository/" + group
+    search = source + "/manifestSearch"
+    query = {"FetchAllManifests": True}
+    package = source + "/packageManifests/" + identifier
+    download = source + "/" + identifier + "/1.2.3/kkrepo-winget-test.exe"
+    keys = "/internal/security/api-keys/current"
+    issued = json.loads(call(keys, "POST", {"domain": "GenericToken", "displayName": prefix + "publish"}))
+    bearer = {"Authorization": "Bearer " + issued["token"]}
+    try:
+        publish(content, 204, login=False, headers=bearer)
+        if fixture:
+            # Only the disposable Windows server changes its anonymous access setting.
+            anonymous_path = "/internal/security/anonymous"
+            anonymous = get(anonymous_path)
+            call(anonymous_path, "PUT", {**anonymous, "enabled": False})
+            call(source + "/information", login=False)
+            call(search, "POST", query, 401, login=False)
+            for path in (package, download):
+                call(path, expected=401, login=False)
+        hits = json.loads(call(search, "POST", query, login=False, headers=bearer))
+        assert [hit["PackageIdentifier"] for hit in hits["Data"]] == [identifier]
+        result = json.loads(call(package, login=False, headers=bearer))
+        assert result["Data"]["Versions"][0]["Installers"][0]["InstallerUrl"] == base + download
+        assert call(download, login=False, headers=bearer) == content
+    finally:
+        call(keys + "/" + str(issued["apiKey"]["id"]), "DELETE")
+    publish(content, 401, login=False, headers=bearer)
+    call(download, expected=401, login=False, headers=bearer)
+    if fixture:
+        call(anonymous_path, "PUT", anonymous)
+        call(search, "POST", query, login=False)
+        call(package, login=False)
+        assert call(download, login=False) == content
+        publish(content, 401, login=False)
+        print("WinGet anonymous access on/off and GenericToken publication, download and revocation passed")
+
     publish(content, 409)
     for name in (hosted, group):
         root = "/repository/" + name

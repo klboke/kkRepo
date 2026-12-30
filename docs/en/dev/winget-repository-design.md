@@ -246,7 +246,7 @@ Replacing a package retires files for removed versions or changed hashes. `ALLOW
 
 ## 8. Authorization, administration and operations
 
-Clients can discover authentication using `GET /information` without credentials. `POST /manifestSearch` and downloads require `READ`. Check `ADD` on creation, `EDIT` on replacement and `DELETE` on removal. HTTP callers can use Basic or GenericToken. Native clients can use anonymous read access or Entra ID through the existing OIDC realm. See the [guide](../repository-guides/winget.md).
+Clients can discover authentication using `GET /information` without credentials. `POST /manifestSearch` and downloads require `READ`. If anonymous access is off or the anonymous role lacks access, protect search, manifests and installer downloads. Writes always require authentication. Check `ADD` on creation, `EDIT` on replacement and `DELETE` on removal. HTTP callers can use Basic or GenericToken. Native clients can use anonymous read access or Entra ID through the existing OIDC realm. See the [guide](../repository-guides/winget.md).
 Stored manifests retain the publisher URL and digest. Client responses use the entry repository URL for attached files, following the usual forwarding and repository-prefix policy. Installer downloads authorize separately. Advertise Entra ID only for configured sources and their local downloads.
 Admin counts actual files and logical bytes in their owning repository. Groups do not count duplicate assets. Durable cache generations coordinate invalidation. Concurrent misses may fetch the same file. Publication rechecks the reference under the repository lock.
 

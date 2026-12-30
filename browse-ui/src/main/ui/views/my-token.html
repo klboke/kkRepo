@@ -18,7 +18,7 @@
                   <option value="UserToken">UserToken (docker login and other Basic clients)</option>
                 </select></kk-picker>
               </label>
-              <div class="token-note" id="my-token-generic-note" hidden>Use GenericToken as an Authorization Bearer token for REST requests, including WinGet manifests. The winget client uses source authentication. Do not pass a token to --header.</div>
+              <div class="token-note" id="my-token-generic-note" hidden>Use Authorization: Bearer &lt;token&gt; for REST requests, including publishing WinGet manifests and installers. The winget client can read anonymous sources or sign in with Microsoft Entra ID. Keep tokens out of --header.</div>
               <label>
                 <span>Display name <span class="required-mark">*</span></span>
                 <input id="my-token-display-name" type="text" autocomplete="off" required aria-required="true">

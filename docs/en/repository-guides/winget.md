@@ -20,9 +20,19 @@ Create repositories in **Admin → Repositories**. The following names are examp
 - **Search → WinGet** links each component to its version directory. In Admin, Asset Count and Logical size measure files stored in that repository. Groups reference member assets and store no duplicate files.
 - Choose a hosted repository in **Upload**, select a WinGet REST JSON manifest and optionally select multiple installers. kkRepo matches each attachment by SHA-256 and uses the basename from its declared URL. Any mismatch rejects the publication. Unattached entries keep the publisher URL. Publication requires `ADD`. An existing package returns 409.
 
-## Private sources
+## Installation and publication permissions
 
-Clients can discover the source with an unauthenticated `GET /information`. Public reads require anonymous access and a role with `READ` on the entry repository. HTTP clients can use Basic or create a GenericToken in **My Token** and send `Authorization: Bearer <token>`. Keep tokens out of the WinGet `--header` argument.
+Clients may discover authentication with a credential-free `GET /information`. Search, manifest retrieval and each local installer download require `READ` on the entry repository. For a group URL, grant access on the group.
+
+| Use case | Configuration and credentials |
+| --- | --- |
+| Anonymous installation | Enable anonymous access and grant the anonymous role `READ` on the entry repository. Native `winget` can search, download and install |
+| Restricted downloads | Disable anonymous access or remove the anonymous role's `READ` grant for the entry. Native clients use the Entra ID configuration below. HTTP tools can use GenericToken or Basic |
+| Hosted publication | Publishing always requires authentication and the relevant write permissions. Use a signed-in browser session or create a **My Token → GenericToken** for automation |
+
+`winget install` has no option for a generic bearer token. [`--header`](https://learn.microsoft.com/en-us/windows/package-manager/winget/source) sets the `Windows-Package-Manager` header and its value can appear in [verbose client logs](https://github.com/microsoft/winget-cli/blob/e83fda9e19f52f1fc302935f7338bb6f0444d4d1/src/AppInstallerRepositoryCore/Rest/RestClient.cpp#L49-L58). Keep secrets out of this argument. For an external `InstallerUrl`, the destination server controls file access.
+
+### Native client sign-in for private sources
 
 The native client supports [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md). Configure the issuer, audience and signing keys in the existing OIDC realm, grant the mapped role read access and set these values on every replica. With anonymous access off, discovery lets the client sign in for manifests and local installers. Verify sign-in, download and installation in your tenant.
 
@@ -34,16 +44,16 @@ KKREPO_WINGET_ENTRA_RESOURCE=api://your-application-id
 `KKREPO_WINGET_ENTRA_SCOPE` is optional. Match the resource, scope and OIDC audience to the tenant configuration. These variables advertise authentication. Administrators still configure the identity provider and grants.
 
 ## Publish a package
-Publish the REST JSON manifest and installer together. The example uses the filename from the final segment of `InstallerUrl`. Repeat `winget.installer` for additional files. Supply a Microsoft REST manifest with `PackageIdentifier` and `Versions`.
+
+Inject `KKREPO_TOKEN` from a secret store into the publishing environment. Grant only the permissions needed by the publisher. Publish the REST JSON manifest and installer together. The example uses the filename from the final segment of `InstallerUrl`. Repeat `winget.installer` for additional files. Supply a Microsoft REST manifest with `PackageIdentifier` and `Versions`.
 
 ```sh
-curl -u "$USER" -F 'winget.asset=@manifest.json;type=application/json' \
+curl -fsS -H "Authorization: Bearer $KKREPO_TOKEN" -F 'winget.asset=@manifest.json;type=application/json' \
   -F 'winget.installer=@Contoso.Tool-1.2.3.msi' \
   'https://repo.example.com/service/rest/v1/components?repository=winget-hosted'
 ```
 
-The PowerShell example below publishes metadata only. Put the MSI on an HTTPS server first, then compute the digest from the local file.
-First upload the MSI to the HTTPS location in `InstallerUrl`, or use an HTTPS Raw hosted repository. Replace the sample path and URLs. This example reads the hash from the actual file.
+The PowerShell example publishes only the manifest. Upload the MSI to its HTTPS `InstallerUrl` first, then compute the SHA-256 from the local file. Replace the example paths and URLs.
 
 ```powershell
 $installer = 'C:\release\Contoso.Tool-1.2.3.msi'
@@ -69,9 +79,9 @@ $manifest = @{
   })
 } | ConvertTo-Json -Depth 12
 $uri = 'https://repo.example.com/repository/winget-hosted/packageManifests'
-$credential = Get-Credential
-Invoke-RestMethod $uri -Method Post -Credential $credential -ContentType 'application/json' -Body $manifest
-Invoke-RestMethod "$uri/Contoso.Tool?Version=1.2.3" -Credential $credential
+$headers = @{ Authorization = "Bearer $env:KKREPO_TOKEN" }
+Invoke-RestMethod $uri -Method Post -Headers $headers -ContentType 'application/json' -Body $manifest
+Invoke-RestMethod "$uri/Contoso.Tool?Version=1.2.3" -Headers $headers
 ```
 
 `POST /packageManifests` requires `ADD` and creates one new package (201, or 409 if it exists). To update a package, merge the versions you want to retain on the publishing side and `PUT /packageManifests/{id}` with `EDIT`. A successful PUT replaces **every version**, including unlisted versions which are removed. Coordinate concurrent edits. `DELETE /packageManifests/{id}` requires `DELETE` and removes the entire package. Query selectors are rejected on DELETE.
@@ -90,7 +100,7 @@ winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 winget install --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 ```
 
-The [Windows client script](../../../scripts/ci/winget-client-e2e.ps1) downloads and verifies by default. The client E2E matrix publishes a dedicated executable and manifest through the Components API on a disposable Windows runner, adds the HTTPS group, searches, downloads, installs, runs and uninstalls. Installation mode is restricted to the local fixture.
+The [Windows client script](../../../scripts/ci/winget-client-e2e.ps1) downloads and verifies by default. The client E2E matrix publishes a dedicated executable and manifest with a GenericToken on a disposable Windows runner, checks private reads and revocation, then adds an anonymously readable HTTPS group, searches, downloads, installs, runs and uninstalls. Installation mode is restricted to the local fixture.
 
 ## Cache installers inside the network
 

@@ -264,9 +264,11 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
     if (authenticated.isEmpty()) {
       boolean explicitCredential = terraformUrlToken != null
           || authenticationService.hasPresentedCredentials(request);
-      // Nexus model: a credential-free request runs as the anonymous user for every action, so
-      // its roles alone decide reads, writes and deletes. Denials below challenge for credentials.
-      authenticated = !explicitCredential
+      // WinGet allows anonymous consumption only. This includes POST manifestSearch,
+      // while publishing via either the REST source or the Components API requires a login.
+      boolean wingetWrite = repository.get().format() == RepositoryFormat.WINGET
+          && !target.readOnly(RepositoryFormat.WINGET);
+      authenticated = !explicitCredential && !wingetWrite
               && !isSwiftLogin(repository.get(), target)
               && !isConanCredentialRoute(repository.get(), target)
           ? authenticationService.authenticateAnonymous(request)

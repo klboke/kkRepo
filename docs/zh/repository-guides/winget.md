@@ -20,9 +20,19 @@ WinGet 从 REST 源读取清单，再按 `InstallerUrl` 下载安装包，核对
 - 在 **Search → WinGet** 查找组件，搜索结果链接到版本目录。Admin 的 Asset Count 和 Logical size 分别统计本仓库的文件数与逻辑字节数。Group 引用成员，自身不重复计数。
 - 在 **Upload** 选择 WinGet Hosted，选择一份 REST JSON 清单，并可多选安装包。文件按 SHA-256 与清单匹配，名称取自清单的 URL。任一附件不匹配时整次发布失败。未附带的安装项仍可指向原发布者。需要 `ADD`，已存在的包返回 409。
 
-## 访问私有源
+## 安装和发布权限
 
-`GET /information` 支持无凭据发现。公开读取还需要启用匿名访问，并给匿名角色授予入口仓库的 `READ`。HTTP 工具可以使用 Basic 或在 **My Token** 创建 GenericToken，发送 `Authorization: Bearer <token>`。不要将令牌放进 WinGet 的 `--header`。
+只有 `GET /information` 允许无凭据发现源的认证方式。搜索、获取清单和下载本地安装包分别检查入口仓库的 `READ`。通过 Group 安装时，入口就是 Group。
+
+| 使用场景 | 配置与凭据 |
+| --- | --- |
+| 允许匿名安装 | 开启匿名访问，给匿名角色授予入口仓库的 `READ`。原生 `winget` 可直接搜索、下载和安装 |
+| 限制下载 | 关闭匿名访问或移除匿名角色对该入口的 `READ`。原生客户端使用下方的 Entra ID 配置，HTTP 工具可使用 GenericToken 或 Basic |
+| 发布到 Hosted | 无论是否开启匿名访问，发布者都须认证并具备对应的写权限。浏览器使用登录会话，发布脚本可使用 **My Token → GenericToken** |
+
+`winget install` 没有传入通用 Bearer 令牌的选项。[`--header`](https://learn.microsoft.com/zh-cn/windows/package-manager/winget/source) 设置 `Windows-Package-Manager` 请求头，值可能出现在[客户端详细日志](https://github.com/microsoft/winget-cli/blob/e83fda9e19f52f1fc302935f7338bb6f0444d4d1/src/AppInstallerRepositoryCore/Rest/RestClient.cpp#L49-L58)中。不要把令牌放进这个参数。使用外部 `InstallerUrl` 时，文件访问权限由目标站点决定。
+
+### 为私有源配置原生客户端登录
 
 原生客户端可通过 [Microsoft Entra ID](https://github.com/microsoft/winget-cli-restsource/blob/main/Tools/PowershellModule/doc/WingetRestSource.md) 访问私有源。管理员先在现有 OIDC realm 配置颁发者、受众和签名密钥，给映射后的角色授予读取权限，再在所有副本设置以下参数。关闭匿名访问后，客户端仍可先发现源，再登录访问清单和本地安装包。请在自己的租户验证登录、下载和安装。
 
@@ -34,16 +44,16 @@ KKREPO_WINGET_ENTRA_RESOURCE=api://your-application-id
 `KKREPO_WINGET_ENTRA_SCOPE` 可选。资源、作用域和 OIDC 的受众必须与租户配置相符。以上参数只声明客户端认证方式，不会自动创建租户、角色或授权。
 
 ## 发布软件包
-可将清单和安装包一起提交。示例中的文件名应与清单中 `InstallerUrl` 的末段一致。`winget.installer` 可重复。清单使用微软 REST 的 `PackageIdentifier` 和 `Versions` 结构。
+
+在发布环境中从密钥管理工具注入 `KKREPO_TOKEN`，只给发布账号授予所需权限。可将清单和安装包一起提交。示例中的文件名应与清单中 `InstallerUrl` 的末段一致。`winget.installer` 可重复。清单使用微软 REST 的 `PackageIdentifier` 和 `Versions` 结构。
 
 ```sh
-curl -u "$USER" -F 'winget.asset=@manifest.json;type=application/json' \
+curl -fsS -H "Authorization: Bearer $KKREPO_TOKEN" -F 'winget.asset=@manifest.json;type=application/json' \
   -F 'winget.installer=@Contoso.Tool-1.2.3.msi' \
   'https://repo.example.com/service/rest/v1/components?repository=winget-hosted'
 ```
 
-以下 PowerShell 示例只发布清单。先将 MSI 放在发布者的 HTTPS 地址，再读取本地文件的摘要。
-先把 MSI 上传到 `InstallerUrl` 指定的 HTTPS 地址，也可以使用启用 HTTPS 的 Raw Hosted 仓库。将下例中的路径和 URL 换成实际值。脚本直接读取本地安装包的摘要。
+以下 PowerShell 示例只发布清单。先把 MSI 上传到 `InstallerUrl` 指定的 HTTPS 地址，再用本地文件计算 SHA-256。将示例路径和 URL 换成实际值。
 
 ```powershell
 $installer = 'C:\release\Contoso.Tool-1.2.3.msi'
@@ -69,9 +79,9 @@ $manifest = @{
   })
 } | ConvertTo-Json -Depth 12
 $uri = 'https://repo.example.com/repository/winget-hosted/packageManifests'
-$credential = Get-Credential
-Invoke-RestMethod $uri -Method Post -Credential $credential -ContentType 'application/json' -Body $manifest
-Invoke-RestMethod "$uri/Contoso.Tool?Version=1.2.3" -Credential $credential
+$headers = @{ Authorization = "Bearer $env:KKREPO_TOKEN" }
+Invoke-RestMethod $uri -Method Post -Headers $headers -ContentType 'application/json' -Body $manifest
+Invoke-RestMethod "$uri/Contoso.Tool?Version=1.2.3" -Headers $headers
 ```
 
 `POST /packageManifests` 要求 `ADD`，创建成功返回 201，包已存在返回 409。更新时先在发布端合并要保留的版本，再用 `EDIT` 权限执行 `PUT /packageManifests/{id}`。**整包替换会删除请求中省略的旧版本**，多个发布者需要协调更新。`DELETE /packageManifests/{id}` 要求 `DELETE`，删除整个包，不能附带查询参数。
@@ -90,7 +100,7 @@ winget download --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 winget install --source kk-winget --id Contoso.Tool --exact --version 1.2.3
 ```
 
-[Windows 客户端脚本](../../../scripts/ci/winget-client-e2e.ps1) 默认仅下载和校验。现有的客户端 E2E 矩阵在独立 Windows 作业中通过 Upload 同时发布测试 EXE 和清单，从 HTTPS Group 添加源、搜索、下载、安装、运行和卸载。安装模式仅限回环地址上的专用测试包。
+[Windows 客户端脚本](../../../scripts/ci/winget-client-e2e.ps1) 默认仅下载和校验。现有的客户端 E2E 矩阵在独立 Windows 作业中用 GenericToken 发布测试 EXE 和清单，检查撤销与匿名开关，再从匿名可读的 HTTPS Group 添加源、搜索、下载、安装、运行和卸载。安装模式仅限回环地址上的专用测试包。
 
 ## 在内网缓存安装包
 
