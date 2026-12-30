@@ -171,6 +171,9 @@ def verify(urls, server):
                             auth=auth, timeout=20), 204)
         call(b, remote + "Contoso.Tool")
         assert server.events[-1][0].endswith("/Contoso.Tool")
+        limited = call(a, "remote/manifestSearch", "POST", {"FetchAllManifests": True, "MaximumResults": 1}).json()
+        assert len(limited["Data"]) == 1 and "ContinuationToken" not in limited
+        assert "MaximumResults" not in json.loads(server.searches[-1][1])
         for group, winner in [("group", "Contoso"), ("reverse", "Remote")]:
             versions = call(a, group + "/packageManifests/Contoso.Tool").json()["Data"]["Versions"]
             assert [v["PackageVersion"] for v in versions] == ["1.2.3", "2.0"]

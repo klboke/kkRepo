@@ -1010,4 +1010,31 @@ class HttpRemoteFetcherTest {
           : results.remove();
     }
   }
+
+  @Test
+  void restPostCarriesOnlyTheExpectedContractAndNeverFollowsRedirects() throws Exception {
+    var transport = mock(ProxiedHttpClientFactory.class);
+    var target = HttpRemoteFetcher.Request.get("http://localhost/manifestSearch")
+        .withRepository(runtime("http://localhost", null, null, null))
+        .withBody("application/json", "{}".getBytes(StandardCharsets.UTF_8));
+    var fetcher = new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, transport,
+        "HTTP_1_1", 30, 60, 300, 3, 1);
+    var redirect = response(307, Map.of("Location", "/moved"), "");
+    var requests = new ArrayList<Map<String, String>>();
+    when(transport.execute(anyString(), nullable(OutboundProxyConfig.class), eq("POST"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), any(byte[].class), anyLong()))
+        .thenAnswer(call -> {
+          requests.add(call.getArgument(4));
+          return redirect;
+        });
+    assertThrows(IOException.class, () -> fetcher.fetchRest(target, "invalid", null));
+    for (String invalid : List.of("", "bad\nheader", "x".repeat(4097))) {
+      assertThrows(IOException.class, () -> fetcher.fetchRest(target, "1.10.0", invalid));
+    }
+    assertThrows(IOException.class, () -> fetcher.fetchRest(target, "1.10.0", "opaque+/=="));
+    assertEquals(1, requests.size());
+    assertEquals("1.10.0", requests.getFirst().get("Version"));
+    assertEquals("opaque+/==", requests.getFirst().get("ContinuationToken"));
+    verify(redirect, atLeastOnce()).close();
+  }
 }

@@ -184,7 +184,8 @@ public class WingetService {
       if (member.isProxy() && cursor.session() == null) {
         discover(member);
         ObjectNode upstream = body.deepCopy();
-        if (repo.isGroup()) upstream.remove("MaximumResults");
+        // An upstream limit can discard visible matches before local routing and read checks.
+        upstream.remove("MaximumResults");
         snapshot.set(Long.toString(member.id()), proxy.search(member, bytes(upstream), budget));
       }
       streams.add(new Source(member, cursor.position(), search, snapshot));

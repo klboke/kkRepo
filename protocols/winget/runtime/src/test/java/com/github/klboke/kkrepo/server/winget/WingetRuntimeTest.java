@@ -379,4 +379,83 @@ class WingetRuntimeTest {
     assertEquals(400, assertThrows(Failure.class,
         () -> service.page(group, alice, body, java.util.UUID.randomUUID().toString())).status);
   }
+
+  @Test
+  void proxyRespectsExpiryAndRejectsMismatchedRepresentations() throws Exception {
+    var sample = envelope(manifest("Vendor.App"));
+    var expired = new HttpRemoteFetcher.Result(200,
+        Map.of("Content-Type", "application/json", "Expires", "Thu, 01 Jan 1970 00:00:00 GMT"),
+        new ByteArrayInputStream(bytes(sample)));
+    var invalid = new HttpRemoteFetcher.Result(200,
+        Map.of("Content-Type", "application/json", "Expires", "invalid"),
+        new ByteArrayInputStream(bytes(sample)));
+    when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(expired, invalid,
+        response(200, sample.toString(), "max-age=invalid"), response(204, "", "max-age=30"),
+        response(200, sample.toString(), "max-age=60"));
+    for (int i = 0; i < 3; i++) assertNotNull(proxy.manifest(remote, 1, "Vendor.App", null, null));
+    verify(dao, times(3)).cache(eq(2L), eq(1L), anyString(), eq("vendor.app"),
+        argThat(row -> row.ttlSeconds() == 0));
+    assertNull(proxy.manifest(remote, 1, "Absent.App", null, null));
+    verify(dao).cache(eq(2L), eq(1L), anyString(), eq("absent.app"), argThat(row -> row.payload() == null));
+    assertEquals(502, assertThrows(Failure.class,
+        () -> proxy.manifest(remote, 1, "Another.App", null, null)).status);
+    verify(dao, never()).cache(anyLong(), anyLong(), anyString(), eq("another.app"), any());
+  }
+
+  @Test
+  void proxyValidatesCanonicalReadPermissionAndMergesOverlappingUpstreamPages() throws Exception {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
+    when(dao.source(2)).thenReturn(new WingetDao.Source("remote", 1));
+    var upstream = mock(WingetProxyService.class);
+    when(upstream.manifest(remote, 1, "vendor.app", null, null)).thenReturn(manifest("Vendor.App"));
+    AccessDecisionService selective = (subject, permission) ->
+        permission.pathPattern().equals("packageManifests/Vendor.App")
+            ? AccessDecision.deny("not granted") : AccessDecision.allow();
+    var service = new WingetService(registry, dao, null, upstream, selective, null, null, null);
+    assertEquals(403, assertThrows(Failure.class,
+        () -> service.manifest(remote, alice, "vendor.app", null, null)).status);
+    var one = WingetSearch.project(manifest("Vendor.App")).get("Summary");
+    var two = one.deepCopy();
+    ((ObjectNode) two.at("/Versions/0")).put("PackageVersion", "2.0");
+    when(http.fetchRest(any(), eq(VERSION), nullable(String.class))).thenReturn(
+        response(200, envelope(array().add(one)).put("ContinuationToken", "opaque").toString(), ""),
+        response(200, envelope(array().add(two)).toString(), ""));
+    var results = proxy.search(remote, bytes(object().put("FetchAllManifests", true)), new WingetProxyService.Budget());
+    assertEquals(2, results.at("/vendor.app/Versions").size());
+    verify(http).fetchRest(any(), eq(VERSION), eq("opaque"));
+  }
+
+  @Test
+  void directProxyLimitsVisibleResultsAfterRoutingAndReadChecks() {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
+    when(dao.source(2)).thenReturn(new WingetDao.Source("remote", 1));
+    var routing = mock(RepositoryPathPolicy.class);
+    when(routing.forInternalRead(remote, "manifestSearch")).thenReturn(remote);
+    when(routing.forInternalRead(remote, "packageManifests/Vendor.A")).thenThrow(new RepositoryPathPolicy.Blocked());
+    AccessDecisionService decisions = (subject, permission) ->
+        permission.pathPattern().equals("packageManifests/Vendor.B")
+            ? AccessDecision.deny("not granted") : AccessDecision.allow();
+    var upstream = mock(WingetProxyService.class);
+    when(upstream.search(eq(remote), any(), any())).thenAnswer(i -> {
+      var query = parse(i.getArgument(1));
+      var results = object();
+      for (var name : List.of("Vendor.A", "Vendor.B", "Vendor.C", "Vendor.D")) {
+        results.set(key(name), WingetSearch.project(manifest(name)).get("Summary"));
+        if (query.path("MaximumResults").asInt() == results.size()) break;
+      }
+      return results;
+    });
+    var service = new WingetService(registry, dao, null, upstream, decisions, routing,
+        mock(CacheVersionDao.class), null);
+    var body = object().put("FetchAllManifests", true).put("MaximumResults", 1);
+    var page = service.page(remote, alice, body, null);
+    assertNotNull(page);
+    assertEquals(1, page.get("Data").size());
+    assertEquals("Vendor.C", page.at("/Data/0/PackageIdentifier").textValue());
+    assertFalse(page.has("ContinuationToken"));
+    assertEquals(1, body.get("MaximumResults").intValue());
+    verify(upstream).search(eq(remote), argThat(raw -> !parse(raw).has("MaximumResults")), any());
+  }
 }

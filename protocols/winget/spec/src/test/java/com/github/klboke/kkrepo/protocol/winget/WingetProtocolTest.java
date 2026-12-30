@@ -161,4 +161,49 @@ class WingetProtocolTest {
     assertNull(full.mutate(doc, null));
     assertEquals(404, assertThrows(Failure.class, () -> WingetResource.parse("api/packages")).status);
   }
+
+  @Test
+  void replacingVersionMetadataKeepsTheInstallerAndOtherLocales() {
+    var doc = input();
+    String path = "packages/Contoso.Tool/versions/1.0-beta";
+    var collection = WingetResource.parse(path + "/locales");
+    var locale = object().put("PackageLocale", "de-DE").put("PackageName", "Werkzeug");
+    collection.target(locale);
+    collection.mutate(doc, locale);
+    var resource = WingetResource.parse(path + "/locales/de-DE");
+    var translated = locale.deepCopy().put("PackageName", "Neu");
+    resource.target(translated);
+    resource.mutate(doc, translated);
+    var version = WingetResource.parse(path);
+    var metadata = (ObjectNode) version.read(doc);
+    ((ObjectNode) metadata.get("DefaultLocale")).put("Publisher", "New publisher");
+    version.target(metadata);
+    version.mutate(doc, metadata);
+    assertEquals(2, doc.at("/Versions/0/Installers").size());
+    assertEquals(translated, resource.read(doc));
+    assertEquals("New publisher", doc.at("/Versions/0/DefaultLocale/Publisher").asText());
+    assertThrows(Failure.class, () -> WingetResource.parse(path + "/unknown"));
+    assertThrows(Failure.class, () -> WingetResource.parse(path + "/installers/unknown").read(doc));
+    assertThrows(Failure.class, () -> WingetResource.parse("packages/X.Y").read(null));
+  }
+
+  @Test
+  void rejectsInvalidInstallerDetailsAndKeepsLiteralSearchPatterns() {
+    var manifest = input();
+    var installer = (ObjectNode) manifest.at("/Versions/0/Installers/0");
+    installer.put("SignatureSha256", "a".repeat(64)).put("InstallerLocale", "en-US");
+    WingetManifest.validate(manifest, false, true);
+    installer.put("InstallerLocale", "unknown-language");
+    assertThrows(Failure.class, () -> WingetManifest.validate(manifest, false, false));
+    installer.put("InstallerLocale", "en-US").put("InstallerUrl", "https://example.org/bad uri");
+    assertThrows(Failure.class, () -> WingetManifest.validate(manifest, false, false));
+    assertThrows(IllegalStateException.class, () -> stored("{"));
+    assertEquals(input(), stored(input().toString()));
+    var body = object();
+    var filters = body.putArray("Filters");
+    filters.add(condition("PackageName", "StartsWith", "Tool_"));
+    assertEquals("tool!_%", new WingetSearch(body).prefilter().pattern());
+    filters.set(0, condition("PackageName", "CaseInsensitive", "Tool_"));
+    assertEquals("tool!_", new WingetSearch(body).prefilter().pattern());
+  }
 }
