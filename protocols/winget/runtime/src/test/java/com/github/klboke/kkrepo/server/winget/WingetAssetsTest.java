@@ -427,6 +427,52 @@ class WingetAssetsTest {
   }
 
   @Test
+  void proxyMarketUsesOnlyMatchingCurrentVersionsAndTheirOriginalFileNames() {
+    var us = (ObjectNode) document.at("/Versions/0/Installers/0");
+    us.putObject("Markets").putArray("AllowedMarkets").add("US");
+    addVersion(); // The same US file also appears without a sibling in version 2.0.
+    var projected = document.deepCopy();
+    var gb = us.deepCopy().put("InstallerUrl", "https://upstream.example/gb/tool.msi")
+        .put("InstallerSha256", "a".repeat(64));
+    gb.putObject("Markets").putArray("AllowedMarkets").add("GB");
+    ((ObjectNode) document.at("/Versions/0")).withArray("Installers").add(gb);
+    var selected = WingetInstaller.files(projected);
+    assertTrue(store.marketInstallers(remote, selected).isEmpty());
+    store.publish(remote, "metadata", ID, null, null, "all",
+        new WingetAssets.Cached(document, null, 60, Long.MAX_VALUE));
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    var group = repo(3, RepositoryType.GROUP, remote);
+    var proxy = mock(WingetProxyService.class);
+    var auth = new WingetAuthentication(group.name(), "api://example", "packages.read");
+    var service = new WingetService(registry, store, null, proxy, allow, null, null,
+        new WingetInstallerMirrors(repositories, "", "", auth), auth);
+    when(registry.resolveFreshById(remote.id())).thenReturn(Optional.of(remote));
+    when(registry.resolveFreshById(group.id())).thenReturn(Optional.of(group));
+    when(proxy.manifest(remote, "metadata", ID, null, "US")).thenAnswer(i -> projected.deepCopy());
+    String hash = us.get("InstallerSha256").asText();
+    for (var entry : List.of(remote, group)) {
+      String base = "https://repo.example/repository/" + entry.name();
+      String suffix = entry.isGroup() ? "?sha256=" + hash : "";
+      var result = service.manifest(entry, alice, ID, null, "US", base);
+      var first = result.at("/Data/Versions/0/Installers");
+      assertEquals(1, first.size());
+      assertEquals(base + "/" + ID + "/1.0/" + hash + "-tool.msi" + suffix, first.at("/0/InstallerUrl").asText());
+      assertEquals(entry.isGroup(), first.get(0).has("Authentication"));
+      assertEquals(base + "/" + ID + "/2.0/tool.msi" + suffix,
+          result.at("/Data/Versions/1/Installers/0/InstallerUrl").asText());
+    }
+    var different = projected.deepCopy();
+    ((ObjectNode) different.at("/Versions/0/Installers/0")).put("InstallerUrl", gb.get("InstallerUrl").asText());
+    ((ObjectNode) different.at("/Versions/1/Installers/0")).put("InstallerSha256", "a".repeat(64));
+    assertTrue(store.marketInstallers(remote, WingetInstaller.files(different)).isEmpty());
+    paths.get(JSON).attributes().put("expires", 0L);
+    assertEquals(List.of(selected.getLast()), store.marketInstallers(remote, selected));
+    paths.get(ID + "/2.0/manifest.json").attributes().put("generation", "obsolete");
+    assertTrue(store.marketInstallers(remote, selected).isEmpty());
+    assertEquals(document, store.document(2, ID, null, false));
+  }
+
+  @Test
   void proxyInstallerRechecksTheBindingAndContentGenerationBeforePublication() throws Exception {
     var batch = new WingetAssets.Cached(document, null, 60, System.currentTimeMillis() + 60000);
     var entry = WingetInstaller.files(document).getFirst();

@@ -64,6 +64,10 @@ class Source(BaseHTTPRequestHandler):
         data = manifest(name, publisher="Remote")
         if name == "Contoso.Tool":
             data["Versions"].extend(manifest(name, "2.0", "Remote")["Versions"])
+        if name in ("Contoso.Tool", "Cold.Tool"):
+            # Keep eligible installers on the configured origin, within the default redirect policy.
+            for part in data["Versions"]:
+                part["Installers"][0]["InstallerUrl"] = f"http://127.0.0.1:{self.server.server_port}/api/tool.msi"
         self.reply({"Data": data}, ttl=None if name == "Private.Test" else 1 if name == "Refresh.Test" else 3600)
 
     def do_POST(self):
@@ -158,7 +162,17 @@ def verify(urls, server):
             for host in urls:
                 r = call(host, remote + "Contoso.Tool" + query)
                 assert len(r.json()["Data"]["Versions"]) == (1 if query else 2)
+                installer = r.json()["Data"]["Versions"][0]["Installers"][0]
+                assert installer["InstallerUrl"] == host + "/repository/" + prefix + "remote/Contoso.Tool/1.2.3/tool.msi"
             assert len(server.events) - before == 1 and server.events[-1][0].endswith("Contoso.Tool" + query)
+        before = len(server.events)
+        for host in urls:
+            for query in ["?Market=US", ""]:
+                r = call(host, remote + "Cold.Tool" + query)
+                url = r.json()["Data"]["Versions"][0]["Installers"][0]["InstallerUrl"]
+                assert url == host + "/repository/" + prefix + "remote/Cold.Tool/1.2.3/tool.msi"
+        assert [path for path, _ in server.events[before:]] == [
+            "/api/packageManifests/Cold.Tool?Market=US", "/api/packageManifests/Cold.Tool"]
         for name, code in [("Absent.Test", 204), ("Fault.Test", 502), ("Invalid.Test", 502)]:
             before = len(server.events)
             for host in [a, a, b]:
@@ -184,6 +198,8 @@ def verify(urls, server):
         assert server.events[-1][1] == '"revision-1"'
         check(requests.post(a + "/service/rest/v1/repositories/" + prefix + "remote/invalidate-cache",
                             auth=auth, timeout=20), 204)
+        after_reset = call(b, remote + "Cold.Tool?Market=US").json()["Data"]["Versions"][0]["Installers"][0]
+        assert after_reset["InstallerUrl"] == b + "/repository/" + prefix + "remote/Cold.Tool/1.2.3/tool.msi"
         call(b, remote + "Contoso.Tool")
         assert server.events[-1][0].endswith("/Contoso.Tool")
         limited = call(a, "remote/manifestSearch", "POST", {"FetchAllManifests": True, "MaximumResults": 1}).json()
@@ -257,8 +273,13 @@ def verify(urls, server):
         assert upstream["InstallerUrl"] == group + "/" + asset + "?sha256=" + digest
         downstream = call(a, "edge/" + lookup).json()["Data"]["Versions"][0]["Installers"][0]
         assert downstream["InstallerUrl"] == a + "/repository/" + prefix + "edge/" + asset
+        market = "edge/" + lookup + "?Version=1.2.3&Market=US"
+        assert call(a, market).json()["Data"]["Versions"][0]["Installers"][0] == downstream
         assert call(a, "edge/" + asset).content == payload
         call(a, "local/" + lookup, "DELETE", expected=204)
+        selected = call(b, market).json()["Data"]["Versions"][0]["Installers"][0]
+        assert selected["InstallerSha256"] == digest
+        assert selected["InstallerUrl"] == b + "/repository/" + prefix + "edge/" + asset
         assert call(b, "edge/" + asset).content == payload
         assert int(call(b, "edge/" + asset, "HEAD").headers["Content-Length"]) == len(payload)
         print("WinGet two-replica assertions passed", flush=True)

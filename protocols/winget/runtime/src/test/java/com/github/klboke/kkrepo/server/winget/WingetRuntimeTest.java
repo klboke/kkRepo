@@ -178,6 +178,23 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void marketFirstPrimesOneFullRequestButDoesNotDependOnItsSuccess() throws Exception {
+    var us = manifest("Vendor.App");
+    ((ObjectNode) us.at("/Versions/0/Installers/0")).putObject("Markets").putArray("AllowedMarkets").add("US");
+    var body = envelope(us).toString();
+    when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(
+        response(200, body, "max-age=60"), response(502, "", "no-store"),
+        response(200, body, "no-store"), response(200, body, "max-age=60"));
+    var files = WingetInstaller.files(us);
+    when(dao.availableInstallers(remote, files)).thenReturn(List.of()).thenReturn(files);
+    for (int i = 0; i < 3; i++) assertEquals(us, proxy.manifest(remote, "1", "Vendor.App", "1.0", "US"));
+    verify(http, times(3)).fetchRest(argThat(r -> r.url().endsWith("Vendor.App?Version=1.0&Market=US")),
+        eq(VERSION), isNull());
+    verify(http).fetchRest(argThat(r -> r.url().endsWith("Vendor.App?Version=1.0")), eq(VERSION), isNull());
+    verify(dao, times(2)).availableInstallers(remote, files);
+  }
+
+  @Test
   void repeatUpstreamTokenAndLateFailureCannotPublishPartialSearchResults() throws Exception {
     var item = WingetSearch.project(manifest("Vendor.App")).get("Summary");
     String page = envelope(array().add(item)).put("ContinuationToken", "same").toString();
@@ -272,13 +289,16 @@ class WingetRuntimeTest {
     var changed = manifest("Vendor.App");
     when(dao.generation(disabled)).thenReturn("new");
     when(upstream.manifest(disabled, "new", "Vendor.App", null, null)).thenReturn(changed);
+    when(upstream.manifest(disabled, "new", "Vendor.App", null, "US")).thenReturn(changed);
     var service = new WingetService(registry, dao, null, upstream, (s, p) -> AccessDecision.allow(),
         mock(RepositoryPathPolicy.class), null, mock(WingetInstallerMirrors.class), auth);
     var result = service.manifest(remote, alice, "Vendor.App", null, null, "https://repo.example/repository/repo2");
     assertEquals("https://upstream.example/dist/tool.msi", result.at("/Data/Versions/0/Installers/0/InstallerUrl").asText());
+    assertEquals(result, service.manifest(remote, alice, "Vendor.App", null, "US", "https://repo.example/repository/repo2"));
     assertEquals(404, assertThrows(Failure.class, () ->
         service.file(remote, alice, "Vendor.App/1.0/tool.msi", false)).status);
     verify(dao, never()).availableInstallers(any(), any());
+    verify(dao, never()).marketInstallers(any(), any());
     verify(dao, never()).currentVersion(any(), anyString(), anyString());
   }
 

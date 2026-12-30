@@ -117,7 +117,7 @@ public class WingetService {
       }
       // Derive attachment paths from the complete version. Filtering first may hide a
       // same-named architecture and lose the digest prefix assigned at publication.
-      if (base != null && (member.isHosted() || market == null)) localize(entry, member, result, base);
+      if (base != null) localize(entry, member, result, base, member.isProxy() && market != null);
       if (member.isHosted() && market != null) {
         result = WingetManifest.select(result, version, market);
         if (result == null) continue;
@@ -131,11 +131,13 @@ public class WingetService {
     return merged == null ? null : envelope(merged);
   }
 
-  private void localize(RepositoryRuntime entry, RepositoryRuntime member, ObjectNode document, String base) {
+  private void localize(RepositoryRuntime entry, RepositoryRuntime member, ObjectNode document, String base,
+      boolean marketProjection) {
     if (member.isProxy() && member.metadataMaxAgeMinutesOrDefault() == 0) return;
     var files = WingetInstaller.files(document);
     if (files.isEmpty()) return;
-    for (var file : assets.availableInstallers(member, files)) {
+    var available = marketProjection ? assets.marketInstallers(member, files) : assets.availableInstallers(member, files);
+    for (var file : available) {
       if (member.isProxy() && WingetProxyService.installerRequest(member, file) == null) continue;
       // Member order alone cannot identify the bytes after market selection.
       String url = base + "/" + UriUtils.encodePath(file.path(), StandardCharsets.UTF_8);

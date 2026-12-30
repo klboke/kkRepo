@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Run against either Microsoft REST Source 1.10.1 or kkRepo with the same anonymous fixture. */
@@ -50,18 +51,24 @@ class WingetRepositoryBlackBoxCompatibilityTest {
       assertTrue(tokens.size() < 100 && tokens.add(cursor));
     } while (cursor != null && !cursor.isBlank());
     assertTrue(ids.contains("Contoso.Tool"));
-    var result = request(base, "/packageManifests/Contoso.Tool?Version=1.2.3&Market=US", null, null, 200);
+    String market = "/packageManifests/Contoso.Tool?Version=1.2.3&Market=US";
+    var result = request(base, market, null, null, 200);
     var versions = result.required("Data").required("Versions");
     assertEquals(1, versions.size());
     assertEquals("1.2.3", versions.get(0).required("PackageVersion").asText());
     assertFalse(versions.get(0).required("Installers").isEmpty());
     var complete = request(base, "/packageManifests/Contoso.Tool?Version=1.2.3", null, null, 200)
         .at("/Data/Versions/0/Installers");
-    for (var installer : versions.get(0).required("Installers")) {
-      assertTrue(complete.valueStream().anyMatch(full ->
-          full.path("InstallerSha256").equals(installer.path("InstallerSha256"))
-              && full.path("InstallerUrl").equals(installer.path("InstallerUrl"))),
-          "Market selection changed the installer download");
+    // Exercise both a market-first lookup and a repeat after reading the complete version.
+    for (var response : List.of(result, request(base, market, null, null, 200))) {
+      var selected = response.at("/Data/Versions/0/Installers");
+      assertFalse(selected.isEmpty());
+      for (var installer : selected) {
+        assertTrue(complete.valueStream().anyMatch(full ->
+            full.path("InstallerSha256").equals(installer.path("InstallerSha256"))
+                && full.path("InstallerUrl").equals(installer.path("InstallerUrl"))),
+            "Market selection changed the installer download");
+      }
     }
     request(base, "/packageManifests/Contoso.Tool?Version=0.0.0-missing", null, null, 204);
   }

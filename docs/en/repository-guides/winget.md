@@ -116,6 +116,8 @@ The [Windows client script](../../../scripts/ci/winget-client-e2e.ps1) downloads
 
 The proxy downloads an installer on first use. Only static targets allowed by the repository outbound policy in a cached full manifest qualify. Other hosts must pass the existing HTTPS and redirect rules. The proxy checks SHA-256 before publishing the installer in the version directory. When metadata cannot be cached, or a URL carries a signature query or separate authentication, the publisher URL remains in use. Changing the hash withdraws the old attachment.
 
+If the first request includes `Market`, the proxy may also request the complete manifest for the same version, or for all versions if you omitted `Version`. It reuses a local installer URL only when the version, original URL and SHA-256 match a current full manifest. The filename stays the same even if the market filter hides another installer with that name.
+
 When proxying a kkRepo group, a local installer URL may carry `sha256` as its only query parameter. The URL must match the configured upstream and the exact package, version and filename. Its digest must match `InstallerSha256`. Other query URLs stay with the publisher. The usual cache rules still apply.
 
 **Optional Raw proxy**

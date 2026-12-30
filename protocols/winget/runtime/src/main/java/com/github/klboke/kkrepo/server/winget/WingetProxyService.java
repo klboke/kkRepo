@@ -150,8 +150,24 @@ public class WingetProxyService {
       if (data == null && fresh.ttlSeconds() > 0) {
         negatives.rememberNotFound(repo, negativePath, negativeToken, Duration.ofSeconds(fresh.ttlSeconds()));
       } else negatives.invalidate(repo, negativePath);
+      if (market != null && data != null && fresh.ttlSeconds() > 0) {
+        primeFullManifest(repo, revision, id, version, data);
+      }
     }
     return data;
+  }
+
+  /** A market-first request may need one unfiltered lookup, only when filling the market cache. */
+  private void primeFullManifest(RepositoryRuntime repo, String revision, String id, String version, ObjectNode market) {
+    var files = WingetInstaller.files(market);
+    if (files.stream().noneMatch(file -> installerRequest(repo, file) != null)
+        || !assets.availableInstallers(repo, files).isEmpty()) return;
+    try {
+      manifest(repo, revision, id, version, null);
+    } catch (Failure failure) {
+      // A valid market response can still use its publisher URLs if the full lookup fails.
+      if (failure.status != 502) throw failure;
+    }
   }
 
   /** Apply the same remote-origin and redirect rules as the other package clients. */

@@ -297,6 +297,30 @@ public class WingetAssets {
         && until.longValue() > System.currentTimeMillis();
   }
 
+  /** A market projection can omit same-named siblings. Only the full version determines the path. */
+  @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+  public List<WingetInstaller> marketInstallers(RepositoryRuntime repo, List<WingetInstaller> selected) {
+    String revision = generation(repo);
+    var paths = selected.stream().map(WingetInstaller::manifestPath).distinct().toList();
+    var manifests = assets.findAssetsByPaths(repo.id(), paths).values().stream()
+        .filter(row -> current(row, revision)).toList();
+    if (manifests.isEmpty()) return List.of();
+
+    record Origin(String version, String url, String sha256) {
+      Origin(WingetInstaller file) { this(file.version(), file.url(), file.sha256()); }
+    }
+    var names = new LinkedHashMap<Origin, String>();
+    for (var full : WingetInstaller.files(assemble(manifests, true))) names.put(new Origin(full), full.path());
+    var matched = new ArrayList<WingetInstaller>();
+    for (var item : selected) {
+      String path = names.get(new Origin(item));
+      if (path != null) {
+        matched.add(new WingetInstaller(item.version(), path, item.sha256(), item.url(), item.item()));
+      }
+    }
+    return matched;
+  }
+
   String contentGeneration(RepositoryRuntime repo) {
     return cache.currentDurableToken(repo.id(), NexusCacheType.CONTENT);
   }
