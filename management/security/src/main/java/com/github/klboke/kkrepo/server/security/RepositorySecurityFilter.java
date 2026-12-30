@@ -324,7 +324,14 @@ public class RepositorySecurityFilter extends OncePerRequestFilter {
   private static String canonicalRepositoryPath(RepositoryFormat format, String path) {
     return switch (format) {
       case PYPI -> PypiRequestPath.decode(path);
-      case GO, MAVEN2, WINGET -> UriPathDecoder.decodePath(path);
+      case GO, MAVEN2 -> UriPathDecoder.decodePath(path);
+      case WINGET -> {
+        String decoded = UriPathDecoder.decodePath(path);
+        if (!decoded.equals(decoded.trim()) || decoded.startsWith("/")) {
+          throw new IllegalArgumentException("Invalid WinGet path");
+        }
+        yield decoded;
+      }
       case COMPOSER -> COMPOSER_PATH_PARSER.canonicalize(path);
       default -> null;
     };

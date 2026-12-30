@@ -68,6 +68,9 @@ public final class WingetSearch {
       for (var installer : version.get("Installers")) collect(installer, terms);
     }
     if (terms.values().stream().mapToInt(Set::size).sum() > 4096) throw new Failure(413, "Too many search terms");
+    for (var values : terms.values()) {
+      if (values.stream().anyMatch(v -> v.length() > 320)) throw new Failure(413, "Search term too long");
+    }
     return terms;
   }
 
@@ -78,7 +81,6 @@ public final class WingetSearch {
       JsonNode value = node.get(field);
       if (value.isArray()) value.forEach(v -> values.add(key(v.asText())));
       else values.add(key(value.asText()));
-      if (values.stream().anyMatch(v -> v.length() > 320)) throw new Failure(413, "Search term too long");
     }
   }
 

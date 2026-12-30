@@ -900,7 +900,6 @@ public class RepositoryService implements RepositoryQueries {
     }
     evictOutboundProxyClient(existing.name(), existing.attributes());
     NexusRepositorySecurityContributor.removeRepositoryPrivileges(securityDao, existing.format(), name);
-    if (existing.format() == RepositoryFormat.WINGET) winget.invalidate(existing.id());
     invalidateRuntimeCache(existing.id(), name);
     invalidateRepositoryCacheTokensAfterCommit(existing.id());
     invalidateAuthorizationCacheAfterCommit();

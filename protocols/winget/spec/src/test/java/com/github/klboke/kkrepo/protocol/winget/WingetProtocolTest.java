@@ -1,0 +1,164 @@
+package com.github.klboke.kkrepo.protocol.winget;
+
+import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class WingetProtocolTest {
+  private static ObjectNode input() {
+    return parse("""
+        {"PackageIdentifier":"Contoso.Tool","Versions":[{"PackageVersion":"1.0-beta",
+         "DefaultLocale":{"PackageLocale":"en-US","Publisher":"Contoso","PackageName":"Tool",
+           "License":"MIT","Tags":["cli"],"ShortDescription":"Test tool"},
+         "Installers":[{"Architecture":"x64","InstallerType":"msi","InstallerUrl":"https://example.org/t.msi",
+          "InstallerSha256":"%s","Markets":{"AllowedMarkets":["US"]},"ProductCode":"ABC","Commands":["run"],
+          "AppsAndFeaturesEntries":[{"DisplayVersion":"2.0","UpgradeCode":"U","ProductCode":"DEF"}]},
+          {"Architecture":"arm64","InstallerType":"msstore","MSStoreProductIdentifier":"123456789abc",
+           "Markets":{"ExcludedMarkets":["US"]}}]}]}
+        """.formatted("A".repeat(64)).getBytes(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void discoveryAndJsonLimits() {
+    ObjectNode info = information("unique");
+    assertEquals("none", info.at("/Authentication/AuthenticationType").textValue());
+    assertEquals("1.10.0", info.at("/ServerSupportedVersions/0").textValue());
+    assertEquals("Channel", info.at("/UnsupportedQueryParameters/0").textValue());
+    for (String bad : List.of("{", "[]", "null", "{} {}", "{\"x\":1,\"x\":2}",
+        "{\"x\":\"\\u0000\"}", "{\"a\":" + "[".repeat(33) + "]".repeat(33) + "}")) {
+      assertEquals(400, assertThrows(Failure.class, () -> parse(bad.getBytes(StandardCharsets.UTF_8))).status);
+    }
+    assertEquals(413, assertThrows(Failure.class, () -> parse(new byte[MAX_BYTES + 1])).status);
+  }
+
+  @Test
+  void checksAllVersionsAndPreservesInstallerMetadata() {
+    var document = input();
+    WingetManifest.validate(document, false, true);
+    var us = WingetManifest.select(document, "1.0-beta", "US");
+    assertEquals("msi", us.at("/Versions/0/Installers/0/InstallerType").textValue());
+    assertEquals(1, us.at("/Versions/0/Installers").size());
+    assertEquals(36, us.at("/Versions/0/Installers/0/InstallerIdentifier").textValue().length());
+    assertEquals("msstore", WingetManifest.select(document, null, "FR")
+        .at("/Versions/0/Installers/0/InstallerType").textValue());
+    assertNull(WingetManifest.select(document, "1.0-BETA", null));
+    assertEquals(2, WingetManifest.select(document, null, null).at("/Versions/0/Installers").size());
+    ((ObjectNode) document.at("/Versions/0/Installers/0")).remove("Markets");
+    assertNull(WingetManifest.select(document, null, "US"));
+    var duplicate = document.withArray("Versions").get(0).deepCopy();
+    document.withArray("Versions").add(duplicate);
+    assertThrows(Failure.class, () -> WingetManifest.validate(document, false, true));
+  }
+
+  @Test
+  void invalidIdentitiesChannelsAndInstallerCombinations() {
+    for (String id : List.of("con.app", "NUL.7", "no-dot", "a..b", "a/b.c", "x ".repeat(90))) {
+      assertThrows(Failure.class, () -> WingetManifest.identifier(id));
+    }
+    for (String v : List.of("..", "prn", "a|b", "", "x".repeat(129))) {
+      assertThrows(Failure.class, () -> WingetManifest.version(v));
+    }
+    for (String field : List.of("Architecture", "InstallerType", "InstallerSha256", "InstallerUrl", "Scope")) {
+      var doc = input();
+      ((ObjectNode) doc.at("/Versions/0/Installers/0")).put(field, "invalid");
+      assertThrows(Failure.class, () -> WingetManifest.validate(doc, false, true), field);
+    }
+    var doc = input();
+    ((ObjectNode) doc.at("/Versions/0/Installers/1/Markets")).putArray("AllowedMarkets").add("GB");
+    assertThrows(Failure.class, () -> WingetManifest.validate(doc, false, false));
+    var channel = input();
+    ((ObjectNode) channel.at("/Versions/0")).put("Channel", "beta");
+    assertThrows(Failure.class, () -> WingetManifest.validate(channel, false, false));
+    var store = input();
+    ((ObjectNode) store.at("/Versions/0/Installers/1")).remove("MSStoreProductIdentifier");
+    assertThrows(Failure.class, () -> WingetManifest.validate(store, false, false));
+  }
+
+  private static ObjectNode condition(String field, String mode, String word) {
+    return object().put("PackageMatchField", field)
+        .set("RequestMatch", object().put("KeyWord", word).put("MatchType", mode));
+  }
+
+  @Test
+  void queryAndInclusionsFormADisjunctionAndAllFiltersShareAnInstaller() {
+    var projection = WingetSearch.project(input());
+    var body = object().put("MaximumResults", 1);
+    body.putObject("Query").put("KeyWord", "absent").put("MatchType", "Substring");
+    body.putArray("Inclusions").add(condition("PackageIdentifier", "CaseInsensitive", "contoso.tool"));
+    var or = new WingetSearch(body);
+    assertNull(or.prefilter());
+    assertNull(or.exactId());
+    assertTrue(or.matches(projection));
+    var filters = body.putArray("Filters");
+    filters.add(condition("Command", "Exact", "run"));
+    filters.add(condition("HasInstallerType", "StartsWith", "msst"));
+    assertFalse(new WingetSearch(body).matches(projection));
+    filters.set(1, condition("ProductCode", "Exact", "DEF"));
+    assertTrue(new WingetSearch(body).matches(projection));
+    filters.add(condition("Tag", "Exact", "CLI"));
+    assertFalse(new WingetSearch(body).matches(projection));
+    var index = WingetSearch.terms(projection);
+    assertEquals(Set.of("abc", "def"), index.get("ProductCode"));
+    var summary = WingetSearch.summary(projection.get("Summary"));
+    assertEquals("U", summary.at("/Versions/0/UpgradeCodes/0").asText());
+    assertEquals("2.0", summary.at("/Versions/0/AppsAndFeaturesEntryVersions/0").asText());
+    assertFalse(summary.toString().contains("InstallerUrl"));
+    assertEquals(summary, WingetManifest.merge(summary, summary.deepCopy()));
+  }
+
+  @Test
+  void exactAndLikeTermsAreLiteralAndUnsupportedModesFail() {
+    var body = object();
+    ArrayNode filters = body.putArray("Filters");
+    filters.add(condition("PackageIdentifier", "Exact", "Contoso.Tool"));
+    assertEquals("contoso.tool", new WingetSearch(body).exactId());
+    filters.set(0, condition("PackageName", "Substring", "a%!_"));
+    assertEquals("%a!%!!!_%", new WingetSearch(body).prefilter().pattern());
+    for (String mode : List.of("Fuzzy", "FuzzySubstring", "Wildcard")) {
+      filters.set(0, condition("Command", mode, "run"));
+      assertThrows(Failure.class, () -> new WingetSearch(body));
+    }
+    assertThrows(Failure.class, () -> new WingetSearch(object().put("MaximumResults", -1)));
+    assertThrows(Failure.class, () -> new WingetSearch(object().put("FetchAllManifests", "true")));
+  }
+
+  @Test
+  void granularVisibilityTracksTheLastInstallerAndWholePutDropsOmittedVersions() {
+    String root = "packages/Contoso.Tool";
+    var pkg = WingetResource.parse("packages");
+    var input = object().put("PackageIdentifier", "Contoso.Tool");
+    assertEquals("Contoso.Tool", pkg.target(input));
+    var doc = pkg.mutate(null, input);
+    assertEquals(409, assertThrows(Failure.class, () -> pkg.mutate(doc, input)).status);
+    var versions = WingetResource.parse(root + "/versions");
+    var version = (ObjectNode) input().at("/Versions/0");
+    var installer = (ObjectNode) version.remove("Installers").get(0);
+    versions.target(version);
+    versions.mutate(doc, version);
+    assertNull(WingetSearch.project(doc));
+    String path = root + "/versions/1.0-beta";
+    var installs = WingetResource.parse(path + "/installers");
+    installs.target(installer);
+    installs.mutate(doc, installer);
+    assertNotNull(WingetSearch.project(doc));
+    assertFalse(versions.read(doc).get(0).has("Installers"));
+    var item = WingetResource.parse(path + "/installers/" + installer.get("InstallerIdentifier").asText());
+    assertEquals(installer, item.read(doc));
+    item.mutate(doc, null);
+    assertNull(WingetManifest.select(doc, null, null));
+    var full = WingetResource.parse("packageManifests/Contoso.Tool");
+    assertEquals("GET", full.allowed(false));
+    assertThrows(Failure.class, () -> full.target(input().put("PackageIdentifier", "Other.Tool")));
+    ObjectNode next = input();
+    ((ObjectNode) next.at("/Versions/0")).put("PackageVersion", "2.0");
+    assertEquals("2.0", full.mutate(doc, next).at("/Versions/0/PackageVersion").asText());
+    assertNull(full.mutate(doc, null));
+    assertEquals(404, assertThrows(Failure.class, () -> WingetResource.parse("api/packages")).status);
+  }
+}

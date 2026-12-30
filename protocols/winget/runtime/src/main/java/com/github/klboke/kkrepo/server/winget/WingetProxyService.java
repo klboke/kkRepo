@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.WingetDao;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Request;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher.Result;
@@ -30,11 +31,14 @@ public class WingetProxyService {
   private final HttpRemoteFetcher http;
   private final WingetDao dao;
   private final ProxyNegativeCache negatives;
+  private final KkRepoMetrics metrics;
 
-  public WingetProxyService(HttpRemoteFetcher http, WingetDao dao, ProxyNegativeCache negatives) {
+  public WingetProxyService(HttpRemoteFetcher http, WingetDao dao, ProxyNegativeCache negatives,
+      KkRepoMetrics metrics) {
     this.http = http;
     this.dao = dao;
     this.negatives = negatives;
+    this.metrics = metrics;
   }
 
   static String digest(String value) {
@@ -93,8 +97,10 @@ public class WingetProxyService {
     int minutes = repo.metadataMaxAgeMinutesOrDefault();
     var prior = minutes == 0 ? null : dao.cached(repo.id(), cacheKey).orElse(null);
     if (prior != null && prior.expiresAt() > System.currentTimeMillis()) {
+      if (!id.isEmpty()) metrics.recordProxyCacheEvent(repo, prior.payload() == null ? "negative_hit" : "hit");
       return prior.payload() == null ? null : stored(prior.payload());
     }
+    if (!id.isEmpty()) metrics.recordProxyCacheEvent(repo, minutes == 0 ? "bypass" : "miss");
     var req = request(repo, path).withTimeoutProfile(TimeoutProfile.METADATA);
     if (prior != null && prior.validator() != null) req = req.withConditional(prior.validator(), null);
     WingetDao.Cached fresh;
@@ -132,6 +138,16 @@ public class WingetProxyService {
   private static long lifetime(Result response, long seconds) {
     String controls = response.header("Cache-Control");
     if (response.header("Vary") != null && response.header("Vary").contains("*")) return 0;
+    if (response.header("Expires") != null && (controls == null
+        || !controls.toLowerCase(Locale.ROOT).contains("max-age"))) {
+      try {
+        long expiry = java.time.ZonedDateTime.parse(response.header("Expires"),
+            java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond();
+        seconds = Math.min(seconds, Math.max(0, expiry - java.time.Instant.now().getEpochSecond()));
+      } catch (java.time.DateTimeException invalid) {
+        return 0;
+      }
+    }
     if (controls != null) {
       for (String directive : controls.toLowerCase(Locale.ROOT).split(",")) {
         String[] pair = directive.trim().split("=", 2);

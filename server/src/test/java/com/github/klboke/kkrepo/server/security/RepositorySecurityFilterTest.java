@@ -384,6 +384,34 @@ class RepositorySecurityFilterTest {
   }
 
   @Test
+  void wingetDiscoveryIsPublicAndOnlySearchUsesReadForPost() throws Exception {
+    var authentication = new StubAuthenticationService(Optional.of(subject("alice")));
+    var decisions = new RecordingDecisionService(AccessDecision.allow());
+    var filter = filter(authentication, decisions,
+        new FakeRepositoryDao(repository("apps", RepositoryFormat.WINGET, RepositoryType.HOSTED)), false);
+    var chain = new ChainState();
+    filter.doFilter(request("GET", "/repository/apps/information"), new MockHttpServletResponse(), chain);
+    assertEquals(0, authentication.calls);
+    filter.doFilter(request("POST", "/repository/apps/manifestSearch"), new MockHttpServletResponse(), chain);
+    assertEquals(PermissionAction.READ, decisions.permission.action());
+    filter.doFilter(request("POST", "/repository/apps/packageManifests"), new MockHttpServletResponse(), chain);
+    assertEquals(PermissionAction.ADD, decisions.permission.action());
+    filter.doFilter(request("PUT", "/repository/apps/packageManifests/Contoso%2ETool"),
+        new MockHttpServletResponse(), chain);
+    assertEquals(PermissionAction.EDIT, decisions.permission.action());
+    assertEquals("packageManifests/Contoso.Tool", decisions.permission.pathPattern());
+    filter.doFilter(request("DELETE", "/repository/apps/packages/Contoso.Tool"), new MockHttpServletResponse(), chain);
+    assertEquals(PermissionAction.DELETE, decisions.permission.action());
+    assertEquals(5, chain.calls);
+    for (String malformed : List.of("manifestSearch%20", "packages%2FContoso.Tool")) {
+      var response = new MockHttpServletResponse();
+      filter.doFilter(request("POST", "/repository/apps/" + malformed), response, chain);
+      assertEquals(400, response.getStatus());
+    }
+    assertEquals(5, chain.calls);
+  }
+
+  @Test
   void swiftReadUsesAnonymousReadPermissionWhenEnabled() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(subject("anonymous"));
     RecordingDecisionService decisions = new RecordingDecisionService(AccessDecision.allow());

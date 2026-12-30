@@ -54,6 +54,7 @@ public final class WingetProtocol {
   }
 
   private static void checkSize(JsonNode node) {
+    if (node.isTextual()) require(node.asText().indexOf('\0') < 0, "null character");
     if (node.size() > 1024) throw new Failure(413, "Too many entries");
     if (node.isContainerNode()) node.forEach(WingetProtocol::checkSize);
   }

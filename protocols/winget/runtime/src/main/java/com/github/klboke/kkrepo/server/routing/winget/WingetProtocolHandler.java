@@ -84,7 +84,7 @@ public class WingetProtocolHandler implements RepositoryProtocolHandler {
         String market = request.getParameter("Market");
         if (version != null) WingetManifest.version(version);
         if (market != null) WingetManifest.market(market);
-        return json(method, 200, service.manifest(repo, resource.id(), version, market));
+        return json(method, 200, service.manifest(repo, subject, resource.id(), version, market));
       }
       parameters(request, resource.collection() ? Set.of("ContinuationToken") : Set.of());
       return json(method, 200, service.read(repo, subject, path, resource, request.getParameter("ContinuationToken")));

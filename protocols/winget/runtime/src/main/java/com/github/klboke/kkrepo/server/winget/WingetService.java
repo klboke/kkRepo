@@ -85,16 +85,28 @@ public class WingetService {
 
   public ObjectNode info(RepositoryRuntime entry) {
     var repo = fresh(entry);
+    // Do not expose protected member configuration through the public discovery payload.
     for (var member : members(repo)) if (member.isProxy()) discover(member);
     return envelope(information(dao.source(repo.id()).identifier()));
   }
 
-  public ObjectNode manifest(RepositoryRuntime entry, String id, String version, String market) {
+  public ObjectNode manifest(RepositoryRuntime entry, AuthenticatedSubject subject, String id,
+      String version, String market) {
     ObjectNode merged = null;
-    for (var member : members(fresh(entry))) {
+    // discover() already resolves the direct proxy from durable configuration after reading its
+    // generation. Resolve groups here as well to get the latest ordered member list.
+    for (var member : members(entry.isProxy() ? entry : fresh(entry))) {
       ObjectNode result = member.isHosted() ? hosted.manifest(member.id(), id, version, market)
           : proxy.manifest(member, discover(member), id, version, market);
       if (result == null) continue;
+      String actual = result.get("PackageIdentifier").asText();
+      if (!actual.equals(id)) {
+        var canonical = new RepositoryPermission(entry.name(), entry.format(),
+            "packageManifests/" + actual, PermissionAction.READ);
+        var decision = decisions.decideAllFresh(subject.permissionSubject(), List.of(canonical)).get(canonical);
+        if (decision == null || !decision.allowed()) throw new Failure(403, "Permission denied");
+        if (member.isProxy()) routing.forInternalRead(member, canonical.pathPattern());
+      }
       if (merged == null) merged = result;
       else WingetManifest.merge(merged, result);
       if (version != null) break;

@@ -52,7 +52,15 @@ public class WingetHostedService {
   }
 
   public JsonNode read(long repo, WingetResource resource) {
-    return resource.read(load(repo, resource.id()));
+    var document = load(repo, resource.id());
+    checkSpelling(document, resource.id());
+    return resource.read(document);
+  }
+
+  private static void checkSpelling(ObjectNode document, String id) {
+    if (document != null && !document.get("PackageIdentifier").asText().equals(id)) {
+      throw WingetResource.missing();
+    }
   }
 
   public void write(RepositoryRuntime repo, WingetResource resource, String path, ObjectNode input,
@@ -84,7 +92,9 @@ public class WingetHostedService {
         default -> false;
       };
       if (!allowed) throw new Failure(403, "Write policy prohibits this operation");
-      ObjectNode next = resource.mutate(load(repo.id(), id), input);
+      ObjectNode document = load(repo.id(), id);
+      if (resource.id() != null) checkSpelling(document, id);
+      ObjectNode next = resource.mutate(document, input);
       if (next == null) dao.delete(repo.id(), key(id));
       else {
         ObjectNode projection = WingetSearch.project(next);

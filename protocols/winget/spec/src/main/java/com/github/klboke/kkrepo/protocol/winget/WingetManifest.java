@@ -16,6 +16,8 @@ public final class WingetManifest {
   private static final Pattern ID = Pattern.compile(
       "[^.\\s\\\\/:*?\"<>|\\p{Cntrl}]{1,32}(\\.[^.\\s\\\\/:*?\"<>|\\p{Cntrl}]{1,32}){1,7}");
   private static final Pattern VERSION_TEXT = Pattern.compile("[^\\\\/:*?\"<>|\\p{Cntrl}]{1,128}");
+  private static final Pattern DEVICE = Pattern.compile(
+      "(?i)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\..*)?");
   private static final Pattern LOCALE = Pattern.compile("([a-zA-Z]{2}|[iIxX]-[a-zA-Z]{1,8})(-[a-zA-Z0-9]{1,8})*");
   private static final Set<String> TYPES = Set.of("msix", "msi", "appx", "exe", "inno", "nullsoft",
       "wix", "burn", "portable", "zip", "pwa", "msstore");
@@ -24,12 +26,13 @@ public final class WingetManifest {
   private WingetManifest() {}
 
   public static String identifier(String id) {
-    require(id != null && id.length() <= 128 && ID.matcher(id).matches(), "PackageIdentifier");
+    require(id != null && id.length() <= 128 && ID.matcher(id).matches()
+        && !DEVICE.matcher(id).matches(), "PackageIdentifier");
     return id;
   }
 
   public static String version(String value) {
-    require(value != null && !value.isBlank() && !value.equals(".") && !value.equals("..")
+    require(value != null && !value.isBlank() && !value.matches("[. ]+") && !DEVICE.matcher(value).matches()
         && VERSION_TEXT.matcher(value).matches(), "PackageVersion");
     return value;
   }
@@ -43,6 +46,7 @@ public final class WingetManifest {
     String id = identifier(text(manifest, "PackageIdentifier", 128));
     JsonNode versions = manifest.path("Versions");
     require(versions.isArray() && (partial || !versions.isEmpty()), "Versions");
+    require(versions.size() <= 1024, "Versions");
     var seen = new HashSet<String>();
     for (JsonNode v : versions) {
       require(seen.add(key(version(text(v, "PackageVersion", 128)))), "duplicate version");
@@ -50,10 +54,10 @@ public final class WingetManifest {
       var locales = new HashSet<String>();
       JsonNode primary = v.path("DefaultLocale");
       locales.add(locale(primary));
-      text(primary, "Publisher", 256);
-      text(primary, "PackageName", 256);
-      text(primary, "License", 512);
-      text(primary, "ShortDescription", 2048);
+      require(text(primary, "Publisher", 256).length() >= 2, "Publisher");
+      require(text(primary, "PackageName", 256).length() >= 2, "PackageName");
+      require(text(primary, "License", 512).length() >= 3, "License");
+      require(text(primary, "ShortDescription", 256).length() >= 3, "ShortDescription");
       for (JsonNode l : list(v, "Locales")) {
         require(locales.add(locale(l)) && !l.has("Moniker"), "Locales");
       }
@@ -67,7 +71,8 @@ public final class WingetManifest {
         }
         if (entry.hasNonNull("InstallerIdentifier")) {
           String value = text(entry, "InstallerIdentifier", 128);
-          require(VERSION_TEXT.matcher(value).matches() && installers.add(key(value)), "InstallerIdentifier");
+          require(VERSION_TEXT.matcher(value).matches() && !value.matches("[. ]+")
+              && installers.add(key(value)), "InstallerIdentifier");
         }
       }
     }
@@ -120,6 +125,15 @@ public final class WingetManifest {
         throw new Failure(400, "Invalid InstallerUrl");
       }
     }
+    if (entry.hasNonNull("InstallerLocale")) {
+      require(LOCALE.matcher(text(entry, "InstallerLocale", 20)).matches(), "InstallerLocale");
+    }
+    if (entry.hasNonNull("Scope")) {
+      require(Set.of("user", "machine").contains(text(entry, "Scope", 16)), "Scope");
+    }
+    if (entry.hasNonNull("SignatureSha256")) {
+      require(text(entry, "SignatureSha256", 64).matches("[a-fA-F0-9]{64}"), "SignatureSha256");
+    }
     strings(entry, "Commands");
     for (var app : list(entry, "AppsAndFeaturesEntries")) require(app.isObject(), "AppsAndFeaturesEntries");
     if (entry.hasNonNull("Markets")) {
@@ -147,7 +161,7 @@ public final class WingetManifest {
     ObjectNode result = object().put("PackageIdentifier", manifest.path("PackageIdentifier").asText());
     ArrayNode versions = result.putArray("Versions");
     for (JsonNode v : manifest.path("Versions")) {
-      if (version != null && !version.equalsIgnoreCase(v.path("PackageVersion").asText())) continue;
+      if (version != null && !version.equals(v.path("PackageVersion").asText())) continue;
       ArrayNode selected = array();
       for (JsonNode installer : v.path("Installers")) {
         if (available(installer, market)) selected.add(installer);

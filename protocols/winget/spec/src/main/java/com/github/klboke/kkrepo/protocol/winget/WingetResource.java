@@ -64,7 +64,7 @@ public record WingetResource(Kind kind, String id, String version, String item, 
     ArrayNode versions = document.withArray("Versions");
     if (kind == Kind.VERSION) return versions;
     int index = find(versions, "PackageVersion", version);
-    if (index < 0) throw missing();
+    if (index < 0 || !version.equals(versions.get(index).path("PackageVersion").asText())) throw missing();
     var parent = (ObjectNode) versions.get(index);
     String field = kind == Kind.LOCALE ? "Locales" : "Installers";
     if (parent.path(field).isNull()) parent.remove(field);
@@ -91,7 +91,7 @@ public record WingetResource(Kind kind, String id, String version, String item, 
     ArrayNode array = children(document);
     if (!collection) {
       int index = find(array, kind.field, item);
-      if (index < 0) throw missing();
+      if (index < 0 || !item.equals(array.get(index).path(kind.field).asText())) throw missing();
       return view(array.get(index));
     }
     ArrayNode values = array();
@@ -111,6 +111,7 @@ public record WingetResource(Kind kind, String id, String version, String item, 
       ArrayNode children = children(document);
       int index = find(children, kind.field, collection ? input.get(kind.field).asText() : item);
       checkExistence(index >= 0);
+      if (!collection && !item.equals(children.get(index).path(kind.field).asText())) throw missing();
       if (collection) children.add(input);
       else if (input == null) children.remove(index);
       else if (kind == Kind.VERSION) {
