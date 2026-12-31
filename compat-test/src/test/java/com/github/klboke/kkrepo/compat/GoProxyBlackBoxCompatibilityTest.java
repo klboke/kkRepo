@@ -7,16 +7,21 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
@@ -27,6 +32,63 @@ class GoProxyBlackBoxCompatibilityTest {
       .connectTimeout(Duration.ofSeconds(20))
       .followRedirects(HttpClient.Redirect.NORMAL)
       .build();
+
+  @Test
+  void manualInvalidationRefetchesGoZipAndCandidateRejectsTruncatedZip() throws Exception {
+    GoCompatConfig config = GoCompatConfig.load();
+    var host = setting("compat.go.upstreamHost", "GO_COMPAT_UPSTREAM_HOST");
+    assumeTrue(host.isPresent() && config.candidateManagementConfigured(),
+        "Set GO_COMPAT_UPSTREAM_HOST to a test host reachable by both proxies");
+    String module = "example.org/compat/m" + System.nanoTime();
+    String path = module + "/@v/v1.2.3.zip";
+    byte[] valid = moduleArchive(module, "v1.2.3");
+    var payload = new AtomicReference<>(valid);
+    var requests = new AtomicInteger();
+    var upstream = HttpServer.create(new InetSocketAddress(0), 0);
+    upstream.createContext("/", exchange -> {
+      try (exchange) {
+        requests.incrementAndGet();
+        byte[] body = payload.get();
+        exchange.getResponseHeaders().set("Content-Type", "application/zip");
+        exchange.sendResponseHeaders(200, body.length);
+        exchange.getResponseBody().write(body);
+      }
+    });
+    upstream.start();
+    try {
+      String remote = "http://" + host.get() + ":" + upstream.getAddress().getPort() + "/";
+      String name = config.nexusRepository() + "-integrity";
+      ensureReferenceProxyRepository(config, name, remote);
+      ensureCandidateProxyRepository(config, name, remote);
+      var reference = new Endpoint(config.nexusBaseUrl(), name, Optional.of(config.nexusUsername()),
+          Optional.of(config.nexusPassword()));
+      var candidate = new Endpoint(config.nexusPlusBaseUrl(), name, config.nexusPlusUsername(),
+          config.nexusPlusPassword());
+      for (Endpoint endpoint : List.of(reference, candidate)) {
+        assertArrayEquals(valid, send(endpoint.request(path, "GET")).body());
+        int filled = requests.get();
+        assertArrayEquals(valid, send(endpoint.request(path, "GET")).body());
+        assertEquals(filled, requests.get(), "fresh ZIP should be cached");
+        URI invalidate = URI.create(endpoint.baseUrl() + "/service/rest/v1/repositories/"
+            + name + "/invalidate-cache");
+        var admin = endpoint == reference ? config.nexusAdminRequest(invalidate)
+            : config.nexusPlusAdminRequest(invalidate);
+        assertEquals(204, send(admin.POST(HttpRequest.BodyPublishers.noBody())).status());
+        assertArrayEquals(valid, send(endpoint.request(path, "GET")).body());
+        assertTrue(requests.get() > filled, "manual invalidation must override a fresh TTL");
+      }
+
+      // Deliberate difference from Nexus. The HTTP length is correct, only the ZIP footer is missing.
+      String next = module + "/@v/v1.2.4.zip";
+      byte[] good = moduleArchive(module, "v1.2.4");
+      payload.set(Arrays.copyOf(good, good.length - 22));
+      assertEquals(502, send(candidate.request(next, "GET")).status());
+      payload.set(good);
+      assertArrayEquals(good, send(candidate.request(next, "GET")).body());
+    } finally {
+      upstream.stop(0);
+    }
+  }
 
   @Test
   void proxyModuleEndpointsMatchNexusWhenConfigured() throws Exception {

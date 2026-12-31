@@ -83,6 +83,20 @@ checks retain the existing [Cargo index checksum](https://doc.rust-lang.org/carg
 [Helm chart contract](https://helm.sh/docs/topics/chart_repository/),
 and [OCI blob digest contract](https://github.com/opencontainers/distribution-spec/blob/main/spec.md).
 
+### Integrity checks before caching
+
+Both buffered and streaming downloads validate full packages before publishing them. Go module
+ZIPs and NuGet `.nupkg` and `.snupkg` files must have a readable ZIP central directory. This does
+not verify every entry's CRC. npm checks the strongest supported `dist.integrity` value
+(SHA-512, SHA-384, SHA-256 or SHA-1), falling back to `dist.shasum` when none is available.
+PyPI checks the SHA-256 attached to the selected distribution link. Detached signatures use
+their own URL and do not inherit the distribution hash.
+
+A link without a supported digest keeps its existing behavior. No extra upstream call is made
+to discover hashes. A failed check leaves the existing asset unchanged. With no cached copy,
+a buffered download returns HTTP 502 and an already started stream ends early. Retry after the
+upstream has recovered. Existing cached files are not rescanned.
+
 ## Operational limits
 
 - `KKREPO_PROXY_STREAMING_MAX_CONCURRENT`: 16 per process, including queued/running cache fills.

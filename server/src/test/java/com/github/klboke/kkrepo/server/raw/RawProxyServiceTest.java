@@ -32,6 +32,7 @@ import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
 import com.github.klboke.kkrepo.server.cache.VersionWatermark;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -54,6 +55,24 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class RawProxyServiceTest {
+  @Test
+  void invalidNugetPackagePreservesAnExistingCopyFromTheSameSource() throws Exception {
+    Fixture f = fixture();
+    RepositoryRuntime runtime = nugetRuntime();
+    String path = "v3-flatcontainer/demo/1.0.0/demo.1.0.0.nupkg";
+    String url = "https://upstream.example.test/" + path;
+    var stale = snapshot(Instant.EPOCH, Map.of(RawProxyService.REMOTE_SOURCE_FINGERPRINT,
+        RawProxyService.remoteSourceFingerprint(runtime, url)));
+    when(f.cache.find(eq(runtime.id()), eq(path), any())).thenReturn(Optional.empty(), Optional.of(stale));
+    when(f.fetcher.fetchWithBodyRetry(any(), eq(path), any())).thenThrow(PackageIntegrity.InvalidPackage.class);
+    var fallback = RepositoryResponse.noBody(200);
+    when(f.reader.serveSnapshot(stale, true, path, "ATTACHMENT")).thenReturn(fallback);
+    assertThrows(RepositoryExceptions.BadUpstreamException.class,
+        () -> f.service.getAssetFromUrl(runtime, path, url, true));
+    assertSame(fallback, f.service.getAssetFromUrl(runtime, path, url, true));
+    verify(f.assetDao, never()).touchAssetLastUpdated(eq(stale.assetId()), any());
+  }
+
   @Test
   void directoryFallbackDistinguishesAnAbsentIndexFromAnUnavailableOne() {
     var repo = runtime(RepositoryType.PROXY, 10);

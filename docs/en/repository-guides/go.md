@@ -55,6 +55,22 @@ Hosted write policies apply to the complete module version:
 - `ALLOW_ONCE` rejects a coordinate that already has any published release asset.
 - `ALLOW` replaces all three release assets atomically and retires unreferenced prior blobs.
 
+## Recovering a cached module ZIP
+
+Before caching a new ZIP or replacing one, a Go proxy opens its central directory. This detects
+a missing ZIP footer even when the upstream sends a matching HTTP length. The check does not
+inflate entries or replace the Go client's `go.sum` verification.
+
+If the upstream has recovered but an old ZIP still fails to download, use **Invalidate cache**
+on the proxy. The next read fetches a full copy even with `contentMaxAgeMinutes=-1`. Ordinary
+TTL expiry still permits conditional requests. The cache generation is shared across replicas,
+with a short delay for local token caches to expire.
+
+There is no upgrade-time scan. Older entries without a recorded generation are treated as generation
+zero. On repositories with a newer generation, the first read of each such entry triggers a refresh.
+If a refresh fails, the previous copy remains available. Delete the affected asset in Browse if that
+copy is already corrupt and must no longer be served.
+
 ## Configure The Go Client
 
 Point `GOPROXY` at the group:

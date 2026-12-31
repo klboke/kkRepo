@@ -15,6 +15,8 @@ import com.github.klboke.kkrepo.server.blob.BlobReferenceCodec;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.proxy.UpstreamBodyReadException;
@@ -87,13 +89,25 @@ public class GoAssetWriter {
       InputStream body,
       Map<String, String> extraBlobAttributes,
       boolean keepResponseFile) {
+    return write(runtime, storage, blobStoreId, path, body, extraBlobAttributes, keepResponseFile, null);
+  }
+
+  Stored write(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      GoPath path,
+      InputStream body,
+      Map<String, String> extraBlobAttributes,
+      boolean keepResponseFile,
+      NexusLikeCacheInfo verification) {
     DigestedUpload upload = uploadWithDigests(runtime, storage, blobStoreId, path, body, extraBlobAttributes);
     try {
       Stored stored = executePersist(
           "Persist Go asset " + runtime.name() + "/" + path.path(),
           () -> persist(runtime, blobStoreId, path, upload, extraBlobAttributes,
               keepResponseFile ? upload.tempFile() : null,
-              "proxy", ProxyRequestAudit.currentClientIp(), Instant.now(), true));
+              "proxy", ProxyRequestAudit.currentClientIp(), Instant.now(), true, verification));
       cleanupUnusedUploadedBlob(storage, blobStoreId, upload, stored.blob());
       if (!keepResponseFile) {
         TempBlobFiles.deleteQuietly(upload.tempFile());
@@ -150,13 +164,13 @@ public class GoAssetWriter {
             }
             Stored module = persist(
                 runtime, blobStoreId, modulePath, finalModuleUpload, Map.of(), null,
-                createdBy, createdByIp, publishedAt, allowReplace);
+                createdBy, createdByIp, publishedAt, allowReplace, null);
             Stored info = persist(
                 runtime, blobStoreId, infoPath, finalInfoUpload, Map.of(), null,
-                createdBy, createdByIp, publishedAt, allowReplace);
+                createdBy, createdByIp, publishedAt, allowReplace, null);
             Stored archive = persist(
                 runtime, blobStoreId, archivePath, finalArchiveUpload, Map.of(), null,
-                createdBy, createdByIp, publishedAt, allowReplace);
+                createdBy, createdByIp, publishedAt, allowReplace, null);
             return new ReleaseStored(module, info, archive);
           });
       cleanupUnusedUploadedBlob(storage, blobStoreId, moduleUpload, stored.module().blob());
@@ -193,6 +207,7 @@ public class GoAssetWriter {
           UpstreamBodyReadException.wrap(body), null, "kkrepo-go-",
           BufferedUpload.Checksums.STANDARD);
       tmp = buffered.file();
+      if (runtime.isProxy() && path.kind() == GoAssetKind.PACKAGE) PackageIntegrity.checkZip(tmp);
       BufferedUpload.Digests computed = buffered.digests();
       Digests digests = new Digests(computed.md5(), computed.sha1(), computed.sha256(),
           computed.size());
@@ -299,7 +314,8 @@ public class GoAssetWriter {
       String createdBy,
       String createdByIp,
       Instant now,
-      boolean replaceExisting) {
+      boolean replaceExisting,
+      NexusLikeCacheInfo verification) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, path.path());
     BlobReference ref = upload.reference();
     Digests digests = upload.digests();
@@ -344,7 +360,7 @@ public class GoAssetWriter {
     }
 
     Long componentId = path.hasComponent() ? upsertComponent(runtime, path, now) : null;
-    Map<String, Object> attrs = assetAttributes(path);
+    Map<String, Object> attrs = NexusLikeCacheInfo.applyToAttributes(assetAttributes(path), verification);
     AssetRecord persistedAsset;
     if (existing.isPresent()) {
       if (!replaceExisting) {

@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.pypi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.klboke.kkrepo.core.BlobObjectMetadata;
 import com.github.klboke.kkrepo.core.BlobReference;
@@ -14,6 +15,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetBlobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.AssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.ComponentRecord;
 import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.support.InMemorySharedCache;
 import com.github.klboke.kkrepo.server.support.dao.AssetDaoAdapter;
@@ -50,6 +52,17 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 class PypiAssetWriterConcurrencyTest {
   private static final String PATH =
       "packages/bcrypt/5.0.0/bcrypt-5.0.0-cp313-cp313t-macosx_10_12_universal2.whl";
+
+  @Test
+  void mismatchedDistributionDoesNotInsertAnAsset() {
+    var assets = new DuplicateRaceAssetDao();
+    var writer = writer(assets, new NoopBrowseNodeDao(), new RecordingTransactionManager());
+    assertThrows(PackageIntegrity.InvalidPackage.class, () -> writer.write(runtime(),
+        new NoopBlobStorage(), 1L, PATH, new ByteArrayInputStream(new byte[20]), "application/zip",
+        "package", null, Map.of(), Map.of(), "proxy", null, true,
+        PackageIntegrity.sha256("ff".repeat(32))));
+    assertEquals(0, assets.tryInsertCalls.get());
+  }
 
   @Test
   void concurrentWritesHandleDuplicateInsertAndUpdateExistingAsset() throws Exception {

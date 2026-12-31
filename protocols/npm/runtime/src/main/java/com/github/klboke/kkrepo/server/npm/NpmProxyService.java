@@ -17,6 +17,7 @@ import com.github.klboke.kkrepo.server.cache.CachedAssetMetadata;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.proxy.PackageIntegrity;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.RepositoryResponse;
@@ -965,9 +966,9 @@ public class NpmProxyService {
     }
     String negativeToken = negativeCache.captureToken(runtime);
     try {
-      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchArtifact(
+      return com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.fetchPackage(
           streaming, fetcher, req, download.assetPath(), runtime,
-          !headOnly && cached.isEmpty(), null, null, result -> {
+          !headOnly && cached.isEmpty(), download.digest(), null, result -> {
         int status = result.status();
         if (status == 304 && !conditionalRequest) {
           throw new NpmExceptions.BadUpstreamException("Unsolicited tarball not-modified response");
@@ -987,7 +988,8 @@ public class NpmProxyService {
         if (status >= 200 && status < 300) {
           negativeCache.invalidate(runtime, packageId.tarballPath(tarballName));
           return tarballResponseFromStored(
-              persistTarball(runtime, packageId, tarballName, result, sourceHash, !headOnly, now), headOnly);
+              persistTarball(runtime, packageId, tarballName, result, sourceHash, download.digest(),
+                  !headOnly, now), headOnly);
         }
         if (pathMiss(runtime, packageId.tarballPath(tarballName), result, negativeToken, cached.isPresent(), now)) {
           if (cached.isPresent()) {
@@ -999,6 +1001,9 @@ public class NpmProxyService {
         handleFailure(runtime, cached, "Upstream returned " + status, now);
         return null;
       });
+    } catch (PackageIntegrity.InvalidPackage invalid) {
+      if (cached.isPresent()) return null;
+      throw new NpmExceptions.BadUpstreamException(invalid.getMessage());
     } catch (Blocked blocked) {
       return null;
     } catch (IOException e) {
@@ -1013,6 +1018,7 @@ public class NpmProxyService {
       String tarballName,
       HttpRemoteFetcher.Result result,
       String sourceHash,
+      PackageIntegrity.Digest expected,
       boolean keepResponseFile,
       Instant now) {
     String contentType = result.contentType();
@@ -1027,7 +1033,7 @@ public class NpmProxyService {
     if (!attributes.isEmpty()) attributes.put("npmTarballSourceUrlHash", sourceHash);
     NpmAssetWriter.Stored stored = writer.writeTarball(runtime, storage, blobStoreId, packageId,
         inferVersion(packageId, tarballName), tarballName, result.body(),
-        contentType, "proxy", ProxyRequestAudit.currentClientIp(), attributes, keepResponseFile);
+        contentType, "proxy", ProxyRequestAudit.currentClientIp(), attributes, keepResponseFile, expected);
     updateCacheInfo(runtime, stored.asset(), NexusCacheType.CONTENT, now);
     proxyStateDao.recordSuccess(runtime.id(), now);
     return stored;
