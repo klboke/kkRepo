@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.config;
 
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
+import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -15,7 +16,10 @@ public final class ApplicationUrls {
   }
 
   public static String path(HttpServletRequest request, String route) {
-    String mount = request == null ? null : request.getContextPath();
+    return mounted(request == null ? null : request.getContextPath(), route);
+  }
+
+  private static String mounted(String mount, String route) {
     return mount == null || mount.isEmpty() ? route : mount + route;
   }
 
@@ -28,10 +32,18 @@ public final class ApplicationUrls {
     return path(request, RepositoryUrlPrefix.path(request) + name);
   }
 
-  /** For DTOs and listings projected in MVC. Outside a request use the default repository route. */
+  /** For DTOs and listings projected in MVC. */
   public static String repositoryPath(String name) {
-    return repositoryPath(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
-        ? attrs.getRequest() : null, name);
+    return repositoryPath(name, null);
+  }
+
+  /** Catalog projections also run outside MVC. Use the owning application's configuration then. */
+  public static String repositoryPath(String name, ServletContext application) {
+    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+      return repositoryPath(attrs.getRequest(), name);
+    }
+    return mounted(application == null ? null : application.getContextPath(),
+        RepositoryUrlPrefix.pathIn(application) + name);
   }
 
   public static String repositoryUrl(HttpServletRequest request, ForwardedHeaderPolicy headers, String name) {

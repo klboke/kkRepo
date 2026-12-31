@@ -33,7 +33,10 @@ public final class RepositoryUrlPrefix implements ServletContextInitializer {
 
   /** Includes the separator preceding the repository name; safe before MVC request context setup. */
   public static String path(HttpServletRequest request) {
-    ServletContext context = request == null ? null : request.getServletContext();
+    return pathIn(request == null ? null : request.getServletContext());
+  }
+
+  static String pathIn(ServletContext context) {
     Object configured = context == null ? null : context.getAttribute(ATTRIBUTE);
     return (configured instanceof String value ? value : DEFAULT) + "/";
   }

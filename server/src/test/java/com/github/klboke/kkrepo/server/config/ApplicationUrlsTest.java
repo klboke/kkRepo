@@ -34,6 +34,19 @@ class ApplicationUrlsTest {
   }
 
   @Test
+  void catalogPathsWithoutARequestUseTheOwningApplication() {
+    var first = new MockServletContext();
+    first.setContextPath("/tools/kkrepo");
+    new RepositoryUrlPrefix("/packages").onStartup(first);
+    var second = new MockServletContext();
+    new RepositoryUrlPrefix("/r").onStartup(second);
+
+    assertEquals("/tools/kkrepo/packages/raw", ApplicationUrls.repositoryPath("raw", first));
+    assertEquals("/r/raw", ApplicationUrls.repositoryPath("raw", second));
+    assertEquals("/repository/raw", ApplicationUrls.repositoryPath("raw"));
+  }
+
+  @Test
   void aMountCanHaveTheSameNameAsTheFirstRouteSegment() {
     var request = new MockHttpServletRequest();
     request.setContextPath("/admin");

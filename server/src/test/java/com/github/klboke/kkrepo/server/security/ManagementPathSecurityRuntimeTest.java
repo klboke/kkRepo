@@ -167,6 +167,7 @@ class ManagementPathSecurityRuntimeTest {
     assertTrue(assets.findAssetByPath(repository.id(), "sample.txt").isEmpty());
     assertEquals(204, send("POST", path, "admin", body, type).statusCode());
     String route = "/repository/" + repository.name();
+    assertEquals("/kkrepo" + route + "/", context.getBean(RepositoryService.class).get(repository.name()).url());
     assertEquals("sample content", send("GET", route + "/sample.txt", "admin", "", null).body());
     assertTrue(send("GET", "/internal/repositories?purpose=admin", "admin", "", null).body()
         .contains("\"url\":\"/kkrepo" + route + "/\""));
