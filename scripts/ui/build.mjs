@@ -12,7 +12,7 @@ const moduleDir = join(root, app + "-ui");
 const ui = join(moduleDir, "src/main/ui");
 const out = join(moduleDir, "target/generated-ui/META-INF/resources", app);
 const work = join(moduleDir, "target/ui-tools");
-const read = path => readFileSync(path, "utf8");
+const read = path => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 const digest = data => createHash("sha256").update(data).digest("hex").slice(0, 16);
 
 // Independent Maven reactors (and parallel builds of Admin and Browse) own their install.
@@ -46,6 +46,9 @@ const { output: [entry] } = await bundle.generate({ format: "es" });
 await bundle.close();
 const css = read(join(ui, "styles.css")).replace(/@import "([^"]+)";\n/g, (_, file) =>
   read(file.startsWith("#ui-shared/") ? join(root, "admin-ui/src/main/ui/shared", file.slice("#ui-shared/".length)) : join(ui, file)));
+if (/@import\s+["']/.test(css)) {
+  throw new Error(`Unresolved CSS @import in ${app} styles`);
+}
 mkdirSync(join(out, "assets"), { recursive: true });
 for (const [ext, content] of [["css", css], ["js", entry.code]]) writeFileSync(join(out, "assets", app + "." + ext), content);
 function publicFile(url) {
