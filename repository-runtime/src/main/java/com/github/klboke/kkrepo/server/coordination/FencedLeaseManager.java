@@ -8,6 +8,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -42,6 +43,11 @@ public final class FencedLeaseManager {
   public record Row(String leaseKey, String owner, long fencingToken, Instant expiresAt) { }
 
   public Lease acquire(String key) {
+    return acquireUnlessCompleted(key, () -> false).orElseThrow();
+  }
+
+  /** Waiters may observe the committed result instead of taking turns through the lease. */
+  public Optional<Lease> acquireUnlessCompleted(String key, BooleanSupplier completed) {
     String owner = UUID.randomUUID().toString();
     long deadline = System.nanoTime() + wait.toNanos();
     long retryMillis = 20;
@@ -51,8 +57,8 @@ public final class FencedLeaseManager {
       var acquired = registry.tryAcquireLease(key, owner, now, expiresAt);
       if (acquired.isPresent()) {
         Row row = acquired.orElseThrow();
-        return new Lease(registry, row.leaseKey(), row.owner(), row.fencingToken(),
-            expiresAt, ttl, renewalThreadName, busy);
+        return Optional.of(new Lease(registry, row.leaseKey(), row.owner(), row.fencingToken(),
+            expiresAt, ttl, renewalThreadName, busy));
       }
       if (Thread.currentThread().isInterrupted()) {
         Thread.currentThread().interrupt();
@@ -60,6 +66,7 @@ public final class FencedLeaseManager {
       }
       long jitter = ThreadLocalRandom.current().nextLong(Math.max(1, retryMillis / 4));
       LockSupport.parkNanos(Duration.ofMillis(retryMillis + jitter).toNanos());
+      if (completed.getAsBoolean()) return Optional.empty();
       retryMillis = Math.min(250, retryMillis * 2);
     } while (System.nanoTime() < deadline);
     throw busy.apply(key);

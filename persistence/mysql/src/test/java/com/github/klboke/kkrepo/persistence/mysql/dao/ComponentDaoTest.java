@@ -54,6 +54,23 @@ class ComponentDaoTest {
   }
 
   @Test
+  void candidateQueriesAreLiteralAndPageBeforeLoadingWholeFamilies() {
+    RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
+    ComponentDao dao = new JdbcComponentDao(jdbc, new JsonColumns(new ObjectMapper(), DIALECT), DIALECT);
+    dao.listCandidateNames(5, null, "a%!_例", false, 129);
+    assertTrue(jdbc.probeSql.startsWith("SELECT name FROM component"));
+    assertTrue(jdbc.probeSql.contains("POSITION(? IN JSON_UNQUOTE"));
+    Assertions.assertArrayEquals(new Object[] {5L, "a%!_例", 129}, jdbc.probeArgs);
+    dao.listCandidateNames(5, new ComponentDao.CleanupFamilyCursor("", "a", "winget"), "a_", true, 129);
+    assertTrue(jdbc.probeSql.contains("name LIKE ? ESCAPE '!'"));
+    assertTrue(jdbc.probeSql.contains("cleanup_name_prefix > ?"));
+    assertTrue(List.of(jdbc.probeArgs).contains("a!_%"));
+    dao.listByNames(5, List.of("a_", "b"), 129);
+    assertTrue(jdbc.sql.contains("name IN (?,?) AND CAST(name AS BINARY) IN (?,?)"));
+    assertTrue(jdbc.sql.endsWith("ORDER BY CAST(name AS BINARY), id LIMIT ?"));
+  }
+
+  @Test
   void latestSearchUsesIndexFriendlyOrder() {
     RecordingJdbcTemplate jdbcTemplate = new RecordingJdbcTemplate();
     ComponentDao dao = new JdbcComponentDao(

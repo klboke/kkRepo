@@ -12,6 +12,7 @@ import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyFetchLeaseDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.RepositoryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.SecurityAuditDao;
 import com.github.klboke.kkrepo.cache.SharedCache;
@@ -48,11 +49,20 @@ class WingetRuntimeTest {
   private final WingetAssets dao = mock(WingetAssets.class);
   private final HttpRemoteFetcher http = mock(HttpRemoteFetcher.class);
   private final WingetProxyService proxy = new WingetProxyService(
-      http, dao, mock(SharedCache.class), new ProxyNegativeCache(mock(SharedCache.class), true, 5), mock(KkRepoMetrics.class));
+      http, dao, mock(SharedCache.class), new ProxyNegativeCache(mock(SharedCache.class), true, 5), mock(KkRepoMetrics.class), fills());
   private final RepositoryRuntime hosted = repo(1, RepositoryType.HOSTED);
   private final RepositoryRuntime remote = repo(2, RepositoryType.PROXY);
   private final AuthenticatedSubject alice = new AuthenticatedSubject("default", "alice", "default", null,
       new PermissionSubject("default", "alice", Set.of(), null));
+
+  static WingetFetch fills() {
+    var leases = mock(ProxyFetchLeaseDao.class);
+    when(leases.tryAcquireLease(anyLong(), anyString(), anyString(), any())).thenAnswer(i ->
+        Optional.of(new ProxyFetchLeaseDao.FetchLease(i.getArgument(0), i.getArgument(1), i.getArgument(2),
+            1, i.getArgument(3), java.time.Instant.now())));
+    when(leases.renewLease(anyLong(), anyString(), anyString(), anyLong(), any())).thenReturn(true);
+    return new WingetFetch(leases);
+  }
 
   static RepositoryRuntime repo(long id, RepositoryType type, RepositoryRuntime... members) {
     return new RepositoryRuntime(id, "repo" + id, RepositoryFormat.WINGET, type, "winget-" + type,
@@ -156,7 +166,7 @@ class WingetRuntimeTest {
       when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(response(200, envelope(info).toString(), "max-age=60"));
       assertEquals(502, assertThrows(Failure.class, () -> proxy.discover(remote, "1")).status);
     }
-    verify(dao, never()).publish(any(), any(), any(), any(), any(), any(), any());
+    verify(dao, never()).publish(any(), any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -164,16 +174,16 @@ class WingetRuntimeTest {
     var valid = manifest("Vendor.App");
     when(dao.cached(eq(2L), any(), any(), any(), anyString())).thenReturn(
         new WingetAssets.Cached(valid, "v1", 90, Long.MAX_VALUE),
-        new WingetAssets.Cached(valid, "v1", 90, 0), null);
+        new WingetAssets.Cached(valid, "v1", 90, 0), new WingetAssets.Cached(valid, "v1", 90, 0), null);
     when(http.fetchRest(any(), eq(VERSION), isNull())).thenReturn(response(304, "", "max-age=45"),
         response(200, envelope(valid).toString(), "private, no-store"), response(304, "", "max-age=45"));
     assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", null, null));
     verifyNoInteractions(http);
     assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", null, null));
     verify(http).fetchRest(argThat(req -> "v1".equals(req.etag())), eq(VERSION), isNull());
-    verify(dao).publish(eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 45));
+    verify(dao).publish(any(), eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 45));
     assertEquals(valid, proxy.manifest(remote, "4", "Vendor.App", "1.0", null));
-    verify(dao).publish(eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 0));
+    verify(dao).publish(any(), eq(remote), eq("4"), eq("Vendor.App"), any(), any(), anyString(), argThat(row -> row.ttlSeconds() == 0));
     assertEquals(502, assertThrows(Failure.class, () -> proxy.manifest(remote, "4", "Vendor.App", "1.0", null)).status);
   }
 
@@ -213,7 +223,7 @@ class WingetRuntimeTest {
         response(200, response, "max-age=60"), response(200, envelope(both).toString(), "max-age=60"),
         response(200, response, "max-age=60"));
     assertEquals(market, proxy.manifest(remote, "1", "Vendor.App", null, "US"));
-    verify(dao).publish(eq(remote), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
+    verify(dao).publish(any(), eq(remote), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
         argThat(row -> both.equals(row.data())));
     // Once both eligible versions are present, the signed third version must not trigger a fetch.
     assertEquals(market, proxy.manifest(remote, "1", "Vendor.App", null, "US"));
@@ -522,6 +532,83 @@ class WingetRuntimeTest {
   }
 
   @Test
+  void onlyFreshExplicitlyShareablePagesCanBackAContinuation() throws Exception {
+    var registry = mock(RepositoryRuntimeRegistry.class);
+    when(registry.resolveFreshById(2)).thenReturn(Optional.of(remote));
+    when(dao.generation(remote)).thenReturn("1");
+    var routing = mock(RepositoryPathPolicy.class);
+    when(routing.forInternalRead(remote, "manifestSearch")).thenReturn(remote);
+    var service = new WingetService(registry, dao, null, proxy, (s, p) -> AccessDecision.allow(), routing,
+        mock(CacheVersionDao.class), null, auth);
+    var data = array();
+    for (int i = 0; i < 102; i++) {
+      data.add(WingetSearch.project(manifest("Vendor.P%03d".formatted(i))).get("Summary"));
+    }
+    var control = new java.util.concurrent.atomic.AtomicReference<>("max-age=60");
+    when(http.fetchRest(any(), eq(VERSION), nullable(String.class))).thenAnswer(i -> {
+      HttpRemoteFetcher.Request req = i.getArgument(0);
+      if (req.url().endsWith("information")) return response(200, envelope(information("fixture")).toString(), "");
+      if (i.getArgument(2) == null) {
+        return response(200, envelope(array()).put("ContinuationToken", "next").toString(), "max-age=60");
+      }
+      return response(200, envelope(data).toString(), control.get());
+    });
+    var query = object().put("FetchAllManifests", true);
+    String token = service.page(remote, alice, query, null).path("ContinuationToken").asText();
+    var last = service.page(remote, alice, query, token);
+    assertEquals(2, last.path("Data").size());
+    ((ObjectNode) last.at("/Data/0")).put("Publisher", "mutated");
+    assertEquals("Tools", service.page(remote, alice, query, token).at("/Data/0/Publisher").asText());
+    verify(http).fetchRest(any(), eq(VERSION), eq("next"));
+    verify(routing, times(2)).forInternalRead(remote, "packageManifests/Vendor.P101");
+    var removed = data.remove(101);
+    service.page(remote, alice, query, null);
+    assertEquals(409, assertThrows(Failure.class, () -> service.page(remote, alice, query, token)).status);
+    // An older local view cannot reject a valid cursor issued on another replica.
+    data.add(removed);
+    assertEquals(2, service.page(remote, alice, query, token).path("Data").size());
+    for (var directive : List.of("private, max-age=60", "no-store", "max-age=0", "")) {
+      control.set(directive);
+      String current = service.page(remote, alice, query, null).path("ContinuationToken").asText();
+      assertEquals(2, service.page(remote, alice, query, current).path("Data").size());
+    }
+    verify(http, times(12)).fetchRest(any(), eq(VERSION), eq("next"));
+  }
+
+  @Test
+  void waitersReadCommittedResultsAndOnlyTheLeaseOwnerFetches() {
+    var leases = mock(ProxyFetchLeaseDao.class);
+    var fill = new WingetFetch(leases);
+    assertEquals("committed", fill.fill(2, "same", () -> "committed", lease -> fail("duplicate fetch")));
+    verify(leases).tryAcquireLease(eq(2L), eq("same"), anyString(), any());
+    verify(leases, never()).releaseLease(anyLong(), anyString(), anyString(), anyLong());
+    assertEquals("won race", fills().fill(2, "same", () -> "won race", lease -> fail("duplicate fetch")));
+  }
+
+  @Test
+  void aFailedLoaderReleasesItsLeaseAndDoesNotShareTransientData() {
+    var leases = mock(ProxyFetchLeaseDao.class);
+    when(leases.tryAcquireLease(anyLong(), anyString(), anyString(), any())).thenAnswer(i ->
+        Optional.of(new ProxyFetchLeaseDao.FetchLease(i.getArgument(0), i.getArgument(1), i.getArgument(2),
+            1, i.getArgument(3), java.time.Instant.now())));
+    var fill = new WingetFetch(leases);
+    assertThrows(Failure.class, () -> fill.fill(2, "same", () -> null, lease -> {
+      Thread.currentThread().interrupt();
+      try {
+        var error = assertThrows(Failure.class, () ->
+            fill.fill(2, "same", () -> null, inner -> fail("waiter fetched")));
+        assertEquals(503, error.status);
+        assertTrue(Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
+      throw new Failure(502, "upstream failed");
+    }));
+    assertEquals("next", fill.fill(2, "same", () -> null, lease -> "next"));
+    verify(leases, times(2)).releaseLease(eq(2L), eq("same"), anyString(), eq(1L));
+  }
+
+  @Test
   void groupChecksRemoteViewRevisionsAndSelectorsOnResume() {
     var registry = mock(RepositoryRuntimeRegistry.class);
     var group = repo(3, RepositoryType.GROUP, hosted, remote);
@@ -577,13 +664,13 @@ class WingetRuntimeTest {
         response(200, sample.toString(), "max-age=invalid"), response(204, "", "max-age=30"),
         response(200, sample.toString(), "max-age=60"));
     for (int i = 0; i < 3; i++) assertNotNull(proxy.manifest(remote, "1", "Vendor.App", null, null));
-    verify(dao, times(3)).publish(eq(remote), eq("1"), eq("Vendor.App"), any(), any(), anyString(),
+    verify(dao, times(3)).publish(any(), eq(remote), eq("1"), eq("Vendor.App"), any(), any(), anyString(),
         argThat(row -> row.ttlSeconds() == 0));
     assertNull(proxy.manifest(remote, "1", "Absent.App", null, null));
-    verify(dao).publish(eq(remote), eq("1"), eq("Absent.App"), any(), any(), anyString(), argThat(row -> row.data() == null));
+    verify(dao).publish(any(), eq(remote), eq("1"), eq("Absent.App"), any(), any(), anyString(), argThat(row -> row.data() == null));
     assertEquals(502, assertThrows(Failure.class,
         () -> proxy.manifest(remote, "1", "Another.App", null, null)).status);
-    verify(dao, never()).publish(any(), any(), eq("Another.App"), any(), any(), any(), any());
+    verify(dao, never()).publish(any(), any(), any(), eq("Another.App"), any(), any(), any(), any());
   }
 
   @Test
@@ -669,7 +756,7 @@ class WingetRuntimeTest {
     doReturn(false).when(source).respectUpstreamCacheControl();
     var cache = mock(SharedCache.class);
     var service = new WingetProxyService(http, dao, cache, new ProxyNegativeCache(cache, true, 5),
-        mock(KkRepoMetrics.class));
+        mock(KkRepoMetrics.class), fills());
     var info = information("fixture");
     info.putArray("UnsupportedQueryParameters").add("Channel");
     String data = envelope(manifest("Vendor.App")).toString();
@@ -683,7 +770,7 @@ class WingetRuntimeTest {
       assertNotNull(service.manifest(source, "1", "Vendor.App", null, null));
     }
     var writes = org.mockito.ArgumentCaptor.forClass(WingetAssets.Cached.class);
-    verify(dao, times(2)).publish(eq(source), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
+    verify(dao, times(2)).publish(any(), eq(source), eq("1"), eq("Vendor.App"), isNull(), isNull(), anyString(),
         writes.capture());
     assertEquals(List.of(3600L, 0L), writes.getAllValues().stream().map(WingetAssets.Cached::ttlSeconds).toList());
   }

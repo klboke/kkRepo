@@ -136,6 +136,7 @@ class WingetProtocolTest {
     body.putArray("Inclusions").add(condition("PackageIdentifier", "CaseInsensitive", "contoso.tool"));
     var or = new WingetSearch(body);
     assertNull(or.requiredWord());
+    assertFalse(or.requiredIdPrefix());
     assertNull(or.exactId());
     assertTrue(or.matches(projection));
     var filters = body.putArray("Filters");
@@ -163,6 +164,9 @@ class WingetProtocolTest {
     assertEquals("contoso.tool", new WingetSearch(body).exactId());
     filters.set(0, condition("PackageName", "Substring", "a%!_"));
     assertEquals("a%!_", new WingetSearch(body).requiredWord());
+    filters.add(condition("PackageIdentifier", "StartsWith", "Contoso."));
+    assertTrue(new WingetSearch(body).requiredIdPrefix());
+    assertEquals("contoso.", new WingetSearch(body).requiredWord());
     for (String mode : List.of("Fuzzy", "FuzzySubstring", "Wildcard")) {
       filters.set(0, condition("Command", mode, "run"));
       assertThrows(Failure.class, () -> new WingetSearch(body));

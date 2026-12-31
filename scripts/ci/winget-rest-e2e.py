@@ -6,12 +6,14 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from threading import Thread
+from threading import Barrier, Thread
 import time
 from urllib.parse import urlsplit
 import uuid
 
 import requests
+
+INSTALLER = b"WinGet cross-replica download fixture"
 
 
 def manifest(name="Contoso.Tool", version="1.2.3", publisher="Contoso"):
@@ -46,6 +48,15 @@ class Source(BaseHTTPRequestHandler):
         assert "Authorization" not in self.headers and "Cookie" not in self.headers
         if self.path == "/api/information":
             return self.reply({"Data": {"SourceIdentifier": "fixture", "ServerSupportedVersions": ["1.10.0"]}})
+        if self.path == "/api/files/setup.msi":
+            self.server.events.append((self.path, None))
+            time.sleep(.15)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(INSTALLER)))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            return self.wfile.write(INSTALLER)
         assert self.headers["Version"] == "1.10.0"
         assert self.path.startswith("/api/packageManifests/")
         name = urlsplit(self.path).path.split("/")[-1]
@@ -62,6 +73,11 @@ class Source(BaseHTTPRequestHandler):
         if name.startswith("Bench."):
             time.sleep(0.02)
         data = manifest(name, publisher="Remote")
+        if name == "Burst.Tool":
+            time.sleep(.15)
+            data["Versions"][0]["Installers"][0].update(
+                InstallerUrl=f"http://127.0.0.1:{self.server.server_port}/api/files/setup.msi",
+                InstallerSha256=hashlib.sha256(INSTALLER).hexdigest())
         if name == "Contoso.Tool":
             data["Versions"].extend(manifest(name, "2.0", "Remote")["Versions"])
         if name in ("Contoso.Tool", "Cold.Tool"):
@@ -155,6 +171,24 @@ def verify(urls, server):
         call(b, item, "PUT", bad, 400)
         assert len(call(a, item).json()["Data"]["Versions"]) == 1
         call(a, "local/manifestSearch", "POST", {"FetchAllManifests": True}, auth=None)
+        # A keyword may occur in just one version. Reuse only names from the current
+        # repository revision and keep the complete ordered family for final matching.
+        keyword = {"Filters": [{"PackageMatchField": "Tag", "RequestMatch": {
+            "KeyWord": "100%!_例", "MatchType": "Exact"}}]}
+        call(b, "local/manifestSearch", "POST", keyword, 204)
+        extended = manifest()
+        extra = manifest(version="2.0")["Versions"][0]
+        extra["DefaultLocale"]["Tags"] = ["100%!_例"]
+        extended["Versions"].append(extra)
+        call(a, item, "PUT", extended, 201)
+        hit, = call(b, "local/manifestSearch", "POST", keyword).json()["Data"]
+        assert [v["PackageVersion"] for v in hit["Versions"]] == ["1.2.3", "2.0"]
+        for field, word in [("PackageIdentifier", "contoso."), ("PackageName", "Contoso")]:
+            prefix_query = {"Filters": [{"PackageMatchField": field, "RequestMatch": {
+                "KeyWord": word, "MatchType": "StartsWith"}}]}
+            assert call(b, "local/manifestSearch", "POST", prefix_query).json()["Data"] == [hit]
+        call(a, item, "PUT", manifest(), 201)
+        call(b, "local/manifestSearch", "POST", keyword, 204)
         call(a, item, auth=("invalid", "invalid"), expected=401)
         remote = "remote/packageManifests/"
         for query in ["", "?Version=1.2.3", "?Version=1.2.3&Market=US"]:
@@ -202,6 +236,23 @@ def verify(urls, server):
         assert after_reset["InstallerUrl"] == b + "/repository/" + prefix + "remote/Cold.Tool/1.2.3/tool.msi"
         call(b, remote + "Contoso.Tool")
         assert server.events[-1][0].endswith("/Contoso.Tool")
+        for path_suffix, origin_path in [("packageManifests/Burst.Tool", "/api/packageManifests/Burst.Tool"),
+                                         ("Burst.Tool/1.2.3/setup.msi", "/api/files/setup.msi")]:
+            barrier = Barrier(16)
+
+            def cold(host):
+                barrier.wait(timeout=10)
+                response = call(host, "remote/" + path_suffix, auth=None)
+                if path_suffix.endswith(".msi"):
+                    assert response.content == INSTALLER
+                else:
+                    attachment = response.json()["Data"]["Versions"][0]["Installers"][0]
+                    assert attachment["InstallerUrl"].endswith("/Burst.Tool/1.2.3/setup.msi")
+
+            before = len(server.events)
+            with ThreadPoolExecutor(16) as pool:
+                list(pool.map(cold, [a, b] * 8))
+            assert server.events[before:] == [(origin_path, None)], server.events[before:]
         limited = call(a, "remote/manifestSearch", "POST", {"FetchAllManifests": True, "MaximumResults": 1}).json()
         assert len(limited["Data"]) == 1 and "ContinuationToken" not in limited
         assert "MaximumResults" not in json.loads(server.searches[-1][1])
@@ -219,7 +270,9 @@ def verify(urls, server):
             headers = {"ContinuationToken": token}
             last = call(b, search, "POST", query, headers=headers).json()
             assert call(a, search, "POST", query, headers=headers).json() == last
-            assert "ContinuationToken" not in last and len(server.searches) == before + 4
+            assert "ContinuationToken" not in last and len(server.searches) == before + 2
+            assert call(b, search, "POST", query, headers=headers).json() == last
+            assert len(server.searches) == before + 2  # Once per cold replica, never per page.
             items = first["Data"] + last["Data"]
             assert len(items) == len({i["PackageIdentifier"] for i in items}) == 126
             assert items[0]["Publisher"] == winner and len(items[0]["Versions"]) == 2

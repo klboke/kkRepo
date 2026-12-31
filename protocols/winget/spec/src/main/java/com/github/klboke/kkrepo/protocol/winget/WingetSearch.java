@@ -45,9 +45,19 @@ public final class WingetSearch {
     return any.size() == 1 ? any.getFirst().exactId() : null;
   }
 
+  private Match requiredMatch() {
+    for (var match : all) if (match.idPrefix()) return match;
+    return !all.isEmpty() ? all.getFirst() : any.size() == 1 ? any.getFirst() : null;
+  }
+
+  public boolean requiredIdPrefix() {
+    var match = requiredMatch();
+    return match != null && match.idPrefix();
+  }
+
   /** Only mandatory text can skip a whole component family before its JSON projections are decoded. */
   public String requiredWord() {
-    Match match = !all.isEmpty() ? all.getFirst() : any.size() == 1 ? any.getFirst() : null;
+    Match match = requiredMatch();
     return match == null ? null : key(match.word);
   }
 
@@ -96,6 +106,10 @@ public final class WingetSearch {
   }
 
   private record Match(String field, String mode, String word) {
+    boolean idPrefix() {
+      return "PackageIdentifier".equals(field) && "StartsWith".equals(mode);
+    }
+
     String exactId() {
       return "PackageIdentifier".equals(field) && (mode.equals("Exact") || mode.equals("CaseInsensitive"))
           ? key(word) : null;

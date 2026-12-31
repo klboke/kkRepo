@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.klboke.kkrepo.auth.AccessDecision;
+import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager.Lease;
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionSubject;
 import com.github.klboke.kkrepo.core.BlobReference;
@@ -59,6 +60,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class WingetAssetsTest {
+  private final Lease lease = mock(Lease.class);
   private static final String ID = "Vendor.App";
   private static final String JSON = ID + "/1.0/manifest.json";
   private static final String MSI = ID + "/1.0/tool.msi";
@@ -198,12 +200,19 @@ class WingetAssetsTest {
     assertTrue(first.attributes().get("keywords").toString().contains("example"));
     assertFalse(first.attributes().get("projection").toString().contains("InstallerUrl"));
     when(components.listByName(1, key(ID))).thenReturn(List.of(second, first));
-    when(components.listCleanupPage(1, null, 2)).thenReturn(List.of(first, second));
-    var page = store.scan(1, "", null, false, 1, "example");
+    when(components.listCandidateNames(1, null, "example", false, 2)).thenReturn(List.of(key(ID)));
+    when(components.listByNames(1, List.of(key(ID)), 2)).thenReturn(List.of(first, second));
+    var filter = new WingetAssets.Filter("metadata:7", "example", false);
+    var page = store.scan(1, "", null, false, 1, filter);
     assertEquals(1, page.size());
     assertEquals(2, page.getFirst().data().at("/Summary/Versions").size());
     assertEquals("1.0", page.getFirst().data().at("/Summary/Versions/0/PackageVersion").asText());
-    assertFalse(store.scan(1, "", key(ID), false, 1, "absent").getFirst().data().has("Summary"));
+    assertEquals(page, store.scan(1, "", null, false, 1, filter));
+    verify(components).listCandidateNames(1, null, "example", false, 2);
+    verify(components).listByNames(1, List.of(key(ID)), 2);
+    assertTrue(store.scan(1, "", null, false, 1, new WingetAssets.Filter("metadata:7", "absent", false)).isEmpty());
+    assertFalse(store.scan(1, "", null, false, 1, new WingetAssets.Filter("metadata:8", "example", false)).isEmpty());
+    verify(components, times(2)).listCandidateNames(1, null, "example", false, 2);
     assertFalse(store.scan(1, "", key(ID), true, 1, null).getFirst().data().has("Summary"));
     assertEquals(document, store.document(1, ID, null, false));
     verifyNoInteractions(reads);
@@ -405,23 +414,49 @@ class WingetAssetsTest {
   }
 
   @Test
+  void hotManifestBytesStillRequirePolicyAndCannotLeakRewritesAcrossRequests() throws Exception {
+    var batch = new WingetAssets.Cached(document, "v1", 60, Long.MAX_VALUE);
+    store.publish(lease, remote, "metadata", ID, null, null, "all", batch);
+    var response = store.cached(2, ID, null, null, "all").data();
+    ((ObjectNode) response.at("/Versions/0/Installers/0")).put("InstallerUrl", "https://local/rewritten");
+    assertEquals(document, store.currentVersion(remote, ID, "1.0"));
+    verify(storage, never()).get(any(BlobReference.class));
+    verify(reads, times(2)).beforeReadFromRepository(anyLong(), anyLong(), anyLong());
+    paths.get(JSON).attributes().put("batch", "new");
+    assertEquals(document, store.currentVersion(remote, ID, "1.0"));
+    assertEquals(document, store.currentVersion(remote, ID, "1.0"));
+    verify(storage).get(any(BlobReference.class));
+    paths.remove(JSON);
+    assertNull(store.currentVersion(remote, ID, "1.0"));
+  }
+
+  @Test
+  void lostLeaseCannotPublishEvenIfGenerationStillMatches() {
+    doThrow(new Failure(503, "lease lost")).when(lease).assertHeld();
+    var batch = new WingetAssets.Cached(document, null, 60, Long.MAX_VALUE);
+    assertEquals(503, assertThrows(Failure.class,
+        () -> store.publish(lease, remote, "metadata", ID, null, null, "all", batch)).status);
+    assertTrue(paths.isEmpty());
+  }
+
+  @Test
   void proxyAcceptsOnlyACompleteBatchAndSeparatesMarketResponses() {
     addVersion();
     var batch = new WingetAssets.Cached(document, "v1", 60, System.currentTimeMillis() + 60000);
     assertNull(store.cached(2, ID, null, null, "all"));
-    store.publish(remote, "obsolete", ID, null, null, "all", batch);
+    store.publish(lease, remote, "obsolete", ID, null, null, "all", batch);
     assertTrue(paths.isEmpty());
-    store.publish(remote, "metadata", ID, null, null, "all", batch);
+    store.publish(lease, remote, "metadata", ID, null, null, "all", batch);
     assertEquals(batch, store.cached(2, ID, null, null, "all"));
     assertNull(store.cached(2, ID, "1.0", null, "all"));
     assertNull(store.cached(2, ID, null, null, "different"));
     assertNull(store.cached(2, ID, null, "US", "all"));
-    store.publish(remote, "metadata", ID, null, "US", "market", batch);
+    store.publish(lease, remote, "metadata", ID, null, "US", "market", batch);
     assertEquals(batch, store.cached(2, ID, null, "US", "market"));
     assertEquals(4, paths.size());
     paths.get(JSON).attributes().put("batch", "other-batch");
     assertNull(store.cached(2, ID, null, null, "all"));
-    store.publish(remote, "metadata", ID, null, null, "all", new WingetAssets.Cached(null, null, 0, 0));
+    store.publish(lease, remote, "metadata", ID, null, null, "all", new WingetAssets.Cached(null, null, 0, 0));
     assertEquals(2, paths.size());
     assertEquals(batch, store.cached(2, ID, null, "US", "market"));
   }
@@ -438,7 +473,7 @@ class WingetAssetsTest {
     ((ObjectNode) document.at("/Versions/0")).withArray("Installers").add(gb);
     var selected = WingetInstaller.files(projected);
     assertTrue(store.marketInstallers(remote, selected).isEmpty());
-    store.publish(remote, "metadata", ID, null, null, "all",
+    store.publish(lease, remote, "metadata", ID, null, null, "all",
         new WingetAssets.Cached(document, null, 60, Long.MAX_VALUE));
     var registry = mock(RepositoryRuntimeRegistry.class);
     var group = repo(3, RepositoryType.GROUP, remote);
@@ -477,17 +512,17 @@ class WingetAssetsTest {
     var batch = new WingetAssets.Cached(document, null, 60, System.currentTimeMillis() + 60000);
     var entry = WingetInstaller.files(document).getFirst();
     assertNull(store.currentVersion(remote, ID, "1.0"));
-    store.publish(remote, "metadata", ID, null, null, "all", batch);
+    store.publish(lease, remote, "metadata", ID, null, null, "all", batch);
     assertEquals(document, store.currentVersion(remote, ID, "1.0"));
     assertEquals(List.of(entry), store.availableInstallers(remote, List.of(entry)));
     var disabled = spy(remote);
     when(disabled.metadataMaxAgeMinutesOrDefault()).thenReturn(0);
     assertNull(store.currentVersion(disabled, ID, "1.0"));
-    assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(remote, "old", entry, file, 60)).status);
+    assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(lease, remote, "old", entry, file, 60)).status);
     var replaced = WingetInstaller.files(manifest(ID)).getFirst();
-    assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(remote, "content", replaced, file, 60)).status);
+    assertEquals(409, assertThrows(Failure.class, () -> store.cacheFile(lease, remote, "content", replaced, file, 60)).status);
     var http = mock(HttpRemoteFetcher.class);
-    var proxy = new WingetProxyService(http, store, null, null, null);
+    var proxy = new WingetProxyService(http, store, null, null, null, WingetRuntimeTest.fills());
     when(files.getInternalVerified(eq(remote), eq(MSI), anyBoolean(), eq(entry.sha256()))).thenReturn(RepositoryResponse.noBody(200));
     when(http.fetch(any())).thenReturn(
         response(new byte[] { 5 }, "max-age=30"), response(PAYLOAD, "no-store"),
@@ -504,7 +539,7 @@ class WingetAssetsTest {
     assertTrue(store.freshFile(remote, entry, "content"));
     assertFalse(store.freshFile(remote, entry, "old"));
     assertFalse(store.freshFile(remote, replaced, "content"));
-    store.cacheFile(remote, "content", entry, file, 60);
+    store.cacheFile(lease, remote, "content", entry, file, 60);
     assertEquals(200, proxy.installer(remote, entry, true).status());
     verify(file).publish(eq(remote), eq(MSI), eq("proxy"), isNull(), any(), eq(MSI), eq(true));
     verify(http, times(4)).fetch(any());

@@ -119,6 +119,20 @@ public interface ComponentDao {
 
   List<ComponentRecord> listByName(long repositoryId, String name);
 
+  /** Candidate names only. A match in one version can require returning the entire family. */
+  default List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String word,
+      boolean namePrefix, int limit) {
+    return listCleanupPage(repositoryId, after, Integer.MAX_VALUE).stream()
+        .filter(row -> namePrefix ? row.name().startsWith(word)
+            : !(row.attributes().get("keywords") instanceof String text) || text.contains(word))
+        .limit(limit).map(ComponentRecord::name).distinct().toList();
+  }
+
+  /** Read a bounded slice of the selected families in binary name order. */
+  default List<ComponentRecord> listByNames(long repositoryId, List<String> names, int limit) {
+    return names.stream().flatMap(name -> listByName(repositoryId, name).stream()).limit(limit).toList();
+  }
+
   /**
    * Returns the unordered version projection for one format-specific component name.
    *

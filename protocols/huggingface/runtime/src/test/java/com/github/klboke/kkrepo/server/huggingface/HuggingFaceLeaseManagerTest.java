@@ -11,7 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao;
-import com.github.klboke.kkrepo.persistence.jdbc.api.HuggingFaceRegistryDao.FetchLease;
+import com.github.klboke.kkrepo.persistence.jdbc.api.ProxyFetchLeaseDao.FetchLease;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
 import java.lang.reflect.Field;
 import java.time.Instant;

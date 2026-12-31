@@ -8,6 +8,7 @@ import com.github.klboke.kkrepo.cache.SharedCache;
 import java.time.Duration;
 import com.github.klboke.kkrepo.protocol.winget.WingetManifest;
 import com.github.klboke.kkrepo.protocol.winget.WingetSearch;
+import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager.Lease;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
@@ -38,14 +39,16 @@ public class WingetProxyService {
   private final SharedCache cache;
   private final ProxyNegativeCache negatives;
   private final KkRepoMetrics metrics;
+  private final WingetFetch fills;
 
   public WingetProxyService(HttpRemoteFetcher http, WingetAssets assets, SharedCache cache, ProxyNegativeCache negatives,
-      KkRepoMetrics metrics) {
+      KkRepoMetrics metrics, WingetFetch fills) {
     this.http = http;
     this.assets = assets;
     this.cache = cache;
     this.negatives = negatives;
     this.metrics = metrics;
+    this.fills = fills;
   }
 
   static String digest(String value) {
@@ -111,11 +114,31 @@ public class WingetProxyService {
     boolean discovery = id.isEmpty();
     if (minutes != 0 && discovery && cache.getString("winget-information", cacheKey).isPresent()) return null;
     if (!revalidate && minutes != 0 && !discovery && negatives.isNotFoundCached(repo, negativePath)) return null;
-    var prior = minutes == 0 || discovery ? null : assets.cached(repo.id(), id, version, market, cacheKey);
-    if (!revalidate && prior != null && prior.expiresAt() > System.currentTimeMillis()) {
-      metrics.recordProxyCacheEvent(repo, "hit");
-      return prior.data();
+    if (minutes != 0 && !discovery) {
+      class Lookup {
+        WingetAssets.Cached prior;
+
+        ObjectNode hit() {
+          prior = assets.cached(repo.id(), id, version, market, cacheKey);
+          if (revalidate || prior == null || prior.expiresAt() <= System.currentTimeMillis()) return null;
+          metrics.recordProxyCacheEvent(repo, "hit");
+          return prior.data();
+        }
+      }
+      var lookup = new Lookup();
+      ObjectNode hit = lookup.hit();
+      if (hit != null) return hit;
+      return fills.fill(repo.id(), "winget-manifest/" + cacheKey, lookup::hit,
+          lease -> fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, lookup.prior, lease));
     }
+    return fetchMetadata(repo, revision, id, version, market, path, validate, cacheKey, null, null);
+  }
+
+  private ObjectNode fetchMetadata(RepositoryRuntime repo, String revision, String id, String version, String market,
+      String path, Function<ObjectNode, ObjectNode> validate, String cacheKey, WingetAssets.Cached prior, Lease lease) {
+    int minutes = repo.metadataMaxAgeMinutesOrDefault();
+    boolean discovery = id.isEmpty();
+    String negativePath = "winget/" + cacheKey;
     if (!id.isEmpty()) metrics.recordProxyCacheEvent(repo, minutes == 0 ? "bypass" : "miss");
     var req = request(repo, path).withTimeoutProfile(TimeoutProfile.METADATA);
     if (prior != null && prior.validator() != null) req = req.withConditional(prior.validator(), null);
@@ -151,13 +174,13 @@ public class WingetProxyService {
     if (minutes != 0 && discovery && fresh.ttlSeconds() > 0) {
       cache.putString("winget-information", cacheKey, "ok", Duration.ofSeconds(fresh.ttlSeconds()));
     } else if (minutes != 0 && !discovery) {
-      assets.publish(repo, revision, id, version, market, cacheKey, fresh);
-      if (data == null && fresh.ttlSeconds() > 0) {
-        negatives.rememberNotFound(repo, negativePath, negativeToken, Duration.ofSeconds(fresh.ttlSeconds()));
-      } else negatives.invalidate(repo, negativePath);
       if (market != null && data != null && fresh.ttlSeconds() > 0) {
         primeFullManifest(repo, revision, id, version, data);
       }
+      assets.publish(lease, repo, revision, id, version, market, cacheKey, fresh);
+      if (data == null && fresh.ttlSeconds() > 0) {
+        negatives.rememberNotFound(repo, negativePath, negativeToken, Duration.ofSeconds(fresh.ttlSeconds()));
+      } else negatives.invalidate(repo, negativePath);
     }
     return data;
   }
@@ -202,12 +225,21 @@ public class WingetProxyService {
     if (request == null) throw WingetResource.missing();
     String token = assets.contentGeneration(repo);
     int minutes = repo.contentMaxAgeMinutesOrDefault();
-    if (minutes != 0 && assets.freshFile(repo, entry, token)) {
-      return assets.downloadInstaller(repo, entry, head);
-    }
+    if (minutes == 0) return fetchInstaller(repo, entry, head, request, token, null);
+    if (assets.freshFile(repo, entry, token)) return assets.downloadInstaller(repo, entry, head);
+    String key = "winget-installer/" + digest(token + "\n" + entry.path() + "\n" + entry.sha256());
+    return fills.fill(repo.id(), key,
+        () -> assets.freshFile(repo, entry, token) ? assets.downloadInstaller(repo, entry, head) : null,
+        lease -> fetchInstaller(repo, entry, head, request, token, lease));
+  }
+
+  private RepositoryResponse fetchInstaller(RepositoryRuntime repo, WingetInstaller entry, boolean head,
+      Request request, String token, Lease lease) {
+    int minutes = repo.contentMaxAgeMinutesOrDefault();
     try (var response = http.fetch(request)) {
       if (response.status() != 200) throw unavailable();
       long ttl = lifetime(response, minutes < 0 ? 31536000L : minutes * 60L, repo.respectUpstreamCacheControl());
+      if (ttl == 0 && lease != null) lease.close(); // Private bytes cannot satisfy other callers.
       var upload = assets.stage(repo, response.body());
       boolean temporary = false;
       try {
@@ -222,7 +254,7 @@ public class WingetProxyService {
               .withHeader("Cache-Control", "no-store");
         }
         try (var prepared = assets.prepare(repo, entry.path(), upload)) {
-          assets.cacheFile(repo, token, entry, prepared, ttl);
+          assets.cacheFile(lease, repo, token, entry, prepared, ttl);
         }
       } finally {
         if (!temporary) TempBlobFiles.deleteQuietly(upload.file());
@@ -292,6 +324,22 @@ public class WingetProxyService {
     private final long start = System.nanoTime();
     private int pages;
     private int remaining = 8 * 1024 * 1024;
+    private long expires = Long.MAX_VALUE;
+
+    // Reuse only explicitly fresh search responses, for the lifetime of this traversal.
+    private void observe(RepositoryRuntime repo, Result page) {
+      int minutes = repo.metadataMaxAgeMinutesOrDefault();
+      String controls = page.header("Cache-Control");
+      if (minutes == 0 || (repo.respectUpstreamCacheControl() && page.header("Expires") == null
+          && (controls == null || !controls.toLowerCase(Locale.ROOT).contains("max-age=")))) {
+        expires = 0;
+        return;
+      }
+      long ttl = lifetime(page, minutes < 0 ? 300 : Math.min(300, minutes * 60L), repo.respectUpstreamCacheControl());
+      expires = Math.min(expires, System.currentTimeMillis() + ttl * 1000);
+    }
+
+    long expires() { return pages == 0 ? 0 : expires; }
 
     void check() {
       if (System.nanoTime() - start > 30_000_000_000L || remaining < 0 || pages > 64) throw budget();
@@ -308,6 +356,7 @@ public class WingetProxyService {
       budget.pages++;
       budget.check();
       try (Result result = http.fetchRest(post, VERSION, cursor)) {
+        budget.observe(repo, result);
         if (result.status() == 204) break;
         ObjectNode body = response(result, Math.min(MAX_BYTES, budget.remaining));
         budget.remaining -= bytes(body).length;

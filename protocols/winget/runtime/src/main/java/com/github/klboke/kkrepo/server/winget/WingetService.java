@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.klboke.kkrepo.auth.AccessDecisionService;
 import com.github.klboke.kkrepo.auth.PermissionAction;
 import com.github.klboke.kkrepo.auth.RepositoryPermission;
+import com.github.klboke.kkrepo.cache.LocalCache;
+import com.github.klboke.kkrepo.cache.LocalCacheFactory;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
 import com.github.klboke.kkrepo.core.security.EncryptionSecrets;
 import com.github.klboke.kkrepo.core.security.SecretCipher;
@@ -24,11 +26,15 @@ import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 
@@ -48,6 +54,12 @@ public class WingetService {
   private final CacheVersionDao versions;
   private final WingetInstallerMirrors mirrors;
   private final WingetAuthentication authentication;
+  private record RemoteView(String digest, Map<Long, NavigableMap<String, WingetAssets.Row>> members,
+      long expires, int weight) {}
+  private final LocalCache<String, RemoteView> views = LocalCacheFactory.standard()
+      .<String, RemoteView>builder("winget-search-continuations")
+      .maximumWeight(32 * 1024 * 1024, (key, view) -> view.weight())
+      .expireAfterAccess(Duration.ofMinutes(5)).build();
 
   public WingetService(RepositoryRuntimeRegistry registry, WingetAssets assets, WingetHostedService hosted,
       WingetProxyService proxy, AccessDecisionService decisions, RepositoryPathPolicy routing, CacheVersionDao versions,
@@ -202,20 +214,27 @@ public class WingetService {
     return new Failure(409, "Source or permissions changed. Restart the query.");
   }
 
-  private String fingerprint(RepositoryRuntime repo, AuthenticatedSubject subject, String query) {
+  private record Revisions(String fingerprint, Map<Long, String> generations) {}
+
+  private Revisions revisions(RepositoryRuntime repo, AuthenticatedSubject subject, String query) {
+    var generations = new LinkedHashMap<Long, String>();
+    generations.put(repo.id(), generation(repo));
     StringBuilder state = new StringBuilder();
-    state.append(VERSION).append('/').append(repo.id()).append('/').append(generation(repo));
+    state.append(VERSION).append('/').append(repo.id()).append('/').append(generations.get(repo.id()));
     for (var member : members(repo)) {
-      if (member.id() != repo.id()) state.append('/').append(member.id()).append(':').append(generation(member));
+      if (member.id() == repo.id()) continue;
+      String revision = generation(member);
+      generations.put(member.id(), revision);
+      state.append('/').append(member.id()).append(':').append(revision);
     }
     state.append('/').append(versions.current("authz:global"));
     var owner = array().add(subject.source()).add(subject.realmId()).add(subject.userId())
         .add(String.valueOf(subject.apiKeyId())).add(subject.apiKeyGeneration());
-    return digest(state + "\n" + owner + "\n" + query);
+    return new Revisions(digest(state + "\n" + owner + "\n" + query), generations);
   }
 
   // The client carries the keyset position. All replicas share the server configuration and
-  // repository watermarks. Rebuild remote pages on resume and reject a changed upstream view.
+  // repository watermarks. A cold replica can rebuild and verify the view from the upstream.
   private record Cursor(String fingerprint, String remote, String position, int remaining, long expires) {}
 
   private static SecretCipher cipher() {
@@ -239,7 +258,7 @@ public class WingetService {
 
   private ObjectNode finish(RepositoryRuntime repo, AuthenticatedSubject subject, String query,
       Cursor cursor, ArrayNode data, String position, int remaining, String remote) {
-    if (!fingerprint(repo, subject, query).equals(cursor.fingerprint())) throw changed();
+    if (!revisions(repo, subject, query).fingerprint().equals(cursor.fingerprint())) throw changed();
     ObjectNode body = envelope(data);
     if (position != null) {
       var state = object().put("fingerprint", cursor.fingerprint()).put("remote", remote)
@@ -253,7 +272,7 @@ public class WingetService {
       WingetResource resource, String token) {
     if (!resource.collection()) return envelope(hosted.read(repo.id(), resource));
     if (resource.id() == null) return page(repo, subject, null, token);
-    var cursor = cursor(token, fingerprint(repo, subject, path), 0);
+    var cursor = cursor(token, revisions(repo, subject, path).fingerprint(), 0);
     JsonNode values = hosted.read(repo.id(), resource);
     int offset = cursor.position().isEmpty() ? 0 : Integer.parseInt(cursor.position());
     var data = array();
@@ -268,24 +287,16 @@ public class WingetService {
     RepositoryRuntime repo = fresh(entry);
     if (!management && !repo.isHosted()) repo = routing.forInternalRead(repo, "manifestSearch");
     String query = management ? "packages" : body.toString();
-    String fingerprint = fingerprint(repo, subject, query);
+    var revisions = revisions(repo, subject, query);
+    String fingerprint = revisions.fingerprint();
     var cursor = cursor(token, fingerprint, management ? 0 : search.maximum());
     int remaining = cursor.remaining();
-    ObjectNode snapshot = object();
     var budget = new Budget();
+    var remote = remoteView(repo, body, cursor, budget);
     var streams = new ArrayList<Source>();
     for (var member : members(repo)) {
-      if (member.isProxy()) {
-        discover(member);
-        ObjectNode upstream = body.deepCopy();
-        // An upstream limit can discard visible matches before local routing and read checks.
-        upstream.remove("MaximumResults");
-        snapshot.set(Long.toString(member.id()), proxy.search(member, bytes(upstream), budget));
-      }
-      streams.add(new Source(member, cursor.position(), search, snapshot));
+      streams.add(new Source(member, cursor.position(), search, remote, revisions.generations().get(member.id())));
     }
-    String remote = digest(snapshot.toString());
-    if (cursor.remote() != null && !cursor.remote().equals(remote)) throw changed();
     var data = array();
     String last = cursor.position();
     int size = 128;
@@ -342,8 +353,45 @@ public class WingetService {
       }
     }
     var result = finish(repo, subject, query, cursor, data, more ? last : null, remaining,
-        remote);
+        remote.digest());
+    if (cursor.remote() == null && !remote.members().isEmpty()) {
+      if (more && remote.expires() > System.currentTimeMillis()) views.put(fingerprint, remote);
+      else views.invalidate(fingerprint);
+    }
     return data.isEmpty() && !management ? null : result;
+  }
+
+  /** Fresh searches always visit the source. Only the encrypted cursor can request a prior view. */
+  private RemoteView remoteView(RepositoryRuntime repo, ObjectNode body, Cursor cursor, Budget budget) {
+    var proxies = members(repo).stream().filter(RepositoryRuntime::isProxy).toList();
+    for (var member : proxies) discover(member);
+    if (cursor.remote() != null) {
+      var view = views.getIfPresent(cursor.fingerprint());
+      // A different traversal on this replica may still hold an older digest. Only a
+      // rebuild can establish that the caller's snapshot actually changed.
+      if (view != null && view.expires() > System.currentTimeMillis()
+          && cursor.remote().equals(view.digest())) return view;
+    }
+    ObjectNode snapshot = object();
+    var sorted = new LinkedHashMap<Long, NavigableMap<String, WingetAssets.Row>>();
+    for (var member : proxies) {
+      ObjectNode upstream = body.deepCopy();
+      // Later, unordered pages may supply more versions or a smaller visible ID.
+      upstream.remove("MaximumResults");
+      var summaries = proxy.search(member, bytes(upstream), budget);
+      snapshot.set(Long.toString(member.id()), summaries);
+      var index = new TreeMap<String, WingetAssets.Row>(ORDER);
+      summaries.fields().forEachRemaining(e ->
+          index.put(e.getKey(), new WingetAssets.Row(e.getKey(), (ObjectNode) e.getValue())));
+      sorted.put(member.id(), index);
+    }
+    String json = snapshot.toString();
+    var view = new RemoteView(digest(json), sorted, budget.expires(), 256 + json.length() * 8);
+    if (cursor.remote() != null && !cursor.remote().equals(view.digest())) throw changed();
+    if (cursor.remote() != null && view.expires() > System.currentTimeMillis()) {
+      views.put(cursor.fingerprint(), view);
+    }
+    return view;
   }
 
   /** Per-request iterators only. Remote members are frozen before the first result is delivered. */
@@ -351,30 +399,28 @@ public class WingetService {
     final RepositoryRuntime repo;
     final WingetSearch search;
     final String exact;
+    final WingetAssets.Filter filter;
     String after;
     boolean exhausted;
     Iterator<WingetAssets.Row> rows = List.<WingetAssets.Row>of().iterator();
     WingetAssets.Row head;
 
-    Source(RepositoryRuntime repo, String after, WingetSearch search, ObjectNode snapshot) {
+    Source(RepositoryRuntime repo, String after, WingetSearch search, RemoteView remote, String generation) {
       this.repo = repo;
       this.after = after;
       this.search = search;
       exact = search == null ? null : search.exactId();
+      filter = !repo.isHosted() || search == null || exact != null || search.requiredWord() == null
+          ? null : new WingetAssets.Filter(generation, search.requiredWord(), search.requiredIdPrefix());
       if (repo.isProxy()) {
-        var sorted = new TreeMap<String, WingetAssets.Row>(ORDER);
-        snapshot.path(Long.toString(repo.id())).fields().forEachRemaining(e -> {
-          if (ORDER.compare(e.getKey(), after) > 0) sorted.put(e.getKey(), new WingetAssets.Row(e.getKey(), (ObjectNode) e.getValue()));
-        });
-        rows = sorted.values().iterator();
+        rows = remote.members().get(repo.id()).tailMap(after, false).values().iterator();
         exhausted = true;
       } else exhausted = exact != null && ORDER.compare(exact, after) <= 0;
     }
 
     String peek() {
       if (head == null && !rows.hasNext() && !exhausted) {
-        List<WingetAssets.Row> batch = assets.scan(repo.id(), after, exact, search == null, BATCH,
-            search == null ? null : search.requiredWord());
+        List<WingetAssets.Row> batch = assets.scan(repo.id(), after, exact, search == null, BATCH, filter);
         rows = batch.iterator();
         exhausted = exact != null || batch.isEmpty();
       }
@@ -391,7 +437,8 @@ public class WingetService {
       if (repo.isHosted()) return item.has("Summary") && search.matches(item) ? (ObjectNode) item.get("Summary") : null;
       try {
         routing.forInternalRead(repo, "packageManifests/" + item.get("PackageIdentifier").asText());
-        return item;
+        // Group merging appends versions. Never mutate a shared snapshot.
+        return item.deepCopy();
       } catch (RepositoryPathPolicy.Blocked denied) {
         return null;
       }

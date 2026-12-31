@@ -3,6 +3,8 @@ package com.github.klboke.kkrepo.server.winget;
 import static com.github.klboke.kkrepo.protocol.winget.WingetProtocol.*;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.klboke.kkrepo.cache.LocalCache;
+import com.github.klboke.kkrepo.cache.LocalCacheFactory;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
@@ -17,6 +19,7 @@ import com.github.klboke.kkrepo.server.cache.AssetMetadataCache;
 import com.github.klboke.kkrepo.server.cache.NexusCacheType;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheController;
 import com.github.klboke.kkrepo.server.cache.NexusLikeCacheInfo;
+import com.github.klboke.kkrepo.server.coordination.FencedLeaseManager.Lease;
 import com.github.klboke.kkrepo.server.raw.RawHostedService;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
 import com.github.klboke.kkrepo.server.runtime.RepositoryReadPolicy;
@@ -28,6 +31,7 @@ import java.io.InputStream;
 import com.github.klboke.kkrepo.server.blob.BufferedUpload;
 import com.github.klboke.kkrepo.protocol.winget.WingetInstaller;
 import com.github.klboke.kkrepo.protocol.winget.WingetResource;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -51,6 +55,32 @@ public class WingetAssets {
   private final RepositoryReadPolicy reads;
   private final NexusLikeCacheController cache;
   private final AssetMetadataCache metadata;
+
+  // Share the bounded component projection, never grants or mutable response trees. A durable
+  // revision change retires both positive and empty candidate pages on all replicas.
+  record Filter(String revision, String word, boolean namePrefix) {}
+  private record Candidates(long repository, String after, Filter filter, int limit) {}
+  private final LocalCache<Candidates, List<ComponentRecord>> candidates = LocalCacheFactory.standard()
+      .<Candidates, List<ComponentRecord>>builder("winget-search-candidates")
+      .maximumWeight(16 * 1024 * 1024, WingetAssets::candidateWeight)
+      .expireAfterAccess(Duration.ofSeconds(30)).build();
+
+  private static int candidateWeight(Candidates key, List<ComponentRecord> rows) {
+    long size = 2048; // Include the query key even on a miss.
+    for (var row : rows) {
+      size += 1024;
+      for (var value : row.attributes().values()) if (value instanceof String s) size += 2L * s.length();
+    }
+    return (int) Math.min(Integer.MAX_VALUE, size);
+  }
+
+  // Only immutable proxy bytes are reusable. A fresh database read still selects the batch,
+  // checks its expiry and authorizes every asset. Parsing afresh isolates all response rewrites.
+  private record ManifestKey(long repository, long blob, String batch) {}
+  private final LocalCache<ManifestKey, byte[]> manifests = LocalCacheFactory.standard()
+      .<ManifestKey, byte[]>builder("winget-manifest-bytes")
+      .maximumWeight(16 * 1024 * 1024, (key, data) -> data.length + 256)
+      .expireAfterAccess(Duration.ofMinutes(5)).build();
 
   public WingetAssets(ComponentDao components, AssetDao assets, BlobReferenceDao blobReferences, RepositoryDao repositories,
       RawHostedService files, BlobStorageRegistry stores, RepositoryReadPolicy reads,
@@ -97,7 +127,7 @@ public class WingetAssets {
     return doc;
   }
 
-  private void put(RepositoryRuntime repo, String id, ObjectNode doc, String version, int position,
+  private byte[] put(RepositoryRuntime repo, String id, ObjectNode doc, String version, int position,
       String file, String actor, String ip, Map<String, ?> verification) {
     var fields = new LinkedHashMap<String, Object>();
     fields.put("identifier", id);
@@ -115,8 +145,10 @@ public class WingetAssets {
     String name = key(id);
     var component = new ComponentRecord(null, repo.id(), repo.format(), null, name, version, KIND,
         PersistenceHashes.componentCoordinateHash(null, name, version), fields, Instant.now());
-    files.putInternalWithComponent(repo, path(id, version, file), new ByteArrayInputStream(bytes(doc)),
+    byte[] content = bytes(doc);
+    files.putInternalWithComponent(repo, path(id, version, file), new ByteArrayInputStream(content),
         "application/json", verification, actor, ip, component);
+    return content;
   }
 
   /** Invoked inside the repository mutation transaction. Preserve untouched versions and their download history. */
@@ -178,17 +210,26 @@ public class WingetAssets {
       var blob = blobs.get(asset.assetBlobId());
       if (blob == null || (size += blob.size()) > 2L * MAX_BYTES) throw WingetProxyService.budget();
       if (served) reads.beforeReadFromRepository(asset.id(), blob.id(), asset.repositoryId());
-      var reference = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
-      try (var input = stores.forBlobStoreId(blob.blobStoreId()).get(reference)
-          .orElseThrow(WingetProxyService::unavailable)) {
-        var doc = parse(input.readNBytes(MAX_BYTES + 1));
-        if (merged == null) merged = doc;
-        else merged.withArray("Versions").addAll(doc.withArray("Versions"));
-      } catch (IOException failure) {
-        throw WingetProxyService.unavailable();
-      }
+      byte[] bytes = served && asset.attributes().get("batch") instanceof String batch
+          ? manifests.get(new ManifestKey(asset.repositoryId(), blob.id(), batch), k -> read(blob))
+          : read(blob);
+      var doc = parse(bytes);
+      if (merged == null) merged = doc;
+      else merged.withArray("Versions").addAll(doc.withArray("Versions"));
     }
     return merged;
+  }
+
+  private byte[] read(AssetBlobRecord blob) {
+    var reference = BlobReferenceCodec.reference(blob.blobRef(), blob.objectKey(), blob.sha256(), blob.size());
+    try (var input = stores.forBlobStoreId(blob.blobStoreId()).get(reference)
+        .orElseThrow(WingetProxyService::unavailable)) {
+      byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+      if (bytes.length != blob.size()) throw WingetProxyService.unavailable();
+      return bytes;
+    } catch (IOException failure) {
+      throw WingetProxyService.unavailable();
+    }
   }
 
   BufferedUpload stage(RepositoryRuntime repo, InputStream input) throws IOException {
@@ -333,7 +374,7 @@ public class WingetAssets {
   }
 
   @Transactional
-  public void cacheFile(RepositoryRuntime repo, String generation, WingetInstaller entry,
+  public void cacheFile(Lease lease, RepositoryRuntime repo, String generation, WingetInstaller entry,
       RawHostedService.PreparedFile file, long ttl) {
     var current = repositories.lockByName(repo.name());
     if (current.filter(r -> r.online() && r.id() == repo.id() && r.type() == repo.type()
@@ -346,6 +387,7 @@ public class WingetAssets {
       throw new Failure(409, "Installer reference changed");
     }
     if (freshFile(repo, entry, generation)) return;
+    lease.assertHeld();
     attach(repo, entry.path(), file, "proxy", null, true);
     var row = assets.findAssetByPath(repo.id(), entry.path()).orElseThrow();
     var attributes = new LinkedHashMap<>(row.attributes());
@@ -376,9 +418,19 @@ public class WingetAssets {
   record Row(String key, ObjectNode data) {}
 
   /** Read complete families from the existing ordered component index. A version cannot straddle two pages. */
-  List<Row> scan(long repo, String after, String exact, boolean management, int limit, String requiredWord) {
+  List<Row> scan(long repo, String after, String exact, boolean management, int limit, Filter filter) {
     var cursor = after.isEmpty() ? null : new ComponentDao.CleanupFamilyCursor("", after, KIND);
-    var batch = exact == null ? components.listCleanupPage(repo, cursor, limit + 1) : components.listByName(repo, exact);
+    List<ComponentRecord> batch;
+    if (exact != null) {
+      batch = components.listByName(repo, exact);
+    } else if (filter == null) {
+      batch = components.listCleanupPage(repo, cursor, limit + 1);
+    } else {
+      batch = candidates.get(new Candidates(repo, after, filter, limit), ignored -> {
+        var names = components.listCandidateNames(repo, cursor, filter.word(), filter.namePrefix(), limit + 1);
+        return names.isEmpty() ? List.of() : List.copyOf(components.listByNames(repo, names, limit + 1));
+      });
+    }
     var families = new LinkedHashMap<String, List<ComponentRecord>>();
     for (var row : batch) families.computeIfAbsent(row.name(), ignored -> new ArrayList<>()).add(row);
     if (exact == null && batch.size() > limit) {
@@ -390,9 +442,8 @@ public class WingetAssets {
     families.forEach((name, rows) -> {
       rows.sort(Comparator.comparingInt(WingetAssets::position));
       var index = object().put("PackageIdentifier", identifier(rows.getFirst()));
-      // Keep every version when any one of them can match. Still advance past nonmatching families.
-      if (!management && (requiredWord == null || rows.stream().anyMatch(row ->
-          !(row.attributes().get("keywords") instanceof String words) || words.contains(requiredWord)))) {
+      // Restore all versions, including those which did not contain the candidate word.
+      if (!management) {
         for (var row : rows) {
           if (!(row.attributes().get("projection") instanceof String value)) continue;
           var part = stored(value);
@@ -437,11 +488,12 @@ public class WingetAssets {
   }
 
   @Transactional
-  public void publish(RepositoryRuntime repo, String generation, String id, String version, String market,
+  public void publish(Lease lease, RepositoryRuntime repo, String generation, String id, String version, String market,
       String query, Cached response) {
     if (repositories.lockByName(repo.name()).filter(r -> r.online() && r.id() == repo.id()
         && r.type() == repo.type() && r.format() == repo.format()).isEmpty()
         || !generation.equals(generation(repo))) return;
+    lease.assertHeld();
     var old = matching(repo.id(), id, version, market);
     var retained = new java.util.HashSet<String>();
     if (response.data() != null && response.ttlSeconds() > 0) {
@@ -455,7 +507,7 @@ public class WingetAssets {
         String path = path(canonical, value, file(market));
         retained.add(path);
         if (market == null && !old.isEmpty()) prune(repo, path, single(canonical, part));
-        put(repo, canonical, single(canonical, part), value, position, file(market), "proxy", null,
+        byte[] content = put(repo, canonical, single(canonical, part), value, position, file(market), "proxy", null,
             Map.of(NexusLikeCacheInfo.ATTR_CACHE, verified));
         var row = assets.findAssetByPath(repo.id(), path).orElseThrow();
         var attributes = new LinkedHashMap<>(row.attributes());
@@ -468,6 +520,8 @@ public class WingetAssets {
         attributes.put("expires", response.expiresAt());
         if (response.validator() != null) attributes.put("validator", response.validator());
         assets.updateAssetAttributes(row.id(), attributes);
+        // A rolled-back batch UUID can never be selected by another transaction.
+        manifests.put(new ManifestKey(repo.id(), row.assetBlobId(), batch), content);
       }
     }
     for (var row : old) {

@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /** Durable Hugging Face Models identities, projections, cache bindings, and fetch leases. */
-public interface HuggingFaceRegistryDao {
+public interface HuggingFaceRegistryDao extends ProxyFetchLeaseDao {
   String FILE_DISCOVERED = "DISCOVERED";
   String FILE_FETCHING = "FETCHING";
   String FILE_READY = "READY";
@@ -60,14 +60,6 @@ public interface HuggingFaceRegistryDao {
    * Returns component ids with a live revision ref or a file being filled by another replica.
    */
   Set<Long> protectedRevisionComponentIds(long repositoryId, List<Long> componentIds);
-
-  Optional<FetchLease> tryAcquireLease(
-      long repositoryId, String fetchKey, String owner, Instant expiresAt);
-
-  boolean renewLease(
-      long repositoryId, String fetchKey, String owner, long fencingToken, Instant expiresAt);
-
-  void releaseLease(long repositoryId, String fetchKey, String owner, long fencingToken);
 
   int deleteExpiredLeases(Instant expiredBefore, int limit);
 
@@ -147,15 +139,6 @@ public interface HuggingFaceRegistryDao {
       long fileId,
       String requestedRef,
       long refGeneration,
-      Instant updatedAt) {
-  }
-
-  record FetchLease(
-      long repositoryId,
-      String fetchKey,
-      String owner,
-      long fencingToken,
-      Instant expiresAt,
       Instant updatedAt) {
   }
 }

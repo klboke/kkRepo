@@ -569,11 +569,67 @@ public class JdbcComponentDao implements com.github.klboke.kkrepo.persistence.jd
   }
 
   public List<ComponentRecord> listByName(long repositoryId, String name) {
+    if (componentDialect.requiresCoordinatePrefixEquality()) {
+      return jdbcTemplate.query("""
+          SELECT * FROM component
+          WHERE repository_id = ? AND LEFT(name, 191) = LEFT(?, 191) AND name = ?
+          ORDER BY version
+          """, rowMapper, repositoryId, name, name);
+    }
     return jdbcTemplate.query("""
         SELECT * FROM component
         WHERE repository_id = ? AND name = ?
         ORDER BY version
         """, rowMapper, repositoryId, name);
+  }
+
+  @Override
+  public List<String> listCandidateNames(long repositoryId, CleanupFamilyCursor after, String word,
+      boolean namePrefix, int limit) {
+    var sql = new StringBuilder("SELECT name FROM component WHERE repository_id = ?");
+    var args = new ArrayList<Object>();
+    args.add(repositoryId);
+    if (after != null) {
+      var cursor = componentDialect.cleanupFamilyCursorClause(after.namespace(), after.name(), after.kind());
+      sql.append(" AND ").append(cursor.sql());
+      args.addAll(cursor.arguments());
+    }
+    if (namePrefix) {
+      var prefix = componentDialect.caseSensitivePrefix("name", word);
+      sql.append(" AND ").append(prefix.sql());
+      args.addAll(prefix.arguments());
+    } else {
+      // Literal substring of the normalized terms. Missing projections must survive preselection.
+      String terms = jsonColumns.extractText("attributes_json", "keywords");
+      sql.append(" AND COALESCE(POSITION(? IN ").append(terms).append("), 1) > 0");
+      args.add(word);
+    }
+    // Deduplicate after LIMIT so a dense match can stop at the first index page.
+    sql.append(" ORDER BY ").append(String.join(", ", cleanupFamilyOrder)).append(", id LIMIT ?");
+    args.add(limit);
+    return jdbcTemplate.queryForList(sql.toString(), String.class, args.toArray()).stream().distinct().toList();
+  }
+
+  @Override
+  public List<ComponentRecord> listByNames(long repositoryId, List<String> names, int limit) {
+    if (names.isEmpty()) return List.of();
+    var args = new ArrayList<Object>();
+    args.add(repositoryId);
+    String slots = String.join(",", Collections.nCopies(names.size(), "?"));
+    var sql = new StringBuilder("SELECT * FROM component WHERE repository_id = ? AND name IN (")
+        .append(slots).append(")");
+    args.addAll(names);
+    String binary = componentDialect.caseSensitiveText("name");
+    if (componentDialect.requiresCoordinatePrefixEquality()) {
+      sql.append(" AND LEFT(name, 191) IN (")
+          .append(String.join(",", Collections.nCopies(names.size(), "LEFT(?, 191)"))).append(")");
+    } else {
+      sql.append(" AND ").append(binary).append(" IN (").append(slots).append(")");
+    }
+    args.addAll(names);
+    sql.append(" ORDER BY ").append(binary).append(", id LIMIT ?");
+    args.add(limit);
+    return jdbcTemplate.query(sql.toString(), rowMapper, args.toArray());
   }
 
   @Override
