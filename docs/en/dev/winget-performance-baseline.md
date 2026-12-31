@@ -2,6 +2,27 @@
 
 [中文](../../zh/dev/winget-performance-baseline.md) · [Design and acceptance criteria](winget-repository-design.md) · [Usage](../repository-guides/winget.md)
 
+## Filter order and concurrent manifest misses
+
+On 2026-12-31 we compared [4d37fafff](https://github.com/klboke/kkRepo/commit/4d37fafff4d5ff7088cc12f81b31af29ac1ea99c) with [77d9382ee](https://github.com/klboke/kkRepo/commit/77d9382eedc42953f4f3b29424c563da62bfdd9f). Times are local HTTP milliseconds, before → after. [Request samples and query counts](../performance/winget/search-and-fills.jsonl)
+
+| Scenario | MySQL 8.0.46 | PostgreSQL 16.14 |
+| --- | ---: | ---: |
+| Publisher then missing tag | 17,151 → 1,633 | 9,558 → 182 |
+| Missing tag then publisher | 1,903 → 1,638 | 138 → 171 |
+| Tag `msi` present only as an installer type, 10,000 packages | 1,564 → 178 | 1,041 → 38 |
+| Exact name `Bench` present only as a prefix, 10,000 packages | 1,473 → 165 | 964 → 25 |
+| 16 different missing tags in parallel | 3,563 → 5,173 | 322 → 392 |
+| Proxy 204 | 2,006 → 315 | 2,117 → 285 |
+| Group with a proxy miss followed by a hosted hit | 2,167 → 319 | 1,818 → 300 |
+| Proxy 200 with `no-store` | 1,946 → 404 | 2,046 → 369 |
+
+**Search.** Each database had two JVMs and 100,000 synthetic packages with three versions each unless indicated. All publishers were `Contoso`. Both filters used `Exact` with a 20-result limit. We timed each order once before, then took the median of eight cold runs per order, alternating request order and replicas with a fresh tag per pair. Publisher-first went from 4,763 component queries and 614,280 returned rows to one query and zero rows. Both 10,000-package probes ran once per build and went from 479 queries to one. Older components still use flat keywords until rewritten. Replacing the same version now refreshes the search fields and version order in the write transaction.
+
+**Remaining cost.** A missing tag still examines all 300,000 versions on MySQL. The 16 distinct tags cannot share a candidate page. Their median over three rounds increased on both engines. The new field-specific keywords add 142 bytes to the sample MySQL component JSON. Host load and the two catalog layouts on the test databases can also affect these timings. In a separate three-round run on the same new catalog, 16 simultaneous misses took a median 5,540 ms for `Substring` and 5,799 ms for `Exact` on MySQL. PostgreSQL took 423 and 442 ms respectively. Both modes still scan the catalog.
+
+**Proxy.** Each round split 16 clients evenly across two replicas with a new identifier and a 150 ms origin delay. The table pools two rounds per case. With negative caching enabled, a cacheable miss took two origin GETs per round, down from 16. Each replica cached its own miss. A `no-store` response still required 16 independent GETs, with peak concurrency rising from one to eight. Cacheable manifest and installer fills each retained one origin GET per round.
+
 ## 100,000 packages and simultaneous downloads
 
 On 2026-12-31 we compared [7068e8a02](https://github.com/klboke/kkRepo/commit/7068e8a023d063323241600d5a15bf3bb6e26fbe) with [ce95b2d9a](https://github.com/klboke/kkRepo/commit/ce95b2d9a959bb72f025dc8a1bec8669123856e0) on the same isolated databases. Each cell shows **before → after**. Times are HTTP milliseconds. Medians pool successful requests across rounds. The two 8-client rows use nearest-rank p95 and successful requests per second.
