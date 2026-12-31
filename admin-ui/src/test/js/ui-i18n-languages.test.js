@@ -78,11 +78,9 @@ test('every language file covers every reference key with the same placeholders'
   const languages = reference.i18n.languages().filter((language) => language !== 'en' && language !== 'zh-CN');
   assert.deepEqual(files.map((name) => name.slice(0, -3)).sort(), [...languages].sort());
   // The Chinese dictionary is the reference catalogue of English keys.
-  const keys = [];
-  const captured = {};
-  const source = engine.slice(engine.indexOf('const zh = {'), engine.indexOf('\n  };\n', engine.indexOf('const zh = {')) + 4);
-  Object.assign(captured, vm.runInNewContext(`(${source.slice('const zh = '.length).trim().replace(/;$/, '')})`));
-  keys.push(...Object.keys(captured));
+  const catalogue = engine.match(/const zh = (\{[\s\S]*?\r?\n  \});/);
+  assert.ok(catalogue, 'the reference dictionary is present');
+  const keys = Object.keys(vm.runInNewContext(`(${catalogue[1]})`));
   for (const language of languages) {
     const { i18n, context } = load({ defaultLanguage: language });
     let registered;
