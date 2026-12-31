@@ -450,7 +450,7 @@ public class AptService implements PackageRepository {
         runtime.proxyRemoteUrl(), path.normalized());
     RepositoryResponse response = path.metadata()
         ? proxy.getMetadataFromUrlUnindexed(runtime, path.normalized(), remote, headOnly)
-        : proxy.getPinnedAssetFromUrlUnindexed(runtime, path.normalized(), remote, headOnly);
+        : proxy.getAssetFromUrlHidden(runtime, path.normalized(), remote, headOnly);
     if (path.kind() == AptPath.Kind.BY_HASH || path.kind() == AptPath.Kind.PACKAGE) {
       response.withHeader("Cache-Control", "public, max-age=31536000, immutable");
     }
@@ -477,7 +477,7 @@ public class AptService implements PackageRepository {
           ? path.normalized() : upstreamField.toString();
       String remote = RemoteUrlBuilder.repositoryPathString(
           runtime.proxyRemoteUrl(), upstreamPath);
-      RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+      RepositoryResponse response = proxy.getAssetFromUrlHidden(
           runtime, path.normalized(), remote, headOnly);
       if (!com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService.onCached(response,
           file -> proxyProjection.validateDownloadedPackage(runtime, path.normalized(), file),

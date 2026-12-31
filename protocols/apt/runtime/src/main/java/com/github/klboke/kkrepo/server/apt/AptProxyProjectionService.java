@@ -362,7 +362,7 @@ final class AptProxyProjectionService {
 
   private void fetchPackage(
       RepositoryRuntime runtime, String localPath, String upstreamPath) {
-    RepositoryResponse response = proxy.getPinnedAssetFromUrlUnindexed(
+    RepositoryResponse response = proxy.getAssetFromUrlHidden(
         runtime,
         localPath,
         RemoteUrlBuilder.repositoryPathString(runtime.proxyRemoteUrl(), upstreamPath),

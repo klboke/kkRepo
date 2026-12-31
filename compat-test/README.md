@@ -635,6 +635,19 @@ mvn -pl compat-test -am \
 Override the RPM fixture with `COMPAT_YUM_FIXTURE_URL` or `-Dcompat.yum.fixtureUrl=...` when the
 default EPEL fixture is unavailable.
 
+To compare Yum and APT cache ages, use disposable endpoints with a `default` blob store.
+Both servers need access to the test runner's HTTP fixtures. Set the host variables to a name
+reachable from each server. With content age `-1` and metadata age `0`, the tests check for
+updated root and nested Yum indexes and no additional requests for cached Debian packages.
+The APT test also reverses the ages and checks full upstream responses for expired packages.
+
+```bash
+COMPAT_WRITE_ENABLED=true COMPAT_YUM_UPSTREAM_HOST=host.docker.internal \
+APT_COMPAT_ENABLED=true APT_COMPAT_UPSTREAM_HOST=host.docker.internal \
+mvn -pl compat-test -am -Dsurefire.failIfNoSpecifiedTests=false \
+  '-Dtest=NugetRubygemsYumRepositoryBlackBoxCompatibilityTest#yumProxyRefreshesRepodataWithUnlimitedPackageAge,AptRepositoryBlackBoxCompatibilityTest#proxySha256OnlyIndexAndEncodedPackagePathsMatchNexusWhenConfigured' test
+```
+
 To check repeat Yum imports, use disposable endpoints with admin credentials, a `default`
 blob store, and scripting enabled on the Nexus reference. Set `YUM_MIGRATION_SOURCE_URL`
 if kkRepo reaches Nexus at a different URL from `NEXUS_COMPAT_BASE_URL`. The test creates

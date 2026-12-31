@@ -554,7 +554,7 @@ class AptServiceTest {
     RepositoryResponse response = RepositoryResponse.noBody(200);
     when(passthrough.proxy.getMetadataFromUrlUnindexed(
         eq(proxyRuntime), anyString(), anyString(), anyBoolean())).thenReturn(response);
-    when(passthrough.proxy.getPinnedAssetFromUrlUnindexed(
+    when(passthrough.proxy.getAssetFromUrlHidden(
         eq(proxyRuntime), anyString(), anyString(), anyBoolean())).thenReturn(response);
     assertEquals(200, passthrough.service.get(
         proxyRuntime, "dists/stable/Release", false).status());
@@ -576,7 +576,7 @@ class AptServiceTest {
         "a".repeat(64), 10L, 20L);
     when(resign.registry.findPackageByPath(proxyRuntime.id(), packagePath))
         .thenReturn(Optional.of(projected));
-    when(resign.proxy.getPinnedAssetFromUrlUnindexed(
+    when(resign.proxy.getAssetFromUrlHidden(
         eq(proxyRuntime), eq(packagePath), anyString(), eq(false))).thenReturn(response);
     assertEquals(200, resign.service.get(proxyRuntime, packagePath, false).status());
     verify(resign.proxyProjection).verifyAndBindKnownPackage(proxyRuntime, packagePath);
@@ -615,7 +615,7 @@ class AptServiceTest {
         assertFalse(published.get(), "validate before publishing the cache");
         return null;
       }).when(fixture.proxyProjection).validateDownloadedPackage(runtime, path, transfer.file());
-      when(fixture.proxy.getPinnedAssetFromUrlUnindexed(eq(runtime), eq(path), anyString(), eq(false)))
+      when(fixture.proxy.getAssetFromUrlHidden(eq(runtime), eq(path), anyString(), eq(false)))
           .thenReturn(transfer.response());
       RepositoryResponse response = fixture.service.get(runtime, path, false);
       verify(fixture.proxyProjection, never()).observePassthrough(any(), any(), any());
@@ -637,7 +637,7 @@ class AptServiceTest {
       for (boolean headOnly : new boolean[]{false, true}) {
         Fixture fixture = new Fixture();
         when(fixture.repositorySettings.get(runtime)).thenReturn(fixture.proxySettings);
-        when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
+        when(fixture.proxy.getAssetFromUrlHidden(
             runtime, canonical, "https://apt.example/" + canonical, headOnly))
             .thenReturn(RepositoryResponse.noBody(200));
 
@@ -647,7 +647,7 @@ class AptServiceTest {
         assertEquals(200, response.status());
         assertEquals("public, max-age=31536000, immutable",
             response.headers().get("Cache-Control"));
-        verify(fixture.proxy).getPinnedAssetFromUrlUnindexed(
+        verify(fixture.proxy).getAssetFromUrlHidden(
             runtime, canonical, "https://apt.example/" + canonical, headOnly);
         verify(fixture.proxy, never()).getMetadataFromUrlUnindexed(
             any(), anyString(), anyString(), anyBoolean());

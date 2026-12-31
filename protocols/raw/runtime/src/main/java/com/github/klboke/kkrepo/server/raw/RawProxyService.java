@@ -175,6 +175,17 @@ public class RawProxyService {
   }
 
   /**
+   * Caches a package for the content age and lets the format bind its verified component and
+   * Browse path. Replacing the bytes must not insert a second, raw Browse path for that asset.
+   */
+  public RepositoryResponse getAssetFromUrlHidden(
+      RepositoryRuntime runtime, String path, String remoteUrl, boolean headOnly) {
+    return getAssetFromUrl(
+        runtime, path, remoteUrl, runtime.contentMaxAgeMinutesOrDefault(),
+        HttpRemoteFetcher.TimeoutProfile.CONTENT, ComponentBinding.hidden(), "", headOnly);
+  }
+
+  /**
    * Caches immutable protocol content without inventing a generic component coordinate.
    *
    * <p>Formats whose exact component identity comes from a large remote index can return the

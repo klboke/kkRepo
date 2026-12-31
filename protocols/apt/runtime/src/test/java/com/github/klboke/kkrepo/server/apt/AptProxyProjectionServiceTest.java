@@ -168,7 +168,7 @@ class AptProxyProjectionServiceTest {
     when(fixture.proxy.getMetadataFromUrlUnindexed(
         eq(fixture.runtime), anyString(), anyString(), eq(false)))
         .thenReturn(RepositoryResponse.noBody(200));
-    when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
+    when(fixture.proxy.getAssetFromUrlHidden(
         eq(fixture.runtime), anyString(), anyString(), eq(true)))
         .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.registry.findProxyDistribution(fixture.runtime.id(), "stable"))
@@ -210,7 +210,7 @@ class AptProxyProjectionServiceTest {
     verify(fixture.registry).observeProxyDistribution(
         eq(fixture.runtime.id()), eq("stable"), eq(digest("SHA-256", releaseBytes)),
         eq(distribution.indices()), eq(false), any());
-    verify(fixture.proxy).getPinnedAssetFromUrlUnindexed(
+    verify(fixture.proxy).getAssetFromUrlHidden(
         eq(fixture.runtime), eq("pool/d/demo/demo_1.0-1_amd64.deb"),
         anyString(), eq(true));
     ArgumentCaptor<AptRegistryDao.PackageRecord> saved =
@@ -385,7 +385,7 @@ class AptProxyProjectionServiceTest {
     fixture.installRelease(indices, release(indexPath, encoded), encoded);
     when(fixture.assets.requireBlob(fixture.runtime, "pool/d/demo/demo_1.0-1_amd64.deb"))
         .thenReturn(blob(packageBlob));
-    when(fixture.proxy.getPinnedAssetFromUrlUnindexed(
+    when(fixture.proxy.getAssetFromUrlHidden(
         eq(fixture.runtime), anyString(), anyString(), eq(true)))
         .thenReturn(RepositoryResponse.noBody(200));
     when(fixture.assets.bindProxyPackage(

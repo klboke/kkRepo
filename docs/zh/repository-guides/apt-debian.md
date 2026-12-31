@@ -172,6 +172,12 @@ curl -u "admin:$KKREPO_PASSWORD" \
 
 ## Proxy 模式
 
+代理仓库使用 `metadataMaxAgeMinutes` 控制 Release 和软件包索引的刷新，
+使用 `contentMaxAgeMinutes` 控制 `.deb` 包的重新验证。将内容有效期设为 `-1` 后，
+索引到期不会触发已缓存包的回源请求。手动失效缓存和软件包校验仍然生效。
+APT 按索引校验软件包后才创建浏览目录条目。在索引尚未就绪时直接下载软件包，
+不会在浏览目录中按原始 URL 路径单独创建条目。
+
 | 模式 | 信任与响应字节 | 本地目录 |
 | --- | --- | --- |
 | `PASSTHROUGH` | 缓存并原样返回上游签名 Release、index、by-hash path 和 package bytes；客户端信任上游 key。 | 只在 Release/Packages size 与 checksum 匹配时，best-effort 写 Browse/Search 投影。投影失败不会改写或阻断本来有效的透传响应。 |
