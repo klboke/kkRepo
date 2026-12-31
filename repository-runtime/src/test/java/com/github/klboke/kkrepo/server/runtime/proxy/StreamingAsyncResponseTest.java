@@ -57,6 +57,21 @@ class StreamingAsyncResponseTest {
   }
 
   @Test
+  void upstreamReadersKeepTheOriginalFailureForRetry() throws Exception {
+    try (var response = open(200, 100, true, 5000)) {
+      var stream = response.getEntity().getContent();
+      var input = UpstreamBodyReadException.wrap(stream);
+      var reset = new IOException("stream reset");
+      consumer.failed(reset);
+      assertSame(reset, assertThrows(UpstreamBodyReadException.class, () -> input.read()).ioCause());
+      assertSame(reset, assertThrows(UpstreamBodyReadException.class, () -> input.read(new byte[8])).ioCause());
+      assertSame(reset, assertThrows(UpstreamBodyReadException.class, () -> input.read(new byte[8], 1, 2)).ioCause());
+      assertSame(reset, assertThrows(UpstreamBodyReadException.class,
+          () -> UpstreamBodyReadException.readAllBytes(stream)).ioCause());
+    }
+  }
+
+  @Test
   void headerTimeoutReleasesTheExchange() throws Exception {
     assertThrows(SocketTimeoutException.class, () -> open(0, 0, false, 50));
     assertTrue(exchange.isCancelled());
@@ -116,8 +131,22 @@ class StreamingAsyncResponseTest {
     }
   }
 
+  @Test
+  void earlyHintsDoNotReplaceTheFinalResponse() throws Exception {
+    var hints = new BasicHttpResponse(103);
+    hints.setHeader("Link", "</index>; rel=preload");
+    try (var response = open(200, 3, true, 5000, hints)) {
+      assertEquals(200, response.getCode());
+      assertFalse(response.containsHeader("Link"));
+      consumer.consume(ByteBuffer.wrap(new byte[] {1, 2, 3}));
+      consumer.streamEnd(List.of());
+      assertArrayEquals(new byte[] {1, 2, 3}, response.getEntity().getContent().readAllBytes());
+    }
+  }
+
   @SuppressWarnings("unchecked")
-  private ClassicHttpResponse open(int status, int length, boolean body, int timeout) throws Exception {
+  private ClassicHttpResponse open(int status, int length, boolean body, int timeout,
+      BasicHttpResponse... interim) throws Exception {
     var client = mock(CloseableHttpAsyncClient.class);
     var target = new HttpHost("https", "example.invalid", 443);
     var context = HttpClientContext.create();
@@ -130,6 +159,7 @@ class StreamingAsyncResponseTest {
           exchange.whenComplete((ignored, cause) -> {
             if (exchange.isCancelled()) callback.cancelled();
           });
+          for (var hints : interim) consumer.informationResponse(hints, context);
           if (status != 0) {
             var head = new BasicHttpResponse(status);
             head.setHeader("Content-Length", length);

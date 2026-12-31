@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy.ResolvedHttpTarget;
 import com.github.klboke.kkrepo.server.support.FakeHttpProxyServer;
@@ -48,6 +49,17 @@ class ProxiedHttpClientFactoryTest {
     }
     for (String value : List.of("HTTP_2", "http2", "2", " HTTP/2 ")) {
       assertTrue(ProxiedHttpClientFactory.prefersHttp2(value));
+    }
+  }
+
+  @Test
+  void repositoryReadTransportRejectsWritesBeforeConnecting() throws Exception {
+    var destination = target("https://127.0.0.1/pkg");
+    try (var factory = new ProxiedHttpClientFactory(60000, 3000, 1000, OutboundTlsTrust.defaults(), "HTTP_2")) {
+      for (String method : List.of("POST", "PUT", "DELETE")) {
+        assertThrows(IllegalArgumentException.class, () -> factory.executeRepositoryRead(
+            "repo", null, method, destination, Map.of(), 1000));
+      }
     }
   }
 
@@ -429,6 +441,33 @@ class ProxiedHttpClientFactoryTest {
       assertTrue(server.targetAddressTypes().stream().allMatch(type -> type != 0x03),
           "SOCKS CONNECT must use a policy-approved IP, not ask the proxy to resolve a domain: "
               + server.targetAddressTypes());
+    } finally {
+      server.stop();
+    }
+  }
+
+  @Test
+  void http2PreferencePreservesSocksRoutingAndPropagatesConnectFailures() throws Exception {
+    var server = RecordingSocksServer.acceptingAny();
+    server.start();
+    try (var factory = new ProxiedHttpClientFactory(60000, 3000, 1000, OutboundTlsTrust.defaults(), "HTTP_2")) {
+      var settings = Map.of("outboundProxyType", "SOCKS5", "outboundProxyHost", "127.0.0.1",
+          "outboundProxyPort", Integer.toString(server.port()));
+      assertEquals(OutboundProxyConfig.Mode.OVERRIDE, OutboundProxyConfig.mode(settings));
+      var proxy = OutboundProxyConfig.fromAttributes(settings);
+      var target = proxyTarget("https://artifact.invalid/pkg");
+      // RFC 1928 CONNECT replies must reach the caller, even with ALPN enabled for direct reads.
+      var errors = List.of("general SOCKS server failure", "connection not allowed by ruleset",
+          "network unreachable", "host unreachable", "connection refused", "TTL expired",
+          "command not supported", "address type not supported", "unknown reply code 9");
+      for (int i = 0; i < errors.size(); i++) {
+        server.connectReply = (byte) (i + 1);
+        IOException error = assertThrows(IOException.class, () ->
+            factory.executeRepositoryRead("repo", proxy, "GET", target, Map.of(), 3000));
+        assertTrue(error.getMessage().contains(errors.get(i)), error::getMessage);
+      }
+      assertFalse(server.targetHosts().isEmpty());
+      assertTrue(server.targetHosts().stream().allMatch("artifact.invalid"::equals));
     } finally {
       server.stop();
     }
@@ -979,6 +1018,7 @@ class ProxiedHttpClientFactoryTest {
     private ServerSocket serverSocket;
     private Thread thread;
     private volatile boolean running;
+    private volatile byte connectReply;
 
     RecordingSocksServer(String expectedUser, String expectedPass) {
       this.expectedUser = expectedUser;
@@ -1121,8 +1161,8 @@ class ProxiedHttpClientFactoryTest {
         }
         in.read();
         in.read();
-        // Reply success (IPv4 0.0.0.0:0), then close so the client's HTTP read fails.
-        out.write(new byte[] {0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
+        // Default to success (IPv4 0.0.0.0:0), then close after the handshake.
+        out.write(new byte[] {0x05, connectReply, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
         out.flush();
       } catch (IOException ignored) {
       }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.klboke.kkrepo.core.BlobReference;
 import com.github.klboke.kkrepo.core.http.OutboundTlsTrust;
+import com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics;
 import com.github.klboke.kkrepo.server.runtime.proxy.HttpRemoteFetcher;
 import com.github.klboke.kkrepo.server.runtime.proxy.OutboundProxyConfig;
 import com.github.klboke.kkrepo.server.runtime.proxy.ProxiedHttpClientFactory;
@@ -15,6 +16,7 @@ import com.github.klboke.kkrepo.storage.s3.S3BlobStoreConfig;
 import com.github.klboke.kkrepo.storage.s3.S3ClientFactory;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -229,6 +231,30 @@ class OutboundTlsIntegrationTest {
       // Even at the same IP and port, another authority needs its own TLS handshake.
       org.mockito.Mockito.when(target.uri()).thenReturn(URI.create(upstream.url("other.invalid", "/")));
       verify(false, () -> enabled.executeRepositoryRead("test", null, "GET", target, Map.of(), 3000));
+    }
+  }
+
+  @Test
+  void negotiatedReadsRecordOneOutcomePerRequestIncludingRedirects() throws Exception {
+    var metrics = new SimpleMeterRegistry();
+    try (var upstream = dualProtocol(server);
+         var enabled = new ProxiedHttpClientFactory(60000, 3000, 1000, bundle(firstCa), "HTTP_2")) {
+      var client = new HttpRemoteFetcher(new OutboundRequestPolicy(false, "localhost"),
+          new KkRepoMetrics(metrics), enabled, 5, 5, 5, 5, 0);
+      try (var result = client.fetch(HttpRemoteFetcher.Request.get(upstream.url("localhost", "/redirect")))) {
+        assertEquals("HTTP/2.0", result.header("X-Protocol"));
+        result.body().readAllBytes();
+      }
+      assertThrows(HttpRemoteFetcher.RemoteRequestRejectedException.class, () ->
+          client.fetch(HttpRemoteFetcher.Request.get(upstream.url("localhost", "/blocked"))));
+      var requests = metrics.get("kkrepo_proxy_remote_requests_total").tag("remote_host", "localhost");
+      assertEquals(1.0, requests.tags("status", "200", "outcome", "success").counter().count());
+      assertEquals(1.0, metrics.get("kkrepo_proxy_remote_requests_total")
+          .tags("remote_host", "localhost", "status", "0", "outcome", "error").counter().count());
+      assertEquals(2, metrics.get("kkrepo_proxy_remote_duration").timers().stream()
+          .mapToLong(io.micrometer.core.instrument.Timer::count).sum());
+    } finally {
+      metrics.close();
     }
   }
 
