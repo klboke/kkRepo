@@ -249,6 +249,7 @@ Before upgrading:
 - Test the new version in a staging environment using production-like data shape.
 - Verify Flyway migrations.
 - Run representative client pulls and pushes.
+- Review [Docker read selectors](repository-guides/docker-oci.md#check-docker-read-selectors-before-upgrading). Matching Registry V2 request paths can narrow or broaden the access granted by existing image-name expressions.
 - For Composer / PHP, upload a hosted archive and run group `composer install --prefer-dist`, then verify `packages.json`, p2 metadata, dist downloads, HTTP Basic, and lock replay.
 - For Terraform, upload a hosted module/provider and run Terraform 0.13 plus the current stable `terraform init` through a group; verify the proxied provider, SHA256SUMS, detached signature, lock file, and URL-token redaction in diagnostics.
 - For Ansible, build and publish a collection with Ansible 2.9 and current ansible-core, then install its dependency through a group; verify duplicate-version rejection, proxy install, artifact SHA-256, import-task recovery, and reads through another replica.

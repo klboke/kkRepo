@@ -43,6 +43,8 @@ Group 范围内的权限作用于 Group URL，不会自动授予成员仓库直�
 
 操作权限沿用协议入口既有映射，包括通用 `PUT → edit`（新文件也一样）。完整映射见[安全模型](security-model.md)。对请求指向仓库根路径的上传 API，路径检查无法提前推断尚未从请求体解析出的包坐标，配置时需要验证实际入口。
 
+Docker 拉取按每个 Registry V2 请求路径匹配，预览按已存储的资产路径匹配。升级前请查看 [Docker 读取规则和改写示例](repository-guides/docker-oci.md#升级前检查-docker-读取规则)。
+
 ## API 与预览边界
 
 选择器管理采用 Nexus REST 路径：
