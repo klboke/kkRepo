@@ -99,7 +99,7 @@ class DockerRegistryAuthorizationTest {
         eq("library/alpine"), eq("pull"), any()))
         .thenReturn(Optional.of(new DockerAuthService.BearerAuthentication(subject, false)));
     var permission = new RepositoryPermission(
-        runtime.name(), RepositoryFormat.DOCKER, "library/alpine", PermissionAction.READ);
+        runtime.name(), RepositoryFormat.DOCKER, "/v2/library/alpine/manifests/latest", PermissionAction.READ);
     when(access.decide(principal, permission))
         .thenReturn(allowed ? AccessDecision.allow() : AccessDecision.deny("no read"));
     when(hosted.getManifest(runtime, "library/alpine", "latest", false)).thenReturn(DockerResponse.noBody(200));

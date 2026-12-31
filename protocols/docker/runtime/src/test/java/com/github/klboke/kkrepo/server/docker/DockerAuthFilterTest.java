@@ -352,6 +352,40 @@ class DockerAuthFilterTest {
     assertEquals(200, response.getStatus());
   }
 
+  @ParameterizedTest
+  @CsvSource({
+      "true, HEAD, app/manifests/latest",
+      "false, GET, app/manifests/digest",
+      "true, GET, app/blobs/digest",
+      "false, HEAD, team/app/blobs/digest",
+      "true, GET, team/app/tags/list",
+      "false, GET, team/app/referrers/digest"
+  })
+  void pullChecksRepositoryRelativeV2Path(boolean connector, String method, String resource) throws Exception {
+    String suffix = resource.replace("digest", "sha256:" + "a".repeat(64));
+    String image = suffix.startsWith("team/") ? "team/app" : "app";
+    RepositoryRuntime runtime = dockerProxy("registry");
+    when(registry.resolve("registry")).thenReturn(Optional.of(runtime));
+    when(authService.authenticateBearer(any(), eq("reader"), eq(runtime.id()), eq("registry"),
+        eq(image), eq("pull"), any())).thenReturn(userBearer(subject));
+    var expected = new RepositoryPermission("registry", RepositoryFormat.DOCKER, "/v2/" + suffix,
+        PermissionAction.READ);
+    when(accessDecisionService.decide(eq(permissionSubject), any())).thenAnswer(call ->
+        expected.equals(call.getArgument(1)) ? AccessDecision.allow() : AccessDecision.deny("wrong path"));
+    var filter = new DockerAuthFilter(registry, authService, mock(RepositorySessionAuthentication.class),
+        accessDecisionService, forwardedHeaderPolicy);
+    String route = connector ? "/v2/" : "/v2/registry/";
+    var request = new MockHttpServletRequest(method, route + suffix.replace(":", "%3A"));
+    if (connector) {
+      request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "registry");
+    }
+    request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer reader");
+    var response = new MockHttpServletResponse();
+    filter.doFilter(request, response, new MockFilterChain());
+    assertEquals(200, response.getStatus());
+    assertEquals(expected, capturedPermission());
+  }
+
   @Test
   void scannerNamedUserSourceStillRequiresRepositoryPermission() throws Exception {
     RepositoryRuntime runtime = dockerProxy("docker-live-proxy");

@@ -122,6 +122,31 @@ prefix `/v2/` in `docker pull`, `docker tag`, or `docker push` arguments. Global
 Docker tags from the shared database, including existing tags, with repository and content-selector
 permissions applied. Search by image name, tag, or manifest digest; deleted tags disappear.
 
+## Allow pulls of root images only
+
+To allow `app:1.0` and exclude `team/app:1.0`, grant only `read` on the target repository with this
+[content selector](../content-selectors.md).
+
+```text
+format == "docker" and (
+  path =~ "^/v2/[^/]+/(manifests|blobs)/[^/]+$" or
+  path =~ "^/docker/manifests/[^/]+/sha256/[^/]+$"
+)
+```
+
+The first rule matches manifest requests by tag or digest, image configurations and layers.
+Both dedicated connectors and shared routes use the repository-relative `/v2/<image>/...` path.
+The shared route removes the repository prefix before matching. The second rule matches stored
+manifests in the preview. The registry checks each manifest and blob request separately. A successful
+`docker login` only confirms authentication. Pulls need no additional `browse` grant. This example
+does not grant tag listing, push or delete access.
+
+On upgrade, review read selectors that matched bare image names. For example, use
+`path =^ "/v2/team/"` for pulls under `team/`. Sign in again and verify after upgrading all replicas.
+For anonymous pulls, assign the role to the anonymous account and enable anonymous access.
+Review all roles, including the default role for signed-in users. Repository-wide read permissions
+from other roles remain effective.
+
 ## Push and pull through one group connector
 
 In **Group members**, move a direct Docker hosted member to the top, then select it under
