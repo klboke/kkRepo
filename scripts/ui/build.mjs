@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { assertNoUnresolvedImports, expandCssImports } from "./css.mjs";
+import { assertNoUnresolvedImports, expandCssImports, normalizeLineEndings } from "./css.mjs";
 
 const tooling = dirname(fileURLToPath(import.meta.url));
 const root = resolve(tooling, "../..");
@@ -13,7 +13,7 @@ const moduleDir = join(root, app + "-ui");
 const ui = join(moduleDir, "src/main/ui");
 const out = join(moduleDir, "target/generated-ui/META-INF/resources", app);
 const work = join(moduleDir, "target/ui-tools");
-const read = path => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+const read = path => normalizeLineEndings(readFileSync(path, "utf8"));
 const digest = data => createHash("sha256").update(data).digest("hex").slice(0, 16);
 
 // Independent Maven reactors (and parallel builds of Admin and Browse) own their install.
