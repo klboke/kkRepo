@@ -99,6 +99,46 @@ class AdminUiControllerTest {
   }
 
   @Test
+  void rootRedirectAddsTheServletContextPathOnce() {
+    AdminUiController controller = new AdminUiController(
+        new StubAuthenticationService(Optional.empty()),
+        new StubSecurityService(AccessDecision.deny("missing")),
+        new ForwardedHeaderPolicy("10.0.0.1"));
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    request.setScheme("http");
+    request.setServerName("kkrepo.internal");
+    request.setServerPort(8080);
+    request.setRemoteAddr("10.0.0.1");
+    request.setContextPath("/kkrepo");
+    request.addHeader("X-Forwarded-Proto", "https");
+    request.addHeader("X-Forwarded-Host", "nexus.example.com");
+    request.addHeader("X-Forwarded-Port", "443");
+
+    assertEquals(
+        "redirect:https://nexus.example.com/kkrepo/browse/", controller.index(request));
+  }
+
+  @Test
+  void rootRedirectMountsTheWorkspaceRouteUnderAConflictingContextPath() {
+    AdminUiController controller = new AdminUiController(
+        new StubAuthenticationService(Optional.empty()),
+        new StubSecurityService(AccessDecision.deny("missing")),
+        new ForwardedHeaderPolicy("10.0.0.1"));
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    request.setScheme("http");
+    request.setServerName("kkrepo.internal");
+    request.setServerPort(8080);
+    request.setRemoteAddr("10.0.0.1");
+    request.setContextPath("/browse");
+    request.addHeader("X-Forwarded-Proto", "https");
+    request.addHeader("X-Forwarded-Host", "nexus.example.com");
+    request.addHeader("X-Forwarded-Port", "443");
+
+    assertEquals(
+        "redirect:https://nexus.example.com/browse/browse/", controller.index(request));
+  }
+
+  @Test
   void rootRedirectPreservesTrustedIpv6ForwardedPort() throws Exception {
     AdminUiController controller = new AdminUiController(
         new StubAuthenticationService(Optional.empty()),

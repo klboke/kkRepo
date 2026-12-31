@@ -50,6 +50,7 @@ public class OidcLoginController {
   private final OutboundRequestPolicy outboundPolicy;
   private final ProxiedHttpClientFactory transportFactory;
   private final String externalBaseUrl;
+  private final ForwardedHeaderPolicy forwardedHeaderPolicy;
   private final SharedCache sharedCache;
   private final SecureRandom secureRandom = new SecureRandom();
 
@@ -59,6 +60,7 @@ public class OidcLoginController {
       ObjectMapper objectMapper,
       OutboundRequestPolicy outboundPolicy,
       ProxiedHttpClientFactory transportFactory,
+      ForwardedHeaderPolicy forwardedHeaderPolicy,
       SharedCache sharedCache,
       @Value("${kkrepo.security.external-base-url:}") String externalBaseUrl) {
     this.authenticationService = authenticationService;
@@ -66,6 +68,8 @@ public class OidcLoginController {
     this.outboundPolicy = outboundPolicy;
     this.transportFactory = java.util.Objects.requireNonNull(
         transportFactory, "transportFactory");
+    this.forwardedHeaderPolicy = java.util.Objects.requireNonNull(
+        forwardedHeaderPolicy, "forwardedHeaderPolicy");
     this.sharedCache = sharedCache;
     this.externalBaseUrl = asString(externalBaseUrl);
   }
@@ -101,7 +105,8 @@ public class OidcLoginController {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     authenticationService.storeSessionSubject(request, authenticated);
-    response.sendRedirect(safeReturnTo(request, returnTo));
+    response.sendRedirect(
+        forwardedHeaderPolicy.redirectLocation(request, safeReturnTo(request, returnTo)));
   }
 
   @GetMapping("/oidc/login")
@@ -171,7 +176,7 @@ public class OidcLoginController {
     session.removeAttribute(OIDC_STATE_ATTRIBUTE);
     String returnTo = safeReturnTo(request, asString(session.getAttribute(OIDC_RETURN_TO_ATTRIBUTE)));
     session.removeAttribute(OIDC_RETURN_TO_ATTRIBUTE);
-    response.sendRedirect(returnTo);
+    response.sendRedirect(forwardedHeaderPolicy.redirectLocation(request, returnTo));
   }
 
   @GetMapping("/logout")
@@ -180,7 +185,8 @@ public class OidcLoginController {
       HttpServletResponse response,
       @RequestParam(name = "returnTo", required = false) String returnTo) throws IOException {
     authenticationService.clearSessionSubject(request);
-    response.sendRedirect(safeReturnTo(request, returnTo));
+    response.sendRedirect(
+        forwardedHeaderPolicy.redirectLocation(request, safeReturnTo(request, returnTo)));
   }
 
   private SecurityRealmRecord activeOidcRealm() {

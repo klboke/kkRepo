@@ -132,6 +132,19 @@ public class ForwardedHeaderPolicy implements ApplicationUrls.Origin {
     return scheme + "://" + authority;
   }
 
+  /**
+   * Resolve a mounted local redirect target against the trusted external origin when the immediate
+   * peer is a trusted proxy, so servlet containers do not expand relative locations using the
+   * backend HTTP connection's scheme, host and port. The target must already carry the servlet
+   * mount (see {@code ApplicationUrls.path}); it is returned unchanged for untrusted peers.
+   */
+  public String redirectLocation(HttpServletRequest request, String location) {
+    if (!trusted(request)) {
+      return location;
+    }
+    return serverBaseUrl(request) + location;
+  }
+
   private static int explicitHostPort(HttpServletRequest request) {
     String host = request.getHeader("Host");
     if (host == null) return -1;

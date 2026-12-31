@@ -76,6 +76,7 @@ public class AdminUiController {
     if (!forwardedHeaderPolicy.trusted(request)) {
       return "redirect:" + path;
     }
-    return "redirect:" + ApplicationUrls.absolute(request, forwardedHeaderPolicy, path);
+    return "redirect:" + forwardedHeaderPolicy.redirectLocation(
+        request, ApplicationUrls.path(request, path));
   }
 }
