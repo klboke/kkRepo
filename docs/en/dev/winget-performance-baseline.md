@@ -2,11 +2,48 @@
 
 [中文](../../zh/dev/winget-performance-baseline.md) · [Design and acceptance criteria](winget-repository-design.md) · [Usage](../repository-guides/winget.md)
 
-## Scope
+## 100,000 packages and simultaneous downloads
+
+On 2026-12-31 we compared [7068e8a02](https://github.com/klboke/kkRepo/commit/7068e8a023d063323241600d5a15bf3bb6e26fbe) with [ce95b2d9a](https://github.com/klboke/kkRepo/commit/ce95b2d9a959bb72f025dc8a1bec8669123856e0) on the same isolated databases. Each cell shows **before → after**. Times are HTTP milliseconds. Medians pool successful requests across rounds. The two 8-client rows use nearest-rank p95 and successful requests per second.
+
+| Operation | MySQL 8.0.46 | PostgreSQL 16.15 |
+| --- | ---: | ---: |
+| Missing tag, 16 simultaneous requests, new term each round, median | 25,171 → 1,382 | 13,787 → 170 |
+| Missing tag, 16 simultaneous requests, repeated term, median | 25,171 → 31 | 13,787 → 21 |
+| Exact ID, 8 clients, p95 / req/s | 33.94 / 280 → 34.26 / 297 | 130.57 / 88 → 20.77 / 475 |
+| First 20 substring matches, 8 clients, p95 / req/s | 41.73 / 234 → 31.83 / 299 | 23.25 / 417 → 23.80 / 429 |
+| Proxy traversal, 2,000 IDs in 20 pages | 9,512 → 1,435 | 9,107 → 1,191 |
+| Three group pages with a 10-page proxy | 847 → 632 | 843 → 580 |
+| First 2 MiB installer GET, 16 clients, median | 811 → 811 | 867 → 765 |
+| First manifest GET, 16 clients, median | 759 → 282 | 552 → 239 |
+| 50 versions with `Market=US`, median | 250 → 30 | 247 → 22 |
+
+### What changed
+
+- **Hosted.** The control scanned on every request, so it supplies the same 48-request baseline for both tag rows. The original review saw 25 MySQL timeouts in 48 requests. Our separate control returned 48 HTTP 204 responses, the slowest in 29.995 seconds. Both optimized runs returned 48 of 48 correct 204 responses per database. In a further burst of 16 distinct new tags all returned 204, with medians of 2,587 ms and 269 ms respectively.
+- **SQL.** On a cold absent tag, component queries fell from 2,382 to one and rows sent to Java from 307,140 to zero. A last-ID substring took three queries returning six rows. MySQL still examined 300,000 versions for the miss. A cold dense query now makes two component queries instead of one. Hot candidates are bounded by repository revision and idle time. PostgreSQL used `idx_component_repo_name` with full equality and the matching expression. [Plans for both engines](../performance/winget/scale-plans.txt) show a PostgreSQL SQL-only change from 37.075 to 0.069 ms.
+- **Pagination.** Clients alternated replicas. A cacheable 20-page traversal required 40 origin POSTs instead of 400. Each replica built the ordered view once. A group of 10,000 hosted and 2,000 remote IDs returned all 12,000 in 120 pages on each engine with 40 POSTs. The first request still reads all upstream pages to account for unordered IDs, later versions and permissions. Even `MaximumResults=1` required 20 POSTs for 20 pages. The 65-page probes still returned 503 after 64 calls. Uncacheable summaries require a rebuild on each page.
+- **Cold fills.** Each round split 16 downloads across two replicas. MySQL used 8, 16 and 16 origin GETs and as many MinIO PUTs before the change. PostgreSQL used 16 each round. Both now use one GET and one PUT each round for each cold installer and each cold manifest. Warm reads used neither. The main gain for the first installer was lower origin traffic. A cold HEAD still downloads and verifies the file.
+- **Objects.** After warming the full manifest followed by the US manifest, eight alternating US hits read 50 objects in total, down from 800. The peer loaded its missing batch once. The other hits made no object requests. Each returned manifest retained the requested ID, version count and installer digest. We checked the SHA-256 of each downloaded installer.
+
+### Test conditions and replay
+
+Each database used two Java 25.0.3 JVMs with three active processors, 768 MiB heaps and 20 connections each. Both databases ran on Docker tmpfs on the same Intel i9-9880H Mac with 64 GiB RAM. Each hosted catalog had one published sample and synthetic component rows with all search fields, three versions per ID and no synthetic blobs. The origin delayed pages by 15 ms, cold manifests by 150 ms and files by 300 ms. The proxies used real MinIO storage. These are local probes with possible host contention. They do not establish WAN or Native capacity or complete the M5 matrix.
+
+[Control samples](../performance/winget/scale-7068e8a02.jsonl) · [Optimized samples](../performance/winget/scale-ce95b2d9a.jsonl). The `load` phase has 96 samples per 8-client ID or early substring query. `stress` repeats a missing tag for three rounds. In `cold`, rounds 1–3 use one new tag per round and round 4 uses 16 different tags. Each file burst uses a fresh ID. Page counts are single traversals. One control request received 502 while the fixture was restarting, with zero origin calls. The `restart` record is separate from the complete rerun.
+
+To replay the key scenarios, use the disposable replicas and `perf` repository described below. Point proxy `remote` to the loopback fixture, use a dedicated S3 store, enable anonymous reads and use positive metadata and content TTLs. The API seed below creates actual assets and takes more space than the component-only search fixture. Omit `--minio` if the isolated MinIO request metrics are unavailable. The [probe](../../../scripts/perf/winget-scale.py) leaves positive entries in the test proxy.
+
+```sh
+python3 scripts/perf/winget-rest.py "$A" "$B" --database "$DB" --port "$PORT" --size 100000 --seed
+python3 scripts/perf/winget-scale.py "$A" "$B" --port "$PORT" --rounds 3 --minio "$MINIO_ENDPOINT"
+```
+
+## Previous 10,000-package baseline
 
 Compare `473a2ce7` and `708942b4` with ordinary components, assets and blobs. Publish 10,000 packages with three versions each through the API. Two JVMs share each database and a test file store. Reads use anonymous access. The local macOS host has an Intel i9-9880H and 64 GiB of RAM. Each Java 25 instance uses three active processors and a 570 MiB heap limit. PostgreSQL 16.15 and MySQL 8.0.46 run on Docker tmpfs. Test one engine at a time.
 
-These HTTP measurements cover full manifest reads from a controlled origin with a 20 ms delay per GET. Installer transfer time, production object storage, WAN latency, Native runtime and the 100,000-package target need separate measurements.
+These HTTP measurements cover full manifest reads from a controlled origin with a 20 ms delay per GET. This earlier run excluded installer transfer time, production object storage, WAN latency, Native runtime and the 100,000-package catalog.
 
 ## Cache and search
 

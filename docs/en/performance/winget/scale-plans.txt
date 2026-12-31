@@ -1,0 +1,67 @@
+MySQL 8.0.46
+EXPLAIN ANALYZE SELECT * FROM component WHERE repository_id=7 AND name='bench.p099999' ORDER BY version;
+-> Sort: `component`.version  (cost=1.05 rows=3) (actual time=0.534..0.535 rows=3 loops=1)
+    -> Filter: (`component`.`name` = 'bench.p099999')  (cost=1.05 rows=3) (actual time=0.0606..0.0802 rows=3 loops=1)
+        -> Index lookup on component using idx_component_repo_name (repository_id=7, name='bench.p099999')  (cost=1.05 rows=3) (actual time=0.0588..0.0776 rows=3 loops=1)
+
+
+PostgreSQL 16.15
+EXPLAIN (ANALYZE,BUFFERS) SELECT * FROM component WHERE repository_id=7 AND name='bench.p099999' ORDER BY version;
+EXPLAIN (ANALYZE,BUFFERS) SELECT * FROM component WHERE repository_id=7 AND left(name,191)=left('bench.p099999',191) AND name='bench.p099999' ORDER BY version;
+EXPLAIN (ANALYZE,BUFFERS) SELECT * FROM component WHERE repository_id=6 AND name='bench.p009999' ORDER BY version;
+                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------
+ Gather Merge  (cost=33065.74..33065.98 rows=2 width=1166) (actual time=31.161..37.025 rows=3 loops=1)
+   Workers Planned: 2
+   Workers Launched: 2
+   Buffers: shared hit=30079
+   ->  Sort  (cost=32065.72..32065.72 rows=1 width=1166) (actual time=28.367..28.368 rows=1 loops=3)
+         Sort Key: version
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=30079
+         Worker 0:  Sort Method: quicksort  Memory: 25kB
+         Worker 1:  Sort Method: quicksort  Memory: 25kB
+         ->  Parallel Seq Scan on component  (cost=0.00..32065.71 rows=1 width=1166) (actual time=20.613..28.310 rows=1 loops=3)
+               Filter: ((repository_id = 7) AND ((name)::text = 'bench.p099999'::text))
+               Rows Removed by Filter: 110074
+               Buffers: shared hit=30003
+ Planning:
+   Buffers: shared hit=446
+ Planning Time: 1.123 ms
+ Execution Time: 37.075 ms
+(18 rows)
+
+                                                                 QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=12.00..12.01 rows=1 width=1166) (actual time=0.048..0.049 rows=3 loops=1)
+   Sort Key: version
+   Sort Method: quicksort  Memory: 27kB
+   Buffers: shared hit=7
+   ->  Index Scan using idx_component_repo_name on component  (cost=0.42..11.99 rows=1 width=1166) (actual time=0.041..0.042 rows=3 loops=1)
+         Index Cond: ((repository_id = 7) AND ("left"((name)::text, 191) = 'bench.p099999'::text))
+         Filter: ((name)::text = 'bench.p099999'::text)
+         Buffers: shared hit=7
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.246 ms
+ Execution Time: 0.069 ms
+(12 rows)
+
+                                                                       QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=31741.31..31741.32 rows=1 width=1166) (actual time=8.740..8.741 rows=3 loops=1)
+   Sort Key: version
+   Sort Method: quicksort  Memory: 27kB
+   Buffers: shared hit=2753
+   ->  Bitmap Heap Scan on component  (cost=319.53..31741.30 rows=1 width=1166) (actual time=8.734..8.735 rows=3 loops=1)
+         Recheck Cond: (repository_id = 6)
+         Filter: ((name)::text = 'bench.p009999'::text)
+         Rows Removed by Filter: 29997
+         Heap Blocks: exact=2728
+         Buffers: shared hit=2753
+         ->  Bitmap Index Scan on idx_component_repository_format  (cost=0.00..319.52 rows=29747 width=0) (actual time=1.092..1.092 rows=30000 loops=1)
+               Index Cond: (repository_id = 6)
+               Buffers: shared hit=25
+ Planning Time: 0.093 ms
+ Execution Time: 8.775 ms
+(15 rows)
