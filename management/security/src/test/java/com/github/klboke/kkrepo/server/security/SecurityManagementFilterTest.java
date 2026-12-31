@@ -398,6 +398,54 @@ class SecurityManagementFilterTest {
   }
 
   @Test
+  void internalUiBrowserNavigationsUseTrustedForwardedOriginWhenUnauthenticated() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
+    RecordingSecurityService security = new RecordingSecurityService(AccessDecision.allow());
+    SecurityManagementFilter filter = filter(authentication, security, false, "10.0.0.1");
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("GET", "/internal/blob-stores", Map.of(
+            "Sec-Fetch-Mode", "navigate",
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), Map.of(), "10.0.0.1"),
+        response.proxy(),
+        chain);
+
+    assertEquals(1, authentication.calls);
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_FOUND, response.status);
+    assertEquals("https://mirror.example.com:8443/browse/?login=1#browse/welcome", response.redirect);
+    assertEquals(null, response.headers.get("WWW-Authenticate"));
+  }
+
+  @Test
+  void internalUiBrowserNavigationsAddTheServletContextPathOnce() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
+    RecordingSecurityService security = new RecordingSecurityService(AccessDecision.allow());
+    SecurityManagementFilter filter = filter(authentication, security, false, "10.0.0.1");
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("GET", "/kkrepo/internal/blob-stores", Map.of(
+            "Sec-Fetch-Mode", "navigate",
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), Map.of(), "10.0.0.1", "/kkrepo"),
+        response.proxy(),
+        chain);
+
+    assertEquals(1, authentication.calls);
+    assertEquals(0, chain.calls);
+    assertEquals(HttpServletResponse.SC_FOUND, response.status);
+    assertEquals("https://mirror.example.com:8443/kkrepo/browse/?login=1#browse/welcome",
+        response.redirect);
+  }
+
+  @Test
   void internalUiBrowserNavigationsRedirectToWelcomeWhenUnauthenticated() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
     RecordingSecurityService security = new RecordingSecurityService(AccessDecision.allow());
@@ -886,10 +934,19 @@ class SecurityManagementFilterTest {
       SecurityAuthenticationService authentication,
       SecurityManagementService security,
       boolean legacyUiEnabled) {
+    return filter(authentication, security, legacyUiEnabled, "");
+  }
+
+  private static SecurityManagementFilter filter(
+      SecurityAuthenticationService authentication,
+      SecurityManagementService security,
+      boolean legacyUiEnabled,
+      String trustedProxies) {
     return new SecurityManagementFilter(
         authentication,
         security,
-        new NexusLegacyUiCompatibility(legacyUiEnabled));
+        new NexusLegacyUiCompatibility(legacyUiEnabled),
+        new ForwardedHeaderPolicy(trustedProxies));
   }
 
   private static AuthenticatedSubject subject(String userId) {
@@ -911,6 +968,25 @@ class SecurityManagementFilterTest {
 
   private static HttpServletRequest request(
       String method, String uri, Map<String, String> headers, Map<String, String> parameters) {
+    return request(method, uri, headers, parameters, null);
+  }
+
+  private static HttpServletRequest request(
+      String method,
+      String uri,
+      Map<String, String> headers,
+      Map<String, String> parameters,
+      String remoteAddr) {
+    return request(method, uri, headers, parameters, remoteAddr, "");
+  }
+
+  private static HttpServletRequest request(
+      String method,
+      String uri,
+      Map<String, String> headers,
+      Map<String, String> parameters,
+      String remoteAddr,
+      String contextPath) {
     Map<String, Object> attributes = new LinkedHashMap<>();
     return (HttpServletRequest) Proxy.newProxyInstance(
         SecurityManagementFilterTest.class.getClassLoader(),
@@ -918,8 +994,9 @@ class SecurityManagementFilterTest {
         (proxy, invoked, args) -> switch (invoked.getName()) {
           case "getMethod" -> method;
           case "getRequestURI" -> uri;
-          case "getContextPath" -> "";
+          case "getContextPath" -> contextPath;
           case "getHeader" -> headers.get(String.valueOf(args[0]));
+          case "getRemoteAddr" -> remoteAddr;
           case "getParameter" -> parameters.get(String.valueOf(args[0]));
           case "getDispatcherType" -> DispatcherType.REQUEST;
           case "getAttribute" -> attributes.get(String.valueOf(args[0]));

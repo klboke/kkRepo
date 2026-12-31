@@ -207,6 +207,36 @@ class ForwardedHeaderPolicyTest {
     assertEquals(expected, new ForwardedHeaderPolicy("10.0.0.1").serverBaseUrl(request));
   }
 
+  @Test
+  void redirectLocationUsesTrustedExternalOriginAndContextPath() {
+    var request = request("10.0.0.1");
+    request.setContextPath("/kkrepo");
+    request.removeHeader("X-Forwarded-Host");
+    request.removeHeader("X-Forwarded-Port");
+    request.addHeader("X-Forwarded-Host", "registry.example.com:8443");
+    request.addHeader("X-Forwarded-Port", "8443");
+    assertEquals("https://registry.example.com:8443/kkrepo/browse/",
+        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, "/browse/"));
+    assertEquals("/browse/", new ForwardedHeaderPolicy("").redirectLocation(request, "/browse/"));
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "/browse/ | /kkrepo/browse/",
+      "/browse/?q=java#browse/welcome | /kkrepo/browse/?q=java#browse/welcome",
+      "/kkrepo/browse/?q=java#browse/welcome | /kkrepo/browse/?q=java#browse/welcome",
+      "/kkrepo | /kkrepo",
+      "/kkrepo?q=java | /kkrepo?q=java",
+      "/kkrepo#browse/welcome | /kkrepo#browse/welcome",
+      "/kkrepo2/browse/ | /kkrepo/kkrepo2/browse/"
+  })
+  void redirectLocationAddsTheContextPathOnlyOnce(String target, String expected) {
+    var request = request("10.0.0.1");
+    request.setContextPath("/kkrepo");
+    assertEquals("https://registry.example.com" + expected,
+        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, target));
+  }
+
   private static MockHttpServletRequest request(String remote) {
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setRemoteAddr(remote);

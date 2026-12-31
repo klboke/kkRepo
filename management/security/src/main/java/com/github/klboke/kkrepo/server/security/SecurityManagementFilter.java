@@ -1,7 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.auth.AccessDecision;
-import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,14 +26,18 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   private final SecurityAuthenticationService authenticationService;
   private final SecurityManagementService securityService;
   private final NexusLegacyUiCompatibility legacyUi;
+  private final ForwardedHeaderPolicy forwardedHeaderPolicy;
 
   public SecurityManagementFilter(
       SecurityAuthenticationService authenticationService,
       SecurityManagementService securityService,
-      NexusLegacyUiCompatibility legacyUi) {
+      NexusLegacyUiCompatibility legacyUi,
+      ForwardedHeaderPolicy forwardedHeaderPolicy) {
     this.authenticationService = authenticationService;
     this.securityService = securityService;
     this.legacyUi = legacyUi;
+    this.forwardedHeaderPolicy = java.util.Objects.requireNonNull(
+        forwardedHeaderPolicy, "forwardedHeaderPolicy");
   }
 
   @Override
@@ -298,7 +301,7 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   private void challenge(HttpServletRequest request, HttpServletResponse response) throws IOException {
     String uri = SecurityRequestPath.matchingPath(request);
     if (shouldRedirectToWelcome(request, uri)) {
-      response.sendRedirect(ApplicationUrls.path(request, AUTH_REQUIRED_WELCOME));
+      response.sendRedirect(forwardedHeaderPolicy.redirectLocation(request, AUTH_REQUIRED_WELCOME));
       return;
     }
     if (shouldSendBasicChallenge(request, uri)) {

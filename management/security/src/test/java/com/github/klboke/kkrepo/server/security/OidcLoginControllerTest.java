@@ -366,6 +366,126 @@ class OidcLoginControllerTest {
   }
 
   @Test
+  void logoutRedirectsToTrustedForwardedOrigin() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.logout(
+        request(session, Map.of(), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1"),
+        response.proxy(),
+        null);
+
+    assertEquals("https://mirror.example.com:8443/browse/#browse/welcome", response.redirect);
+  }
+
+  @Test
+  void basicLoginRedirectsToTrustedForwardedOrigin() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    AuthenticatedSubject subject = new AuthenticatedSubject(
+        "Local",
+        "admin",
+        "local",
+        null,
+        new PermissionSubject("Local", "admin", Set.of("nx-admin"), null));
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.basicLogin(
+        request(session, Map.of(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1"),
+        response.proxy(),
+        "/admin/#security-users");
+
+    assertEquals("https://mirror.example.com:8443/admin/#security-users", response.redirect);
+  }
+
+  @Test
+  void logoutPreservesTheServletContextPrefixInReturnTo() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.logout(
+        request(session, Map.of(), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1", "/kkrepo"),
+        response.proxy(),
+        "/kkrepo/browse/?q=java#browse/welcome");
+
+    assertEquals(
+        "https://mirror.example.com:8443/kkrepo/browse/?q=java#browse/welcome", response.redirect);
+  }
+
+  @Test
+  void logoutFallsBackToTheMountedWelcomeWhenReturnToOmitsTheServletContext() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.logout(
+        request(session, Map.of(), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1", "/kkrepo"),
+        response.proxy(),
+        "/browse/?q=java#browse/welcome");
+
+    assertEquals("https://mirror.example.com:8443/kkrepo/browse/#browse/welcome",
+        response.redirect);
+  }
+
+  @Test
+  void basicLoginPreservesTheServletContextPrefixInReturnTo() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    AuthenticatedSubject subject = new AuthenticatedSubject(
+        "Local",
+        "admin",
+        "local",
+        null,
+        new PermissionSubject("Local", "admin", Set.of("nx-admin"), null));
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.basicLogin(
+        request(session, Map.of(AuthenticatedSubject.REQUEST_ATTRIBUTE, subject), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1", "/kkrepo"),
+        response.proxy(),
+        "/kkrepo/admin/#security-users");
+
+    assertEquals(
+        "https://mirror.example.com:8443/kkrepo/admin/#security-users", response.redirect);
+  }
+
+  @Test
   void logoutClearsSessionAndSuppressesCachedBasicCredentials() throws Exception {
     SessionState session = new SessionState();
     session.attributes.put(AuthenticatedSubject.SESSION_ATTRIBUTE, new AuthenticatedSubject(
@@ -516,11 +636,20 @@ class OidcLoginControllerTest {
       SecurityAuthenticationService authentication,
       OutboundRequestPolicy outboundPolicy,
       String externalBaseUrl) {
+    return controller(authentication, outboundPolicy, "", externalBaseUrl);
+  }
+
+  private OidcLoginController controller(
+      SecurityAuthenticationService authentication,
+      OutboundRequestPolicy outboundPolicy,
+      String trustedProxies,
+      String externalBaseUrl) {
     return new OidcLoginController(
         authentication,
         new ObjectMapper(),
         outboundPolicy,
         transportFactory,
+        new ForwardedHeaderPolicy(trustedProxies),
         null,
         externalBaseUrl);
   }
@@ -534,6 +663,23 @@ class OidcLoginControllerTest {
   }
 
   private static HttpServletRequest request(SessionState session, Map<String, Object> requestAttributes) {
+    return request(session, requestAttributes, Map.of(), "127.0.0.1");
+  }
+
+  private static HttpServletRequest request(
+      SessionState session,
+      Map<String, Object> requestAttributes,
+      Map<String, String> headers,
+      String remoteAddr) {
+    return request(session, requestAttributes, headers, remoteAddr, "");
+  }
+
+  private static HttpServletRequest request(
+      SessionState session,
+      Map<String, Object> requestAttributes,
+      Map<String, String> headers,
+      String remoteAddr,
+      String contextPath) {
     return (HttpServletRequest) Proxy.newProxyInstance(
         OidcLoginControllerTest.class.getClassLoader(),
         new Class<?>[] {HttpServletRequest.class},
@@ -548,8 +694,9 @@ class OidcLoginControllerTest {
           case "getScheme" -> "http";
           case "getServerName" -> "127.0.0.1";
           case "getServerPort" -> 18090;
-          case "getContextPath" -> "";
-          case "getHeader" -> null;
+          case "getContextPath" -> contextPath;
+          case "getHeader" -> headers.get(String.valueOf(args[0]));
+          case "getRemoteAddr" -> remoteAddr;
           case "getDispatcherType" -> DispatcherType.REQUEST;
           case "toString" -> "OidcLoginRequest";
           default -> primitiveDefault(invoked.getReturnType());

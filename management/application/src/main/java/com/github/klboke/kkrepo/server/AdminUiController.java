@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server;
 
-import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
 import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
@@ -73,9 +72,6 @@ public class AdminUiController {
   }
 
   private String redirect(HttpServletRequest request, String path) {
-    if (!forwardedHeaderPolicy.trusted(request)) {
-      return "redirect:" + path;
-    }
-    return "redirect:" + ApplicationUrls.absolute(request, forwardedHeaderPolicy, path);
+    return "redirect:" + forwardedHeaderPolicy.redirectLocation(request, path);
   }
 }
