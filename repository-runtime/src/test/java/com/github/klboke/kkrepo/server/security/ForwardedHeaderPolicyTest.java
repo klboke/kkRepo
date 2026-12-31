@@ -106,6 +106,12 @@ class ForwardedHeaderPolicyTest {
   }
 
   @Test
+  void unresolvableExactProxyEntryFallsBackToRawValue() {
+    ForwardedHeaderPolicy policy = new ForwardedHeaderPolicy("bad host");
+    assertFalse(policy.trusted(request("127.0.0.1")));
+  }
+
+  @Test
   void preservesHostnameResolutionForExactProxyEntries() throws Exception {
     assertTrue(new ForwardedHeaderPolicy("localhost")
         .trusted(request(InetAddress.getByName("localhost").getHostAddress())));

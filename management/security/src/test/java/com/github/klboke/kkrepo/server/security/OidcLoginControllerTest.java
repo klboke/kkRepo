@@ -486,6 +486,45 @@ class OidcLoginControllerTest {
   }
 
   @Test
+  void passwordLoginRejectsMissingCommand() {
+    OidcLoginController controller = controller(new StubAuthenticationService());
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class, () ->
+        controller.passwordLogin(request(new SessionState()), null));
+
+    assertTrue(error.getStatusCode().isSameCodeAs(org.springframework.http.HttpStatus.UNAUTHORIZED));
+  }
+
+  @Test
+  void basicLoginRejectsMissingAuthenticatedSubject() {
+    OidcLoginController controller = controller(new StubAuthenticationService());
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class, () ->
+        controller.basicLogin(request(new SessionState()), new ResponseState().proxy(), "/browse/"));
+
+    assertTrue(error.getStatusCode().isSameCodeAs(org.springframework.http.HttpStatus.UNAUTHORIZED));
+  }
+
+  @Test
+  void callbackRejectsErrorParameter() {
+    OidcLoginController controller = controller(new StubAuthenticationService());
+
+    ResponseStatusException error = assertThrows(ResponseStatusException.class, () ->
+        controller.callback(
+            request(new SessionState()),
+            new ResponseState().proxy(),
+            null,
+            null,
+            null,
+            null,
+            "access_denied",
+            null));
+
+    assertTrue(error.getStatusCode().isSameCodeAs(org.springframework.http.HttpStatus.UNAUTHORIZED));
+    assertEquals("access_denied", error.getReason());
+  }
+
+  @Test
   void logoutClearsSessionAndSuppressesCachedBasicCredentials() throws Exception {
     SessionState session = new SessionState();
     session.attributes.put(AuthenticatedSubject.SESSION_ATTRIBUTE, new AuthenticatedSubject(
