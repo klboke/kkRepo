@@ -46,6 +46,8 @@ import org.bouncycastle.openpgp.PGPUtil;
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Opt-in APT contract against a live Nexus reference and kkRepo candidate. */
 class AptRepositoryBlackBoxCompatibilityTest {
@@ -211,7 +213,7 @@ class AptRepositoryBlackBoxCompatibilityTest {
   private static void assertWildcardProxy(AdminEndpoint admin, String name, String blobStore)
       throws Exception {
     String path = "/service/rest/v1/repositories/apt/proxy";
-    var body = proxyBody(name, "https://deb.debian.org/debian/", blobStore, true, "*");
+    var body = proxyBody(name, "https://deb.debian.org/debian/", blobStore, true, "*", 1440, 60);
     Exchange created = send(admin.request(path).header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))));
     assertEquals(201, created.status(), created::text);
@@ -234,8 +236,10 @@ class AptRepositoryBlackBoxCompatibilityTest {
     assertEquals(Boolean.toString(enforce), apt.path("enforceDistribution").asText());
   }
 
-  @Test
-  void proxySha256OnlyIndexAndEncodedPackagePathsMatchNexusWhenConfigured() throws Exception {
+  @ParameterizedTest
+  @CsvSource({"-1, 0", "0, -1"})
+  void proxySha256OnlyIndexAndEncodedPackagePathsMatchNexusWhenConfigured(
+      int contentAge, int metadataAge) throws Exception {
     Config config = configured();
     String repository = "apt-proxy-path-" + UUID.randomUUID().toString().substring(0, 8);
     String host = CompatDefaults.setting("compat.apt.upstreamHost", "APT_COMPAT_UPSTREAM_HOST")
@@ -268,13 +272,16 @@ class AptRepositoryBlackBoxCompatibilityTest {
     Map<String, byte[]> resources = new LinkedHashMap<>(packages);
     resources.put("dists/bookworm/Release", releaseBytes);
     resources.put("dists/bookworm/main/binary-amd64/Packages", indexBytes);
+    var packageRequests = new java.util.concurrent.atomic.AtomicInteger();
     upstream.createContext("/linux/debian/", exchange -> {
       try (exchange) {
+        if (exchange.getRequestURI().getPath().endsWith(".deb")) packageRequests.incrementAndGet();
         byte[] body = resources.get(exchange.getRequestURI().getPath()
             .substring("/linux/debian/".length()));
         if (body == null) {
           exchange.sendResponseHeaders(404, -1);
         } else {
+          // Always return the full body so revalidating a projected .deb exercises replacement.
           exchange.getResponseHeaders().set("Content-Type", exchange.getRequestURI().getPath().endsWith(".deb")
               ? "application/vnd.debian.binary-package" : "text/plain");
           exchange.getResponseHeaders().set("Content-Length", Integer.toString(body.length));
@@ -289,9 +296,11 @@ class AptRepositoryBlackBoxCompatibilityTest {
     });
     upstream.start();
     try (var access = allowAptFixtureHost(config.nexusAdmin(), host)) {
-      createProxy(config.nexusAdmin(), repository, remote, config.nexusBlobStore(), true);
+      createProxy(config.nexusAdmin(), repository, remote, config.nexusBlobStore(), true,
+          contentAge, metadataAge);
       if (!config.referenceOnly()) {
-        createProxy(config.candidateAdmin(), repository, remote, config.candidateBlobStore(), false);
+        createProxy(config.candidateAdmin(), repository, remote, config.candidateBlobStore(), false,
+            contentAge, metadataAge);
       }
       for (String path : List.of("dists/bookworm/Release", "dists/bookworm/main/binary-amd64/Packages")) {
         Exchange reference = send(config.nexus(repository).request(path).GET());
@@ -303,20 +312,21 @@ class AptRepositoryBlackBoxCompatibilityTest {
           assertArrayEquals(reference.body(), candidate.body());
         }
       }
+      var endpoints = config.referenceOnly() ? List.of(config.nexus(repository))
+          : List.of(config.nexus(repository), config.candidate(repository));
       int index = 0;
       for (var entry : packages.entrySet()) {
         // Each spelling starts cold, with a distinct package, before checking cached aliases.
         String spelling = List.of("~", "%7e", "%7E").get(index++);
         String path = entry.getKey().replace("~", spelling);
-        assertPackageHttp(config.nexus(repository), path, entry.getValue());
-        if (!config.referenceOnly()) {
-          assertPackageHttp(config.candidate(repository), path, entry.getValue());
-        }
-        for (String alias : List.of("~", "%7e", "%7E")) {
-          assertPackageHttp(config.nexus(repository), entry.getKey().replace("~", alias), entry.getValue());
-          if (!config.referenceOnly()) {
-            assertPackageHttp(config.candidate(repository), entry.getKey().replace("~", alias), entry.getValue());
+        for (Endpoint endpoint : endpoints) {
+          assertPackageHttp(endpoint, path, entry.getValue());
+          int coldRequests = packageRequests.get();
+          for (String alias : List.of("~", "%7e", "%7E")) {
+            assertPackageHttp(endpoint, entry.getKey().replace("~", alias), entry.getValue());
           }
+          assertEquals(contentAge == 0, packageRequests.get() > coldRequests,
+              "Unexpected .deb revalidation for " + endpoint.base() + "/" + path);
         }
       }
     } finally {
@@ -329,9 +339,9 @@ class AptRepositoryBlackBoxCompatibilityTest {
   }
 
   private static void createProxy(
-      AdminEndpoint admin, String repository, String remote, String blobStore, boolean nexus)
-      throws Exception {
-    var body = proxyBody(repository, remote, blobStore, nexus, "bookworm");
+      AdminEndpoint admin, String repository, String remote, String blobStore, boolean nexus,
+      int contentAge, int metadataAge) throws Exception {
+    var body = proxyBody(repository, remote, blobStore, nexus, "bookworm", contentAge, metadataAge);
     Exchange created = send(admin.request(nexus
             ? "/service/rest/v1/repositories/apt/proxy" : "/internal/repositories")
         .header("Content-Type", "application/json")
@@ -340,20 +350,22 @@ class AptRepositoryBlackBoxCompatibilityTest {
   }
 
   private static Map<String, Object> proxyBody(
-      String repository, String remote, String blobStore, boolean nexus, String distribution) {
+      String repository, String remote, String blobStore, boolean nexus, String distribution,
+      int contentAge, int metadataAge) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("name", repository);
     body.put("online", true);
     if (nexus) {
       body.put("apt", Map.of("distribution", distribution, "flat", false));
       body.put("storage", Map.of("blobStoreName", blobStore, "strictContentTypeValidation", true));
-      body.put("proxy", Map.of("remoteUrl", remote, "contentMaxAge", 1440, "metadataMaxAge", 60));
+      body.put("proxy", Map.of("remoteUrl", remote, "contentMaxAge", contentAge, "metadataMaxAge", metadataAge));
       body.put("negativeCache", Map.of("enabled", false, "timeToLive", 1));
       body.put("httpClient", Map.of("blocked", false, "autoBlock", false));
     } else {
       body.put("recipe", "apt-proxy");
       body.put("blobStoreName", blobStore);
-      body.put("proxy", Map.of("remoteUrl", remote, "autoBlock", false, "streamingEnabled", true));
+      body.put("proxy", Map.of("remoteUrl", remote, "contentMaxAgeMinutes", contentAge,
+          "metadataMaxAgeMinutes", metadataAge, "autoBlock", false, "streamingEnabled", true));
       body.put("apt", Map.of("distribution", distribution, "flat", false,
           "metadataMode", "PASSTHROUGH"));
     }

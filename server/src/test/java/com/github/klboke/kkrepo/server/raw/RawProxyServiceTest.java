@@ -375,6 +375,22 @@ class RawProxyServiceTest {
   }
 
   @Test
+  void packagesStayFreshWhenOnlyMetadataExpires() {
+    Fixture fixture = fixture();
+    RepositoryRuntime runtime = runtime(RepositoryType.PROXY, -1, 0);
+    CachedAssetMetadata cached = snapshot(Instant.EPOCH);
+    String path = "pool/d/demo/demo_1.0_amd64.deb";
+    RepositoryResponse expected = RepositoryResponse.noBody(200);
+    when(fixture.cache.find(eq(runtime.id()), eq(path), any())).thenReturn(Optional.of(cached));
+    when(fixture.reader.serveSnapshot(cached, true, path, "ATTACHMENT")).thenReturn(expected);
+
+    assertSame(expected, fixture.service.getAssetFromUrlHidden(
+        runtime, path, runtime.proxyRemoteUrl() + path, true));
+
+    verify(fixture.proxyStateDao, never()).isBlocked(eq(runtime.id()), any());
+  }
+
+  @Test
   void pinnedAssetsUseMetadataMaxAgeWithTheContentServingPath() {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 1, 60);
@@ -452,7 +468,7 @@ class RawProxyServiceTest {
   }
 
   @Test
-  void coldPinnedAssetsSupportEveryComponentBinding() throws Exception {
+  void coldProxyAssetsSupportEveryComponentBinding() throws Exception {
     Fixture fixture = fixture();
     RepositoryRuntime runtime = runtime(RepositoryType.PROXY, 60);
     BlobStorage storage = mock(BlobStorage.class);
@@ -513,6 +529,8 @@ class RawProxyServiceTest {
         runtime, asset.path(), "https://upstream.example.test/demo.conda", true));
     assertSame(expected, fixture.service.getMetadataFromUrlHidden(
         runtime, asset.path(), "https://upstream.example.test/demo.conda", true));
+    assertSame(expected, fixture.service.getAssetFromUrlHidden(
+        runtime, asset.path(), "https://upstream.example.test/demo.conda", true));
     assertSame(expected, fixture.service.getPinnedAssetFromUrlWithComponentAtBrowsePath(
         runtime, "main/noarch/demo-1.0-0.conda",
         "https://upstream.example.test/demo-1.0-0.conda", component,
@@ -526,7 +544,7 @@ class RawProxyServiceTest {
         eq(runtime), eq(storage), eq(1L), eq(asset.path()), any(),
         eq("application/octet-stream"), any(), eq("proxy"),
         isNull(), eq(true));
-    verify(fixture.writer).writeHidden(
+    verify(fixture.writer, times(2)).writeHidden(
         eq(runtime), eq(storage), eq(1L), eq(asset.path()), any(),
         eq("application/octet-stream"), any(), eq("proxy"),
         isNull(), eq(true));
