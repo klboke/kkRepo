@@ -5,7 +5,7 @@
   // loaded on demand from login/assets/i18n/<language>.js.
   const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
   const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
-  const DICTIONARY_BASE = "/login/assets/i18n/";
+  const DICTIONARY_BASE = (globalThis.kkrepoContextPath || "") + "/login/assets/i18n/";
   const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261224-cleanup-download";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";

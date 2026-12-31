@@ -18,12 +18,13 @@ module.exports = function assertSharedScriptOrder(page) {
   const base = resolve(__dirname, "../../", `${page}-ui/target/generated-ui/META-INF/resources/${page}`);
   const html = readFileSync(resolve(base, "index.html"), "utf8");
   const scripts = [...html.matchAll(/<script (?:type="module" )?src="([^"]+)"/g)].map((match) => match[1]);
-  const csrfIndex = scripts.findIndex((src) => src.startsWith("/login/assets/csrf-fetch.js?"));
+  const csrfIndex = scripts.findIndex((src) => src.startsWith("../login/assets/csrf-fetch.js?"));
+  const themeIndex = scripts.findIndex((src) => src.startsWith("../login/assets/ui-theme.js?"));
   const safeReturnToIndex = scripts.findIndex((src) =>
-    src.startsWith("/login/assets/safe-return-to.js?"));
-  const confirmationIndex = scripts.findIndex((src) => src.startsWith("/login/assets/delete-confirmation.js?"));
+    src.startsWith("../login/assets/safe-return-to.js?"));
+  const confirmationIndex = scripts.findIndex((src) => src.startsWith("../login/assets/delete-confirmation.js?"));
   const consumerIndex = scripts.findIndex((src) => src.includes(`/assets/${page}.js?`));
-  assert.ok(csrfIndex >= 0 && csrfIndex < consumerIndex);
+  assert.ok(csrfIndex >= 0 && csrfIndex < themeIndex && themeIndex < consumerIndex);
   assert.ok(safeReturnToIndex >= 0 && safeReturnToIndex < consumerIndex);
   assert.ok(confirmationIndex >= 0 && confirmationIndex < consumerIndex);
   const source = readFileSync(resolve(base, `assets/${page}.js`), "utf8");

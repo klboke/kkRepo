@@ -16,6 +16,7 @@ import com.github.klboke.kkrepo.server.repositories.RepositoryService;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.AdminBootstrapCommand;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.RoleCommand;
 import com.github.klboke.kkrepo.server.security.SecurityPayloads.UserCommand;
+import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -54,7 +55,7 @@ class ManagementPathSecurityRuntimeTest {
   static void start() {
     DATABASE.start();
     context = new SpringApplicationBuilder(KkRepoApplication.class).profiles("test").run(
-        "--server.port=0", "--management.server.port=0", "--server.servlet.context-path=/kkrepo",
+        "--server.port=0", "--management.server.port=0", "--KKREPO_CONTEXT_PATH=/kkrepo",
         "--spring.datasource.url=" + DATABASE.getJdbcUrl(),
         "--spring.datasource.username=" + DATABASE.getUsername(),
         "--spring.datasource.password=" + DATABASE.getPassword(),
@@ -91,6 +92,59 @@ class ManagementPathSecurityRuntimeTest {
   }
 
   @Test
+  void mountedWorkspacesKeepTheQueryAndResolveAssetsInsideTheApplication() throws Exception {
+    for (String workspace : List.of("browse", "admin")) {
+      String query = "?returnTo=%2Fkkrepo%2Fadmin%2F";
+      var bare = send("GET", "/" + workspace + query, "admin", "", null);
+      assertEquals(302, bare.statusCode());
+      assertEquals(baseUrl + "/" + workspace + "/" + query,
+          bare.uri().resolve(bare.headers().firstValue("Location").orElseThrow()).toString());
+      var page = send("GET", "/" + workspace + "/", "admin", "", null);
+      assertEquals(200, page.statusCode());
+      var assets = java.util.regex.Pattern.compile("(?:src|href)=\"([^\"]+/assets/[^\"]+)\"")
+          .matcher(page.body());
+      int count = 0;
+      while (assets.find()) {
+        URI asset = page.uri().resolve(assets.group(1));
+        assertTrue(asset.toString().startsWith(baseUrl + "/"), asset.toString());
+        assertEquals(200, client.send(HttpRequest.newBuilder(asset).GET().build(),
+            HttpResponse.BodyHandlers.discarding()).statusCode(), asset.toString());
+        count++;
+      }
+      assertTrue(count > 0);
+    }
+    var anonymous = send("GET", "/admin/", null, "", null);
+    assertEquals(baseUrl + "/browse/?login=1#browse/welcome",
+        anonymous.uri().resolve(anonymous.headers().firstValue("Location").orElseThrow()).toString());
+    var navigation = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/internal/blob-stores"))
+        .header("Sec-Fetch-Mode", "navigate").GET().build(), HttpResponse.BodyHandlers.discarding());
+    assertEquals(baseUrl + "/browse/?login=1#browse/welcome",
+        navigation.uri().resolve(navigation.headers().firstValue("Location").orElseThrow()).toString());
+  }
+
+  @Test
+  void mountedLoginReturnsOnlyToTheCurrentApplication() throws Exception {
+    String target = "/kkrepo/admin/#admin/repository/repositories";
+    var mapper = new ObjectMapper();
+    try (var browser = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
+      for (String returnTo : List.of(target, "/admin/", "/kkrepo-other/", "/kkrepo/../another/")) {
+        var session = browser.send(HttpRequest.newBuilder(URI.create(baseUrl + "/internal/security/session"))
+            .GET().build(), HttpResponse.BodyHandlers.discarding());
+        String csrf = session.headers().firstValue(CsrfProtectionFilter.CSRF_HEADER).orElseThrow();
+        String body = mapper.writeValueAsString(Map.of("username", "admin", "password", PASSWORD,
+            "returnTo", returnTo));
+        var login = HttpRequest.newBuilder(URI.create(baseUrl + "/internal/security/login"))
+            .header(CsrfProtectionFilter.CSRF_HEADER, csrf).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var response = browser.send(login, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertEquals(returnTo.equals(target) ? target : "/kkrepo/browse/#browse/welcome",
+            mapper.readTree(response.body()).path("returnTo").asText());
+      }
+    }
+  }
+
+  @Test
   void componentUploadPersistsContentOnlyForAnAuthorizedWriter() throws Exception {
     context.getBean(BlobStoresController.class).create(new BlobStoreRequest(
         "upload-files", "file", "file", null, null, null, null, storage.resolve("uploads").toString(),
@@ -112,8 +166,15 @@ class ManagementPathSecurityRuntimeTest {
     assertTrue(denied.body().contains("Not authorized for requested path '/sample.txt'"), denied.body());
     assertTrue(assets.findAssetByPath(repository.id(), "sample.txt").isEmpty());
     assertEquals(204, send("POST", path, "admin", body, type).statusCode());
-    assertEquals("sample content", send("GET", "/repository/" + repository.name() + "/sample.txt",
-        "admin", "", null).body());
+    String route = "/repository/" + repository.name();
+    assertEquals("sample content", send("GET", route + "/sample.txt", "admin", "", null).body());
+    assertTrue(send("GET", "/internal/repositories?purpose=admin", "admin", "", null).body()
+        .contains("\"url\":\"/kkrepo" + route + "/\""));
+    assertTrue(send("GET", "/service/rest/v1/repositories", "admin", "", null).body()
+        .contains("\"url\":\"" + baseUrl + route + "\""));
+    String index = "/service/rest/repository/browse/" + repository.name() + "/";
+    assertTrue(send("GET", index, "admin", "", null).body()
+        .contains("href=\"/kkrepo" + route + "/sample.txt\""));
   }
 
   @ParameterizedTest

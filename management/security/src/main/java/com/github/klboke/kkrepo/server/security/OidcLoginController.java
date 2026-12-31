@@ -87,7 +87,7 @@ public class OidcLoginController {
         .authenticateCredentials(command.username(), command.password())
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication failed"));
     authenticationService.storeSessionSubject(request, authenticated);
-    return new LoginResult(safeReturnTo(command.returnTo()));
+    return new LoginResult(safeReturnTo(request, command.returnTo()));
   }
 
   @GetMapping("/basic/login")
@@ -100,7 +100,7 @@ public class OidcLoginController {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     authenticationService.storeSessionSubject(request, authenticated);
-    response.sendRedirect(safeReturnTo(returnTo));
+    response.sendRedirect(safeReturnTo(request, returnTo));
   }
 
   @GetMapping("/oidc/login")
@@ -115,7 +115,7 @@ public class OidcLoginController {
     String state = randomToken();
     HttpSession session = request.getSession(true);
     session.setAttribute(OIDC_STATE_ATTRIBUTE, state);
-    session.setAttribute(OIDC_RETURN_TO_ATTRIBUTE, safeReturnTo(returnTo));
+    session.setAttribute(OIDC_RETURN_TO_ATTRIBUTE, safeReturnTo(request, returnTo));
 
     Map<String, String> params = new LinkedHashMap<>();
     params.put("response_type", "code");
@@ -168,7 +168,7 @@ public class OidcLoginController {
     }
     authenticationService.storeSessionSubject(request, authenticated.get());
     session.removeAttribute(OIDC_STATE_ATTRIBUTE);
-    String returnTo = safeReturnTo(asString(session.getAttribute(OIDC_RETURN_TO_ATTRIBUTE)));
+    String returnTo = safeReturnTo(request, asString(session.getAttribute(OIDC_RETURN_TO_ATTRIBUTE)));
     session.removeAttribute(OIDC_RETURN_TO_ATTRIBUTE);
     response.sendRedirect(returnTo);
   }
@@ -179,7 +179,7 @@ public class OidcLoginController {
       HttpServletResponse response,
       @RequestParam(name = "returnTo", required = false) String returnTo) throws IOException {
     authenticationService.clearSessionSubject(request);
-    response.sendRedirect(safeReturnTo(returnTo));
+    response.sendRedirect(safeReturnTo(request, returnTo));
   }
 
   private SecurityRealmRecord activeOidcRealm() {
@@ -344,22 +344,25 @@ public class OidcLoginController {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
-  private static String safeReturnTo(String returnTo) {
+  private static String safeReturnTo(HttpServletRequest request, String returnTo) {
+    String context = request.getContextPath();
+    String fallback = context + DEFAULT_RETURN_TO;
     String value = asString(returnTo);
     if (value == null
         || !value.startsWith("/")
         || value.startsWith("//")
         || value.indexOf('\\') >= 0
         || value.codePoints().anyMatch(Character::isISOControl)) {
-      return DEFAULT_RETURN_TO;
+      return fallback;
     }
     try {
       URI target = URI.create(value);
       return target.isAbsolute() || target.getRawAuthority() != null
-          ? DEFAULT_RETURN_TO
+          || !target.normalize().getRawPath().startsWith(context + "/")
+          ? fallback
           : value;
     } catch (IllegalArgumentException exception) {
-      return DEFAULT_RETURN_TO;
+      return fallback;
     }
   }
 

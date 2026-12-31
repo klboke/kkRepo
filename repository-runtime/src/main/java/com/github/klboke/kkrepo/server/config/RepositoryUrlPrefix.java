@@ -40,9 +40,19 @@ public final class RepositoryUrlPrefix implements ServletContextInitializer {
     return (configured instanceof String value ? value : DEFAULT) + "/";
   }
 
-  /** For URL projections during a servlet request. No mutable static or cross-request state. */
+  /** Browser-facing paths include the servlet mount. Route matching uses path(request) instead. */
   public static String currentPath() {
-    return path(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
-        ? attrs.getRequest() : null);
+    HttpServletRequest request = currentRequest();
+    return request == null ? path(null) : request.getContextPath() + path(request);
+  }
+
+  public static String currentContextPath() {
+    HttpServletRequest request = currentRequest();
+    return request == null ? "" : request.getContextPath();
+  }
+
+  private static HttpServletRequest currentRequest() {
+    return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
+        ? attrs.getRequest() : null;
   }
 }

@@ -539,7 +539,7 @@ public class DockerRegistryController {
         && !runtime.dockerConnectorPublicUrl().isBlank()) {
       return trimTrailingSlash(runtime.dockerConnectorPublicUrl());
     }
-    return forwardedHeaderPolicy.serverBaseUrl(request);
+    return forwardedHeaderPolicy.serverBaseUrl(request) + request.getContextPath();
   }
 
   private static String trimTrailingSlash(String value) {

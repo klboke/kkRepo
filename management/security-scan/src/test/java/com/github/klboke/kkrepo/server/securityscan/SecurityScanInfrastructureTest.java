@@ -571,7 +571,8 @@ class SecurityScanInfrastructureTest {
   void rendersRepositoryAndDockerPolicyFailures() {
     ArtifactDownloadPolicyAdvice advice = new ArtifactDownloadPolicyAdvice();
     HttpServletRequest docker = mock(HttpServletRequest.class);
-    when(docker.getRequestURI()).thenReturn("/v2/library/demo/manifests/latest");
+    when(docker.getContextPath()).thenReturn("/kkrepo");
+    when(docker.getRequestURI()).thenReturn("/kkrepo/v2/library/demo/manifests/latest");
 
     var pending =
         advice.blocked(new ArtifactPolicyException(PolicyDecision.BLOCK_PENDING, 12), docker);

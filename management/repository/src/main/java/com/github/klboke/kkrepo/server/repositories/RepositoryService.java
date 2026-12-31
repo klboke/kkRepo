@@ -21,6 +21,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryCleanupBindings;
 import com.github.klboke.kkrepo.server.catalog.RepositoryQueries;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
+import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.routingrules.RoutingRuleService;
 import com.github.klboke.kkrepo.core.RepositoryAttributes;
 import com.github.klboke.kkrepo.core.RepositoryAttributes.ConanOverrides;
@@ -1509,9 +1510,8 @@ public class RepositoryService implements RepositoryQueries {
     String blobStoreName = record.blobStoreId() == null
         ? null
         : blobStoreNames.get(record.blobStoreId());
-    String url = urlPrefix.endsWith("/")
-        ? urlPrefix + record.name() + "/"
-        : urlPrefix + "/" + record.name() + "/";
+    String url = RepositoryUrlPrefix.currentContextPath()
+        + (urlPrefix.endsWith("/") ? urlPrefix : urlPrefix + "/") + record.name() + "/";
 
     HostedSettings hosted = null;
     ProxySettings proxy = null;

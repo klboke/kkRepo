@@ -235,7 +235,8 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   }
 
   private String tokenRealm(HttpServletRequest request) {
-    return forwardedHeaderPolicy.serverBaseUrl(request) + "/service/rest/v1/docker/token";
+    return forwardedHeaderPolicy.serverBaseUrl(request) + request.getContextPath()
+        + "/service/rest/v1/docker/token";
   }
 
   private String service(HttpServletRequest request) {

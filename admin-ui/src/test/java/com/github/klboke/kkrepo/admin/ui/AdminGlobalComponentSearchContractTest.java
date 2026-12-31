@@ -16,7 +16,7 @@ class AdminGlobalComponentSearchContractTest {
     String index = resource("/META-INF/resources/admin/index.html");
     String translations = resource("/META-INF/resources/login/assets/ui-i18n.js");
 
-    assertTrue(index.contains("data-global-component-search action=\"/browse/\""));
+    assertTrue(index.contains("data-global-component-search action=\"../browse/\""));
     assertTrue(index.indexOf("class=\"top-spacer\"")
         < index.indexOf("<form class=\"global-component-search\""));
     assertTrue(index.contains("placeholder=\"Search components\""));

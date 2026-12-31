@@ -11,7 +11,9 @@
     }
     try {
       const resolved = new URL(target, window.location.origin);
-      return resolved.origin === window.location.origin ? target : fallback;
+      const context = window.kkrepoContextPath || "";
+      return resolved.origin === window.location.origin && resolved.pathname.startsWith(context + "/")
+        ? target : fallback;
     } catch {
       return fallback;
     }

@@ -1,3 +1,4 @@
+import { contextPath } from "#ui-shared/context-path.js";
 import { responseMessage } from "../shell/http.js";
 import { AUTH_SNAPSHOT_KEY, adminBootstrapStatus } from "../shell/session.js";
 
@@ -79,7 +80,7 @@ async function submitAdminBootstrap(event) {
       body: JSON.stringify({
         username: `${adminBootstrapStatus?.source || "Local"}/${adminBootstrapStatus?.userId || "admin"}`,
         password,
-        returnTo: "/admin/#admin/repository/repositories",
+        returnTo: `${contextPath}/admin/#admin/repository/repositories`,
       }),
     });
     if (!loginResponse.ok) {
@@ -88,7 +89,7 @@ async function submitAdminBootstrap(event) {
     const loginResult = await loginResponse.json();
     sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
     setAdminBootstrapStatus("Administrator created.", "ok");
-    window.location.href = loginResult.returnTo || "/admin/#admin/repository/repositories";
+    window.location.href = loginResult.returnTo || `${contextPath}/admin/#admin/repository/repositories`;
   } catch (error) {
     setAdminBootstrapStatus(error.message || "Administrator setup failed.", "error");
     submitButton.disabled = false;

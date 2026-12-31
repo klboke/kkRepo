@@ -107,6 +107,20 @@ If the default ports are already in use, override them before startup:
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | KKREPO_HTTP_PORT=19190 KKREPO_MANAGEMENT_PORT=19191 bash
 ```
 
+## Deploy under a shared domain
+
+Set `KKREPO_CONTEXT_PATH=/kkrepo` on every application replica and restart them. Quickstart Compose also reads this variable from `.env`. The default is `/`. Use a leading slash and omit the trailing slash for other values. The Spring Boot setting `server.servlet.context-path` (environment variable `SERVER_SERVLET_CONTEXT_PATH`) still works and takes precedence when set explicitly.
+
+| Entry point | Example with `/kkrepo` |
+| --- | --- |
+| Browse and Admin | `/kkrepo/browse/` and `/kkrepo/admin/` |
+| Repository API | `/kkrepo/service/rest/v1/repositories` |
+| Maven client URL | `https://example.org/kkrepo/repository/maven-public/` |
+
+`kkrepo.compatibility.repository-url-prefix` only controls the repository segment. Setting it to `/packages` gives `/kkrepo/packages/maven-public/`. Keep the context out of repository names and stored asset paths. Update existing client URLs and bookmarks when moving a deployment. The separate management port keeps `/actuator/health`.
+
+See [Nginx and Docker routing](nginx-reverse-proxy.md#application-context-path) for proxy rules and OIDC callback configuration.
+
 ## Source Local Quick Start
 
 Create a local database and account:

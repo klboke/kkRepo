@@ -52,8 +52,9 @@ class RepositoryContentControllerAlpineTest {
     AlpineService alpine = mock(AlpineService.class);
     RepositoryProtocolController controller = controller(runtimes(runtime), alpine);
 
-    ResponseEntity<StreamingResponseBody> get = controller.get(
-        "alpine", request("GET", "/repository/alpine/"));
+    MockHttpServletRequest mounted = request("GET", "/kkrepo/repository/alpine/");
+    mounted.setContextPath("/kkrepo");
+    ResponseEntity<StreamingResponseBody> get = controller.get("alpine", mounted);
     ByteArrayOutputStream output = new ByteArrayOutputStream();
     get.getBody().writeTo(output);
     String html = output.toString(StandardCharsets.UTF_8);
@@ -63,8 +64,8 @@ class RepositoryContentControllerAlpineTest {
     assertTrue(html.contains("<span class=\"description\">alpine</span>"));
     assertTrue(html.contains("This alpine " + type.name().toLowerCase()
         + " repository is not directly browseable at this URL."));
-    assertTrue(html.contains("href=\"/browse/#browse/browse:alpine\""));
-    assertTrue(html.contains("/service/rest/repository/browse/alpine/"));
+    assertTrue(html.contains("href=\"/kkrepo/browse/#browse/browse:alpine\""));
+    assertTrue(html.contains("/kkrepo/service/rest/repository/browse/alpine/"));
 
     ResponseEntity<Void> head = controller.head(
         "alpine", request("HEAD", "/repository/alpine/"));

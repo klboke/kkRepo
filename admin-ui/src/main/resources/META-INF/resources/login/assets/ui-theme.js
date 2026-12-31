@@ -25,7 +25,7 @@
   }
 
   function stylesheetHref(theme, version = "20260826-nexus-a11y-1") {
-    return `/browse/assets/themes/${encodeURIComponent(theme)}.css?v=${version}`;
+    return `${globalThis.kkrepoContextPath || ""}/browse/assets/themes/${encodeURIComponent(theme)}.css?v=${version}`;
   }
 
   function bind(documentRef, windowRef) {

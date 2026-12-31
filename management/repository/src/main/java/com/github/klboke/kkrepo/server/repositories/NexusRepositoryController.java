@@ -143,7 +143,7 @@ public class NexusRepositoryController {
   }
 
   private static String origin(HttpServletRequest request) {
-    return ServletUriComponentsBuilder.fromContextPath(request).build().toUriString();
+    return ServletUriComponentsBuilder.fromContextPath(request).replacePath(null).build().toUriString();
   }
 
   private static AuthenticatedSubject subject(HttpServletRequest request) {

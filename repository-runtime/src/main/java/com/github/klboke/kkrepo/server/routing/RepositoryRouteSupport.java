@@ -304,7 +304,7 @@ public final class RepositoryRouteSupport {
         escapeHtml(type),
         escapeHtml(request.getContextPath().isBlank() ? "" : request.getContextPath()),
         escapeHtml(runtime.name()),
-        escapeHtml(serverBaseUrl(request)),
+        escapeHtml(serverBaseUrl(request) + request.getContextPath()),
         escapeHtml(runtime.name()));
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {

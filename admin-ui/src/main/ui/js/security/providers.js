@@ -1,3 +1,4 @@
+import { contextPath } from "#ui-shared/context-path.js";
 import {
   clearRequiredFieldErrors,
   markInputValidity,
@@ -26,7 +27,7 @@ const securityProviderAttributes = { ldap: {}, oidc: {} };
 function applyOriginAwarePlaceholders() {
   const oidcRedirectUri = document.getElementById("security-oidc-redirect-uri");
   if (oidcRedirectUri) {
-    oidcRedirectUri.placeholder = `${window.location.origin}/internal/security/oidc/callback`;
+    oidcRedirectUri.placeholder = `${window.location.origin}${contextPath}/internal/security/oidc/callback`;
   }
 }
 

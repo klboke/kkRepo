@@ -40,6 +40,7 @@ module.exports = function workspaceFixtures(app, toolsOwner = app) {
     }).join("\n") + "\n";
   }
   declarations.context = (globals = {}) => {
+    globals.contextPath ??= "";
     for (const namespace of ["listState", "catalogState", "fieldsState", "accessState", "sessionState", "formatsState", "runState"]) {
       globals[namespace] = globals[namespace] || globals;
     }

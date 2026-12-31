@@ -1,5 +1,6 @@
 (function () {
-  const DEFAULT_RETURN_TO = "/browse/#browse/welcome";
+  const contextPath = window.kkrepoContextPath || "";
+  const DEFAULT_RETURN_TO = contextPath + "/browse/#browse/welcome";
   let modal;
   let returnTo = DEFAULT_RETURN_TO;
 
@@ -68,7 +69,7 @@
     });
     modal.form.addEventListener("submit", submitPasswordLogin);
     modal.oidc.addEventListener("click", () => {
-      window.location.href = `/internal/security/oidc/login?returnTo=${encodeURIComponent(returnTo)}`;
+      window.location.href = `${contextPath}/internal/security/oidc/login?returnTo=${encodeURIComponent(returnTo)}`;
     });
     modal.oidcTab.addEventListener("click", () => setLoginMethod("oidc", { focus: true }));
     modal.passwordTab.addEventListener("click", () => setLoginMethod("password", { focus: true }));

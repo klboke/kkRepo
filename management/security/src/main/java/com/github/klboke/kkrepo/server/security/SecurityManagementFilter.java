@@ -297,7 +297,7 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   private void challenge(HttpServletRequest request, HttpServletResponse response) throws IOException {
     String uri = SecurityRequestPath.matchingPath(request);
     if (shouldRedirectToWelcome(request, uri)) {
-      response.sendRedirect(AUTH_REQUIRED_WELCOME);
+      response.sendRedirect(request.getContextPath() + AUTH_REQUIRED_WELCOME);
       return;
     }
     if (shouldSendBasicChallenge(request, uri)) {

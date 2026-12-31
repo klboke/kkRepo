@@ -24,7 +24,7 @@ class BrowseGlobalComponentSearchContractTest {
     String accountMenuStylesheet =
         resource("/META-INF/resources/browse/assets/account-menu.css");
 
-    assertTrue(index.contains("data-global-component-search action=\"/browse/\""));
+    assertTrue(index.contains("data-global-component-search action=\"../browse/\""));
     assertTrue(index.indexOf("class=\"top-spacer\"")
         < index.indexOf("<form class=\"global-component-search\""));
     assertTrue(index.contains("placeholder=\"Search components\""));

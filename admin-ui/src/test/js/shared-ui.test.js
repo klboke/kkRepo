@@ -8,11 +8,11 @@ const assertSharedScriptOrder = require("../../../../scripts/ui/assert-entrypoin
 const assets = resolve(__dirname, "../../main/resources/META-INF/resources/login/assets");
 const csrf = readFileSync(resolve(assets, "csrf-fetch.js"), "utf8");
 
-function csrfContext(cookie = "KKREPO_CSRF=first") {
+function csrfContext(cookie = "KKREPO_CSRF=first", mount = "") {
   const calls = [];
   const context = vm.createContext({
     URL, Headers,
-    document: { cookie },
+    document: { cookie, currentScript: { src: "https://repo.example" + mount + "/login/assets/csrf-fetch.js?v=1" } },
     window: {
       location: { origin: "https://repo.example" },
       fetch: (...args) => { calls.push(args); return Promise.resolve("response"); },
@@ -32,6 +32,30 @@ test("shared CSRF wrapper covers every mutating method and preserves caller head
     assert.equal(options.headers.get("Accept"), "application/json");
   }
   assert.deepEqual(headers, { Accept: "application/json" });
+});
+
+test("mounted workspaces scope their API calls and login return paths to the shared context", async () => {
+  for (const mount of ["", "/kkrepo", "/tools/kkrepo"]) {
+    const { context, calls } = csrfContext(undefined, mount);
+    assert.equal(context.window.kkrepoContextPath, mount);
+    for (const path of ["/internal/security/login", "/service/rest/v1/components?repository=one"]) {
+      await context.window.fetch(path, { method: "POST" });
+      assert.equal(calls.at(-1)[0], mount + path);
+      assert.equal(calls.at(-1)[1].headers.get("X-Nexus-Plus-CSRF-Token"), "first");
+    }
+    for (const path of [mount + "/repository/test/file", "https://example.org/internal/file", "//example.org/api"]) {
+      await context.window.fetch(path);
+      assert.equal(calls.at(-1)[0], path);
+    }
+    vm.runInContext(readFileSync(resolve(assets, "safe-return-to.js"), "utf8"), context);
+    const safe = context.window.kkrepoSafeReturnTo;
+    const target = mount + "/admin/#admin/repository/repositories";
+    assert.equal(safe(target, "fallback"), target);
+    if (mount) {
+      assert.equal(safe(mount + "-other/admin/", "fallback"), "fallback");
+      assert.equal(safe(mount + "/../admin/", "fallback"), "fallback");
+    }
+  }
 });
 
 test("CSRF is same-origin only, reads the current cookie and installs once", async () => {

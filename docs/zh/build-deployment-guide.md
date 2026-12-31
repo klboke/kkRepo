@@ -107,6 +107,20 @@ docker compose -f docker-compose.quickstart.yml down -v
 curl -fsSL https://raw.githubusercontent.com/klboke/kkrepo/main/scripts/quickstart.sh | KKREPO_HTTP_PORT=19190 KKREPO_MANAGEMENT_PORT=19191 bash
 ```
 
+## 在共享域名下部署
+
+在每个应用副本上设置 `KKREPO_CONTEXT_PATH=/kkrepo` 后重启。快速试用的 Compose 配置也会读取 `.env` 中的这个变量。默认值为 `/`。其他路径以斜杠开头，末尾不加斜杠。原有的 Spring Boot 配置 `server.servlet.context-path`（环境变量 `SERVER_SERVLET_CONTEXT_PATH`）仍然有效，显式配置时优先使用。
+
+| 入口 | 配置 `/kkrepo` 后的示例 |
+| --- | --- |
+| 浏览页和管理页 | `/kkrepo/browse/` 和 `/kkrepo/admin/` |
+| 仓库管理 API | `/kkrepo/service/rest/v1/repositories` |
+| Maven 客户端地址 | `https://example.org/kkrepo/repository/maven-public/` |
+
+`kkrepo.compatibility.repository-url-prefix` 只控制仓库路径段。将它设为 `/packages` 时，仓库地址为 `/kkrepo/packages/maven-public/`。仓库名称和已存储的制品路径无需修改。变更部署路径时，请同步更新客户端地址和书签。独立管理端口的健康检查仍为 `/actuator/health`。
+
+代理转发、Docker 入口和 OIDC 回调配置见 [Nginx 应用上下文路径](nginx-reverse-proxy.md#应用上下文路径)。
+
 ## 源码本地快速启动
 
 创建本地数据库和账号：

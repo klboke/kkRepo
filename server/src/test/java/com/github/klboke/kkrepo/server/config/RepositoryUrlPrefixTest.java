@@ -42,13 +42,18 @@ class RepositoryUrlPrefixTest {
     assertEquals("/r/", RepositoryUrlPrefix.path(new MockHttpServletRequest(first)));
     assertEquals("/artifacts/content/", RepositoryUrlPrefix.path(new MockHttpServletRequest(second)));
     assertEquals("/repository/", RepositoryUrlPrefix.path(new MockHttpServletRequest()));
-    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest(first)));
+    var mounted = new MockHttpServletRequest(first);
+    mounted.setContextPath("/team/kkrepo");
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(mounted));
     try {
-      assertEquals("/r/", RepositoryUrlPrefix.currentPath());
+      assertEquals("/r/", RepositoryUrlPrefix.path(mounted));
+      assertEquals("/team/kkrepo/r/", RepositoryUrlPrefix.currentPath());
+      assertEquals("/team/kkrepo", RepositoryUrlPrefix.currentContextPath());
     } finally {
       RequestContextHolder.resetRequestAttributes();
     }
     assertEquals("/repository/", RepositoryUrlPrefix.currentPath());
+    assertEquals("", RepositoryUrlPrefix.currentContextPath());
   }
 
   @Test

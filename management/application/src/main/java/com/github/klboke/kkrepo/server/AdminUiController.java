@@ -12,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.servlet.view.RedirectView;
 
 @Controller
 public class AdminUiController {
@@ -40,7 +42,15 @@ public class AdminUiController {
     return redirect(request, BROWSE);
   }
 
-  @GetMapping({"/admin", "/admin/", "/admin/index.html"})
+  // Both entry points resolve their shared assets relative to the workspace directory.
+  @GetMapping("/{workspace:admin|browse}")
+  public RedirectView workspace(@PathVariable("workspace") String workspace) {
+    RedirectView redirect = new RedirectView("/" + workspace + "/", true);
+    redirect.setPropagateQueryParams(true);
+    return redirect;
+  }
+
+  @GetMapping({"/admin/", "/admin/index.html"})
   public Object admin(HttpServletRequest request) {
     AuthenticatedSubject subject = authenticationService.authenticate(request).orElse(null);
     if (subject == null) {

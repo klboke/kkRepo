@@ -39,8 +39,7 @@ public class ArtifactDownloadPolicyAdvice {
     if (failure.pending()) {
       response.header(HttpHeaders.RETRY_AFTER, Integer.toString(failure.retryAfterSeconds()));
     }
-    String path = request == null ? "" : request.getRequestURI();
-    if (path.startsWith("/v2/")) {
+    if (request != null && request.getRequestURI().startsWith(request.getContextPath() + "/v2/")) {
       return response
           .header(DockerConstants.API_VERSION_HEADER, DockerConstants.API_VERSION)
           .contentType(MediaType.APPLICATION_JSON)
