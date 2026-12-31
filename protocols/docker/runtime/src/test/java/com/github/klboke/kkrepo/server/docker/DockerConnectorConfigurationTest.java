@@ -61,7 +61,8 @@ class DockerConnectorConfigurationTest {
     when(provider.getIfAvailable()).thenReturn(manager);
 
     Filter filter = configuration.dockerConnectorRepositoryFilter(provider).getFilter();
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/library/alpine/manifests/latest");
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/kkrepo/v2/library/alpine/manifests/latest");
+    request.setContextPath("/kkrepo");
     request.setLocalPort(5001);
     MockHttpServletResponse response = new MockHttpServletResponse();
 

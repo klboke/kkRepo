@@ -106,7 +106,7 @@ class DockerAuthFilterTest {
   })
   void trustedForwardedHeadersDefinePublicBearerChallenge(String trustedProxies, String remote) throws Exception {
     when(authService.challenge(
-        "https://registry.example.com/service/rest/v1/docker/token",
+        "https://registry.example.com/kkrepo/service/rest/v1/docker/token",
         "registry.example.com"))
         .thenCallRealMethod();
     RepositorySessionAuthentication authenticationService = mock(RepositorySessionAuthentication.class);
@@ -116,7 +116,8 @@ class DockerAuthFilterTest {
         authenticationService,
         accessDecisionService,
         new ForwardedHeaderPolicy(trustedProxies));
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v2/");
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/kkrepo/v2/");
+    request.setContextPath("/kkrepo");
     request.setScheme("http");
     request.setServerName("kkrepo.internal");
     request.setServerPort(8080);
@@ -130,7 +131,7 @@ class DockerAuthFilterTest {
 
     assertEquals(401, response.getStatus());
     assertEquals(
-        "Bearer realm=\"https://registry.example.com/service/rest/v1/docker/token\","
+        "Bearer realm=\"https://registry.example.com/kkrepo/service/rest/v1/docker/token\","
             + "service=\"registry.example.com\"",
         response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
   }

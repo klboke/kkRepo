@@ -271,6 +271,7 @@ class OidcLoginControllerTest {
       "/\\evil.example/login",
       "//evil.example/login",
       "https://evil.example/login",
+      "/browse/malformed%",
       "/\t/evil.example/login"
   })
   void loginRedirectsRejectUnsafeReturnTargets(String returnTo) throws Exception {

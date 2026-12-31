@@ -19,16 +19,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 class RepositoryListingPrefixTest {
   @ParameterizedTest
-  @EnumSource(value = RepositoryFormat.class, names = {"NPM", "PYPI", "HELM"})
-  void projectedDownloadLinksKeepStoragePathsUnderTheConfiguredPrefix(RepositoryFormat format) {
+  @CsvSource({
+      "NPM, ''", "PYPI, ''", "HELM, ''",
+      "NPM, /tools/kkrepo", "PYPI, /tools/kkrepo", "HELM, /tools/kkrepo"
+  })
+  void projectedDownloadLinksKeepStoragePathsUnderTheConfiguredPrefix(RepositoryFormat format, String mount) {
     var request = new MockHttpServletRequest();
+    request.setContextPath(mount);
     new RepositoryUrlPrefix("/artifacts/content").onStartup(request.getServletContext());
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     try {
@@ -57,7 +61,7 @@ class RepositoryListingPrefixTest {
       }
       var service = new RepositoryHtmlListingService(repositories, nodes, assets, mock(ComponentDao.class));
       String html = service.renderBrowse("hosted", browsePath).orElseThrow();
-      assertTrue(html.contains("href=\"/artifacts/content/hosted/" + path + "\""), html);
+      assertTrue(html.contains("href=\"" + mount + "/artifacts/content/hosted/" + path + "\""), html);
       assertFalse(html.contains("/repository/hosted/"), html);
     } finally {
       RequestContextHolder.resetRequestAttributes();

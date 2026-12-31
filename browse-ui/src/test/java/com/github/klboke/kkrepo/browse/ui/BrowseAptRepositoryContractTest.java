@@ -29,7 +29,7 @@ class BrowseAptRepositoryContractTest {
     assertTrue(javascript.contains("accept=\".deb,application/vnd.debian.binary-package\""));
     assertTrue(javascript.contains("form.append(\"apt.asset\""));
     assertTrue(stylesheet.contains(".format-logo-apt"));
-    assertTrue(stylesheet.contains("/browse/assets/formats/apt.svg"));
+    assertTrue(stylesheet.contains("./formats/apt.svg"));
     try (InputStream icon = getClass().getResourceAsStream(
         "/META-INF/resources/browse/assets/formats/apt.svg")) {
       assertNotNull(icon);

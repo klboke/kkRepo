@@ -1,6 +1,6 @@
 package com.github.klboke.kkrepo.server.terraform;
 
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.klboke.kkrepo.persistence.jdbc.api.TerraformRegistryDao;
@@ -1223,7 +1223,7 @@ public class TerraformService {
 
   private static String repositoryPath(String url, String repository) {
     if (url == null) return null;
-    String marker = RepositoryUrlPrefix.currentPath() + repository + "/";
+    String marker = ApplicationUrls.repositoryPath(repository) + "/";
     int index = url.indexOf(marker);
     return index < 0 ? null : url.substring(index + marker.length());
   }

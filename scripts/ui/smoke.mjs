@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
-const origin = process.env.KKREPO_UI_URL || "http://127.0.0.1:18090";
+const origin = (process.env.KKREPO_UI_URL || "http://127.0.0.1:18090").replace(/\/+$/, "");
+const baseUrl = new URL(origin);
+const contextPath = baseUrl.pathname.replace(/\/$/, "");
 const username = process.env.KKREPO_UI_USER || "admin";
 const password = process.env.KKREPO_UI_PASSWORD;
 if (!password) throw new Error("Set KKREPO_UI_PASSWORD to run the live browser suite.");
@@ -35,7 +37,7 @@ async function verifyEntryAssets(page, app) {
       : page.locator(`link[rel="stylesheet"][href*="${path}"]`);
     await expect(asset).toHaveCount(1);
     const url = await asset.evaluate(element => element.src || element.href);
-    assert.equal(new URL(url).pathname, "/" + app + "/assets/" + app + "." + ext);
+    assert.equal(new URL(url).pathname, contextPath + "/" + app + "/assets/" + app + "." + ext);
     const response = await page.request.get(url);
     assert.ok(response.ok());
     const digest = createHash("sha256").update(await response.body()).digest("hex").slice(0, 16);
@@ -137,7 +139,7 @@ async function verifyAuditDates(page) {
   await to.click();
   const query = page.waitForRequest(request => {
     const url = new URL(request.url());
-    return url.pathname === "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
+    return url.pathname === contextPath + "/internal/security/audit-log" && url.searchParams.has("from") && url.searchParams.has("to");
   });
   await calendar.locator('[data-hours="24"]').click();
   const bounds = new URL((await query).url()).searchParams;
@@ -463,7 +465,7 @@ async function verifyYumLayoutPolicy(page) {
 
 async function login(page, user, secret, target) {
   const options = page.waitForResponse(r => r.url().endsWith("/internal/security/login/options"));
-  await page.goto(origin + "/browse/?login=1&returnTo=" + encodeURIComponent(target) + "#browse/welcome");
+  await page.goto(origin + "/browse/?login=1&returnTo=" + encodeURIComponent(contextPath + target) + "#browse/welcome");
   if ((await (await options).json()).oidcEnabled) await page.locator("#login-tab-password").click();
   await page.locator(".login-dialog-username:visible").fill(user);
   await page.locator(".login-dialog-password:visible").fill(secret);
@@ -484,6 +486,12 @@ try {
   cleanup.push("/internal/security/users/Local/" + reader);
 
   const page = await browser.newPage();
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin === baseUrl.origin && !url.pathname.startsWith(contextPath + "/")) {
+      pageErrors.push("Request outside application context: " + url.pathname);
+    }
+  });
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.addInitScript(() => {
     window.workspaceSwitchAnimated = false;
@@ -756,6 +764,16 @@ try {
     }
   }
 
+  // A published repository path already includes the mount and may use a custom repository prefix.
+  const catalog = await page.request.get(origin + "/internal/repositories");
+  assert.ok(catalog.ok());
+  const published = (await catalog.json()).find(item => item.name === repo).url;
+  assert.ok(published.startsWith(contextPath + "/"));
+  const expected = new URL(published, baseUrl.origin).href;
+  const row = page.locator(`#repository-table tr[data-repo="${repo}"]`);
+  await expect(row.locator(".repo-url-link")).toHaveAttribute("href", expected);
+  await expect(row.locator(".repo-copy-button")).toHaveAttribute("data-repository-url", expected);
+
   // Exercise a theme and dictionary in this browser context only.
   await page.evaluate(() => window.kkrepoI18n.ready());
   const theme = await page.evaluate(() => {
@@ -771,6 +789,11 @@ try {
   assert.equal(new URL(localeUrl).searchParams.get("v"), await page.locator("html").getAttribute("data-dictionary-version"));
   assert.ok((await page.request.get(localeUrl)).ok());
 
+  await page.locator("#user-menu-trigger").hover();
+  await page.locator("#signout-button").click();
+  await expect(page).toHaveURL(origin + "/browse/#browse/welcome");
+  await expect(page.locator("#user-menu-trigger")).toBeHidden();
+
   const limited = await browser.newPage();
   limited.on("pageerror", error => pageErrors.push(error.message));
   await login(limited, reader, readerPassword, "/browse/#browse/welcome");
@@ -779,7 +802,7 @@ try {
   await expect(limited).toHaveURL(/\/browse\//);
   await expect(limited.locator("#admin-workspace-link")).toBeHidden();
   assert.deepEqual(pageErrors, []);
-  console.log("Passed anonymous Browse, login return, Proxy save and reload, modal Escape, Admin and Browse navigation, theme and locale loading, and restricted Admin deep link.");
+  console.log("Passed anonymous Browse, login return, logout, Proxy save and reload, modal Escape, Admin and Browse navigation, theme and locale loading, and restricted Admin deep link.");
 } finally {
   await browser.close();
   const results = await Promise.allSettled(cleanup.map(path => api(path, "DELETE")));

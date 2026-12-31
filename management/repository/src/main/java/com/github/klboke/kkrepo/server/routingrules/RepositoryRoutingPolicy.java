@@ -26,6 +26,7 @@ import com.github.klboke.kkrepo.protocol.swift.SwiftPackageName;
 import com.github.klboke.kkrepo.protocol.swift.SwiftPathParser;
 import com.github.klboke.kkrepo.protocol.swift.SwiftScope;
 import com.github.klboke.kkrepo.server.cache.RepositoryCacheScope;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
 import com.github.klboke.kkrepo.server.runtime.RepositoryDispatchPolicy;
 import com.github.klboke.kkrepo.server.runtime.RepositoryGroupPolicy;
@@ -118,7 +119,7 @@ public class RepositoryRoutingPolicy implements RepositoryRuntimeProjection, Rep
   public RepositoryRuntime prepareRepository(RepositoryRuntime runtime, HttpServletRequest request) {
     if (!"GET".equals(request.getMethod()) && !"HEAD".equals(request.getMethod())) return runtime;
     String uri = matchingPath(request.getRequestURI());
-    String prefix = matchingPath(request.getContextPath() + RepositoryUrlPrefix.path(request));
+    String prefix = matchingPath(ApplicationUrls.path(request, RepositoryUrlPrefix.path(request)));
     if (!uri.startsWith(prefix)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid repository path");
     int separator = uri.indexOf('/', prefix.length());
     return prepareMatchedPath(runtime, separator < 0 ? "/" : uri.substring(separator), request);

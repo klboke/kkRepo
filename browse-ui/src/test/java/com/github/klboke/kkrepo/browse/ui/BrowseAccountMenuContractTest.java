@@ -25,7 +25,7 @@ class BrowseAccountMenuContractTest {
     assertTrue(index.contains("user-menu-item-icon lucide-icon icon-key-round"));
     assertTrue(index.contains("user-menu-signout-icon lucide-icon icon-log-in"));
     assertTrue(index.contains("/login/assets/login-modal.css?v="));
-    assertTrue(index.contains("/login/assets/safe-return-to.js?v="));
+    assertTrue(index.contains("/login/assets/urls.js?v="));
     assertTrue(index.contains("/login/assets/login-modal.js?v="));
   }
 

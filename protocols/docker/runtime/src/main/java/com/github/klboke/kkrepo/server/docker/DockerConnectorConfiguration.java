@@ -46,7 +46,7 @@ public class DockerConnectorConfiguration {
         if (request instanceof HttpServletRequest http) {
           DockerConnectorManager manager = connectorManagerProvider.getIfAvailable();
           String repository = manager == null ? null : manager.repositoryForPort(http.getLocalPort());
-          if (repository != null && isDockerConnectorRequest(http.getRequestURI())) {
+          if (repository != null && isDockerConnectorRequest(DockerTarget.requestPath(http))) {
             http.setAttribute(CONNECTOR_REPOSITORY_ATTRIBUTE, repository);
           }
         }

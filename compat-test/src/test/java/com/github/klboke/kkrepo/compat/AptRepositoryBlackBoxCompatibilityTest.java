@@ -248,12 +248,16 @@ class AptRepositoryBlackBoxCompatibilityTest {
         new java.net.InetSocketAddress("0.0.0.0", 0), 0);
     String remote = "http://" + host + ":" + upstream.getAddress().getPort() + "/linux/debian/";
     Map<String, byte[]> packages = new LinkedHashMap<>();
+    Map<String, String> packageEtags = new LinkedHashMap<>();
     StringBuilder packageIndex = new StringBuilder();
     for (int index = 0; index < 3; index++) {
       var fixture = AptCompatibilityFixtures.deb(
           "kkrepo-proxy-fixture", "1.0-" + index + "~debian.12~bookworm", "amd64", null, "proxy");
       String path = "dists/bookworm/pool/stable/amd64/" + fixture.filename();
       packages.put(path, fixture.bytes());
+      // Nexus 3.94 omits ETag on a revalidated HEAD if the upstream has no validator.
+      // Keep the never-expiring case without one to exercise validators generated from cached bytes.
+      if (contentAge == 0) packageEtags.put(path, "\"" + fixture.sha256() + "\"");
       // Debian permits omitting MD5sum and SHA1 when a SHA2 digest is present.
       packageIndex.append("Package: kkrepo-proxy-fixture\nVersion: 1.0-").append(index)
           .append("~debian.12~bookworm\nArchitecture: amd64\n")
@@ -275,14 +279,16 @@ class AptRepositoryBlackBoxCompatibilityTest {
     var packageRequests = new java.util.concurrent.atomic.AtomicInteger();
     upstream.createContext("/linux/debian/", exchange -> {
       try (exchange) {
-        if (exchange.getRequestURI().getPath().endsWith(".deb")) packageRequests.incrementAndGet();
-        byte[] body = resources.get(exchange.getRequestURI().getPath()
-            .substring("/linux/debian/".length()));
+        String path = exchange.getRequestURI().getPath().substring("/linux/debian/".length());
+        if (path.endsWith(".deb")) packageRequests.incrementAndGet();
+        byte[] body = resources.get(path);
         if (body == null) {
           exchange.sendResponseHeaders(404, -1);
         } else {
           // Always return the full body so revalidating a projected .deb exercises replacement.
-          exchange.getResponseHeaders().set("Content-Type", exchange.getRequestURI().getPath().endsWith(".deb")
+          String etag = packageEtags.get(path);
+          if (etag != null) exchange.getResponseHeaders().set("ETag", etag);
+          exchange.getResponseHeaders().set("Content-Type", path.endsWith(".deb")
               ? "application/vnd.debian.binary-package" : "text/plain");
           exchange.getResponseHeaders().set("Content-Length", Integer.toString(body.length));
           if (exchange.getRequestMethod().equals("HEAD")) {
@@ -588,7 +594,7 @@ class AptRepositoryBlackBoxCompatibilityTest {
         .GET());
     assertEquals(206, range.status());
     assertArrayEquals(java.util.Arrays.copyOf(expected, 8), range.body());
-    assertFalse(head.header("etag").isBlank());
+    assertFalse(head.header("etag").isBlank(), () -> "Missing ETag on HEAD " + endpoint.base() + "/" + path);
     Exchange conditional = send(endpoint.request(path)
         .header("If-None-Match", head.header("etag"))
         .GET());

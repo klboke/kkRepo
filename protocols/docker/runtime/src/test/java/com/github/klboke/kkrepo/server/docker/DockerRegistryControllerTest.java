@@ -131,8 +131,9 @@ class DockerRegistryControllerTest {
     assertEquals(DockerConstants.API_VERSION, response.getHeaders().getFirst(DockerConstants.API_VERSION_HEADER));
   }
 
-  @Test
-  void pathBasedUploadLocationIncludesRepositorySegment() {
+  @ParameterizedTest
+  @ValueSource(strings = {"", "/team/kkrepo"})
+  void pathBasedUploadLocationIncludesRepositorySegment(String context) {
     RepositoryRuntime runtime = hosted("docker-hosted", null);
     DockerHostedService hosted = mock(DockerHostedService.class);
     when(hosted.startUpload(eq(runtime), eq("library/alpine"), eq(null), eq(null), eq(null), anyString(), anyString()))
@@ -140,6 +141,8 @@ class DockerRegistryControllerTest {
     DockerRegistryController controller = controller(runtime, hosted);
     MockHttpServletRequest request =
         boundRequest(runtime, "POST", "/v2/docker-hosted/library/alpine/blobs/uploads");
+    request.setRequestURI(context + request.getRequestURI());
+    request.setContextPath(context);
     request.setScheme("http");
     request.setServerName("repo.example.com");
     request.setServerPort(8081);
@@ -148,7 +151,7 @@ class DockerRegistryControllerTest {
 
     assertEquals(HttpStatus.ACCEPTED, response.getStatusCode());
     assertEquals(
-        "http://repo.example.com:8081/v2/docker-hosted/library/alpine/blobs/uploads/upload-1",
+        "http://repo.example.com:8081" + context + "/v2/docker-hosted/library/alpine/blobs/uploads/upload-1",
         response.getHeaders().getFirst(HttpHeaders.LOCATION));
   }
 

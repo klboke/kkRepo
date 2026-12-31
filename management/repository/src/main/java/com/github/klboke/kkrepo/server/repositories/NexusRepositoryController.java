@@ -10,6 +10,7 @@ import com.github.klboke.kkrepo.server.catalog.RepositoryNotFoundException;
 import com.github.klboke.kkrepo.server.catalog.RepositoryView;
 import com.github.klboke.kkrepo.server.runtime.RepositoryValidationException;
 import com.github.klboke.kkrepo.server.security.AuthenticatedSubject;
+import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.SecurityManagementFilter;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
@@ -29,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/service/rest/v1")
@@ -37,12 +37,14 @@ public class NexusRepositoryController {
   private final RepositoryService repositories;
   private final SecurityManagementService security;
   private final StorageStatisticsService statistics;
+  private final ForwardedHeaderPolicy forwardedHeaders;
 
   public NexusRepositoryController(RepositoryService repositories, SecurityManagementService security,
-      StorageStatisticsService statistics) {
+      StorageStatisticsService statistics, ForwardedHeaderPolicy forwardedHeaders) {
     this.repositories = repositories;
     this.security = security;
     this.statistics = statistics;
+    this.forwardedHeaders = forwardedHeaders;
   }
 
   @GetMapping("/repositories")
@@ -52,7 +54,7 @@ public class NexusRepositoryController {
     var visible = repositories.summaries().stream()
         .filter(s -> all || visible(subject, s.view(), PermissionAction.BROWSE)).toList();
     var sizes = statistics.assets(visible.stream().map(s -> s.view().id()).toList()).usage();
-    String origin = origin(request);
+    String origin = forwardedHeaders.serverBaseUrl(request);
     return visible.stream().map(s -> {
       var row = s.summary(origin);
       row.put("size", sizes.getOrDefault(s.view().id(), RepositoryUsage.EMPTY).totalBytes());
@@ -64,7 +66,7 @@ public class NexusRepositoryController {
   public List<Map<String, Object>> settings(HttpServletRequest request) {
     var subject = subject(request);
     boolean all = allowed(subject, null, null, "read");
-    String origin = origin(request);
+    String origin = forwardedHeaders.serverBaseUrl(request);
     return repositories.settings().stream()
         .filter(s -> all || allowed(subject, s.view().format(), s.view().name(), "read"))
         .map(s -> s.detail(origin)).toList();
@@ -78,7 +80,7 @@ public class NexusRepositoryController {
     if (!visible(subject, view, PermissionAction.BROWSE) && !visible(subject, view, PermissionAction.READ)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     }
-    return summary.summary(origin(request));
+    return summary.summary(forwardedHeaders.serverBaseUrl(request));
   }
 
   @GetMapping("/repositories/{format}/{type}/{name}")
@@ -90,7 +92,7 @@ public class NexusRepositoryController {
     if (!recipe.name().equals(settings.view().recipe()) || settings.oci() != format.equals("oci")) {
       throw new RepositoryNotFoundException(name);
     }
-    return settings.detail(origin(request));
+    return settings.detail(forwardedHeaders.serverBaseUrl(request));
   }
 
   @PostMapping("/repositories/{format}/{type}")
@@ -140,10 +142,6 @@ public class NexusRepositoryController {
     };
     return RepositoryRecipes.byName(mapped + "-" + type)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "Unsupported repository recipe"));
-  }
-
-  private static String origin(HttpServletRequest request) {
-    return ServletUriComponentsBuilder.fromContextPath(request).build().toUriString();
   }
 
   private static AuthenticatedSubject subject(HttpServletRequest request) {
