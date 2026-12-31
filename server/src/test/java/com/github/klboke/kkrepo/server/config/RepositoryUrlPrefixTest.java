@@ -47,13 +47,11 @@ class RepositoryUrlPrefixTest {
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(mounted));
     try {
       assertEquals("/r/", RepositoryUrlPrefix.path(mounted));
-      assertEquals("/team/kkrepo/r/", RepositoryUrlPrefix.currentPath());
-      assertEquals("/team/kkrepo", RepositoryUrlPrefix.currentContextPath());
+      assertEquals("/team/kkrepo/r/raw", ApplicationUrls.repositoryPath("raw"));
     } finally {
       RequestContextHolder.resetRequestAttributes();
     }
-    assertEquals("/repository/", RepositoryUrlPrefix.currentPath());
-    assertEquals("", RepositoryUrlPrefix.currentContextPath());
+    assertEquals("/repository/raw", ApplicationUrls.repositoryPath("raw"));
   }
 
   @Test

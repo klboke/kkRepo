@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.security;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.security.OutboundRequestPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.SecurityValidationException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -345,8 +346,7 @@ public class OidcLoginController {
   }
 
   private static String safeReturnTo(HttpServletRequest request, String returnTo) {
-    String context = request.getContextPath();
-    String fallback = context + DEFAULT_RETURN_TO;
+    String fallback = ApplicationUrls.path(request, DEFAULT_RETURN_TO);
     String value = asString(returnTo);
     if (value == null
         || !value.startsWith("/")
@@ -358,7 +358,7 @@ public class OidcLoginController {
     try {
       URI target = URI.create(value);
       return target.isAbsolute() || target.getRawAuthority() != null
-          || !target.normalize().getRawPath().startsWith(context + "/")
+          || !target.normalize().getRawPath().startsWith(ApplicationUrls.path(request, "/"))
           ? fallback
           : value;
     } catch (IllegalArgumentException exception) {

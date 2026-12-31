@@ -7,6 +7,7 @@ import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.protocol.docker.DockerConstants;
 import com.github.klboke.kkrepo.protocol.docker.DockerPath;
 import com.github.klboke.kkrepo.protocol.docker.DockerProtocolException;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRequestAttributes;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntime;
 import com.github.klboke.kkrepo.server.runtime.RepositoryRuntimeRegistry;
@@ -235,8 +236,7 @@ public class DockerAuthFilter extends OncePerRequestFilter {
   }
 
   private String tokenRealm(HttpServletRequest request) {
-    return forwardedHeaderPolicy.serverBaseUrl(request) + request.getContextPath()
-        + "/service/rest/v1/docker/token";
+    return ApplicationUrls.absolute(request, forwardedHeaderPolicy, "/service/rest/v1/docker/token");
   }
 
   private String service(HttpServletRequest request) {

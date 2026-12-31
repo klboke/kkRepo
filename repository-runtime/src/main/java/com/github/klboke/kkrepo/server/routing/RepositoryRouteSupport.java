@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.routing;
 
 import com.github.klboke.kkrepo.server.blob.TempBlobFiles;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.http.ConditionalResponses;
 import com.github.klboke.kkrepo.server.http.RepositoryRangeSupport;
 import com.github.klboke.kkrepo.server.proxy.ProgressiveProxyService;
@@ -290,8 +290,8 @@ public final class RepositoryRouteSupport {
           <div class="content-body">
             <div class="content-section">
               <p>This %s %s repository is not directly browseable at this URL.</p>
-              <p>Please use the <a href="%s/browse/#browse/browse:%s">browse</a>
-              or <a href="%s/service/rest/repository/browse/%s/">HTML index</a>
+              <p>Please use the <a href="%s">browse</a>
+              or <a href="%s">HTML index</a>
               views to inspect the contents of this repository.</p>
             </div>
           </div>
@@ -302,10 +302,9 @@ public final class RepositoryRouteSupport {
         escapeHtml(runtime.name()),
         escapeHtml(formatLabel),
         escapeHtml(type),
-        escapeHtml(request.getContextPath().isBlank() ? "" : request.getContextPath()),
-        escapeHtml(runtime.name()),
-        escapeHtml(serverBaseUrl(request) + request.getContextPath()),
-        escapeHtml(runtime.name()));
+        escapeHtml(ApplicationUrls.path(request, "/browse/#browse/browse:" + runtime.name())),
+        escapeHtml(ApplicationUrls.absolute(request, forwardedHeaderPolicy,
+            "/service/rest/repository/browse/" + runtime.name() + "/")));
     byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
     if (headOnly) {
       return RepositoryResponse.noBody(200, bytes.length, MediaType.TEXT_HTML_VALUE, null, null);
@@ -348,7 +347,7 @@ public final class RepositoryRouteSupport {
     Object normalized = request.getAttribute(RepositoryRequestAttributes.NORMALIZED_REPOSITORY_PATH);
     if (normalized instanceof String path) return path;
     String uri = request.getRequestURI();
-    String root = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
+    String root = ApplicationUrls.repositoryPath(request, name);
     if (uri.equals(root)) {
       if (allowEmpty) return "";
       throw new RepositoryExceptions.NotFoundException("Missing path");
@@ -365,11 +364,7 @@ public final class RepositoryRouteSupport {
   }
 
   public String repositoryBaseUrl(HttpServletRequest request, String name) {
-    return serverBaseUrl(request) + request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
-  }
-
-  private String serverBaseUrl(HttpServletRequest request) {
-    return forwardedHeaderPolicy.serverBaseUrl(request);
+    return ApplicationUrls.repositoryUrl(request, forwardedHeaderPolicy, name);
   }
 
   private static String escapeHtml(String s) {
@@ -396,7 +391,7 @@ public final class RepositoryRouteSupport {
    */
   public DirectoryRequest detectDirectory(String name, HttpServletRequest request) {
     String uri = request.getRequestURI();
-    String prefix = request.getContextPath() + RepositoryUrlPrefix.path(request) + name;
+    String prefix = ApplicationUrls.repositoryPath(request, name);
     if (uri.equals(prefix)) {
       return new DirectoryRequest("", true);
     }

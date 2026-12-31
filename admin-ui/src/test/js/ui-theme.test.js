@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { resolve } = require("node:path");
 const test = require("node:test");
 
+globalThis.kkrepoUrls = require("../../../../scripts/ui/fixture-urls.cjs")();
 const uiTheme = require(resolve(
   __dirname,
   "../../main/resources/META-INF/resources/login/assets/ui-theme.js",

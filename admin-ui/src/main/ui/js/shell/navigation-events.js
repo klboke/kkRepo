@@ -1,4 +1,4 @@
-import { contextPath } from "#ui-shared/context-path.js";
+import { urls } from "#ui-shared/urls.js";
 import { bind as bindDownloadOffload } from "../download-offload.js";
 import {
   closeCleanupPolicyActionMenu,
@@ -70,12 +70,12 @@ export function bindShellEvents() {
   });
   document.getElementById("my-token-menu-item").addEventListener("click", () => {
     closeUserMenu();
-    window.location.href = `${contextPath}/browse/#browse/my-token`;
+    window.location.href = urls.browse("#browse/my-token");
   });
   document.getElementById("signout-button").addEventListener("click", () => {
     closeUserMenu();
     sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
-    window.location.href = `${contextPath}/internal/security/logout?returnTo=${encodeURIComponent(`${contextPath}/browse/#browse/welcome`)}`;
+    window.location.href = urls.logout();
   });
   document.addEventListener("click", (event) => {
     const dismissButton = event.target.closest("[data-modal-dismiss]");

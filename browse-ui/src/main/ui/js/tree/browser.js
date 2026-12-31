@@ -1,4 +1,4 @@
-import { contextPath } from "#ui-shared/context-path.js";
+import { urls } from "#ui-shared/urls.js";
 import { formatIconName, iconForDir, iconForFile, lucideIcon } from "../controls/icons.js";
 import { pathSegments } from "../details/format.js";
 import { showAssetDetail, showComponentDetail } from "../details/pane.js";
@@ -98,7 +98,7 @@ function renderTree() {
         <span class="crumb-current"></span>
       </div>
       <div class="tree-actions">
-        <a class="tree-link" href="${contextPath}/service/rest/repository/browse/${encodeURIComponent(state.repo)}/" target="_blank">HTML View</a>
+        <a class="tree-link" href="${urls.path(`/service/rest/repository/browse/${encodeURIComponent(state.repo)}/`)}" target="_blank">HTML View</a>
         <a class="tree-link" href="#" id="advanced-search-link">Advanced search…</a>
       </div>
     </div>
@@ -298,7 +298,7 @@ function selectRow(row) {
 function syncTreePath(entry) {
   if (!state.repo || !entry || !entry.path) return;
   state.path = entry.path;
-  const target = `${contextPath}/browse/${repositoryBrowseHash(state.repo, entry.path, state.source)}`;
+  const target = urls.browse(repositoryBrowseHash(state.repo, entry.path, state.source));
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (current !== target) {
     window.history.replaceState(null, "", target);

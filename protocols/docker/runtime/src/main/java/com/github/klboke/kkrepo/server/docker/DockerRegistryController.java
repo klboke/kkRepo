@@ -1,5 +1,6 @@
 package com.github.klboke.kkrepo.server.docker;
 
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.server.runtime.DownloadHandoff;
 import com.github.klboke.kkrepo.server.runtime.RepositoryPathPolicy;
 import com.github.klboke.kkrepo.server.runtime.security.ClientAddress;
@@ -539,7 +540,7 @@ public class DockerRegistryController {
         && !runtime.dockerConnectorPublicUrl().isBlank()) {
       return trimTrailingSlash(runtime.dockerConnectorPublicUrl());
     }
-    return forwardedHeaderPolicy.serverBaseUrl(request) + request.getContextPath();
+    return ApplicationUrls.absolute(request, forwardedHeaderPolicy, "");
   }
 
   private static String trimTrailingSlash(String value) {

@@ -764,6 +764,16 @@ try {
     }
   }
 
+  // A published repository path already includes the mount and may use a custom repository prefix.
+  const catalog = await page.request.get(origin + "/internal/repositories");
+  assert.ok(catalog.ok());
+  const published = (await catalog.json()).find(item => item.name === repo).url;
+  assert.ok(published.startsWith(contextPath + "/"));
+  const expected = new URL(published, baseUrl.origin).href;
+  const row = page.locator(`#repository-table tr[data-repo="${repo}"]`);
+  await expect(row.locator(".repo-url-link")).toHaveAttribute("href", expected);
+  await expect(row.locator(".repo-copy-button")).toHaveAttribute("data-repository-url", expected);
+
   // Exercise a theme and dictionary in this browser context only.
   await page.evaluate(() => window.kkrepoI18n.ready());
   const theme = await page.evaluate(() => {

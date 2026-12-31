@@ -6,7 +6,7 @@ const vm = require("node:vm");
 function loadSwiftDetails() {
 
   const context = declarations.context({
-    repositoriesCache: [],
+    repositoriesCache: [{ name: "swift-hosted", url: "/repository/swift-hosted/" }],
     currentRepository: () => ({ format: "swift", type: "hosted" }),
     state: { repo: "swift-hosted" },
     usageSnippet: (displayName, snippetText, description = "") => ({

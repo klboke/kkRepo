@@ -1,4 +1,4 @@
-import { contextPath } from "#ui-shared/context-path.js";
+import { urls } from "#ui-shared/urls.js";
 import { usageSnippet } from "../details/pane.js";
 import { currentRepository, repositoryBaseUrl } from "../repositories/list.js";
 import { state } from "../tree/browser.js";
@@ -46,7 +46,7 @@ function aptUsageDetail(entry, detail = null) {
   if (repo?.type === "hosted") {
     snippets.push(usageSnippet(
       "Publish",
-      `curl --fail --user '<username>:<token>' -F 'apt.asset=@package.deb' '${window.location.origin}${contextPath}/service/rest/v1/components?repository=${encodeURIComponent(state.repo)}'`,
+      `curl --fail --user '<username>:<token>' -F 'apt.asset=@package.deb' '${urls.absolute("/service/rest/v1/components")}?repository=${encodeURIComponent(state.repo)}'`,
       "Package identity and canonical pool path are read from the .deb control archive",
     ));
   }

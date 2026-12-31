@@ -1,4 +1,4 @@
-import { contextPath } from "#ui-shared/context-path.js";
+import { urls } from "#ui-shared/urls.js";
 if (window.location.hash === "#browse" || window.location.hash.startsWith("#browse/")) {
-  window.location.replace(`${contextPath}/browse/${window.location.hash}`);
+  window.location.replace(urls.browse(window.location.hash));
 }

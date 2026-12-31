@@ -6,7 +6,7 @@ const vm = require("node:vm");
 function loadTerraformDetails() {
 
   const context = declarations.context({
-    repositoriesCache: [],
+    repositoriesCache: [{ name: "terraform-hosted", url: "/repository/terraform-hosted/" }],
     URL,
     currentRepository: () => ({ format: "terraform" }),
     state: { repo: "terraform-hosted" },

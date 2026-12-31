@@ -3,6 +3,7 @@
 const { readFileSync, readdirSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { createContext } = require("node:vm");
+const fixtureUrls = require("./fixture-urls.cjs");
 
 module.exports = function workspaceFixtures(app, toolsOwner = app) {
   const root = resolve(__dirname, "../..");
@@ -40,7 +41,7 @@ module.exports = function workspaceFixtures(app, toolsOwner = app) {
     }).join("\n") + "\n";
   }
   declarations.context = (globals = {}) => {
-    globals.contextPath ??= "";
+    globals.urls ??= fixtureUrls(globals.window?.location?.origin);
     for (const namespace of ["listState", "catalogState", "fieldsState", "accessState", "sessionState", "formatsState", "runState"]) {
       globals[namespace] = globals[namespace] || globals;
     }

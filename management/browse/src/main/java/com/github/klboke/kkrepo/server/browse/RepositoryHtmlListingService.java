@@ -1,7 +1,7 @@
 package com.github.klboke.kkrepo.server.browse;
 
 import com.github.klboke.kkrepo.server.catalog.BrowseAssetVisibility;
-import com.github.klboke.kkrepo.server.config.RepositoryUrlPrefix;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AssetDao;
@@ -345,7 +345,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
     static ListingEntry fromPypiChild(String repoName, BrowseNodeDao.BrowseChild child) {
       boolean leaf = child.leaf();
       String href = leaf
-          ? RepositoryUrlPrefix.currentPath() + repoName + "/" + child.path()
+          ? ApplicationUrls.repositoryPath(repoName) + "/" + child.path()
           : child.displayName() + "/";
       return new ListingEntry(child.displayName(), href, leaf, child.assetSize(), child.assetLastUpdatedAt());
     }
@@ -357,7 +357,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
       boolean leaf = child.leaf();
       String downloadPath = leaf && asset != null ? asset.path() : child.path();
       String href = leaf
-          ? RepositoryUrlPrefix.currentPath() + repoName + "/" + downloadPath
+          ? ApplicationUrls.repositoryPath(repoName) + "/" + downloadPath
           : child.displayName() + "/";
       return new ListingEntry(
           child.displayName(), href, leaf, child.assetSize(), child.assetLastUpdatedAt());
@@ -370,7 +370,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
     static ListingEntry fromAsset(String repoName, AssetRecord asset) {
       return new ListingEntry(
           leafName(asset.path()),
-          RepositoryUrlPrefix.currentPath() + repoName + "/" + asset.path(),
+          ApplicationUrls.repositoryPath(repoName) + "/" + asset.path(),
           true,
           asset.size(),
           asset.lastUpdatedAt());
@@ -379,7 +379,7 @@ public class RepositoryHtmlListingService implements RepositoryDirectoryListing 
     static ListingEntry fromNpmTarball(String repoName, BrowseNodeDao.BrowseChild child) {
       return new ListingEntry(
           child.displayName(),
-          RepositoryUrlPrefix.currentPath() + repoName + "/" + child.path(),
+          ApplicationUrls.repositoryPath(repoName) + "/" + child.path(),
           true,
           child.assetSize(),
           child.assetLastUpdatedAt());

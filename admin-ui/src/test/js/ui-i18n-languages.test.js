@@ -29,6 +29,7 @@ function load({ defaultLanguage = 'browser', browserLanguages = ['en-US'] } = {}
       createElement: () => ({}), addEventListener() {}
     }
   };
+  context.kkrepoUrls = require('../../../../scripts/ui/fixture-urls.cjs')();
   context.window = context;
   const listeners = {};
   context.window.addEventListener = (type, listener) => { (listeners[type] ||= []).push(listener); };

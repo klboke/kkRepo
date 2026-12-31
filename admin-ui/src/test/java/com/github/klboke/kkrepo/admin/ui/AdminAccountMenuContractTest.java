@@ -33,7 +33,7 @@ class AdminAccountMenuContractTest {
     assertTrue(javascript.contains("userMenuSource.textContent = sourceLabel"));
     assertTrue(javascript.contains(
         "userMenuTrigger.setAttribute(\"aria-label\", `Account menu for ${qualifiedUser}`)"));
-    assertTrue(javascript.contains("window.location.href = `${contextPath}/browse/#browse/my-token`"));
+    assertTrue(javascript.contains("window.location.href = urls.browse(\"#browse/my-token\")"));
   }
 
   private String resource(String path) throws IOException {

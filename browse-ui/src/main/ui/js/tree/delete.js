@@ -1,4 +1,4 @@
-import { contextPath } from "#ui-shared/context-path.js";
+import { urls } from "#ui-shared/urls.js";
 import { VERSION_DIR_RE } from "../controls/icons.js";
 import { escapeHtml, formatBytes, pathSegments } from "../details/format.js";
 import { detailPaneMount, showAssetDetail, showComponentDetail } from "../details/pane.js";
@@ -96,7 +96,7 @@ async function deleteBrowseEntry(entry, button) {
     });
     if (res.status === 401) {
       sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
-      window.location.href = `${contextPath}/browse/#browse/welcome`;
+      window.location.href = urls.welcome;
       return;
     }
     if (!res.ok) {
@@ -123,7 +123,7 @@ async function previewDirectoryDeletion(entry, button) {
     });
     if (response.status === 401) {
       sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
-      window.location.href = `${contextPath}/browse/#browse/welcome`;
+      window.location.href = urls.welcome;
       return;
     }
     if (!response.ok) throw new Error(await deleteError(response));
@@ -215,7 +215,7 @@ function showDirectoryDeletionDialog(repository, entry, preview, trigger) {
       if (response.status === 401) {
         sessionStorage.removeItem(AUTH_SNAPSHOT_KEY);
         dialog.close();
-        window.location.href = `${contextPath}/browse/#browse/welcome`;
+        window.location.href = urls.welcome;
         return;
       }
       if (!response.ok) throw new Error(await deleteError(response));
@@ -275,7 +275,7 @@ async function refreshTreeAfterDeletion(repository, entry) {
         else await showComponentDetail(selectedEntry);
       } else {
         state.path = "";
-        window.history.replaceState(null, "", `${contextPath}/browse/${repositoryBrowseHash(repository, "", state.source)}`);
+        window.history.replaceState(null, "", urls.browse(repositoryBrowseHash(repository, "", state.source)));
         detailPaneMount().innerHTML = '<div class="detail-placeholder">Select a component or file in the tree to view details.</div>';
       }
     }
