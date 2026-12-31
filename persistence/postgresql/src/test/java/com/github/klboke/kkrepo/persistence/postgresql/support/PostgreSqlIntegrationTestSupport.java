@@ -90,6 +90,10 @@ public abstract class PostgreSqlIntegrationTestSupport {
     return jdbcTemplate;
   }
 
+  protected TransactionTemplate transactions() {
+    return transactionTemplate;
+  }
+
   protected JsonColumns jsonColumns() {
     return jsonColumns;
   }

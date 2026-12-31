@@ -76,6 +76,7 @@ import com.github.klboke.kkrepo.server.routing.raw.RawProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.rubygems.RubygemsProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.swift.SwiftProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.terraform.TerraformProtocolHandler;
+import com.github.klboke.kkrepo.server.routing.winget.WingetProtocolHandler;
 import com.github.klboke.kkrepo.server.routing.yum.YumProtocolHandler;
 import com.github.klboke.kkrepo.server.rubygems.RubygemsService;
 import com.github.klboke.kkrepo.server.runtime.RepositoryExceptions;
@@ -86,6 +87,7 @@ import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import com.github.klboke.kkrepo.server.security.RepositorySecurityFilter;
 import com.github.klboke.kkrepo.server.swift.SwiftService;
 import com.github.klboke.kkrepo.server.terraform.TerraformService;
+import com.github.klboke.kkrepo.server.winget.WingetService;
 import com.github.klboke.kkrepo.server.yum.YumService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -142,7 +144,9 @@ class DedicatedProtocolHandlersTest {
       Map.entry(RepositoryFormat.RAW, new RawProtocolHandler(
           mock(RawHostedService.class), mock(RawProxyService.class), mock(RawGroupService.class), http)),
       Map.entry(RepositoryFormat.RUBYGEMS, new RubygemsProtocolHandler(ruby, http)),
-      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)));
+      Map.entry(RepositoryFormat.HUGGINGFACE, new HuggingFaceProtocolHandler(huggingFace, http)),
+      Map.entry(RepositoryFormat.WINGET, new WingetProtocolHandler(
+          mock(WingetService.class), new ObjectMapper())));
 
   @Test
   void mavenAndDockerRejectPostWithoutReadingTheRequestBody() {

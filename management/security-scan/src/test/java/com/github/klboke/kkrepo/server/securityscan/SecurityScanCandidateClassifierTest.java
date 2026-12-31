@@ -36,6 +36,13 @@ class SecurityScanCandidateClassifierTest {
             blob(42), profile(1024)).disposition());
   }
 
+  @Test
+  void wingetManifestsAreMetadataAndNeverScanned() {
+    assertEquals(CandidateDisposition.NOT_APPLICABLE,
+        classifier.classify(asset(RepositoryFormat.WINGET, "packageManifests/Contoso.Tool", "winget-manifest"),
+            blob(42), profile(1024)).disposition());
+  }
+
   @ParameterizedTest
   @MethodSource("packages")
   void classifiesProtocolPackages(RepositoryFormat format, String path, String kind) {

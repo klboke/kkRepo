@@ -816,7 +816,9 @@ public abstract class PersistenceApiContract {
         "ui_settings",
         "yum_signing_key",
         "outbound_proxy_settings",
-        "download_offload_settings"));
+        "download_offload_settings",
+        "winget_manifest",
+        "winget_package_lock"));
     expected.addAll(backendSpecificTables());
     assertEquals(expected, databaseTables());
   }

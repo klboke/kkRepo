@@ -86,6 +86,10 @@ public abstract class MySqlIntegrationTestSupport {
     return jdbcTemplate;
   }
 
+  protected TransactionTemplate transactions() {
+    return transactionTemplate;
+  }
+
   protected JsonColumns jsonColumns() {
     return jsonColumns;
   }

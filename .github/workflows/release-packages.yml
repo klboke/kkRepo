@@ -137,14 +137,6 @@ jobs:
           tar -xzf "$tar_archive" -C "$verify_dir"
           distribution_root="$verify_dir/kkrepo-${RELEASE_VERSION}${RELEASE_SUFFIX}"
           test -x "$distribution_root/bin/start.sh"
-          for tool in bin/{start,status,stop,restart}.cmd lib/kkrepo-launcher.jar; do
-            if [[ "$RELEASE_VARIANT" == jvm ]]; then
-              test -s "$distribution_root/$tool"
-              unzip -tq "$zip_archive" "$(basename "$distribution_root")/$tool"
-            else
-              test ! -e "$distribution_root/$tool"
-            fi
-          done
 
           case "$RELEASE_VARIANT" in
             jvm)

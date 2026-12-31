@@ -79,6 +79,11 @@
   --format-logo: url("/browse/assets/formats/yum.svg");
 }
 
+.format-logo-winget {
+  --format-color: #0067b8;
+  --format-logo: url("/browse/assets/formats/winget.svg");
+}
+
 .format-logo-terraform {
   --format-color: #7b42bc;
   --format-logo: url("/browse/assets/formats/terraform.svg");
