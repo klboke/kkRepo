@@ -15,9 +15,12 @@ import com.github.klboke.kkrepo.server.security.SecurityAuthenticationService;
 import com.github.klboke.kkrepo.server.security.SecurityManagementService;
 import com.github.klboke.kkrepo.server.support.dao.SecurityDaoAdapter;
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -69,6 +72,39 @@ class AdminUiControllerTest {
     var controller = new AdminUiController(
         new StubAuthenticationService(Optional.of(subject)), security, new ForwardedHeaderPolicy(""));
     assertInstanceOf(ResponseEntity.class, controller.admin(request()));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "10.0.0.1,   '',      admin,  https://mirror.example.com:8443/admin/",
+      "10.0.0.1,   /kkrepo, browse, https://mirror.example.com:8443/kkrepo/browse/",
+      "10.0.0.1,   /admin,  admin,  https://mirror.example.com:8443/admin/admin/",
+      "192.0.2.10, /kkrepo, browse, /kkrepo/browse/",
+      "192.0.2.10, '',      admin,  /admin/"
+  })
+  void workspaceRedirectPreservesQueryAndUsesOnlyTrustedForwardedOrigin(
+      String peer, String mount, String workspace, String expected) throws Exception {
+    var controller = new AdminUiController(
+        new StubAuthenticationService(Optional.empty()),
+        new StubSecurityService(AccessDecision.deny("missing")),
+        new ForwardedHeaderPolicy("10.0.0.1"));
+    String query = "?returnTo=%2Fkkrepo%2Fadmin%2F&tag=a%2Bb&tag=c";
+
+    var response = MockMvcBuilders.standaloneSetup(controller).build()
+        .perform(get(URI.create(mount + "/" + workspace + query))
+            .contextPath(mount)
+            .with(request -> {
+              request.setRemoteAddr(peer);
+              return request;
+            })
+            .header("X-Forwarded-Proto", "https")
+            .header("X-Forwarded-Host", "mirror.example.com")
+            .header("X-Forwarded-Port", "8443"))
+        .andReturn()
+        .getResponse();
+
+    assertEquals(HttpStatus.FOUND.value(), response.getStatus());
+    assertEquals(expected + query, response.getHeader("Location"));
   }
 
   @Test

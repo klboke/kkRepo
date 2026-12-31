@@ -45,8 +45,9 @@ public class AdminUiController {
 
   // Both entry points resolve their shared assets relative to the workspace directory.
   @GetMapping("/{workspace:admin|browse}")
-  public RedirectView workspace(@PathVariable("workspace") String workspace) {
-    RedirectView redirect = new RedirectView("/" + workspace + "/", true);
+  public RedirectView workspace(@PathVariable("workspace") String workspace, HttpServletRequest request) {
+    String path = ApplicationUrls.path(request, "/" + workspace + "/");
+    RedirectView redirect = new RedirectView(forwardedHeaderPolicy.redirectLocation(request, path));
     redirect.setPropagateQueryParams(true);
     return redirect;
   }
