@@ -1,6 +1,5 @@
 package com.github.klboke.kkrepo.server.config;
 
-import com.github.klboke.kkrepo.server.security.ForwardedHeaderPolicy;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -12,6 +11,12 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  * No origin or mount is shared between requests. Protocol code owns segment encoding.
  */
 public final class ApplicationUrls {
+  /** Resolves the public origin (scheme and authority) using the deployment's proxy policy. */
+  @FunctionalInterface
+  public interface Origin {
+    String serverBaseUrl(HttpServletRequest request);
+  }
+
   private ApplicationUrls() {
   }
 
@@ -23,8 +28,8 @@ public final class ApplicationUrls {
     return mount == null || mount.isEmpty() ? route : mount + route;
   }
 
-  public static String absolute(HttpServletRequest request, ForwardedHeaderPolicy headers, String route) {
-    return headers.serverBaseUrl(request) + path(request, route);
+  public static String absolute(HttpServletRequest request, Origin origin, String route) {
+    return origin.serverBaseUrl(request) + path(request, route);
   }
 
   /** Repository base without a trailing slash. The configured route is independent of the mount. */
@@ -46,7 +51,7 @@ public final class ApplicationUrls {
         RepositoryUrlPrefix.pathIn(application) + name);
   }
 
-  public static String repositoryUrl(HttpServletRequest request, ForwardedHeaderPolicy headers, String name) {
-    return headers.serverBaseUrl(request) + repositoryPath(request, name);
+  public static String repositoryUrl(HttpServletRequest request, Origin origin, String name) {
+    return origin.serverBaseUrl(request) + repositoryPath(request, name);
   }
 }
