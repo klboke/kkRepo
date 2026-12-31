@@ -235,6 +235,35 @@ class SecurityManagementServicePermissionTest {
   }
 
   @Test
+  void dockerPullPreflightChecksTheGrantAndLeavesThePathToTheRegistryRequest() {
+    FakeSecurityDao dao = new FakeSecurityDao();
+    dao.assign("Local", "alice", "docker-reader");
+    dao.target(new SecurityRepositoryTargetRecord(
+        1L, "roots", "Root images", "docker",
+        "format == 'docker' and (path =~ '^/docker/manifests/[^/]+/sha256/.*'"
+            + " or path =~ '^/v2/[^/]+/(manifests|blobs)/.*')",
+        Map.of(), Map.of("source", "nexus-content-selector")));
+    dao.grant("docker-reader", privilege("roots-read", "repository-content-selector",
+        Map.of("contentSelector", "roots", "format", "docker", "repository", "hosted", "actions", "read")));
+    var service = new SecurityManagementService(dao);
+    PermissionSubject reader = subject("alice");
+    var image = new RepositoryPermission("hosted", RepositoryFormat.DOCKER, "app", PermissionAction.READ);
+    assertTrue(service.mayRequestScope(reader, image));
+    assertFalse(service.decide(reader, image).allowed());
+    assertFalse(service.mayRequestScope(reader,
+        new RepositoryPermission("other", RepositoryFormat.DOCKER, "app", PermissionAction.READ)));
+    assertFalse(service.mayRequestScope(reader,
+        new RepositoryPermission("hosted", RepositoryFormat.DOCKER, "app", PermissionAction.ADD)));
+    assertFalse(service.mayRequestScope(reader, repositoryPermission("hosted", "app", PermissionAction.READ)));
+    for (String path : List.of("/v2/app/manifests/latest", "/v2/app/blobs/sha256:" + "a".repeat(64))) {
+      assertTrue(service.decide(reader,
+          new RepositoryPermission("hosted", RepositoryFormat.DOCKER, path, PermissionAction.READ)).allowed());
+      assertFalse(service.decide(reader, new RepositoryPermission(
+          "hosted", RepositoryFormat.DOCKER, path.replace("/app/", "/team/app/"), PermissionAction.READ)).allowed());
+    }
+  }
+
+  @Test
   void repositoryAccessModesKeepContentSelectorsPathAware() {
     FakeSecurityDao dao = new FakeSecurityDao();
     dao.assign("Local", "alice", "nx-search-reader");
@@ -282,6 +311,9 @@ class SecurityManagementServicePermissionTest {
     assertEquals(
         SecurityManagementService.RepositoryAccessMode.DENIED,
         modes.get(denied));
+
+    assertTrue(service.mayRequestScope(subject("alice"), publicRepository));
+    assertFalse(service.mayRequestScope(subject("alice"), denied));
 
     RepositoryPermission allowedPath = repositoryPermission(
         "releases", "com/acme/public/app.jar", PermissionAction.BROWSE);

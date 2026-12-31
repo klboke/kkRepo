@@ -37,6 +37,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -113,6 +114,25 @@ class DockerAuthServiceTest {
         "repository", "docker-hosted",
         "imageName", "team/app",
         "actions", List.of("push"))), scopes.getValue());
+  }
+
+  @Test
+  void selectorReadDefersOnlyTheNamedImagePull() {
+    DockerAuthTokenDao tokens = mock(DockerAuthTokenDao.class);
+    RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
+    AccessDecisionService access = mock(AccessDecisionService.class);
+    PermissionSubject reader = new PermissionSubject("Local", "alice", Set.of("reader"), null);
+    var request = new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
+    when(authentication.authenticate(request)).thenReturn(Optional.of(
+        new AuthenticatedSubject("Local", "alice", "local", null, reader)));
+    when(access.mayRequestScope(eq(reader), any())).thenReturn(true);
+    when(access.decide(eq(reader), any())).thenReturn(AccessDecision.deny("no direct grant"));
+    var service = new DockerAuthService(tokens, mock(DockerRegistryDao.class), authentication, access, 900);
+
+    service.grant(request, "registry", List.of("repository:hosted/app:pull,push,delete", "repository:hosted:pull"));
+
+    verify(tokens).insert(any(), eq("Local"), eq("alice"), eq("local"), eq(null), eq(null), eq(TokenKind.USER),
+        eq(List.of(Map.of("repository", "hosted", "imageName", "app", "actions", List.of("pull")))), any());
   }
 
   @Test
@@ -218,23 +238,25 @@ class DockerAuthServiceTest {
     verify(authentication, org.mockito.Mockito.never()).authenticateStoredSubject(any(), any(), any(), any(), any());
   }
 
-  @Test
-  void connectorPortScopeIsGrantedAgainstMappedRepository() {
+  @ParameterizedTest
+  @ValueSource(strings = {"team/app", "docker-hosted", "docker-hosted/app"})
+  void connectorPortScopeIsGrantedAgainstMappedRepository(String image) {
     DockerAuthTokenDao tokenDao = mock(DockerAuthTokenDao.class);
     RepositorySessionAuthentication authentication = mock(RepositorySessionAuthentication.class);
-    AccessDecisionService access = mock(AccessDecisionService.class);
     PermissionSubject permissionSubject = new PermissionSubject("Local", "alice", Set.of("docker-write"), null);
     AuthenticatedSubject subject = new AuthenticatedSubject(
         "Local", "alice", "local", null, permissionSubject);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/service/rest/v1/docker/token");
     request.setAttribute(DockerConnectorConfiguration.CONNECTOR_REPOSITORY_ATTRIBUTE, "docker-hosted");
     when(authentication.authenticate(request)).thenReturn(Optional.of(subject));
-    when(access.decide(eq(permissionSubject), any(RepositoryPermission.class))).thenReturn(AccessDecision.allow());
+    AccessDecisionService access = (principal, permission) ->
+        permissionSubject.equals(principal) && "docker-hosted".equals(permission.repository())
+            && image.equals(permission.pathPattern()) ? AccessDecision.allow() : AccessDecision.deny("wrong image");
     DockerAuthService service =
         new DockerAuthService(tokenDao, mock(DockerRegistryDao.class), authentication, access, 900);
 
     service.grant(request, "127.0.0.1:18180",
-        List.of("repository:codex/alpine:pull,push"));
+        List.of("repository:" + image + ":pull,push"));
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<Map<String, Object>>> scopes =
@@ -251,7 +273,7 @@ class DockerAuthServiceTest {
         any(Instant.class));
     assertEquals(List.of(Map.of(
         "repository", "docker-hosted",
-        "imageName", "codex/alpine",
+        "imageName", image,
         "actions", List.of("pull", "push"))), scopes.getValue());
   }
 
