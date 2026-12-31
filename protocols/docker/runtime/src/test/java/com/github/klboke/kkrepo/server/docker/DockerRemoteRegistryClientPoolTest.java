@@ -110,12 +110,12 @@ class DockerRemoteRegistryClientPoolTest {
     try (Registry registry = new Registry();
         ProxiedHttpClientFactory factory = new ProxiedHttpClientFactory(60000, 5000, 2000) {
           @Override
-          public ProxiedResponse execute(String owner, OutboundProxyConfig proxy, String method,
+          public ProxiedResponse executeRepositoryRead(String owner, OutboundProxyConfig proxy, String method,
               ResolvedHttpTarget target, Map<String, String> headers, long timeout) throws IOException {
             if (failToken.get() && target.uri().getPath().equals("/token")) {
               throw new IOException("token service unavailable");
             }
-            return super.execute(owner, proxy, method, target, headers, timeout);
+            return super.executeRepositoryRead(owner, proxy, method, target, headers, timeout);
           }
         }) {
       DockerRemoteRegistryClient client = client(factory);

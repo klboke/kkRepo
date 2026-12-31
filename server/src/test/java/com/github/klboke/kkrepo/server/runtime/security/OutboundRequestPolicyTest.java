@@ -82,7 +82,7 @@ class OutboundRequestPolicyTest {
     var clients = mock(ProxiedHttpClientFactory.class);
     var firstRedirect = redirect("https://github.com/gradle/gradle-distributions/releases/download/gradle.zip");
     var secondRedirect = redirect("https://release-assets.githubusercontent.com/file?sig=secret");
-    when(clients.execute(eq("services-gradle-org"), isNull(), eq("GET"), any(), anyMap(), isNull(), anyLong()))
+    when(clients.executeRepositoryRead(eq("services-gradle-org"), isNull(), eq("GET"), any(), anyMap(), anyLong()))
         .thenReturn(firstRedirect, secondRedirect);
     var runtime = mock(RepositoryRuntime.class);
     when(runtime.name()).thenReturn("services-gradle-org");
@@ -91,7 +91,7 @@ class OutboundRequestPolicyTest {
     when(runtime.contentRedirectPolicy()).thenReturn(ProxyRedirectPolicy.PUBLIC_HTTPS);
     var request = HttpRemoteFetcher.Request.get(upstream + "/distributions/gradle.zip")
         .withRepositoryForContent(runtime, false);
-    var fetcher = new HttpRemoteFetcher(policy, null, clients, "HTTP_1_1", 30, 60, 120, 5, 1);
+    var fetcher = new HttpRemoteFetcher(policy, null, clients, 30, 60, 120, 5, 1);
     var logger = (Logger) LoggerFactory.getLogger(HttpRemoteFetcher.class);
     var appender = new ListAppender<ILoggingEvent>();
     appender.start();
@@ -108,8 +108,8 @@ class OutboundRequestPolicyTest {
           + rejectedHop + " host=" + blockedHost + " address=" + blockedAddress.getHostAddress()
           + " reason=NON_PUBLIC_ADDRESS", event.getFormattedMessage());
       assertNull(event.getThrowableProxy());
-      verify(clients, times(rejectedHop)).execute(
-          eq("services-gradle-org"), isNull(), eq("GET"), any(), anyMap(), isNull(), anyLong());
+      verify(clients, times(rejectedHop)).executeRepositoryRead(
+          eq("services-gradle-org"), isNull(), eq("GET"), any(), anyMap(), anyLong());
     } finally {
       logger.detachAppender(appender);
       appender.stop();

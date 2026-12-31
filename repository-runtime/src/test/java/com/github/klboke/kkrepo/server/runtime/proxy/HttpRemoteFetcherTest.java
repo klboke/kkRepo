@@ -24,7 +24,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -52,7 +51,7 @@ class HttpRemoteFetcherTest {
     var policy = mock(OutboundRequestPolicy.class);
     var transport = mock(ProxiedHttpClientFactory.class);
     var metrics = mock(com.github.klboke.kkrepo.server.runtime.metrics.KkRepoMetrics.class);
-    var fetcher = new HttpRemoteFetcher(policy, metrics, transport, "HTTP_1_1", 30, 60, 300, 5, 0);
+    var fetcher = new HttpRemoteFetcher(policy, metrics, transport, 30, 60, 300, 5, 0);
     fetcher.setOutboundBlock(guard);
     org.mockito.Mockito.doThrow(new Blocked()).when(guard).check("proxy");
     assertThrows(Blocked.class, () -> fetcher.fetch(publicHttpsRequest(null, null, false)));
@@ -161,8 +160,8 @@ class HttpRemoteFetcherTest {
     var headers = org.mockito.ArgumentCaptor.forClass(Map.class);
     var redirectResponse = response(307, Map.of("Location", "https://cdn.example.org/file"), "");
     var contentResponse = response(200, Map.of(), "artifact");
-    when(transport.execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
-        any(OutboundRequestPolicy.ResolvedHttpTarget.class), headers.capture(), nullable(byte[].class), anyLong()))
+    when(transport.executeRepositoryRead(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), headers.capture(), anyLong()))
         .thenReturn(redirectResponse, contentResponse);
     var runtime = mock(RepositoryRuntime.class);
     when(runtime.proxyRemoteUrl()).thenReturn("https://repo.example.com");
@@ -171,7 +170,7 @@ class HttpRemoteFetcherTest {
     when(runtime.contentRedirectPolicy()).thenReturn(
         com.github.klboke.kkrepo.server.runtime.security.ProxyRedirectPolicy.PUBLIC_HTTPS);
     var request = HttpRemoteFetcher.Request.get("https://repo.example.com/file").withRepositoryForContent(runtime).withByteRange("bytes=100-", "\"v1\"");
-    var fetcher = new HttpRemoteFetcher(policy, null, transport, "HTTP_1_1", 30, 60, 300, 0, 0);
+    var fetcher = new HttpRemoteFetcher(policy, null, transport, 30, 60, 300, 0, 0);
     try (var result = fetcher.fetch(request)) {
       assertEquals("artifact", new String(result.body().readAllBytes(), StandardCharsets.UTF_8));
     }
@@ -182,8 +181,8 @@ class HttpRemoteFetcherTest {
       assertEquals("\"v1\"", sent.get("If-Range"));
       assertEquals("identity", sent.get("Accept-Encoding"));
     }
-    when(transport.execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
-        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class), anyLong()))
+    when(transport.executeRepositoryRead(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong()))
         .thenAnswer(invocation -> response(307,
             Map.of("Location", "https://cdn.example.org/loop?signature=private-fixture"), ""));
     var error = assertThrows(IOException.class, () -> fetcher.fetch(request));
@@ -195,11 +194,11 @@ class HttpRemoteFetcherTest {
   void malformedRedirectIsAnIoFailureAndReleasesResponse(String location) throws Exception {
     ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
     var redirect = response(302, Map.of("Location", location), "");
-    when(transport.execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
-        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class), anyLong()))
+    when(transport.executeRepositoryRead(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong()))
         .thenReturn(redirect);
     var fetcher = new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, transport,
-        "HTTP_1_1", 30, 60, 300, 2, 1);
+        30, 60, 300, 2, 1);
 
     IOException error = assertThrows(IOException.class, () -> fetcher.fetchWithBodyRetry(
         HttpRemoteFetcher.Request.get("http://127.0.0.1/artifact.pom"), "artifact.pom", result -> result.status()));
@@ -207,8 +206,8 @@ class HttpRemoteFetcherTest {
     assertEquals("Invalid redirect URI returned by upstream", error.getMessage());
     assertInstanceOf(IllegalArgumentException.class, error.getCause());
     verify(redirect, atLeastOnce()).close();
-    verify(transport).execute(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
-        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class), anyLong());
+    verify(transport).executeRepositoryRead(nullable(String.class), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong());
   }
 
   @Test
@@ -272,8 +271,8 @@ class HttpRemoteFetcherTest {
     List<String> authorizations = new ArrayList<>();
     List<String> targets = List.of("http://127.0.0.1:8082/start", "http://localhost:8081/first",
         "http://127.0.0.1:8082/again", "http://localhost:8081/final");
-    when(transport.execute(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
-        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), nullable(byte[].class), anyLong()))
+    when(transport.executeRepositoryRead(anyString(), nullable(OutboundProxyConfig.class), eq("GET"),
+        any(OutboundRequestPolicy.ResolvedHttpTarget.class), anyMap(), anyLong()))
         .thenAnswer(invocation -> {
           OutboundRequestPolicy.ResolvedHttpTarget target = invocation.getArgument(3);
           Map<String, String> headers = invocation.getArgument(4);
@@ -285,7 +284,7 @@ class HttpRemoteFetcherTest {
               : response(200, Map.of(), "tarball");
         });
     var fetcher = new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, transport,
-        "HTTP_1_1", 30, 60, 300, 2, 1);
+        30, 60, 300, 2, 1);
     var request = HttpRemoteFetcher.Request.get(targets.getFirst())
         .withRepositoryRedirectBoundary(runtime("http://localhost:8081/npm", null, null, "secret", Set.of("127.0.0.1")))
         .withAccept("application/octet-stream").withConditional(null, null).withTimeoutProfile(HttpRemoteFetcher.TimeoutProfile.CONTENT);
@@ -319,27 +318,6 @@ class HttpRemoteFetcherTest {
   }
 
   @Test
-  void httpVersionDefaultsToHttp11() {
-    assertEquals(HttpClient.Version.HTTP_1_1, HttpRemoteFetcher.httpVersion(null));
-    assertEquals(HttpClient.Version.HTTP_1_1, HttpRemoteFetcher.httpVersion(""));
-    assertEquals(HttpClient.Version.HTTP_1_1, HttpRemoteFetcher.httpVersion("HTTP_1_1"));
-    assertEquals(HttpClient.Version.HTTP_1_1, HttpRemoteFetcher.httpVersion("HTTP/1.1"));
-  }
-
-  @Test
-  void httpVersionRecognizesHttp2ForDowngradeWarning() {
-    assertEquals(HttpClient.Version.HTTP_2, HttpRemoteFetcher.httpVersion("HTTP_2"));
-    assertEquals(HttpClient.Version.HTTP_2, HttpRemoteFetcher.httpVersion("http2"));
-    assertEquals(HttpClient.Version.HTTP_2, HttpRemoteFetcher.httpVersion("2"));
-
-    HttpRemoteFetcher fetcher = new HttpRemoteFetcher(
-        null, null, null, "HTTP_2", 11, 22, 33, 7, 1);
-    assertEquals(
-        Duration.ofSeconds(33),
-        fetcher.requestTimeout(HttpRemoteFetcher.Request.get("https://repo.example/artifact.jar")));
-  }
-
-  @Test
   void convenienceConstructorCannotExecuteWithoutPinnedTransportFactory() {
     HttpRemoteFetcher fetcher =
         new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests());
@@ -353,7 +331,7 @@ class HttpRemoteFetcherTest {
 
   @Test
   void requestTimeoutUsesSharedProxyDefaults() {
-    HttpRemoteFetcher fetcher = new HttpRemoteFetcher(null, null, null, "HTTP_1_1", 11, 22, 33, 7, 1);
+    HttpRemoteFetcher fetcher = new HttpRemoteFetcher(null, null, null, 11, 22, 33, 7, 1);
 
     assertEquals(
         Duration.ofSeconds(11),
@@ -577,13 +555,12 @@ class HttpRemoteFetcherTest {
     ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
     List<URI> targets = new ArrayList<>();
     List<String> authorizations = new ArrayList<>();
-    when(transport.execute(
+    when(transport.executeRepositoryRead(
         anyString(),
         nullable(OutboundProxyConfig.class),
         eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class),
         anyMap(),
-        nullable(byte[].class),
         anyLong())).thenAnswer(invocation -> {
           OutboundRequestPolicy.ResolvedHttpTarget target = invocation.getArgument(3);
           Map<String, String> headers = invocation.getArgument(4);
@@ -599,7 +576,7 @@ class HttpRemoteFetcherTest {
         });
     HttpRemoteFetcher fetcher = new HttpRemoteFetcher(
         OutboundRequestPolicy.allowPrivateForTests(), null, transport,
-        "HTTP_1_1", 30, 60, 300, 2, 1);
+        30, 60, 300, 2, 1);
     HttpRemoteFetcher.Request request = HttpRemoteFetcher.Request
         .get("http://localhost/artifact.jar")
         .withRepository(runtime("http://localhost", "robot", "secret", null));
@@ -619,13 +596,12 @@ class HttpRemoteFetcherTest {
     ProxiedHttpClientFactory transport = mock(ProxiedHttpClientFactory.class);
     List<URI> targets = new ArrayList<>();
     List<String> authorizations = new ArrayList<>();
-    when(transport.execute(
+    when(transport.executeRepositoryRead(
         anyString(),
         nullable(OutboundProxyConfig.class),
         eq("GET"),
         any(OutboundRequestPolicy.ResolvedHttpTarget.class),
         anyMap(),
-        nullable(byte[].class),
         anyLong())).thenAnswer(invocation -> {
           OutboundRequestPolicy.ResolvedHttpTarget target = invocation.getArgument(3);
           Map<String, String> headers = invocation.getArgument(4);
@@ -642,7 +618,7 @@ class HttpRemoteFetcherTest {
         });
     HttpRemoteFetcher fetcher = new HttpRemoteFetcher(
         OutboundRequestPolicy.allowPrivateForTests(), null, transport,
-        "HTTP_1_1", 30, 60, 300, 3, 1);
+        30, 60, 300, 3, 1);
     HttpRemoteFetcher.Request request = HttpRemoteFetcher.Request
         .get("http://localhost/artifact.jar")
         .withRepository(runtime("http://localhost", "robot", "secret", null));

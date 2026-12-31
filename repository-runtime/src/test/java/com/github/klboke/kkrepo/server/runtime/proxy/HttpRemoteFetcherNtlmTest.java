@@ -87,7 +87,7 @@ class HttpRemoteFetcherNtlmTest {
 
   private static HttpRemoteFetcher fetcher(ProxiedHttpClientFactory factory) {
     return new HttpRemoteFetcher(OutboundRequestPolicy.allowPrivateForTests(), null, factory,
-        "HTTP_1_1", 5, 5, 5, 0, 1);
+        5, 5, 5, 0, 1);
   }
 
   private static int get(HttpRemoteFetcher fetcher, String url, String owner, NtlmCredentials credentials, boolean head)
