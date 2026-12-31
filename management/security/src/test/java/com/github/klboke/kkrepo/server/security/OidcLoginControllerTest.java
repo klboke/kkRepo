@@ -436,6 +436,29 @@ class OidcLoginControllerTest {
   }
 
   @Test
+  void logoutKeepsANormalizedReturnToWithoutAddingTheServletContextTwice() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState response = new ResponseState();
+    OidcLoginController controller = controller(
+        new StubAuthenticationService(),
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+
+    controller.logout(
+        request(session, Map.of(), Map.of(
+            "X-Forwarded-Proto", "https",
+            "X-Forwarded-Host", "mirror.example.com",
+            "X-Forwarded-Port", "8443"), "10.0.0.1", "/kkrepo"),
+        response.proxy(),
+        "/./kkrepo/browse/?q=java#browse/welcome");
+
+    assertEquals(
+        "https://mirror.example.com:8443/./kkrepo/browse/?q=java#browse/welcome",
+        response.redirect);
+  }
+
+  @Test
   void logoutFallsBackToTheMountedWelcomeWhenReturnToOmitsTheServletContext() throws Exception {
     SessionState session = new SessionState();
     ResponseState response = new ResponseState();
@@ -541,6 +564,53 @@ class OidcLoginControllerTest {
 
     assertEquals(Boolean.TRUE, session.attributes.get(SecurityAuthenticationService.BASIC_AUTH_SUPPRESSED_ATTRIBUTE));
     assertEquals("/browse/#browse/welcome", response.redirect);
+  }
+
+  @Test
+  void oidcLoginCallbackPreservesTheServletContextPrefixInReturnTo() throws Exception {
+    SessionState session = new SessionState();
+    ResponseState loginResponse = new ResponseState();
+    StubAuthenticationService authentication = new StubAuthenticationService();
+    authentication.oidcRealm = Optional.of(oidcRealm(Map.of(
+        "clientId", "kkrepo",
+        "issuerUri", "https://localhost",
+        "authorizationEndpoint", "https://localhost/oauth2/authorize",
+        "redirectUri", "http://nexus.example.com/callback")));
+    authentication.subject = Optional.of(new AuthenticatedSubject(
+        "OIDC",
+        "alice",
+        "oidc",
+        null,
+        new PermissionSubject("OIDC", "alice", Set.of("nx-admin"), null)));
+    OidcLoginController controller = controller(
+        authentication,
+        OutboundRequestPolicy.allowPrivateForTests(),
+        "10.0.0.1",
+        "");
+    Map<String, String> forwarded = Map.of(
+        "X-Forwarded-Proto", "https",
+        "X-Forwarded-Host", "mirror.example.com",
+        "X-Forwarded-Port", "8443");
+    controller.login(
+        request(session, Map.of(), forwarded, "10.0.0.1", "/kkrepo"),
+        loginResponse.proxy(),
+        "/kkrepo/browse/?q=java#browse/welcome");
+    String state = query(URI.create(loginResponse.redirect)).get("state");
+
+    ResponseState callbackResponse = new ResponseState();
+    controller.callback(
+        request(session, Map.of(), forwarded, "10.0.0.1", "/kkrepo"),
+        callbackResponse.proxy(),
+        state,
+        null,
+        "header.claims.signature",
+        null,
+        null,
+        null);
+
+    assertEquals(
+        "https://mirror.example.com:8443/kkrepo/browse/?q=java#browse/welcome",
+        callbackResponse.redirect);
   }
 
   @Test

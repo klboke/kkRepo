@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server.security;
 
 import com.github.klboke.kkrepo.auth.AccessDecision;
+import com.github.klboke.kkrepo.server.config.ApplicationUrls;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -301,7 +302,8 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   private void challenge(HttpServletRequest request, HttpServletResponse response) throws IOException {
     String uri = SecurityRequestPath.matchingPath(request);
     if (shouldRedirectToWelcome(request, uri)) {
-      response.sendRedirect(forwardedHeaderPolicy.redirectLocation(request, AUTH_REQUIRED_WELCOME));
+      response.sendRedirect(forwardedHeaderPolicy.redirectLocation(
+          request, ApplicationUrls.path(request, AUTH_REQUIRED_WELCOME)));
       return;
     }
     if (shouldSendBasicChallenge(request, uri)) {

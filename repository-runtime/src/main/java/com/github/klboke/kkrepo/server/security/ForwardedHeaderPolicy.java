@@ -133,42 +133,16 @@ public class ForwardedHeaderPolicy implements ApplicationUrls.Origin {
   }
 
   /**
-   * Resolve a local redirect target against the trusted external origin when the immediate peer is a
-   * trusted proxy, so servlet containers do not expand relative locations using the backend HTTP
-   * connection's scheme, host and port. A target that already starts with the servlet mount keeps
-   * it; an application-relative target gains it once.
+   * Resolve a mounted local redirect target against the trusted external origin when the immediate
+   * peer is a trusted proxy, so servlet containers do not expand relative locations using the
+   * backend HTTP connection's scheme, host and port. The target must already carry the servlet
+   * mount (see {@code ApplicationUrls.path}); it is returned unchanged for untrusted peers.
    */
-  public String redirectLocation(HttpServletRequest request, String path) {
+  public String redirectLocation(HttpServletRequest request, String location) {
     if (!trusted(request)) {
-      return path;
+      return location;
     }
-    return serverBaseUrl(request) + mountedPath(request, path);
-  }
-
-  private static String mountedPath(HttpServletRequest request, String path) {
-    String contextPath = request.getContextPath();
-    if (contextPath == null || contextPath.isEmpty() || "/".equals(contextPath)) {
-      return path;
-    }
-    return hasContextPrefix(path, contextPath) ? path : contextPath + path;
-  }
-
-  private static boolean hasContextPrefix(String path, String contextPath) {
-    if (!path.startsWith("/")) {
-      return false;
-    }
-    int end = path.length();
-    int query = path.indexOf('?');
-    if (query >= 0) {
-      end = query;
-    }
-    int fragment = path.indexOf('#');
-    if (fragment >= 0 && fragment < end) {
-      end = fragment;
-    }
-    String route = path.substring(0, end);
-    return route.equals(contextPath)
-        || (route.startsWith(contextPath) && route.charAt(contextPath.length()) == '/');
+    return serverBaseUrl(request) + location;
   }
 
   private static int explicitHostPort(HttpServletRequest request) {

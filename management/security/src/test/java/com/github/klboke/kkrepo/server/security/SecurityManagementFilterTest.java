@@ -446,6 +446,24 @@ class SecurityManagementFilterTest {
   }
 
   @Test
+  void internalUiBrowserNavigationsKeepTheServletContextPathForUntrustedPeers() throws Exception {
+    StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
+    RecordingSecurityService security = new RecordingSecurityService(AccessDecision.allow());
+    SecurityManagementFilter filter = filter(authentication, security, false);
+    ResponseState response = new ResponseState();
+    ChainState chain = new ChainState();
+
+    filter.doFilter(
+        request("GET", "/kkrepo/internal/blob-stores", Map.of(
+            "Sec-Fetch-Mode", "navigate"), Map.of(), "192.0.2.10", "/kkrepo"),
+        response.proxy(),
+        chain);
+
+    assertEquals(HttpServletResponse.SC_FOUND, response.status);
+    assertEquals("/kkrepo/browse/?login=1#browse/welcome", response.redirect);
+  }
+
+  @Test
   void internalUiBrowserNavigationsRedirectToWelcomeWhenUnauthenticated() throws Exception {
     StubAuthenticationService authentication = new StubAuthenticationService(Optional.empty());
     RecordingSecurityService security = new RecordingSecurityService(AccessDecision.allow());

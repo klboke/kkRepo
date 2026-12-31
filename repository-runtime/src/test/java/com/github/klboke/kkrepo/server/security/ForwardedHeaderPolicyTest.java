@@ -214,7 +214,7 @@ class ForwardedHeaderPolicyTest {
   }
 
   @Test
-  void redirectLocationUsesTrustedExternalOriginAndContextPath() {
+  void redirectLocationUsesTrustedExternalOriginForMountedTargets() {
     var request = request("10.0.0.1");
     request.setContextPath("/kkrepo");
     request.removeHeader("X-Forwarded-Host");
@@ -222,24 +222,24 @@ class ForwardedHeaderPolicyTest {
     request.addHeader("X-Forwarded-Host", "registry.example.com:8443");
     request.addHeader("X-Forwarded-Port", "8443");
     assertEquals("https://registry.example.com:8443/kkrepo/browse/",
-        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, "/browse/"));
-    assertEquals("/browse/", new ForwardedHeaderPolicy("").redirectLocation(request, "/browse/"));
+        new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, "/kkrepo/browse/"));
+    assertEquals("/kkrepo/browse/",
+        new ForwardedHeaderPolicy("").redirectLocation(request, "/kkrepo/browse/"));
   }
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', value = {
-      "/browse/ | /kkrepo/browse/",
-      "/browse/?q=java#browse/welcome | /kkrepo/browse/?q=java#browse/welcome",
-      "/kkrepo/browse/?q=java#browse/welcome | /kkrepo/browse/?q=java#browse/welcome",
-      "/kkrepo | /kkrepo",
-      "/kkrepo?q=java | /kkrepo?q=java",
-      "/kkrepo#browse/welcome | /kkrepo#browse/welcome",
-      "/kkrepo2/browse/ | /kkrepo/kkrepo2/browse/"
+  @ValueSource(strings = {
+      "/kkrepo/browse/",
+      "/kkrepo/browse/?q=java#browse/welcome",
+      "/kkrepo",
+      "/kkrepo?q=java",
+      "/kkrepo#browse/welcome",
+      "/./kkrepo/browse/?q=java#browse/welcome"
   })
-  void redirectLocationAddsTheContextPathOnlyOnce(String target, String expected) {
+  void redirectLocationKeepsMountedTargetsUnchanged(String target) {
     var request = request("10.0.0.1");
     request.setContextPath("/kkrepo");
-    assertEquals("https://registry.example.com" + expected,
+    assertEquals("https://registry.example.com" + target,
         new ForwardedHeaderPolicy("10.0.0.1").redirectLocation(request, target));
   }
 
