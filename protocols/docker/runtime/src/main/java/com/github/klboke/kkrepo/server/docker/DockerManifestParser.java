@@ -27,14 +27,39 @@ public class DockerManifestParser {
   }
 
   public DockerManifestMetadata parse(byte[] body, String contentTypeHint) {
+    return parse(body, contentTypeHint, false);
+  }
+
+  DockerManifestMetadata parseImage(byte[] body, String contentTypeHint) {
+    return parse(body, contentTypeHint, true);
+  }
+
+  private DockerManifestMetadata parse(byte[] body, String contentTypeHint, boolean imageOnly) {
     Map<String, Object> root;
     try {
       root = objectMapper.readValue(body, MAP_TYPE);
     } catch (IOException e) {
       throw new DockerProtocolException(DockerErrorCode.MANIFEST_INVALID, "manifest body is not valid JSON", 400);
     }
+    if (root == null) {
+      throw new DockerProtocolException(DockerErrorCode.MANIFEST_INVALID, "empty manifest", 400);
+    }
     String mediaType = firstText(root.get("mediaType"), contentTypeHint, DockerConstants.MEDIA_TYPE_SCHEMA2_MANIFEST);
     validateMediaType(mediaType);
+    if (imageOnly) {
+      boolean index = DockerConstants.MEDIA_TYPE_OCI_INDEX.equals(mediaType)
+          || DockerConstants.MEDIA_TYPE_SCHEMA2_MANIFEST_LIST.equals(mediaType);
+      boolean valid = index
+          ? root.get("manifests") instanceof List<?> entries && !entries.isEmpty()
+              && entries.stream().allMatch(DockerManifestParser::imageDescriptor)
+              && !root.containsKey("layers") && !root.containsKey("config")
+          : !DockerConstants.MEDIA_TYPE_OCI_ARTIFACT.equals(mediaType)
+              && imageDescriptor(root.get("config")) && root.get("layers") instanceof List<?> layers
+              && layers.stream().allMatch(DockerManifestParser::imageDescriptor) && !root.containsKey("manifests");
+      if (!valid || !Integer.valueOf(2).equals(root.get("schemaVersion")) || root.containsKey("blobs")) {
+        throw new DockerProtocolException(DockerErrorCode.MANIFEST_INVALID, "expected an image or image index", 400);
+      }
+    }
     String artifactType = text(root.get("artifactType"));
     Map<String, Object> annotations = objectMap(root.get("annotations"));
     String subjectDigest = null;
@@ -80,6 +105,14 @@ public class DockerManifestParser {
         subjectDigest,
         annotations,
         List.copyOf(references));
+  }
+
+  private static boolean imageDescriptor(Object value) {
+    if (!(value instanceof Map<?, ?> descriptor)
+        || !(descriptor.get("digest") instanceof String digest)
+        || !digest.matches("sha256:[a-f0-9]{64}")) return false;
+    Object size = descriptor.get("size");
+    return (size instanceof Integer || size instanceof Long) && ((Number) size).longValue() >= 0;
   }
 
   private static String legacyArtifactType(Map<?, ?> config) {

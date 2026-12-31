@@ -48,6 +48,31 @@ import org.springframework.transaction.annotation.Transactional;
 
 class DockerManifestStoreTest {
   @Test
+  void importChecksForConcurrentPublicationUnderTheExclusiveRepositoryLock() {
+    var runtime = runtime("ALLOW");
+    var dao = mock(DockerRegistryDao.class);
+    var assets = mock(AssetDao.class);
+    var blobs = mock(DockerBlobStore.class);
+    var storage = mock(BlobStorage.class);
+    var parser = mock(DockerManifestParser.class);
+    var store = new DockerManifestStore(assets, dao, blobs, parser, mock(AssetMetadataCache.class), null);
+    byte[] body = new byte[]{1, 2};
+    when(parser.parse(body, "manifest")).thenReturn(
+        new DockerManifestMetadata("manifest", null, null, Map.of(), List.of()));
+    when(blobs.storage(runtime)).thenReturn(storage);
+    when(storage.put(anyString(), anyString(), any(InputStream.class), anyLong(), anyString()))
+        .thenReturn(new BlobReference("bucket", "objects/manifest", DockerDigest.sha256Hex(body), body.length));
+    when(dao.tagExists(runtime.id(), "team/app", "stable")).thenReturn(true);
+    var failure = assertThrows(DockerProtocolException.class, () ->
+        store.importTag(runtime, "team/app", "stable", body, "manifest", "user", "192.0.2.1"));
+    assertEquals(409, failure.status());
+    var order = org.mockito.Mockito.inOrder(dao);
+    order.verify(dao).lockRepositoryForCleanup(runtime.id());
+    order.verify(dao).tagExists(runtime.id(), "team/app", "stable");
+    verify(dao, never()).upsertTag(any());
+  }
+
+  @Test
   void enforcesEveryRepositoryManifestBeforeServingABlobThroughAnAliasImage() {
     AssetDao assetDao = mock(AssetDao.class);
     DockerRegistryDao dockerDao = mock(DockerRegistryDao.class);

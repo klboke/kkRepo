@@ -207,6 +207,28 @@ docker pull reg.example.com:5000/library/alpine:3.20
 - Registry `DELETE` on the group only cancels uploads. Delete published references in the
   intended hosted repository through Browse. Another member can then supply the same tag.
 
+## Import an image from a proxy
+
+In **Repository → Docker Registry → Import image**, select an online Docker proxy and an online
+Docker hosted repository. The source uses the proxy's existing upstream, credentials, routing
+rules and cache settings. For a private registry, configure read-only credentials on the proxy first.
+
+1. Enter the image path (for example `library/alpine`) and a single tag (such as `3.21`).
+   Optionally change the destination path to `base/alpine`. An empty path keeps the source name.
+2. Preview the destination and manifest digest. Preview can populate the proxy cache and follows
+   its TTL and stale fallback rules. It makes no changes to the hosted repository.
+3. Confirm to recheck the digest, copy the configs, layers and manifests for every platform in the
+   index, then publish the same tag. An identical tag is a no-op. A different digest is a conflict.
+
+Operators need Docker administration edit permission, source read and target read, add and edit
+permissions for the selected paths. Imports support SHA-256 Docker schema 2 and OCI images with
+up to 8 MiB per manifest, eight levels and 4096 dependencies. Detached signatures and other
+referrers are outside the copied graph.
+
+Each confirmation runs synchronously for one tag. Large images can exceed gateway timeouts.
+After an interruption, preview again on any replica to check the tag. An incomplete copy may
+leave untagged manifests and reusable layers subject to the repository's cleanup policy.
+
 ## Repository Behavior
 
 - Hosted supports blob upload sessions, manifests, tags, cross-repository blob mounts, and OCI

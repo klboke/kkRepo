@@ -87,6 +87,16 @@ public class DockerProxyService {
       String reference,
       boolean headOnly,
       List<String> acceptHeaders) {
+    return getManifest(runtime, imageName, reference, headOnly, acceptHeaders, 0);
+  }
+
+  DockerResponse getImportManifest(RepositoryRuntime runtime, String imageName, String reference) {
+    return getManifest(runtime, imageName, reference, false, List.of(), DockerImageImportService.MAX_MANIFEST_BYTES);
+  }
+
+  private DockerResponse getManifest(
+      RepositoryRuntime runtime, String imageName, String reference,
+      boolean headOnly, List<String> acceptHeaders, int limit) {
     ensureProxy(runtime);
     DockerManifestStore.StoredManifest cached = null;
     try {
@@ -123,7 +133,10 @@ public class DockerProxyService {
         }
         throw new DockerProtocolException(DockerErrorCode.NAME_UNKNOWN, "remote returned " + result.status(), 502);
       }
-      byte[] body = result.body().readAllBytes();
+      byte[] body = limit == 0 ? result.body().readAllBytes() : result.body().readNBytes(limit + 1);
+      if (limit > 0 && body.length > limit) {
+        throw new DockerProtocolException(DockerErrorCode.MANIFEST_INVALID, "Import manifest too large", 502);
+      }
       var stored = manifestStore.putManifest(
           runtime,
           imageName,

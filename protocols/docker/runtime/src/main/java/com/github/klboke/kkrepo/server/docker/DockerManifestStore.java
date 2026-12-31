@@ -147,6 +147,22 @@ public class DockerManifestStore {
       RepositoryRuntime runtime, String imageName, String reference, byte[] body, String contentType,
       String createdBy, String createdByIp, boolean validateReferences, List<String> tags,
       Consumer<List<DockerManifestDescriptor>> prepareReferences) {
+    return putManifest(runtime, imageName, reference, body, contentType, createdBy, createdByIp,
+        validateReferences, tags, prepareReferences, false);
+  }
+
+  StoredManifest importTag(
+      RepositoryRuntime runtime, String imageName, String tag, byte[] body, String contentType,
+      String createdBy, String createdByIp) {
+    DockerPathParser.validateTag(tag);
+    return putManifest(runtime, imageName, tag, body, contentType, createdBy, createdByIp,
+        true, List.of(), null, true);
+  }
+
+  private StoredManifest putManifest(
+      RepositoryRuntime runtime, String imageName, String reference, byte[] body, String contentType,
+      String createdBy, String createdByIp, boolean validateReferences, List<String> tags,
+      Consumer<List<DockerManifestDescriptor>> prepareReferences, boolean createOnly) {
     DockerPathParser.validateImageName(imageName);
     DockerDigest digest = DockerDigest.sha256(body);
     if (reference != null && DockerPathParser.isDigestReference(reference)
@@ -187,7 +203,8 @@ public class DockerManifestStore {
           createdBy,
           createdByIp,
           tagReferences,
-          validateReferences));
+          validateReferences,
+          createOnly));
     } catch (RuntimeException e) {
       BlobTransactionCleanup.deleteIfUnreferenced(
           assetDao, storage, runtime.blobStoreId(), blobReference, "Docker manifest persist failure");
@@ -374,10 +391,18 @@ public class DockerManifestStore {
       String createdBy,
       String createdByIp,
       List<String> tags,
-      boolean validateReferences) {
-    // Concurrent publishers share this lock; cleanup takes its exclusive counterpart only for
-    // the short final metadata transaction, never while receiving/uploading object bytes.
-    dockerDao.lockRepositoryForMutation(runtime.id());
+      boolean validateReferences,
+      boolean createOnly) {
+    // Only the final import publication needs the exclusive counterpart to normal publishers'
+    // shared lock. Never hold it across an upstream fetch or an object store transfer.
+    if (createOnly) {
+      dockerDao.lockRepositoryForCleanup(runtime.id());
+      if (dockerDao.tagExists(runtime.id(), imageName, reference)) {
+        throw new DockerProtocolException(DockerErrorCode.DENIED, "Target tag changed during import", 409);
+      }
+    } else {
+      dockerDao.lockRepositoryForMutation(runtime.id());
+    }
     // A cleanup could have finished while the manifest bytes were uploaded to storage.
     if (validateReferences) validateReferences(runtime, imageName, metadata);
     Instant now = Instant.now();

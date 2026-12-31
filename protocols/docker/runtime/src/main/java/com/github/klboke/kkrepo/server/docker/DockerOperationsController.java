@@ -17,6 +17,7 @@ import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,7 +28,9 @@ import org.springframework.web.server.ResponseStatusException;
     DockerConnectorManager.ConnectorStatus.class,
     DockerConnectorManager.ConnectorTuning.class,
     DockerTlsBundles.BundleStatus.class,
-    DockerTransferLimiter.Snapshot.class
+    DockerTransferLimiter.Snapshot.class,
+    DockerImageImportService.Selection.class,
+    DockerImageImportService.Result.class
 })
 @RequestMapping("/internal/docker")
 public class DockerOperationsController {
@@ -40,6 +43,7 @@ public class DockerOperationsController {
   private final ProxyNegativeCache proxyNegativeCache;
   private final RepositorySessionAuthentication authenticationService;
   private final ManagementPermissionCheck securityService;
+  private final DockerImageImportService imports;
 
   public DockerOperationsController(
       DockerTlsBundles tlsBundles,
@@ -50,7 +54,8 @@ public class DockerOperationsController {
       AssetMetadataCache assetMetadataCache,
       ProxyNegativeCache proxyNegativeCache,
       RepositorySessionAuthentication authenticationService,
-      ManagementPermissionCheck securityService) {
+      ManagementPermissionCheck securityService,
+      DockerImageImportService imports) {
     this.tlsBundles = tlsBundles;
     this.connectorRuntime = connectorRuntime;
     this.transferLimiter = transferLimiter;
@@ -60,6 +65,19 @@ public class DockerOperationsController {
     this.proxyNegativeCache = proxyNegativeCache;
     this.authenticationService = authenticationService;
     this.securityService = securityService;
+    this.imports = imports;
+  }
+
+  @PostMapping("/import/preview")
+  public DockerImageImportService.Result previewImport(
+      @RequestBody DockerImageImportService.Selection selection, HttpServletRequest request) {
+    return imports.run(selection, requireDockerAdmin(request, "edit"), request.getRemoteAddr(), false);
+  }
+
+  @PostMapping("/import/apply")
+  public DockerImageImportService.Result applyImport(
+      @RequestBody DockerImageImportService.Selection selection, HttpServletRequest request) {
+    return imports.run(selection, requireDockerAdmin(request, "edit"), request.getRemoteAddr(), true);
   }
 
   @GetMapping("/tls-bundles")

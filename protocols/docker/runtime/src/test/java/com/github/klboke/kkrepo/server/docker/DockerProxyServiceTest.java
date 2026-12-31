@@ -43,6 +43,24 @@ import org.junit.jupiter.api.Test;
 
 class DockerProxyServiceTest {
   @Test
+  void rejectsOversizedImportBeforeCachingTheManifest() throws Exception {
+    var manifests = mock(DockerManifestStore.class);
+    var remote = mock(DockerRemoteRegistryClient.class);
+    var service = new DockerProxyService(mock(DockerBlobStore.class), manifests, remote);
+    var runtime = proxyRuntime(1);
+    when(manifests.getManifest(runtime, "team/image", "stable"))
+        .thenThrow(new DockerProtocolException(DockerErrorCode.MANIFEST_UNKNOWN, "stable"));
+    var oversized = new ByteArrayInputStream(new byte[DockerImageImportService.MAX_MANIFEST_BYTES + 16]);
+    when(remote.get(eq(runtime), eq("team/image/manifests/stable"), anyString()))
+        .thenReturn(new HttpRemoteFetcher.Result(200, Map.of(), oversized));
+    var error = assertThrows(DockerProtocolException.class,
+        () -> service.getImportManifest(runtime, "team/image", "stable"));
+    assertEquals(502, error.status());
+    assertEquals(15, oversized.available());
+    verify(manifests, never()).putManifest(any(), any(), any(), any(), any(), any(), any(), anyBoolean());
+  }
+
+  @Test
   void manualBlockUsesLocalRegistryDataAndPreservesDockerNotFoundErrors() throws Exception {
     var manifests = mock(DockerManifestStore.class);
     var blobs = mock(DockerBlobStore.class);
@@ -92,6 +110,12 @@ class DockerProxyServiceTest {
     DockerResponse response = service.getManifest(runtime, "library/alpine", "latest", true);
 
     assertEquals(stored.manifest().digest(), response.headers().get(DockerConstants.CONTENT_DIGEST_HEADER));
+    byte[] bytes = "{}".getBytes(StandardCharsets.UTF_8);
+    when(manifestStore.serveManifest(stored, false)).thenReturn(DockerResponse.body(
+        200, () -> new ByteArrayInputStream(bytes), bytes.length, DockerConstants.MEDIA_TYPE_OCI_MANIFEST, null));
+    try (var body = service.getImportManifest(runtime, "library/alpine", "latest").body()) {
+      assertArrayEquals(bytes, body.readAllBytes());
+    }
     verify(remoteClient, never()).get(any(), any(), any());
   }
 

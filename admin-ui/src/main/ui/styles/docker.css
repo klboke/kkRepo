@@ -17,6 +17,18 @@
   color: var(--ink-3);
   font-size: var(--fs-sm);
 }
+#docker-import .docker-section-head span { color: var(--ink-3); font-size: var(--fs-sm); }
+#docker-import fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#docker-import .form-actions { margin: 0; align-self: end; flex-wrap: wrap; }
+#docker-import [role="status"] { overflow-wrap: anywhere; }
+#docker-import [role="status"] > :not(:empty) { display: block; margin-top: 6px; }
+#docker-import .create-button:disabled { opacity: .5; cursor: not-allowed; }
 #docker-operations-status {
   margin: 0 0 10px;
   padding: 9px 12px;
@@ -72,6 +84,7 @@
 .docker-cache-maintenance { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .docker-cache-maintenance p { margin: 0; }
 @media (max-width: 650px) {
+  #docker-import fieldset { grid-template-columns: minmax(0, 1fr); }
   #docker-connector-summary { flex-basis: 100%; order: 1; }
   .docker-limit { display: block; margin-inline-start: 0; }
   .docker-connector-table, .docker-connector-table tbody { display: block; }

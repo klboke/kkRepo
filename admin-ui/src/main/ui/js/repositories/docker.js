@@ -2,6 +2,7 @@ import { escapeHtml, formatInstant, lowerOrEmpty } from "../controls/display.js"
 import { activeFieldHelpTrigger, showFieldHelpPopover } from "../controls/help.js";
 import { showToast } from "../controls/toast.js";
 import { responseErrorMessage } from "../shell/http.js";
+import { loadDockerImport } from "./docker-import.js";
 
 let dockerLoadVersion = 0;
 
@@ -36,6 +37,7 @@ async function loadDockerTlsBundles() {
 }
 
 async function loadDockerOperations() {
+  loadDockerImport();
   const version = ++dockerLoadVersion;
   renderDockerOperations(null);
   try {
